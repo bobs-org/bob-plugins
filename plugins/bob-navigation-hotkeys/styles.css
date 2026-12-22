@@ -5923,6 +5923,7 @@ button.bob-bracket-mode-seg.has-attention::after {
 }
 
 button.bob-bracket-mode-seg[data-attention-tier="pre"] { --bob-review-attention: var(--color-cyan, #00bfbc); }
+button.bob-bracket-mode-seg[data-attention-tier="gmail"] { --bob-review-attention: var(--color-red, #e93147); }
 button.bob-bracket-mode-seg[data-attention-tier="new"] { --bob-review-attention: var(--color-red, #e93147); }
 button.bob-bracket-mode-seg[data-attention-tier="projects"] { --bob-review-attention: var(--color-purple, #7852ee); }
 button.bob-bracket-mode-seg[data-attention-tier="pending"] { --bob-review-attention: var(--task-status-in-progress, var(--color-yellow, #e0ac00)); }

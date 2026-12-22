@@ -13217,7 +13217,7 @@ function createReqInstantsApi() {
 // `next_interval`, `rotten_daily_budget`, `decay`).
 // The removed `stale_daily_budget` key still supplies the budget for
 // one release with a deprecation lint.
-// Mirrors `docs/freshness.md` §§2-2a/4 in bob-cli (freshness namespace v14).
+// Mirrors `docs/freshness.md` §§2-2a/4 in bob-cli (freshness namespace v15).
 
 // Whether the compatible review-walk decision card is present: nav exposes
 // `api.freshnessDecayCard.version >= 2` (ungated handler contract). Version
@@ -14531,20 +14531,27 @@ function freshnessRowKey(row) {
   return path + ":" + row.line;
 }
 
-// Walk tier order: PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING →
-// TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
-// `src/native/freshness/state.rs`.
+// Walk tier order: PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
+// RECURRING → TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
+// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers
+// `gmail`: that group is an overlay on the whole snapshot (`111`).
 const FRESHNESS_TIER_ORDER = {
   pre: 0,
-  new: 1,
-  projects: 2,
-  pending: 3,
-  next: 4,
-  recurring: 5,
-  tickler: 6,
-  rotten: 7,
-  post: 8,
+  gmail: 1,
+  new: 2,
+  projects: 3,
+  pending: 4,
+  next: 5,
+  recurring: 6,
+  tickler: 7,
+  rotten: 8,
+  post: 9,
 };
+
+// A zero count for every tier, in walk order.
+function freshnessEmptyTierCounts() {
+  return Object.fromEntries(Object.keys(FRESHNESS_TIER_ORDER).map((tier) => [tier, 0]));
+}
 
 // Project tracking-task identity is the exact `^prj` block ID.
 function freshnessTrackerFromRow(row) {
@@ -14564,6 +14571,9 @@ function freshnessTrackerFromRow(row) {
 function freshnessTierLabel(tier) {
   if (tier === "pre") {
     return "PRE";
+  }
+  if (tier === "gmail") {
+    return "GMAIL";
   }
   if (tier === "new") {
     return "NEW";
@@ -14659,6 +14669,9 @@ function freshnessCompareWalkOrder(left, right) {
     const rightIndex = right.stageIndex === null ? Number.POSITIVE_INFINITY : right.stageIndex;
     return leftIndex - rightIndex || freshnessComparePathLine(left, right);
   }
+  if (left.tier === "gmail") {
+    return freshnessCompareGmail(left, right);
+  }
   if (left.tier === "new") {
     return freshnessComparePathLine(left, right);
   }
@@ -14698,6 +14711,8 @@ function freshnessCompareWalkOrder(left, right) {
 function freshnessNotePlaceFromEntry(entry) {
   return Object.freeze({
     tier: entry.tier,
+    baseTier: entry.baseTier,
+    mail: entry.mail,
     interval: entry.interval,
     dueOn: entry.dueOn,
     created: entry.created,
@@ -14738,15 +14753,17 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
   return placed.map((item) => item.entry);
 }
 
-// The tiered review queue PRE → NEW → PROJECTS → PENDING → NEXT →
-// RECURRING → TICKLER → ROTTEN → POST, with each tier's
+// The tiered review queue PRE → GMAIL → NEW → PROJECTS → PENDING →
+// NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
 // comparator from `docs/freshness.md` §4 and each note's rows kept
 // together. `notePlaces` optionally remembers where each note walks; see
 // `freshnessGroupQueueByNote`.
 // Entries
 // carry `{ key, path, line, lineNumber, text, originalMarkdown,
 // blockId, state (null for lane rows), bucket, tier (machine),
-// tierLabel, lane, created, fresh, dueOn, daysOverdue, interval,
+// tierLabel, baseTier (the group the row's answers follow; differs from
+// tier only in GMAIL), mail ({ note, who, turnSince, reply } on GMAIL rows,
+// else null), lane, created, fresh, dueOn, daysOverdue, interval,
 // intervalSource, keeps, decide, returnedBy, unblockedOn, rank,
 // tierRank, tierTotal, stage, stageIndex, stageRank, stageTotal }` with
 // 1-based `line` (Tasks' `lineNumber` is 0-based). `decide` means a
@@ -14794,6 +14811,8 @@ function freshnessQueue(rows, todayText, config, evaluatedRows, notePlaces) {
       bucket: freshnessBucketForState(evaluated.state),
       tier: evaluated.tier,
       tierLabel: freshnessTierLabel(evaluated.tier),
+      baseTier: evaluated.baseTier || evaluated.tier,
+      mail: evaluated.mail || null,
       lane: evaluated.lane,
       created:
         row.created === undefined || row.created === null
@@ -14960,36 +14979,28 @@ function freshnessProjectAnswered(memo, refs, options = {}) {
       return memo;
     }
     freshnessAssignQueueRanks(remaining);
-    const byTier = {
-      pre: 0,
-      new: 0,
-      projects: 0,
-      pending: 0,
-      next: 0,
-      recurring: 0,
-      tickler: 0,
-      rotten: 0,
-      post: 0,
-    };
+    const byTier = freshnessEmptyTierCounts();
+    const byState = { new: 0, resurfaced: 0, rotten: 0 };
     for (const entry of remaining) {
       if (entry && typeof entry.tier === "string" && Object.prototype.hasOwnProperty.call(byTier, entry.tier)) {
         byTier[entry.tier] += 1;
       }
+      // State totals come from the rows themselves: a GMAIL or PROJECTS row
+      // is still new, returned or rotten.
+      if (entry && Object.prototype.hasOwnProperty.call(byState, entry.state)) {
+        byState[entry.state] += 1;
+      }
     }
     const previousCounts = memo.counts && typeof memo.counts === "object" ? memo.counts : memo;
-    const walk = byTier.pre + byTier.new + byTier.projects + byTier.pending + byTier.next + byTier.recurring + byTier.tickler + byTier.rotten + byTier.post;
-    const projectedNew = byTier.new;
-    const projectedResurfaced = byTier.tickler;
-    const projectedRotten = byTier.rotten;
+    const walk = Object.values(byTier).reduce((sum, count) => sum + count, 0);
     const counts = {
       ...(previousCounts && typeof previousCounts === "object" ? previousCounts : {}),
       byTier: { ...byTier },
       walk,
-      new: projectedNew,
-      resurfaced: projectedResurfaced,
-      rotten: projectedRotten,
-      due: projectedNew + projectedResurfaced + projectedRotten,
+      ...byState,
+      due: byState.new + byState.resurfaced + byState.rotten,
       preDue: byTier.pre,
+      gmailDue: byTier.gmail,
       postDue: byTier.post,
       pendingDue: byTier.pending,
       nextDue: byTier.next,
@@ -15013,7 +15024,7 @@ function freshnessIsExcludedCountPath(path) {
 
 // Whole-vault counts: `{ due, new, resurfaced, rotten, fresh,
 // preDue, postDue, pendingDue, nextDue, projectsDue,
-// recurringDue, byTier, walk, decide,
+// recurringDue, gmailDue, byTier, walk, decide,
 // refreshedToday, upkeepToday, budget, budgetMet }`. State totals
 // (`due = new + resurfaced + rotten`) count evaluated Ready states
 // over the full review universe, including eligible Ready trackers
@@ -15034,17 +15045,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
   let rotten = 0;
   let fresh = 0;
   const returnedBy = { scheduled: 0, unblocked: 0 };
-  const byTier = {
-    pre: 0,
-    new: 0,
-    projects: 0,
-    pending: 0,
-    next: 0,
-    recurring: 0,
-    tickler: 0,
-    rotten: 0,
-    post: 0,
-  };
+  const byTier = freshnessEmptyTierCounts();
   let decide = 0;
   let refreshedToday = 0;
   let upkeepToday = 0;
@@ -15118,16 +15119,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     Number.isInteger(rawBudget) && rawBudget >= 1 ? rawBudget : null;
   const budgetMet =
     budget !== null && upkeepToday >= budget && freshNew === 0;
-  const walk =
-    byTier.pre +
-    byTier.new +
-    byTier.projects +
-    byTier.pending +
-    byTier.next +
-    byTier.recurring +
-    byTier.tickler +
-    byTier.rotten +
-    byTier.post;
+  const walk = Object.values(byTier).reduce((sum, count) => sum + count, 0);
 
   return {
     due,
@@ -15142,6 +15134,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     nextDue: byTier.next,
     projectsDue: byTier.projects,
     recurringDue: byTier.recurring,
+    gmailDue: byTier.gmail,
     byTier: { ...byTier },
     walk,
     decide,
@@ -15226,6 +15219,7 @@ function freshnessStatusView(counts, options = {}) {
     return Number.isInteger(legacy) && legacy >= 0 ? legacy : 0;
   };
   const tierPre = tierCount("pre", safe.preDue);
+  const tierGmail = tierCount("gmail", safe.gmailDue);
   const tierNew = tierCount("new", safe.new);
   const tierProjects = tierCount("projects", safe.projectsDue);
   const tierPending = tierCount("pending", safe.pendingDue);
@@ -15239,6 +15233,7 @@ function freshnessStatusView(counts, options = {}) {
     Number.isInteger(safe.walk) && safe.walk >= 0
       ? safe.walk
       : tierPre +
+        tierGmail +
         tierNew +
         tierProjects +
         tierPending +
@@ -15260,6 +15255,8 @@ function freshnessStatusView(counts, options = {}) {
     "⟳ " +
     tierPre +
     " pre · " +
+    tierGmail +
+    " gmail · " +
     tierNew +
     " new · " +
     tierProjects +
@@ -15285,6 +15282,8 @@ function freshnessStatusView(counts, options = {}) {
     walk +
     " · PRE " +
     tierPre +
+    " · GMAIL " +
+    tierGmail +
     " · NEW " +
     tierNew +
     " · PROJECTS " +
@@ -15308,8 +15307,8 @@ function freshnessStatusView(counts, options = {}) {
     meter +
     " today";
   // Mode precedence: `new` (NEW > 0), then `due` while any
-  // commitment tier (PRE, NEW, PROJECTS, PENDING, NEXT, RECURRING,
-  // TICKLER) remains, then `budget` (met), then `clear`
+  // commitment tier (PRE, GMAIL, NEW, PROJECTS, PENDING, NEXT,
+  // RECURRING, TICKLER) remains, then `budget` (met), then `clear`
   // (walk empty), else `due`. The raw `budgetMet` formula is
   // unchanged; outstanding PROJECTS commitments take precedence in
   // this mode.
@@ -15318,6 +15317,7 @@ function freshnessStatusView(counts, options = {}) {
     mode = "new";
   } else if (
     tierPre > 0 ||
+    tierGmail > 0 ||
     tierProjects > 0 ||
     tierPending > 0 ||
     tierNext > 0 ||
@@ -15334,9 +15334,102 @@ function freshnessStatusView(counts, options = {}) {
   }
   return { text, tooltip, mode };
 }
+// ---- src/111-freshness-gmail.js ----
+// --- Task freshness: GMAIL review group ------------------------------------
+// Owned by bob-cli `docs/freshness.md` §4; twin of `freshness/mail.rs`. Due
+// email tasks walk together between PRE and NEW. The group only regroups:
+// `gmailTasksClassify`, the envelope's own rule, says which rows are email
+// tasks that need a look, and `baseTier` keeps the group that each row's
+// answers follow. No vault, no DOM.
+
+const FRESHNESS_GMAIL_BASE_TIERS = Object.freeze(["new", "pending", "next", "tickler", "rotten"]);
+
+function freshnessYieldsToGmail(tier) {
+  return FRESHNESS_GMAIL_BASE_TIERS.includes(tier);
+}
+
+// The evaluation of one row with GMAIL applied, given the mail notes it is
+// wired to. A row that stays put keeps its own evaluation object.
+function freshnessApplyGmailOverlay(row, evaluated, wires, today) {
+  if (!evaluated || !freshnessYieldsToGmail(evaluated.tier) || !gmailTasksRowEligible(row)) {
+    return evaluated;
+  }
+  const classified = gmailTasksClassify(row.rawLine, evaluated.state, wires, today);
+  if (!classified) return evaluated;
+  const { path, facts } = classified.wire;
+  return {
+    ...evaluated,
+    tier: "gmail",
+    baseTier: evaluated.tier,
+    mail: Object.freeze({
+      note: path,
+      who: blockMarkAwaitingWho(facts.who) || null,
+      turnSince: facts.turnSince || null,
+      reply: classified.reply,
+    }),
+  };
+}
+
+// The overlay over a whole snapshot. Returns `evaluated` itself when no row
+// moves, and never writes to it: the per-note cache owns those objects. One
+// failed lookup leaves every row in its base group, never a partial GMAIL.
+function freshnessApplyGmailOverlays(rows, evaluated, wiresOf, today) {
+  try {
+    let moved = null;
+    rows.forEach((row, index) => {
+      const base = evaluated[index];
+      if (!row || !base || !freshnessYieldsToGmail(base.tier)) return;
+      const next = freshnessApplyGmailOverlay(row, base, wiresOf(row), today);
+      if (next === base) return;
+      moved = moved || evaluated.slice();
+      moved[index] = next;
+    });
+    return moved || evaluated;
+  } catch (error) {
+    return evaluated;
+  }
+}
+
+// True for a GMAIL row that is due again, not new and not replied.
+function freshnessGmailDueAgain(entry) {
+  return entry.baseTier !== "new" && !(entry.mail && entry.mail.reply);
+}
+
+// Order inside GMAIL, the same as the envelope's two lists: new and replied
+// rows by oldest turn, then rows due again, TICKLER before ROTTEN.
+function freshnessCompareGmail(left, right) {
+  const dueAgain = freshnessGmailDueAgain(left);
+  if (dueAgain !== freshnessGmailDueAgain(right)) return dueAgain ? 1 : -1;
+  const inside = dueAgain
+    ? FRESHNESS_TIER_ORDER[left.baseTier] - FRESHNESS_TIER_ORDER[right.baseTier] ||
+      freshnessCompareDueOn(left.dueOn, right.dueOn)
+    : gmailTasksCompareNumbers(gmailTasksTurnTime(left.mail), gmailTasksTurnTime(right.mail)) ||
+      freshnessCompareCreated(left.created, right.created, false);
+  return inside || freshnessComparePathLine(left, right);
+}
+
+// Why a GMAIL queue entry is there, in the envelope tooltip's words. A lane
+// row names its lane, because Alt+N applies there.
+function freshnessGmailDetail(entry, todayText, now) {
+  const mail = entry.mail || {};
+  const phrase = gmailTasksPhrase(
+    { rawLine: String(entry.originalMarkdown || "") },
+    entry,
+    {
+      wire: { facts: mail },
+      kind: freshnessGmailDueAgain(entry) ? "due" : "news",
+      reply: mail.reply === true,
+    },
+    freshnessNormalizeDateText(todayText),
+    now instanceof Date ? now : new Date(),
+  );
+  const lane = { pending: " · in WIP", next: " · in NEXT" }[entry.baseTier] || "";
+  return phrase + lane;
+}
 // ---- src/120-freshness-footer.js ----
 const FRESHNESS_FOOTER_TIERS = [
   "pre",
+  "gmail",
   "new",
   "projects",
   "pending",
@@ -15349,6 +15442,7 @@ const FRESHNESS_FOOTER_TIERS = [
 
 const FRESHNESS_FOOTER_COMMITMENT_TIERS = [
   "pre",
+  "gmail",
   "new",
   "projects",
   "pending",
@@ -15443,9 +15537,11 @@ function freshnessFooterAnswerChipStructuredSegments(preview, kind, text) {
   }
 }
 
+// The chip belongs to the row's answer, so it follows the group whose
+// answers apply: a returned email task in GMAIL keeps its TICKS chip.
 function freshnessFooterAnswerChip(preview, current) {
   try {
-    const tier = current && typeof current.tier === "string" ? current.tier : "";
+    const tier = current ? freshnessReviewAnswerTier(current) : "";
     if (!FRESHNESS_FOOTER_ANSWER_TIERS.includes(tier)) {
       return null;
     }
@@ -15531,6 +15627,7 @@ function freshnessReviewMachineTier(entry) {
       : "";
   if (
     tier === "pre" ||
+    tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
     tier === "pending" ||
@@ -15565,6 +15662,13 @@ function freshnessReviewMachineTier(entry) {
     return "tickler";
   }
   return "";
+}
+
+// The group that decides what a key does on this row: its base group when it
+// has one, else the group it walks in.
+function freshnessReviewAnswerTier(entry) {
+  const base = entry && typeof entry.baseTier === "string" ? entry.baseTier : "";
+  return freshnessReviewMachineTier(base ? { ...entry, tier: base } : entry);
 }
 
 // `2026-10-07` -> `Oct 7`, else the raw text. Matches the navigation
@@ -15711,6 +15815,9 @@ function freshnessReviewEntryView(entry, options = {}) {
       detail = stage ? stage.detail : "closeout";
       compact = stage ? stage.label : "closeout";
       actionHint = stage ? "Ctrl+Enter done · ]s skip" : "Ctrl+Enter done · closes the review";
+    } else if (tier === "gmail") {
+      detail = freshnessGmailDetail(entry, todayText, options && options.now);
+      compact = detail;
     } else if (tier === "projects") {
       detail = freshnessReviewTrackerDetail(entry, "Empty project");
       compact = "Empty project";
@@ -15720,10 +15827,6 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "pending" || tier === "next") {
       detail = freshnessReviewLaneConfirmedDetail(entry, todayText);
       compact = detail;
-      actionHint =
-        tier === "pending"
-          ? "Still pending? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today"
-          : "Still next? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today";
     } else if (tier === "recurring") {
       const overdue =
         entry && Number.isFinite(entry.daysOverdue)
@@ -15750,6 +15853,11 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "rotten") {
       detail = freshnessReviewRottenDetail(entry);
       compact = freshnessReviewRottenCompact(entry);
+    }
+    const answerTier = freshnessReviewAnswerTier(entry);
+    if (answerTier === "pending" || answerTier === "next") {
+      actionHint =
+        `Still ${answerTier}? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today`;
     }
     return {
       ok: true,
@@ -15780,6 +15888,7 @@ function freshnessFooterReadTiers(counts) {
   const safe = counts && typeof counts === "object" ? counts : {};
   const tiers = {
     pre: freshnessFooterTierCount(safe, "pre", safe.preDue),
+    gmail: freshnessFooterTierCount(safe, "gmail", safe.gmailDue),
     new: freshnessFooterTierCount(safe, "new", safe.new),
     projects: freshnessFooterTierCount(safe, "projects", safe.projectsDue),
     pending: freshnessFooterTierCount(safe, "pending", safe.pendingDue),
@@ -16071,6 +16180,7 @@ function freshnessFooterView(memo, options = {}) {
     if (currentEntry) {
       const presentation = freshnessReviewEntryView(currentEntry, {
         todayText: options.todayText,
+        now: options.now,
       });
       if (presentation.ok) {
         const rank = Number.isInteger(currentEntry.rank)
@@ -16083,6 +16193,7 @@ function freshnessFooterView(memo, options = {}) {
             rank,
             total,
             tier: presentation.tier,
+            baseTier: freshnessReviewAnswerTier(currentEntry),
             label:
               freshnessTierFooterLabel(presentation.tier) ||
               presentation.label,
@@ -16190,6 +16301,7 @@ function freshnessFooterView(memo, options = {}) {
     const shownTiers = new Set(groups.map((group) => group.key));
     if (current && current.tier) {
       shownTiers.add(current.tier);
+      shownTiers.add(current.baseTier);
     }
     const legendParts = [];
     if (shownTiers.has("pending")) {
@@ -37832,11 +37944,16 @@ function blockMarkIsMailFrontmatter(frontmatter) {
 }
 
 // `<who>` from a mail note's frontmatter, cleaned for one tooltip line:
-// first line only, trimmed, and never inline-field syntax. Never throws.
+// first line only, trimmed, without the control and direction characters an
+// email could smuggle in, and never inline-field syntax. Never throws.
 function blockMarkAwaitingWho(value) {
   try {
     if (typeof value !== "string") return "";
-    return value.split(/\r?\n/)[0].replace(/::/g, ":").trim();
+    return value
+      .split(/\r?\n/)[0]
+      .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "")
+      .replace(/::/g, ":")
+      .trim();
   } catch (error) {
     return "";
   }
@@ -38304,7 +38421,7 @@ function mailLinkMarkDateOf(value) {
 
 function mailLinkMarkAge(turnSince, now) {
   try {
-    const then = Date.parse(String(turnSince || "").replace(" ", "T"));
+    const then = Date.parse(String(turnSince || "").trim().replace(" ", "T"));
     if (!Number.isFinite(then)) return "";
     const stamp = now instanceof Date ? now.getTime() : Date.now();
     if (!Number.isFinite(stamp)) return "";
@@ -54680,6 +54797,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.freshnessMemoLastPublishedKey = null;
     this.burstRefreshActiveLane = null;
     this.freshnessFrontGen = 0;
+    this.freshnessMailGen = 0;
     this.freshnessNoteCache = new Map();
     this.freshnessNoteCacheGen = 0;
     this.freshnessIdentityFacts = new Map();
@@ -55029,7 +55147,7 @@ class BobLedgerToolsPlugin extends Plugin {
       // tiers to the same read-time
       // queue without changing buckets or stamps; date-independent
       // decide/config, counting, and `keepLine` remain available from
-      // v5. Tiered walk PRE → NEW → PROJECTS → PENDING → NEXT →
+      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
       // RECURRING → TICKLER → ROTTEN → POST with daily
       // lane review; `state`/`bucket`/`counts`/`config` keep the rotten
       // vocabulary; the removed `stale_daily_budget` key still parses
@@ -55043,10 +55161,14 @@ class BobLedgerToolsPlugin extends Plugin {
       // predicate, and the PROJECTS tier walks with `projectsDue`;
       // references use ordinary freshness and review groups.
       // Namespace v14 adds checklistStages, stage fields on PRE/POST
-      // queue entries, and preStages/postStages in config(). All
-      // members are synchronous and never throw; top-level api stays v3.
+      // queue entries, and preStages/postStages in config(). v15 adds
+      // GMAIL: due email tasks walk together before NEW, and every queue
+      // entry has `baseTier` (the group its answers follow) and `mail`
+      // (null outside GMAIL). All members are synchronous and never throw;
+      // top-level api stays v3.
       freshness: Object.freeze({
-        version: 14,
+        version: 15,
+        gmailTier: true,
         trackerReview: true,
         checklistTiers: true,
         checklistStages: true,
@@ -55540,6 +55662,9 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     if (typeof this.teardownGmailTasksIndicator === "function") {
       this.teardownGmailTasksIndicator();
     }
+    if (typeof this.teardownGmailTasksIndex === "function") {
+      this.teardownGmailTasksIndex();
+    }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
     }
@@ -55635,6 +55760,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     }
     this.freshnessConfigCache = null;
     this.freshnessTasksGen = 0;
+    this.freshnessMailGen = 0;
     this.noteReadyMemo = null;
     this.noteReadyFrontGen = 0;
     this.noteReadyEligibilityReady = false;
@@ -67065,6 +67191,7 @@ function freshnessLookupFromEvaluated(evaluated) {
     state: safe.state,
     bucket: freshnessBucketForState(safe.state),
     tier: safe.tier || null,
+    baseTier: safe.baseTier || safe.tier || null,
     lane: safe.lane || null,
     fresh: safe.fresh,
     dueOn: safe.dueOn,
@@ -67209,6 +67336,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       tasksGen: this.freshnessTasksGen || 0,
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
+      mailGen: this.freshnessMailGen || 0,
     };
   }
 
@@ -67350,7 +67478,14 @@ class BobLedgerToolsFreshnessMemoMixin {
     const snapshot = job.inputs.snapshot;
     const dateText = job.inputs.dateText;
     const rows = job.rows;
-    const fullEvaluated = job.fullEvaluated;
+    // GMAIL reads mail notes and child bullets, which the per-note cache does
+    // not sign, so it is laid over the evaluations here and never cached.
+    const fullEvaluated = freshnessApplyGmailOverlays(
+      rows,
+      job.fullEvaluated,
+      (row) => this.gmailTasksWiresOf(row),
+      dateText,
+    );
     const list = job.list;
     this.freshnessNoteCache = job.nextCache;
     const identityFacts = new Map();
@@ -67455,6 +67590,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       tasks: job.inputs.tasks,
       dateText,
       frontGen: job.inputs.frontGen || 0,
+      mailGen: job.inputs.mailGen || 0,
       configKey: job.inputs.configKey,
       config: snapshot.config,
       invalid: snapshot.invalid,
@@ -67652,6 +67788,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       tasksGen: this.freshnessTasksGen || 0,
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
+      mailGen: this.freshnessMailGen || 0,
     };
   }
 
@@ -67663,6 +67800,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       return (
         memo.dateText === inputs.dateText &&
         (memo.frontGen || 0) === (inputs.frontGen || 0) &&
+        (memo.mailGen || 0) === (inputs.mailGen || 0) &&
         memo.configKey === inputs.configKey &&
         (memo.todayStamp || null) === (inputs.todayStamp || null) &&
         (memo.tasksGen || 0) === inputs.tasksGen &&
@@ -67680,6 +67818,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       inputs.tasksGen || 0,
       inputs.noteCacheGen || 0,
       inputs.frontGen || 0,
+      inputs.mailGen || 0,
       inputs.dateText,
       inputs.configKey,
       inputs.todayStamp || "",
@@ -67713,6 +67852,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       {
         dateText: job.inputs.dateText,
         frontGen: job.inputs.frontGen,
+        mailGen: job.inputs.mailGen,
         configKey: job.inputs.configKey,
         todayStamp: job.inputs.todayStamp,
         tasksGen: job.inputs.tasksGen,
@@ -67723,6 +67863,8 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     );
   }
 
+  // The mail generation is left out: a mail change keeps every signed note
+  // and evaluation of the job, and only the GMAIL overlay runs again.
   freshnessJobGlobalMatches(job, inputs) {
     return Boolean(
       job &&
@@ -67921,6 +68063,13 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
   }
 
+  // A mail note's thread facts or a task's mail wires changed, so rows may
+  // enter or leave GMAIL. With no memo yet, the next one reads them anyway.
+  freshnessMailChanged() {
+    this.freshnessMailGen = (this.freshnessMailGen || 0) + 1;
+    if (this.freshnessMemo) this.freshnessRequestBackgroundMemo();
+  }
+
   freshnessMemoRunScheduledSlice() {
     if (this.burstRefreshWasTornDown) {
       return;
@@ -68014,6 +68163,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         (previous.tasksGen || 0) !== (next.tasksGen || 0)) &&
       previous.dateText === next.dateText &&
       (previous.frontGen || 0) === (next.frontGen || 0) &&
+      (previous.mailGen || 0) === (next.mailGen || 0) &&
       previous.configKey === next.configKey &&
       (previous.todayStamp || null) === (next.todayStamp || null);
     this.freshnessMemo = next;
@@ -68086,6 +68236,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       (memo.tasksGen || 0) === (this.freshnessTasksGen || 0) &&
       (memo.noteCacheGen || 0) === (this.freshnessNoteCacheGen || 0) &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
+      (memo.mailGen || 0) === (this.freshnessMailGen || 0) &&
       this.freshnessConfigCache != null
     );
   }
@@ -68111,7 +68262,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
 }
 // ---- src/230-plugin-freshness-api.js ----
 class BobLedgerToolsFreshnessApiMixin {
-  // --- Task freshness (freshness namespace v14) --------------------------
+  // --- Task freshness (freshness namespace v15) --------------------------
   // Rows come from the Tasks cache (`planBlockTasks`); `fresh` /
   // `refresh`/`created` come from `originalMarkdown`; frontmatter comes
   // from `metadataCache.getCache(path)?.frontmatter?.task_refresh`.
@@ -68122,7 +68273,8 @@ class BobLedgerToolsFreshnessApiMixin {
   // in RECURRING with `due_on` (never stamped, never bucketed). The
   // evaluated rows and tiered queue are memoized on the identity of
   // the array `getTasks()`
-  // returns, the local date, a frontmatter generation, and the config
+  // returns, the local date, a frontmatter generation, a mail generation,
+  // and the config
   // (including lane intervals) — so `rank(task)` stays O(1) inside
   // Tasks' `sort by function`.
 
@@ -68365,11 +68517,13 @@ class BobLedgerToolsFreshnessApiMixin {
     const todayStamp = this.freshnessTodayStamp();
     const tasksGen = this.freshnessTasksGen || 0;
     const noteCacheGen = this.freshnessNoteCacheGen || 0;
+    const mailGen = this.freshnessMailGen || 0;
     const memo = this.freshnessMemo;
     if (
       memo &&
       memo.dateText === dateText &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
+      (memo.mailGen || 0) === mailGen &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null) &&
       (memo.tasksGen || 0) === tasksGen &&
@@ -68406,6 +68560,7 @@ class BobLedgerToolsFreshnessApiMixin {
       (memo.tasks !== tasks || (memo.tasksGen || 0) !== tasksGen) &&
       memo.dateText === dateText &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
+      (memo.mailGen || 0) === mailGen &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null);
     const next = this.freshnessBuildMemo(
@@ -68633,24 +68788,14 @@ class BobLedgerToolsFreshnessApiMixin {
       return active.evaluatedByKey.get(key);
     }
     const row = this.apiFreshnessRowFor(task, active);
-    const evaluated = freshnessEvaluate(
-      row,
-      (active && active.dateText) || this.freshnessTodayText(),
-      (active && active.config) || { interval: 7 },
+    const today = (active && active.dateText) || this.freshnessTodayText();
+    const [evaluated] = freshnessApplyGmailOverlays(
+      [row],
+      [freshnessEvaluate(row, today, (active && active.config) || { interval: 7 })],
+      (candidate) => this.gmailTasksWiresOf(candidate),
+      today,
     );
-    return {
-      state: evaluated.state,
-      bucket: freshnessBucketForState(evaluated.state),
-      tier: evaluated.tier || null,
-      lane: evaluated.lane || null,
-      fresh: evaluated.fresh,
-      dueOn: evaluated.dueOn,
-      daysOverdue: evaluated.daysOverdue,
-      intervalDays: evaluated.intervalDays,
-      intervalSource: evaluated.intervalSource,
-      returnedBy: evaluated.returnedBy || null,
-      unblockedOn: evaluated.unblockedOn || null,
-    };
+    return freshnessLookupFromEvaluated(evaluated);
   }
 
   apiFreshnessState(task) {
@@ -68914,17 +69059,8 @@ class BobLedgerToolsFreshnessApiMixin {
         recurringDue: 0,
         preDue: 0,
         postDue: 0,
-        byTier: {
-          pre: 0,
-          new: 0,
-          projects: 0,
-          pending: 0,
-          next: 0,
-          recurring: 0,
-          tickler: 0,
-          rotten: 0,
-          post: 0,
-        },
+        gmailDue: 0,
+        byTier: freshnessEmptyTierCounts(),
         walk: 0,
         decide: 0,
         refreshedToday: 0,
@@ -89237,7 +89373,7 @@ class BobLedgerToolsFreshnessStatusMixin {
               quickRoll = namespace.preview({
                 lines: source.sourceLines,
                 line: source.line0,
-                tier: freshnessReviewMachineTier(current),
+                tier: freshnessReviewAnswerTier(current),
               });
             }
           } else {
@@ -299734,6 +299870,12 @@ class BobLedgerToolsKeepInboxMixin {
       // The review footer owns its errors; the Keep item still mounts.
     }
     try {
+      // The review reads the mail index too, so it runs with or without the pill.
+      if (typeof this.setupGmailTasksIndex === "function") this.setupGmailTasksIndex();
+    } catch (error) {
+      // Without the index, email tasks wired by a child bullet keep their base group.
+    }
+    try {
       if (typeof this.setupGmailTasksIndicator === "function") this.setupGmailTasksIndicator();
     } catch (error) {
       // The Gmail task item never breaks the footer before it or Keep after it.
@@ -300922,9 +301064,15 @@ function gmailTasksClassify(rawLine, state, wires, today) {
   return null;
 }
 
-function gmailTasksTurnTime(wire) {
-  const time = Date.parse(String(wire && wire.facts.turnSince || "").replace(" ", "T"));
+// When the turn began; Infinity when that is missing or unreadable.
+function gmailTasksTurnTime(facts) {
+  const time = Date.parse(String(facts && facts.turnSince || "").trim().replace(" ", "T"));
   return Number.isFinite(time) ? time : Infinity;
+}
+
+// `a - b` is NaN for two Infinities; both unknown means a tie.
+function gmailTasksCompareNumbers(a, b) {
+  return a === b ? 0 : a < b ? -1 : 1;
 }
 
 // Why this row is listed, for one tooltip line: `↩ Ada · 9d`,
@@ -300984,7 +301132,7 @@ function gmailTasksSnapshot(input) {
     const order = rank instanceof Map ? rank.get(freshnessRowKey(row)) : undefined;
     found.push({
       row,
-      turn: gmailTasksTurnTime(classified.wire),
+      turn: gmailTasksTurnTime(classified.wire.facts),
       rank: Number.isFinite(order) ? order : Infinity,
       item: {
         kind: classified.kind,
@@ -300998,14 +301146,12 @@ function gmailTasksSnapshot(input) {
       },
     });
   });
-  // `a - b` is NaN for two Infinities; both unknown means a tie.
-  const byNumber = (a, b) => (a === b ? 0 : a < b ? -1 : 1);
   const news = found.filter(({ item }) => item.kind === "news").sort((a, b) =>
-    byNumber(a.turn, b.turn) ||
+    gmailTasksCompareNumbers(a.turn, b.turn) ||
     freshnessCompareCreated(a.row.created, b.row.created, false) ||
     freshnessComparePathLine(a.row, b.row));
   const due = found.filter(({ item }) => item.kind === "due").sort((a, b) =>
-    byNumber(a.rank, b.rank) || freshnessComparePathLine(a.row, b.row));
+    gmailTasksCompareNumbers(a.rank, b.rank) || freshnessComparePathLine(a.row, b.row));
   // An item keeps its identity while its note is edited around it: by block
   // ID, else by its exact text and which copy of that text it is.
   const copies = new Map();
@@ -301201,8 +301347,8 @@ function gmailTasksPaint(el, parts, view) {
 // --- Gmail task indicator: status-bar item and recount lane ----------------
 // The `bob-gmail-tasks` item sits between the review footer and the Keep
 // item. It counts facts `bob tick` already synced: no Gmail call, no
-// subprocess, no polling and no vault write. Desktop only. The child-wire
-// index is `295d`, the clicks and commands `295e`.
+// subprocess, no polling and no vault write. Desktop only. The mail index it
+// reads is `295d` and runs without it; the clicks and commands are `295e`.
 
 const GMAIL_TASKS_LANE = "gmail-tasks-status-bar";
 const GMAIL_TASKS_DEBOUNCE_MS = 150;
@@ -301222,27 +301368,17 @@ class BobLedgerToolsGmailTasksMixin {
     this.gmailTasksFailed = false;
     this.gmailTasksSucceeded = false;
     if (typeof this.gmailTasksEnabled !== "boolean") this.gmailTasksEnabled = true;
-    this.gmailTasksIndexReset();
     this.setupGmailTasksActions();
     this.gmailTasksUpdateView();
     const workspace = this.app && this.app.workspace;
     if (workspace && typeof workspace.onLayoutReady === "function") {
-      workspace.onLayoutReady(() => this.gmailTasksOnLayoutReady());
+      workspace.onLayoutReady(() => this.scheduleGmailTasksStatusBar());
     }
     if (typeof this.subscribeMinuteTick === "function") {
       // Keeps ages honest and rolls the counts over at midnight. The shared
       // ticker also catches up when Obsidian becomes visible again.
-      this.subscribeMinuteTick(GMAIL_TASKS_LANE, () => {
-        this.gmailTasksIndexRetryFailed();
-        this.scheduleGmailTasksStatusBar();
-      });
+      this.subscribeMinuteTick(GMAIL_TASKS_LANE, () => this.scheduleGmailTasksStatusBar());
     }
-  }
-
-  gmailTasksOnLayoutReady() {
-    if (!this.gmailTasksEl) return;
-    this.gmailTasksIndexSubscribe();
-    this.scheduleGmailTasksStatusBar();
   }
 
   scheduleGmailTasksStatusBar(options = {}) {
@@ -301338,27 +301474,63 @@ class BobLedgerToolsGmailTasksMixin {
       // Best-effort.
     }
     this.gmailTasksTimer = null;
-    this.gmailTasksIndexReset();
     this.gmailTasksSnapshot = null;
     this.gmailTasksEl = null;
     this.gmailTasksParts = null;
   }
 }
 // ---- src/295d-gmail-tasks-child-wires.js ----
-// --- Gmail task indicator: child-wire index --------------------------------
+// --- Gmail tasks: mail index -----------------------------------------------
+// What the GMAIL review group (`111`) and the status-bar pill (`295c`) know
+// about mail: every mail note's thread facts, and the link-only child bullets
+// of open tasks. It runs on desktop and mobile, with or without the pill.
+//
 // Tasks caches only the task line and `metadataCache` only positions, so the
 // text of a child bullet has to be read. A note is read only when it could
 // hold a child wire: it has an open `#task` row, and another list line links
 // a mail note. Reads happen off the paint path, through `vault.cachedRead`.
 
+const GMAIL_TASKS_INDEX_TICK = "gmail-tasks-index";
+
 class BobLedgerToolsGmailTasksIndexMixin {
+  setupGmailTasksIndex() {
+    if (this.gmailTasksIndex instanceof Map) return;
+    this.gmailTasksIndexTimer = null;
+    this.gmailTasksIndexReset();
+    const workspace = this.app && this.app.workspace;
+    if (workspace && typeof workspace.onLayoutReady === "function") {
+      workspace.onLayoutReady(() => {
+        if (!(this.gmailTasksIndex instanceof Map)) return;
+        this.gmailTasksIndexSubscribe();
+        this.scheduleGmailTasksIndex();
+      });
+    }
+    if (typeof this.subscribeMinuteTick === "function") {
+      this.subscribeMinuteTick(GMAIL_TASKS_INDEX_TICK, () => this.gmailTasksIndexRetryFailed());
+    }
+  }
+
+  teardownGmailTasksIndex() {
+    try {
+      if (this.gmailTasksIndexTimer) clearTimeout(this.gmailTasksIndexTimer);
+      this.unsubscribeMinuteTick(GMAIL_TASKS_INDEX_TICK);
+    } catch (error) {
+      // Best-effort.
+    }
+    this.gmailTasksIndexTimer = null;
+    this.gmailTasksIndexReset();
+    this.gmailTasksIndex = null;
+  }
+
   // Also drops every read in flight: a settled read checks its own record
   // is still the one in the map.
   gmailTasksIndexReset() {
     this.gmailTasksIndex = new Map();
     this.gmailTasksIndexDirty = new Set();
-    this.gmailTasksMailPaths = new Set();
+    // Mail note path -> the facts the review reads, as one comparable key.
+    this.gmailTasksMailFacts = new Map();
     this.gmailTasksIndexRescan = true;
+    this.gmailTasksIndexMoved = false;
   }
 
   gmailTasksIndexSubscribe() {
@@ -301377,36 +301549,62 @@ class BobLedgerToolsGmailTasksIndexMixin {
       if (resolved) return;
       resolved = true;
       this.gmailTasksIndexRescan = true;
-      this.scheduleGmailTasksStatusBar();
+      this.scheduleGmailTasksIndex();
     }));
   }
 
+  // Brings the index up to date shortly, then the pill when there is one.
+  scheduleGmailTasksIndex() {
+    this.scheduleGmailTasksStatusBar();
+    if (this.gmailTasksIndexTimer || this.burstRefreshWasTornDown) return;
+    this.gmailTasksIndexTimer = setTimeout(() => {
+      this.gmailTasksIndexTimer = null;
+      try {
+        if (!this.burstRefreshWasTornDown) this.gmailTasksIndexSync();
+      } catch (error) {
+        // The next change syncs again; until then rows keep their base group.
+      }
+    }, GMAIL_TASKS_DEBOUNCE_MS);
+    if (typeof this.gmailTasksIndexTimer.unref === "function") this.gmailTasksIndexTimer.unref();
+  }
+
   // One note changed, moved or went away. Everything else on a task row
-  // reaches the pill through the Tasks cache and the freshness memo.
+  // reaches the review and the pill through the Tasks cache.
   gmailTasksOnFile(path) {
     try {
-      if (!this.gmailTasksEl || typeof path !== "string" || !path.endsWith(".md")) return;
-      const wasMail = this.gmailTasksMailPaths.has(path);
-      const isMail = this.gmailTasksIsMail(path);
+      if (!(this.gmailTasksIndex instanceof Map) || typeof path !== "string" || !path.endsWith(".md")) return;
+      const before = this.gmailTasksMailFacts.get(path);
+      const facts = this.gmailTasksMailFactsKey(path);
       // A link anywhere may have gained or lost its mail note.
-      if (wasMail !== isMail) this.gmailTasksIndexRescan = true;
+      if ((before === undefined) !== (facts === undefined)) this.gmailTasksIndexRescan = true;
+      this.gmailTasksSetMailFacts(path, facts);
       const indexed = this.gmailTasksIndex.has(path) || this.gmailTasksIsCandidate(path);
       if (indexed) this.gmailTasksIndexDirty.add(path);
-      if (!wasMail && !isMail && !indexed) return;
-      this.scheduleGmailTasksStatusBar();
+      if (before === facts && !indexed) return;
+      this.scheduleGmailTasksIndex();
     } catch (error) {
-      // The minute tick recounts anyway.
+      // The next change or rescan catches up.
     }
+  }
+
+  // Only what the review reads, so another edit to a mail note changes
+  // nothing. Undefined for a note that is not mail.
+  gmailTasksMailFactsKey(path) {
+    const cache = this.gmailTasksFileCache(path);
+    const facts = mailNoteFactsFromFrontmatter(cache && cache.frontmatter);
+    return facts ? JSON.stringify([facts.who, facts.turn, facts.turnSince]) : undefined;
+  }
+
+  gmailTasksSetMailFacts(path, facts) {
+    if (this.gmailTasksMailFacts.get(path) === facts) return;
+    this.gmailTasksIndexMoved = true;
+    if (facts === undefined) this.gmailTasksMailFacts.delete(path);
+    else this.gmailTasksMailFacts.set(path, facts);
   }
 
   gmailTasksFileCache(path) {
     const file = this.app.vault.getAbstractFileByPath(path);
     return file ? this.app.metadataCache.getFileCache(file) : null;
-  }
-
-  gmailTasksIsMail(path) {
-    const cache = this.gmailTasksFileCache(path);
-    return blockMarkIsMailFrontmatter(cache && cache.frontmatter);
   }
 
   gmailTasksIsCandidate(path) {
@@ -301430,15 +301628,20 @@ class BobLedgerToolsGmailTasksIndexMixin {
   }
 
   // Brings the index up to date and says whether it can be counted:
-  // `ready`, `pending` while a read is in flight, or `failed`.
+  // `ready`, `pending` while a read is in flight, or `failed`. Tells the
+  // review once when any fact or wire it reads has changed.
   gmailTasksIndexSync() {
     if (this.gmailTasksIndexRescan) {
       this.gmailTasksIndexRescan = false;
       const paths = this.app.vault.getMarkdownFiles().map((file) => file.path);
-      this.gmailTasksMailPaths = new Set(paths.filter((path) => this.gmailTasksIsMail(path)));
+      const live = new Set(paths);
+      for (const path of [...this.gmailTasksMailFacts.keys()]) {
+        if (!live.has(path)) this.gmailTasksSetMailFacts(path, undefined);
+      }
+      for (const path of paths) this.gmailTasksSetMailFacts(path, this.gmailTasksMailFactsKey(path));
       const candidates = new Set(paths.filter((path) => this.gmailTasksIsCandidate(path)));
-      for (const path of this.gmailTasksIndex.keys()) {
-        if (!candidates.has(path)) this.gmailTasksIndex.delete(path);
+      for (const path of [...this.gmailTasksIndex.keys()]) {
+        if (!candidates.has(path)) this.gmailTasksIndexDrop(path);
       }
       for (const path of candidates) {
         if (!this.gmailTasksIndex.has(path)) this.gmailTasksIndexDirty.add(path);
@@ -301446,9 +301649,13 @@ class BobLedgerToolsGmailTasksIndexMixin {
     }
     for (const path of this.gmailTasksIndexDirty) {
       if (this.gmailTasksIsCandidate(path)) this.gmailTasksIndexRead(path);
-      else this.gmailTasksIndex.delete(path);
+      else this.gmailTasksIndexDrop(path);
     }
     this.gmailTasksIndexDirty.clear();
+    if (this.gmailTasksIndexMoved) {
+      this.gmailTasksIndexMoved = false;
+      this.freshnessMailChanged();
+    }
     let status = "ready";
     for (const record of this.gmailTasksIndex.values()) {
       if (record.status === "reading") return "pending";
@@ -301457,15 +301664,25 @@ class BobLedgerToolsGmailTasksIndexMixin {
     return status;
   }
 
+  gmailTasksIndexDrop(path) {
+    const record = this.gmailTasksIndex.get(path);
+    if (record) this.gmailTasksMarkMovedWires(path, record.rows, []);
+    this.gmailTasksIndex.delete(path);
+  }
+
   gmailTasksIndexRead(path) {
-    const record = { status: "reading", rows: [] };
+    // The last known children stand until the read settles, so a row does
+    // not leave GMAIL for a moment on every save of its note.
+    const last = this.gmailTasksIndex.get(path);
+    const record = { status: "reading", rows: last ? last.rows : [] };
     this.gmailTasksIndex.set(path, record);
     const settle = (status, rows) => {
       // A newer change, a delete or an unload has replaced this read.
-      if (this.gmailTasksIndex.get(path) !== record) return;
+      if (!(this.gmailTasksIndex instanceof Map) || this.gmailTasksIndex.get(path) !== record) return;
+      this.gmailTasksMarkMovedWires(path, record.rows, rows);
       record.status = status;
       record.rows = rows;
-      this.scheduleGmailTasksStatusBar();
+      this.scheduleGmailTasksIndex();
     };
     const { vault } = this.app;
     Promise.resolve()
@@ -301474,14 +301691,29 @@ class BobLedgerToolsGmailTasksIndexMixin {
       .catch(() => settle("failed", []));
   }
 
+  // Marks the review stale when new rows wire a task to other mail notes
+  // than the old ones did. Edits around a task, or to its own text, do not.
+  gmailTasksMarkMovedWires(path, before, after) {
+    const wired = ({ text }, children) =>
+      gmailTaskWires(text, children, (target) => this.gmailTaskResolveMail(target, path))
+        .map((wire) => wire.path)
+        .join("\n");
+    const moved = (rows, others) => rows.some((row) =>
+      wired(row, row.children) !==
+        wired(row, gmailTasksChildrenOf({ lineNumber: row.line, rawLine: row.text }, others)));
+    if (after.length ? moved(after, before) : moved(before, [])) this.gmailTasksIndexMoved = true;
+  }
+
   gmailTasksIndexRetryFailed() {
+    if (!(this.gmailTasksIndex instanceof Map)) return;
     for (const [path, record] of this.gmailTasksIndex) {
       if (record.status === "failed") this.gmailTasksIndexDirty.add(path);
     }
+    if (this.gmailTasksIndexDirty.size) this.scheduleGmailTasksIndex();
   }
 
   gmailTasksChildren(row) {
-    const record = this.gmailTasksIndex.get(row.path);
+    const record = this.gmailTasksIndex instanceof Map ? this.gmailTasksIndex.get(row.path) : null;
     return record ? gmailTasksChildrenOf(row, record.rows) : [];
   }
 }
@@ -310309,10 +310541,14 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/399-gmail-tasks-exports.js ----
-// Gmail task test helpers (`142q`, `295a`, `295b`). Never throws.
+// Gmail task test helpers (`111`, `120`, `142q`, `295a`, `295b`). Never throws.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
+      freshnessApplyGmailOverlays,
+      freshnessCompareGmail,
+      freshnessEmptyTierCounts,
+      freshnessReviewAnswerTier,
       gmailTaskBareTargetIsAmbiguous,
       gmailTaskLinkChildren,
       gmailTaskReplyWire,

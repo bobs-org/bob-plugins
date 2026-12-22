@@ -11,7 +11,7 @@ const {
   makeStatusEl,
   makeStatusItemFactory,
 } = require("./ledger-tools-harness.cjs");
-test("freshness namespace v14 exposes checklist stages with per-rung decay and unblock TICKLER writers", () => {
+test("freshness namespace v15 exposes checklist stages with per-rung decay and unblock TICKLER writers", () => {
   withMissingConfig(() => {
     const tasks = [makeFreshnessTask()];
     const plugin = new LedgerToolsPlugin(makeFreshnessApp({ tasks }), {});
@@ -31,7 +31,8 @@ test("freshness namespace v14 exposes checklist stages with per-rung decay and u
       }
       assert.equal(plugin.api.nowBudget, undefined);
       const freshness = plugin.api.freshness;
-      assert.equal(freshness.version, 14);
+      assert.equal(freshness.version, 15);
+      assert.equal(freshness.gmailTier, true);
       assert.equal(freshness.checklistTiers, true);
       assert.equal(freshness.checklistStages, true);
       assert.equal(freshness.recurringTier, true);
@@ -365,10 +366,10 @@ test("status bar text covers every state, and a missing host stays quiet", () =>
   );
   assert.equal(
     status.text,
-    "⟳ 0 pre · 3 new · 0 projects · 10 pending · 15 next · 0 recurring · 20 rotten · 0 post · ✓ 12 today",
+    "⟳ 0 pre · 0 gmail · 3 new · 0 projects · 10 pending · 15 next · 0 recurring · 20 rotten · 0 post · ✓ 12 today",
   );
   assert.equal(status.mode, "new");
-  assert.match(status.tooltip, /Walk 48 · PRE 0 · NEW 3 · PROJECTS 0 · PENDING 10 · NEXT 15/);
+  assert.match(status.tooltip, /Walk 48 · PRE 0 · GMAIL 0 · NEW 3 · PROJECTS 0 · PENDING 10 · NEXT 15/);
   assert.match(status.tooltip, /TICKLER 2 · ROTTEN 18/);
   assert.match(status.tooltip, /oldest 11d overdue/);
   assert.match(status.tooltip, /✓ 12 today/);
@@ -390,7 +391,7 @@ test("status bar text covers every state, and a missing host stays quiet", () =>
   );
   assert.equal(
     budgeted.text,
-    "⟳ 0 pre · 0 new · 0 projects · 0 pending · 0 next · 0 recurring · 5 rotten · 0 post · ✓ 12/15 today",
+    "⟳ 0 pre · 0 gmail · 0 new · 0 projects · 0 pending · 0 next · 0 recurring · 5 rotten · 0 post · ✓ 12/15 today",
   );
   assert.equal(budgeted.mode, "due");
   assert.match(budgeted.tooltip, /TICKLER 1 · ROTTEN 4/);
@@ -418,7 +419,7 @@ test("status bar text covers every state, and a missing host stays quiet", () =>
   );
   assert.equal(
     tiered.text,
-    "⟳ 0 pre · 0 new · 1 projects · 0 pending · 0 next · 0 recurring · 1 rotten · 0 post · ✓ 0 today",
+    "⟳ 0 pre · 0 gmail · 0 new · 1 projects · 0 pending · 0 next · 0 recurring · 1 rotten · 0 post · ✓ 0 today",
   );
   assert.equal(tiered.mode, "due");
   assert.equal(

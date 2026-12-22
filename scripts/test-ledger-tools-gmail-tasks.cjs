@@ -7,240 +7,19 @@ process.env.XDG_CONFIG_HOME = "/definitely/missing/gmail-tasks-test";
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const Module = require("node:module");
 const test = require("node:test");
 const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
-
-class TestMarkdownView {}
-class TestPlugin {
-  constructor(app) { this.app = app; }
-  addCommand(command) { (this.commands ||= []).push(command); }
-  registerEvent(ref) { (this.refs ||= []).push(ref); }
-}
-const notices = [];
-class TestNotice { constructor(message) { notices.push(String(message)); } }
-class TestMenu {
-  constructor() { this.items = []; TestMenu.last = this; }
-  addItem(build) {
-    const item = {
-      setTitle(title) { this.title = title; return this; },
-      setIcon(icon) { this.icon = icon; return this; },
-      onClick(run) { this.run = run; return this; },
-    };
-    build(item);
-    this.items.push(item);
-    return this;
-  }
-  showAtMouseEvent() {}
-}
-
-const originalLoad = Module._load;
-Module._load = function loadWithStubs(request, parent, isMain) {
-  if (request === "obsidian") {
-    return {
-      MarkdownView: TestMarkdownView,
-      Menu: TestMenu,
-      Notice: TestNotice,
-      Platform: { isDesktopApp: true },
-      Plugin: TestPlugin,
-      normalizePath: (value) => value,
-      parseYaml: () => ({}),
-      setIcon: (node, name) => { node.iconName = name; },
-    };
-  }
-  if (request === "@codemirror/state") return { Prec: { highest: (value) => value } };
-  if (request === "@codemirror/view") {
-    return {
-      EditorView: { updateListener: { of: (listener) => ({ listener }) } },
-      keymap: { of: (value) => value },
-    };
-  }
-  return originalLoad.call(this, request, parent, isMain);
-};
-const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
-Module._load = originalLoad;
+const {
+  El, LedgerToolsPlugin, TestMenu, Vault, flush, mail, notices,
+} = require("./gmail-tasks-harness.cjs");
 const h = LedgerToolsPlugin.helpers;
 
 const TODAY = "2026-11-07";
 const NOON = Date.parse("2026-11-07T12:00:00Z");
 const LEASE = "mail/2026/261107_lease.md";
 const LEASE_LINK = "[[mail/2026/261107_lease|Lease]]";
-const mail = (who, turn, turnSince) => ({ type: "[[mail]]", who, turn, turn_since: turnSince });
 const ADA_REPLIED = mail("Ada", "yours", "2026-11-05T09:00:00");
 const ADA_WAITING = mail("Ada", "theirs", "2026-11-05T09:00:00");
-
-// --- A small vault ----------------------------------------------------------
-
-class El {
-  constructor(tag) {
-    Object.assign(this, { tag, children: [], attrs: {}, handlers: {}, textContent: "", className: "" });
-    const names = () => new Set(this.className.split(/\s+/).filter(Boolean));
-    const write = (set) => { this.className = [...set].join(" "); };
-    this.classList = {
-      add: (name) => write(names().add(name)),
-      remove: (name) => { const set = names(); set.delete(name); write(set); },
-      contains: (name) => names().has(name),
-    };
-  }
-  createEl(tag, { cls = "" } = {}) {
-    const child = new El(tag);
-    child.className = cls;
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) { this.attrs[name] = String(value); }
-  removeAttribute(name) { delete this.attrs[name]; }
-  addEventListener(name, run) { this.handlers[name] = run; }
-}
-
-// Notes are strings; mail notes are their frontmatter objects.
-class Vault {
-  constructor(notes) {
-    this.notes = new Map(Object.entries(notes));
-    this.listeners = {};
-    this.reads = [];
-    this.holdReads = false;
-    this.held = [];
-    this.failReads = false;
-    this.leaves = [];
-    const on = (event, run) => {
-      (this.listeners[event] ||= []).push(run);
-      return { event, run };
-    };
-    // Anything not listed here (`modify`, `process`, `create`, …) is a
-    // write or an unplanned read, and throws when the pill calls it.
-    this.app = {
-      vault: {
-        on,
-        getAbstractFileByPath: (path) => (this.notes.has(path) ? this.file(path) : null),
-        getMarkdownFiles: () => [...this.notes.keys()].map((path) => this.file(path)),
-        cachedRead: (file) => this.read(file.path),
-      },
-      metadataCache: {
-        on,
-        getFileCache: (file) => this.cache(file.path),
-        getFirstLinkpathDest: (target) => {
-          const wanted = String(target).toLowerCase();
-          const path = [...this.notes.keys()].find((candidate) => {
-            const bare = candidate.replace(/\.md$/, "").toLowerCase();
-            return bare === wanted || bare.endsWith(`/${wanted}`);
-          });
-          return path ? this.file(path) : null;
-        },
-      },
-      workspace: {
-        on: () => ({}),
-        onLayoutReady: (run) => { this.layoutReady = run; },
-        trigger: () => {},
-        iterateAllLeaves: (visit) => this.leaves.forEach(visit),
-        revealLeaf: () => {},
-        setActiveLeaf: (leaf) => { this.active = leaf; },
-        getLeaf: (kind) => {
-          assert.equal(kind, "tab");
-          const leaf = {};
-          leaf.openFile = async (file) => { this.openIn(leaf, file.path); };
-          return leaf;
-        },
-      },
-      plugins: {
-        plugins: { "obsidian-tasks-plugin": { getTasks: () => this.tasks(), getState: () => this.tasksState } },
-      },
-    };
-    this.tasksState = "Warm";
-  }
-
-  file(path) { return { path, name: path.split("/").pop(), extension: "md" }; }
-
-  emit(event, ...args) { for (const run of this.listeners[event] || []) run(...args); }
-
-  read(path) {
-    this.reads.push(path);
-    if (this.failReads) return Promise.reject(new Error("read failed"));
-    const text = this.notes.get(path);
-    if (!this.holdReads) return Promise.resolve(text);
-    return new Promise((resolve) => this.held.push(() => resolve(text)));
-  }
-
-  cache(path) {
-    const note = this.notes.get(path);
-    if (note && typeof note === "object") return { frontmatter: note };
-    const at = (line) => ({ start: { line } });
-    const cache = { listItems: [], links: [], tags: [] };
-    String(note || "").split("\n").forEach((text, line) => {
-      const item = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[(.)\]\s)?/.exec(text);
-      if (item) cache.listItems.push({ position: at(line), ...(item[1] === undefined ? {} : { task: item[1] }) });
-      for (const [, link] of text.matchAll(/(?<!!)\[\[([^\]|]+)/g)) cache.links.push({ link, position: at(line) });
-      for (const [tag] of text.matchAll(/(?<=\s)#[\w/-]+/g)) cache.tags.push({ tag, position: at(line) });
-    });
-    return cache;
-  }
-
-  // What the Tasks plugin caches: the task line alone, never its children.
-  // Like Tasks, it hands back the same objects until a note changes.
-  // `frozenTasks` holds that cache back, as when it lags an edit.
-  tasks() {
-    if (this.frozenTasks) return this.frozenTasks;
-    const key = JSON.stringify([...this.notes]);
-    if (this.taskCache && this.taskCache.key === key) return this.taskCache.tasks;
-    const types = { " ": "TODO", "*": "TODO", "/": "IN_PROGRESS", "?": "ON_HOLD", x: "DONE", "-": "CANCELLED" };
-    const tasks = [];
-    for (const [path, note] of this.notes) {
-      if (typeof note !== "string") continue;
-      let fenced = false;
-      note.split("\n").forEach((text, lineNumber) => {
-        if (/^\s*```/.test(text)) fenced = !fenced;
-        const match = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s+(.*)$/.exec(text);
-        if (!match || fenced || !/(?:^|\s)#task(?:\s|$)/.test(match[2])) return;
-        tasks.push({
-          path,
-          lineNumber,
-          originalMarkdown: text,
-          description: match[2],
-          tags: match[2].match(/#[\w/-]+/g) || [],
-          status: { symbol: match[1], type: types[match[1]] },
-        });
-      });
-    }
-    this.taskCache = { key, tasks };
-    return tasks;
-  }
-
-  edit(path, note) {
-    this.notes.set(path, note);
-    const leaf = this.leaves.find((candidate) => candidate.view.file.path === path);
-    if (leaf) leaf.view.text = note;
-    this.emit("changed", this.file(path));
-  }
-
-  remove(path) {
-    this.notes.delete(path);
-    this.emit("deleted", this.file(path));
-  }
-
-  openIn(leaf, path) {
-    const view = new TestMarkdownView();
-    view.file = this.file(path);
-    view.text = this.notes.get(path);
-    view.cursor = null;
-    view.editor = {
-      getValue: () => view.text,
-      setCursor: (position) => { view.cursor = position; },
-      scrollIntoView: () => {},
-      focus: () => { view.focused = true; },
-    };
-    leaf.view = view;
-    this.leaves.push(leaf);
-    this.active = leaf;
-  }
-
-  // The live line the last jump landed on.
-  get landed() {
-    const view = this.active && this.active.view;
-    return view && view.cursor ? view.text.split("\n")[view.cursor.line] : null;
-  }
-}
-
-const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 // A running pill. `start` leaves out layout-ready so cold states can be seen.
 function pillOn(t, notes, { ready = true } = {}) {
@@ -254,6 +33,7 @@ function pillOn(t, notes, { ready = true } = {}) {
   plugin.minuteTicks = new Map();
   plugin.subscribeMinuteTick = (name, run) => plugin.minuteTicks.set(name, run);
   plugin.unsubscribeMinuteTick = (name) => plugin.minuteTicks.delete(name);
+  plugin.setupGmailTasksIndex();
   plugin.setupGmailTasksIndicator();
   const [el] = items;
   const pill = {
@@ -280,7 +60,7 @@ function pillOn(t, notes, { ready = true } = {}) {
       return pill.settle();
     },
     async minute() {
-      plugin.minuteTicks.get("gmail-tasks-status-bar")();
+      for (const run of plugin.minuteTicks.values()) run();
       return pill.settle();
     },
     async click(kind) {
@@ -732,16 +512,22 @@ test("unload drops the timer, the minute tick, the index and reads in flight", a
   await pill.settle();
   pill.plugin.scheduleGmailTasksStatusBar();
   assert.notEqual(pill.plugin.gmailTasksTimer, null);
+  pill.plugin.scheduleGmailTasksIndex();
   pill.plugin.teardownGmailTasksIndicator();
   assert.equal(pill.plugin.gmailTasksTimer, null);
+  assert.deepEqual([...pill.plugin.minuteTicks.keys()], ["gmail-tasks-index"], "the review keeps its index");
+  assert.equal(pill.plugin.gmailTasksIndex.size, 1);
+  pill.plugin.teardownGmailTasksIndex();
+  assert.equal(pill.plugin.gmailTasksIndexTimer, null);
   assert.equal(pill.plugin.minuteTicks.size, 0);
-  assert.equal(pill.plugin.gmailTasksIndex.size, 0);
+  assert.equal(pill.plugin.gmailTasksIndex, null);
   pill.vault.held.splice(0).forEach((release) => release());
   await pill.settle();
   pill.vault.emit("changed", pill.vault.file("job.md"));
   pill.plugin.scheduleGmailTasksStatusBar();
   assert.equal(pill.plugin.gmailTasksTimer, null);
-  assert.equal(pill.plugin.gmailTasksIndex.size, 0);
+  assert.equal(pill.plugin.gmailTasksIndexTimer, null);
+  assert.equal(pill.plugin.gmailTasksIndex, null);
 });
 
 test("the item mounts between the review footer and Keep, and a fault in it stops neither", () => {

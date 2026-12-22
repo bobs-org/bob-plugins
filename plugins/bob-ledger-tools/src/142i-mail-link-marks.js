@@ -56,7 +56,7 @@ function mailLinkMarkDateOf(value) {
 
 function mailLinkMarkAge(turnSince, now) {
   try {
-    const then = Date.parse(String(turnSince || "").replace(" ", "T"));
+    const then = Date.parse(String(turnSince || "").trim().replace(" ", "T"));
     if (!Number.isFinite(then)) return "";
     const stamp = now instanceof Date ? now.getTime() : Date.now();
     if (!Number.isFinite(stamp)) return "";

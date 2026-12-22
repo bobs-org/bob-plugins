@@ -335,7 +335,7 @@ test("invalid stage lists emit one config lint without invalidating freshness", 
   });
 });
 
-test("namespace v14 exposes normalized stage config and queue fields from Tasks rows", () => {
+test("namespace v15 exposes normalized stage config and queue fields from Tasks rows", () => {
   withMissingConfig(() => {
     const task = makeFreshnessTask({
       tags: ["#task", "#gtd", "#pre", "#terminal"],
@@ -346,7 +346,7 @@ test("namespace v14 exposes normalized stage config and queue fields from Tasks 
     plugin.onload();
     try {
       const freshness = plugin.api.freshness;
-      assert.equal(freshness.version, 14);
+      assert.equal(freshness.version, 15);
       assert.equal(freshness.checklistStages, true);
       assert.deepEqual(freshness.config().preStages, ["terminal"]);
       const [entry] = freshness.queue();

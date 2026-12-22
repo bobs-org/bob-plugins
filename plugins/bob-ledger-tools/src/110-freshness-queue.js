@@ -13,6 +13,9 @@ function freshnessCompareWalkOrder(left, right) {
     const rightIndex = right.stageIndex === null ? Number.POSITIVE_INFINITY : right.stageIndex;
     return leftIndex - rightIndex || freshnessComparePathLine(left, right);
   }
+  if (left.tier === "gmail") {
+    return freshnessCompareGmail(left, right);
+  }
   if (left.tier === "new") {
     return freshnessComparePathLine(left, right);
   }
@@ -52,6 +55,8 @@ function freshnessCompareWalkOrder(left, right) {
 function freshnessNotePlaceFromEntry(entry) {
   return Object.freeze({
     tier: entry.tier,
+    baseTier: entry.baseTier,
+    mail: entry.mail,
     interval: entry.interval,
     dueOn: entry.dueOn,
     created: entry.created,
@@ -92,15 +97,17 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
   return placed.map((item) => item.entry);
 }
 
-// The tiered review queue PRE → NEW → PROJECTS → PENDING → NEXT →
-// RECURRING → TICKLER → ROTTEN → POST, with each tier's
+// The tiered review queue PRE → GMAIL → NEW → PROJECTS → PENDING →
+// NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
 // comparator from `docs/freshness.md` §4 and each note's rows kept
 // together. `notePlaces` optionally remembers where each note walks; see
 // `freshnessGroupQueueByNote`.
 // Entries
 // carry `{ key, path, line, lineNumber, text, originalMarkdown,
 // blockId, state (null for lane rows), bucket, tier (machine),
-// tierLabel, lane, created, fresh, dueOn, daysOverdue, interval,
+// tierLabel, baseTier (the group the row's answers follow; differs from
+// tier only in GMAIL), mail ({ note, who, turnSince, reply } on GMAIL rows,
+// else null), lane, created, fresh, dueOn, daysOverdue, interval,
 // intervalSource, keeps, decide, returnedBy, unblockedOn, rank,
 // tierRank, tierTotal, stage, stageIndex, stageRank, stageTotal }` with
 // 1-based `line` (Tasks' `lineNumber` is 0-based). `decide` means a
@@ -148,6 +155,8 @@ function freshnessQueue(rows, todayText, config, evaluatedRows, notePlaces) {
       bucket: freshnessBucketForState(evaluated.state),
       tier: evaluated.tier,
       tierLabel: freshnessTierLabel(evaluated.tier),
+      baseTier: evaluated.baseTier || evaluated.tier,
+      mail: evaluated.mail || null,
       lane: evaluated.lane,
       created:
         row.created === undefined || row.created === null
@@ -314,36 +323,28 @@ function freshnessProjectAnswered(memo, refs, options = {}) {
       return memo;
     }
     freshnessAssignQueueRanks(remaining);
-    const byTier = {
-      pre: 0,
-      new: 0,
-      projects: 0,
-      pending: 0,
-      next: 0,
-      recurring: 0,
-      tickler: 0,
-      rotten: 0,
-      post: 0,
-    };
+    const byTier = freshnessEmptyTierCounts();
+    const byState = { new: 0, resurfaced: 0, rotten: 0 };
     for (const entry of remaining) {
       if (entry && typeof entry.tier === "string" && Object.prototype.hasOwnProperty.call(byTier, entry.tier)) {
         byTier[entry.tier] += 1;
       }
+      // State totals come from the rows themselves: a GMAIL or PROJECTS row
+      // is still new, returned or rotten.
+      if (entry && Object.prototype.hasOwnProperty.call(byState, entry.state)) {
+        byState[entry.state] += 1;
+      }
     }
     const previousCounts = memo.counts && typeof memo.counts === "object" ? memo.counts : memo;
-    const walk = byTier.pre + byTier.new + byTier.projects + byTier.pending + byTier.next + byTier.recurring + byTier.tickler + byTier.rotten + byTier.post;
-    const projectedNew = byTier.new;
-    const projectedResurfaced = byTier.tickler;
-    const projectedRotten = byTier.rotten;
+    const walk = Object.values(byTier).reduce((sum, count) => sum + count, 0);
     const counts = {
       ...(previousCounts && typeof previousCounts === "object" ? previousCounts : {}),
       byTier: { ...byTier },
       walk,
-      new: projectedNew,
-      resurfaced: projectedResurfaced,
-      rotten: projectedRotten,
-      due: projectedNew + projectedResurfaced + projectedRotten,
+      ...byState,
+      due: byState.new + byState.resurfaced + byState.rotten,
       preDue: byTier.pre,
+      gmailDue: byTier.gmail,
       postDue: byTier.post,
       pendingDue: byTier.pending,
       nextDue: byTier.next,
@@ -367,7 +368,7 @@ function freshnessIsExcludedCountPath(path) {
 
 // Whole-vault counts: `{ due, new, resurfaced, rotten, fresh,
 // preDue, postDue, pendingDue, nextDue, projectsDue,
-// recurringDue, byTier, walk, decide,
+// recurringDue, gmailDue, byTier, walk, decide,
 // refreshedToday, upkeepToday, budget, budgetMet }`. State totals
 // (`due = new + resurfaced + rotten`) count evaluated Ready states
 // over the full review universe, including eligible Ready trackers
@@ -388,17 +389,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
   let rotten = 0;
   let fresh = 0;
   const returnedBy = { scheduled: 0, unblocked: 0 };
-  const byTier = {
-    pre: 0,
-    new: 0,
-    projects: 0,
-    pending: 0,
-    next: 0,
-    recurring: 0,
-    tickler: 0,
-    rotten: 0,
-    post: 0,
-  };
+  const byTier = freshnessEmptyTierCounts();
   let decide = 0;
   let refreshedToday = 0;
   let upkeepToday = 0;
@@ -472,16 +463,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     Number.isInteger(rawBudget) && rawBudget >= 1 ? rawBudget : null;
   const budgetMet =
     budget !== null && upkeepToday >= budget && freshNew === 0;
-  const walk =
-    byTier.pre +
-    byTier.new +
-    byTier.projects +
-    byTier.pending +
-    byTier.next +
-    byTier.recurring +
-    byTier.tickler +
-    byTier.rotten +
-    byTier.post;
+  const walk = Object.values(byTier).reduce((sum, count) => sum + count, 0);
 
   return {
     due,
@@ -496,6 +478,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     nextDue: byTier.next,
     projectsDue: byTier.projects,
     recurringDue: byTier.recurring,
+    gmailDue: byTier.gmail,
     byTier: { ...byTier },
     walk,
     decide,
@@ -580,6 +563,7 @@ function freshnessStatusView(counts, options = {}) {
     return Number.isInteger(legacy) && legacy >= 0 ? legacy : 0;
   };
   const tierPre = tierCount("pre", safe.preDue);
+  const tierGmail = tierCount("gmail", safe.gmailDue);
   const tierNew = tierCount("new", safe.new);
   const tierProjects = tierCount("projects", safe.projectsDue);
   const tierPending = tierCount("pending", safe.pendingDue);
@@ -593,6 +577,7 @@ function freshnessStatusView(counts, options = {}) {
     Number.isInteger(safe.walk) && safe.walk >= 0
       ? safe.walk
       : tierPre +
+        tierGmail +
         tierNew +
         tierProjects +
         tierPending +
@@ -614,6 +599,8 @@ function freshnessStatusView(counts, options = {}) {
     "⟳ " +
     tierPre +
     " pre · " +
+    tierGmail +
+    " gmail · " +
     tierNew +
     " new · " +
     tierProjects +
@@ -639,6 +626,8 @@ function freshnessStatusView(counts, options = {}) {
     walk +
     " · PRE " +
     tierPre +
+    " · GMAIL " +
+    tierGmail +
     " · NEW " +
     tierNew +
     " · PROJECTS " +
@@ -662,8 +651,8 @@ function freshnessStatusView(counts, options = {}) {
     meter +
     " today";
   // Mode precedence: `new` (NEW > 0), then `due` while any
-  // commitment tier (PRE, NEW, PROJECTS, PENDING, NEXT, RECURRING,
-  // TICKLER) remains, then `budget` (met), then `clear`
+  // commitment tier (PRE, GMAIL, NEW, PROJECTS, PENDING, NEXT,
+  // RECURRING, TICKLER) remains, then `budget` (met), then `clear`
   // (walk empty), else `due`. The raw `budgetMet` formula is
   // unchanged; outstanding PROJECTS commitments take precedence in
   // this mode.
@@ -672,6 +661,7 @@ function freshnessStatusView(counts, options = {}) {
     mode = "new";
   } else if (
     tierPre > 0 ||
+    tierGmail > 0 ||
     tierProjects > 0 ||
     tierPending > 0 ||
     tierNext > 0 ||

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.193.1 |
+| Version | 1.194.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -531,32 +531,33 @@ The shared `toggle-dependency-chips` command covers both rows. See
 ## Freshness, review, and readiness
 
 The plugin tracks freshness from `[fresh:: YYYY-MM-DD]` / `[refresh:: N]` /
-`[keeps:: N]` stamps: PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING →
-TICKLER → ROTTEN → POST, reference freshness, daily lane review, checklist
+`[keeps:: N]` stamps: PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING
+→ TICKLER → ROTTEN → POST, reference freshness, daily lane review, checklist
 tiers, project reminders, freshness-gated READY, NEW/ROTTEN review models and
 chips, plus queue, counts, lints, and status bar. `freshness.decay` carries
 per-rung allowances (`pending_keeps` for WIP, `next_keeps` for Next,
 `ready_keeps` for Ready and every P-level, each 0–999 or `false`, resolved
 against the `keeps` fallback), and `decide` is true on due PENDING and NEXT rows
-at their rung limit and due Ready rows, so they join the
-`counts().decide` "need a decision" total. Folded keep pips always render; the
+at their rung limit and due Ready rows, so they join
+`counts().decide`. Folded keep pips always render; the
 leaf plus `Alt+F to decide` needs the navigation decay-card capability with
 decay on. Due lane rows show the leaf only with navigation's rung-aware card
-(capability 3+); older cards keep counting-only pips. READY counts gate on the read-time bucket, keeping NEW
+(capability 3+). READY counts gate on the read-time bucket, keeping NEW
 and ROTTEN review out.
 
 PRE/POST sort by stage; other groups keep a note's rows together, in place for
-the day. Namespace v14 exposes `checklistStages`, stage
-fields, and normalized lists through `config()`. Staged POST says
-`Ctrl+Enter done · ]s skip`; unstaged says
+the day. Staged POST says `Ctrl+Enter done · ]s skip`; unstaged says
 `Ctrl+Enter done · closes the review`.
 
-Other plugins never place `fresh` stamps; they call the shared stamper. `keepLine` alone increments
-(a counted keep stamps and increments once, saturating at 999, requiring valid
-prior `fresh` before today; uncounted keeps preserve), and every generic stamper
-clears `keeps`.
+GMAIL regroups due email tasks, never adding a row; WIP and Next rows join only
+for a newer reply. Keys, marks and `decide` follow each row's own group, where
+it stays while its mail cannot be read. New mail regroups mid-walk, on mobile
+too.
 
-The `noteReady` surface backs the read-only per-note Ready cap: each
+Other plugins never place `fresh` stamps; they call the [shared
+stampers](../../develop/plugins/plugin-apis.md), which also own `keeps`.
+
+`noteReady` backs the read-only per-note Ready cap: each
 area/project note's Ready lane against `plan.max_ready_per_note` (default 5),
 with per-note `ready_cap` overrides and crowded/full/room states.
 

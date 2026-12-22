@@ -17,6 +17,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       tasksGen: this.freshnessTasksGen || 0,
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
+      mailGen: this.freshnessMailGen || 0,
     };
   }
 
@@ -28,6 +29,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       return (
         memo.dateText === inputs.dateText &&
         (memo.frontGen || 0) === (inputs.frontGen || 0) &&
+        (memo.mailGen || 0) === (inputs.mailGen || 0) &&
         memo.configKey === inputs.configKey &&
         (memo.todayStamp || null) === (inputs.todayStamp || null) &&
         (memo.tasksGen || 0) === inputs.tasksGen &&
@@ -45,6 +47,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       inputs.tasksGen || 0,
       inputs.noteCacheGen || 0,
       inputs.frontGen || 0,
+      inputs.mailGen || 0,
       inputs.dateText,
       inputs.configKey,
       inputs.todayStamp || "",
@@ -78,6 +81,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       {
         dateText: job.inputs.dateText,
         frontGen: job.inputs.frontGen,
+        mailGen: job.inputs.mailGen,
         configKey: job.inputs.configKey,
         todayStamp: job.inputs.todayStamp,
         tasksGen: job.inputs.tasksGen,
@@ -88,6 +92,8 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     );
   }
 
+  // The mail generation is left out: a mail change keeps every signed note
+  // and evaluation of the job, and only the GMAIL overlay runs again.
   freshnessJobGlobalMatches(job, inputs) {
     return Boolean(
       job &&
@@ -286,6 +292,13 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     }
   }
 
+  // A mail note's thread facts or a task's mail wires changed, so rows may
+  // enter or leave GMAIL. With no memo yet, the next one reads them anyway.
+  freshnessMailChanged() {
+    this.freshnessMailGen = (this.freshnessMailGen || 0) + 1;
+    if (this.freshnessMemo) this.freshnessRequestBackgroundMemo();
+  }
+
   freshnessMemoRunScheduledSlice() {
     if (this.burstRefreshWasTornDown) {
       return;
@@ -379,6 +392,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         (previous.tasksGen || 0) !== (next.tasksGen || 0)) &&
       previous.dateText === next.dateText &&
       (previous.frontGen || 0) === (next.frontGen || 0) &&
+      (previous.mailGen || 0) === (next.mailGen || 0) &&
       previous.configKey === next.configKey &&
       (previous.todayStamp || null) === (next.todayStamp || null);
     this.freshnessMemo = next;
@@ -451,6 +465,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       (memo.tasksGen || 0) === (this.freshnessTasksGen || 0) &&
       (memo.noteCacheGen || 0) === (this.freshnessNoteCacheGen || 0) &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
+      (memo.mailGen || 0) === (this.freshnessMailGen || 0) &&
       this.freshnessConfigCache != null
     );
   }

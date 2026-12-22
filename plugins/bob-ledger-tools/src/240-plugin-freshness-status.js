@@ -698,7 +698,7 @@ class BobLedgerToolsFreshnessStatusMixin {
               quickRoll = namespace.preview({
                 lines: source.sourceLines,
                 line: source.line0,
-                tier: freshnessReviewMachineTier(current),
+                tier: freshnessReviewAnswerTier(current),
               });
             }
           } else {

@@ -33,9 +33,15 @@ function gmailTasksClassify(rawLine, state, wires, today) {
   return null;
 }
 
-function gmailTasksTurnTime(wire) {
-  const time = Date.parse(String(wire && wire.facts.turnSince || "").replace(" ", "T"));
+// When the turn began; Infinity when that is missing or unreadable.
+function gmailTasksTurnTime(facts) {
+  const time = Date.parse(String(facts && facts.turnSince || "").trim().replace(" ", "T"));
   return Number.isFinite(time) ? time : Infinity;
+}
+
+// `a - b` is NaN for two Infinities; both unknown means a tie.
+function gmailTasksCompareNumbers(a, b) {
+  return a === b ? 0 : a < b ? -1 : 1;
 }
 
 // Why this row is listed, for one tooltip line: `↩ Ada · 9d`,
@@ -95,7 +101,7 @@ function gmailTasksSnapshot(input) {
     const order = rank instanceof Map ? rank.get(freshnessRowKey(row)) : undefined;
     found.push({
       row,
-      turn: gmailTasksTurnTime(classified.wire),
+      turn: gmailTasksTurnTime(classified.wire.facts),
       rank: Number.isFinite(order) ? order : Infinity,
       item: {
         kind: classified.kind,
@@ -109,14 +115,12 @@ function gmailTasksSnapshot(input) {
       },
     });
   });
-  // `a - b` is NaN for two Infinities; both unknown means a tie.
-  const byNumber = (a, b) => (a === b ? 0 : a < b ? -1 : 1);
   const news = found.filter(({ item }) => item.kind === "news").sort((a, b) =>
-    byNumber(a.turn, b.turn) ||
+    gmailTasksCompareNumbers(a.turn, b.turn) ||
     freshnessCompareCreated(a.row.created, b.row.created, false) ||
     freshnessComparePathLine(a.row, b.row));
   const due = found.filter(({ item }) => item.kind === "due").sort((a, b) =>
-    byNumber(a.rank, b.rank) || freshnessComparePathLine(a.row, b.row));
+    gmailTasksCompareNumbers(a.rank, b.rank) || freshnessComparePathLine(a.row, b.row));
   // An item keeps its identity while its note is edited around it: by block
   // ID, else by its exact text and which copy of that text it is.
   const copies = new Map();

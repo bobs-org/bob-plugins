@@ -271,11 +271,16 @@ function blockMarkIsMailFrontmatter(frontmatter) {
 }
 
 // `<who>` from a mail note's frontmatter, cleaned for one tooltip line:
-// first line only, trimmed, and never inline-field syntax. Never throws.
+// first line only, trimmed, without the control and direction characters an
+// email could smuggle in, and never inline-field syntax. Never throws.
 function blockMarkAwaitingWho(value) {
   try {
     if (typeof value !== "string") return "";
-    return value.split(/\r?\n/)[0].replace(/::/g, ":").trim();
+    return value
+      .split(/\r?\n/)[0]
+      .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "")
+      .replace(/::/g, ":")
+      .trim();
   } catch (error) {
     return "";
   }

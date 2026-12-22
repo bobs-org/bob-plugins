@@ -136,11 +136,19 @@ async function waitForPreview(client) {
   throw new Error(`Walker footer preview did not become ready: ${JSON.stringify(lastState)}`);
 }
 
-// The Gmail pill states at 3x, close enough to judge an icon at 12px.
-async function captureGmailStates(client, output) {
+// The elements matching `selector` as one 3x shot, close enough to judge an
+// icon at 12px. They must sit together on the page.
+async function captureCloseUp(client, selector, output) {
   const clip = await client.evaluate(`(() => {
-    const rect = document.querySelector("#gmail-states").getBoundingClientRect();
-    return { x: rect.left + scrollX, y: rect.top + scrollY, width: rect.width, height: rect.height, scale: 3 };
+    const rects = Array.from(document.querySelectorAll(${JSON.stringify(selector)}), (node) => node.getBoundingClientRect());
+    const left = Math.min(...rects.map((rect) => rect.left));
+    const top = Math.min(...rects.map((rect) => rect.top));
+    return {
+      x: left + scrollX, y: top + scrollY,
+      width: Math.max(...rects.map((rect) => rect.right)) - left,
+      height: Math.max(...rects.map((rect) => rect.bottom)) - top,
+      scale: 3,
+    };
   })()`);
   const response = await client.call("Page.captureScreenshot", {
     format: "png", fromSurface: true, captureBeyondViewport: true, clip,
@@ -266,6 +274,47 @@ function gmailShrinkFailures(matrix) {
   return failures;
 }
 
+// The GMAIL envelope: painted before the label in the group list and in the
+// current group, in the group's own ink, taking real space, and nowhere else.
+function gmailGroupFailures(byId, width) {
+  const failures = [];
+  const check = (id, part, glyph) => {
+    const at = `${id} ${part} envelope`;
+    if (!glyph) return failures.push(`${at} is not shown`);
+    const { content, masked, inFlow, sameInk, lead } = glyph;
+    if (content !== '""' || !masked || !inFlow || !sameInk) failures.push(`${at} is painted wrong: ${JSON.stringify(glyph)}`);
+    if (glyph.width < 11 || Math.abs(glyph.width - glyph.height) > 0.5) failures.push(`${at} is ${glyph.width}x${glyph.height}px`);
+    if (!(lead >= glyph.width + 2 && lead <= glyph.width + 8)) failures.push(`${at} label starts ${lead}px in`);
+    if (!(glyph.contrast >= 4.5)) failures.push(`${at} contrast is ${glyph.contrast}:1`);
+  };
+  for (const [id, context, detail] of [
+    ["s-gmail-reply", "GMAIL 1/3", "↩ Ada · 9d"],
+    ["s-gmail-lane", "GMAIL 1/3", "↩ Ada Lovelace-Byron of the Analytical Engine · 9d · in NEXT"],
+    ["s-gmail-nudge", "GMAIL 1/3", "Follow-up due · Ada"],
+  ]) {
+    const item = byId[id];
+    if (!item || item.contextText !== context || item.detailText !== detail) failures.push(`${id} mismatch: ${JSON.stringify(item)}`);
+    else check(id, "current group", item.gmailGlyphs.context);
+  }
+  const off = byId["s-gmail-off"];
+  if (!off || off.contextText !== "12 commitments" || off.dueText !== "Review 17 due") failures.push(`s-gmail-off mismatch: ${JSON.stringify(off)}`);
+  // The narrowest bar has no room for the group list.
+  else if (width >= 700) check("s-gmail-off", "group list", off.gmailGlyphs.group);
+  for (const { id, gmailGlyphs } of Object.values(byId)) {
+    const { groupShift, contextShift, context } = gmailGlyphs;
+    if (Math.abs(groupShift) > 0.5) failures.push(`${id}: the envelope moves GMAIL ${groupShift}px off its group line`);
+    if (context && Math.abs(contextShift) > 0.5) failures.push(`${id}: the envelope moves the current group ${contextShift}px off the line`);
+  }
+  if (off && off.gmailGlyphs.others) failures.push("a group other than GMAIL has a glyph");
+  if (off && width >= 700 && off.groups.map((group) => group.key).join(" ") !== "gmail new tickler rotten") {
+    failures.push(`s-gmail-off shows ${off.groups.map((group) => group.key)}`);
+  }
+  if (width >= 1100 && byId["s-gmail-nudge"]?.answerTier !== "tickler") {
+    failures.push(`s-gmail-nudge chip is ${byId["s-gmail-nudge"]?.answerTier}, not tickler`);
+  }
+  return failures;
+}
+
 function validateMatrix(entry) {
   const failures = gmailPillFailures(entry.gmail).map((failure) => `gmail pill: ${failure}`);
   if (entry.cabinetOverlay420?.width < 400 || entry.cabinetOverlay420?.cancelHidden !== true
@@ -289,12 +338,14 @@ function validateMatrix(entry) {
   if (states.narrow?.leadVisible !== true || states.narrow?.verb !== "open") {
     failures.push(`narrow overlay dropped its lead: ${JSON.stringify(states.narrow)}`);
   }
-  const tiers = ["pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"];
+  const tiers = ["pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"];
   const colors = tiers.map((tier) => entry.allTierColors[tier]);
   if (colors.some((color) => !color)) failures.push("the all-tier fixture is missing an ink");
-  if (new Set(colors).size !== tiers.length - 1) failures.push("the eight walk hues are not distinct with PRE/POST bookends");
+  if (new Set(colors).size !== tiers.length - 2) failures.push("the eight walk hues are not distinct with PRE/POST bookends and GMAIL in NEW's red");
+  if (entry.allTierColors.gmail !== entry.allTierColors.new) failures.push("GMAIL does not share NEW's red ink");
   if (entry.allTierColors.pre !== entry.allTierColors.post) failures.push("POST does not share PRE's cyan ink");
   const byId = Object.fromEntries(entry.fixtures.map((item) => [item.id, item]));
+  failures.push(...gmailGroupFailures(byId, entry.width));
   for (const fixture of entry.fixtures) {
     const wantPanel = fixture.id.startsWith("s-")
       ? "s"
@@ -515,7 +566,8 @@ async function main() {
         );
         const screenshot = path.join(args.out, `${theme}-${width}.png`);
         await capturePage(client, screenshot);
-        await captureGmailStates(client, path.join(args.out, `gmail-${theme}-${width}.png`));
+        await captureCloseUp(client, "#gmail-states", path.join(args.out, `gmail-${theme}-${width}.png`));
+        await captureCloseUp(client, '[data-fixture^="s-gmail"]', path.join(args.out, `gmail-review-${theme}-${width}.png`));
         entry.screenshot = path.basename(screenshot);
         entry.failures = validateMatrix(entry);
         failures.push(...entry.failures.map((failure) => `${theme} ${width}px: ${failure}`));
@@ -535,9 +587,9 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/a/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data, and the Gmail task pill beside the footer and Keep for news only, due only, both, and zero (`gmail-<theme>-<width>.png`, 3x).",
+      "- Fixtures: every walker panel state (including GMAIL beside NEW, ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/a/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data, and the Gmail task pill beside the footer and Keep for news only, due only, both, and zero (`gmail-<theme>-<width>.png`, 3x; the GMAIL review rows are `gmail-review-<theme>-<width>.png`).",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
-      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/a/n/b immediately and after frames while footer widths change; b attention dot off-b; a count in place of its dot; t dot/ink, title, and aria-label only while Today is red; fixed host height; Gmail pill height, type and chevron gap equal to Keep's, ink at 4.5:1 or better on its own wash, no shift at zero, and only the footer shrinking.",
+      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/a/n/b immediately and after frames while footer widths change; GMAIL envelope painted in flow in its group's ink at 4.5:1 or better, and on no other group; b attention dot off-b; a count in place of its dot; t dot/ink, title, and aria-label only while Today is red; fixed host height; Gmail pill height, type and chevron gap equal to Keep's, ink at 4.5:1 or better on its own wash, no shift at zero, and only the footer shrinking.",
       "",
       "| Width | Theme | Fixtures | Worst contrast | Overflow | Selector stable | Result | Screenshot |",
       "| ---: | --- | --- | ---: | ---: | --- | --- | --- |",

@@ -1,8 +1,8 @@
 // --- Gmail task indicator: status-bar item and recount lane ----------------
 // The `bob-gmail-tasks` item sits between the review footer and the Keep
 // item. It counts facts `bob tick` already synced: no Gmail call, no
-// subprocess, no polling and no vault write. Desktop only. The child-wire
-// index is `295d`, the clicks and commands `295e`.
+// subprocess, no polling and no vault write. Desktop only. The mail index it
+// reads is `295d` and runs without it; the clicks and commands are `295e`.
 
 const GMAIL_TASKS_LANE = "gmail-tasks-status-bar";
 const GMAIL_TASKS_DEBOUNCE_MS = 150;
@@ -22,27 +22,17 @@ class BobLedgerToolsGmailTasksMixin {
     this.gmailTasksFailed = false;
     this.gmailTasksSucceeded = false;
     if (typeof this.gmailTasksEnabled !== "boolean") this.gmailTasksEnabled = true;
-    this.gmailTasksIndexReset();
     this.setupGmailTasksActions();
     this.gmailTasksUpdateView();
     const workspace = this.app && this.app.workspace;
     if (workspace && typeof workspace.onLayoutReady === "function") {
-      workspace.onLayoutReady(() => this.gmailTasksOnLayoutReady());
+      workspace.onLayoutReady(() => this.scheduleGmailTasksStatusBar());
     }
     if (typeof this.subscribeMinuteTick === "function") {
       // Keeps ages honest and rolls the counts over at midnight. The shared
       // ticker also catches up when Obsidian becomes visible again.
-      this.subscribeMinuteTick(GMAIL_TASKS_LANE, () => {
-        this.gmailTasksIndexRetryFailed();
-        this.scheduleGmailTasksStatusBar();
-      });
+      this.subscribeMinuteTick(GMAIL_TASKS_LANE, () => this.scheduleGmailTasksStatusBar());
     }
-  }
-
-  gmailTasksOnLayoutReady() {
-    if (!this.gmailTasksEl) return;
-    this.gmailTasksIndexSubscribe();
-    this.scheduleGmailTasksStatusBar();
   }
 
   scheduleGmailTasksStatusBar(options = {}) {
@@ -138,7 +128,6 @@ class BobLedgerToolsGmailTasksMixin {
       // Best-effort.
     }
     this.gmailTasksTimer = null;
-    this.gmailTasksIndexReset();
     this.gmailTasksSnapshot = null;
     this.gmailTasksEl = null;
     this.gmailTasksParts = null;

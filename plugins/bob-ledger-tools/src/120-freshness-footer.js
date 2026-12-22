@@ -1,5 +1,6 @@
 const FRESHNESS_FOOTER_TIERS = [
   "pre",
+  "gmail",
   "new",
   "projects",
   "pending",
@@ -12,6 +13,7 @@ const FRESHNESS_FOOTER_TIERS = [
 
 const FRESHNESS_FOOTER_COMMITMENT_TIERS = [
   "pre",
+  "gmail",
   "new",
   "projects",
   "pending",
@@ -106,9 +108,11 @@ function freshnessFooterAnswerChipStructuredSegments(preview, kind, text) {
   }
 }
 
+// The chip belongs to the row's answer, so it follows the group whose
+// answers apply: a returned email task in GMAIL keeps its TICKS chip.
 function freshnessFooterAnswerChip(preview, current) {
   try {
-    const tier = current && typeof current.tier === "string" ? current.tier : "";
+    const tier = current ? freshnessReviewAnswerTier(current) : "";
     if (!FRESHNESS_FOOTER_ANSWER_TIERS.includes(tier)) {
       return null;
     }
@@ -194,6 +198,7 @@ function freshnessReviewMachineTier(entry) {
       : "";
   if (
     tier === "pre" ||
+    tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
     tier === "pending" ||
@@ -228,6 +233,13 @@ function freshnessReviewMachineTier(entry) {
     return "tickler";
   }
   return "";
+}
+
+// The group that decides what a key does on this row: its base group when it
+// has one, else the group it walks in.
+function freshnessReviewAnswerTier(entry) {
+  const base = entry && typeof entry.baseTier === "string" ? entry.baseTier : "";
+  return freshnessReviewMachineTier(base ? { ...entry, tier: base } : entry);
 }
 
 // `2026-10-07` -> `Oct 7`, else the raw text. Matches the navigation
@@ -374,6 +386,9 @@ function freshnessReviewEntryView(entry, options = {}) {
       detail = stage ? stage.detail : "closeout";
       compact = stage ? stage.label : "closeout";
       actionHint = stage ? "Ctrl+Enter done · ]s skip" : "Ctrl+Enter done · closes the review";
+    } else if (tier === "gmail") {
+      detail = freshnessGmailDetail(entry, todayText, options && options.now);
+      compact = detail;
     } else if (tier === "projects") {
       detail = freshnessReviewTrackerDetail(entry, "Empty project");
       compact = "Empty project";
@@ -383,10 +398,6 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "pending" || tier === "next") {
       detail = freshnessReviewLaneConfirmedDetail(entry, todayText);
       compact = detail;
-      actionHint =
-        tier === "pending"
-          ? "Still pending? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today"
-          : "Still next? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today";
     } else if (tier === "recurring") {
       const overdue =
         entry && Number.isFinite(entry.daysOverdue)
@@ -413,6 +424,11 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "rotten") {
       detail = freshnessReviewRottenDetail(entry);
       compact = freshnessReviewRottenCompact(entry);
+    }
+    const answerTier = freshnessReviewAnswerTier(entry);
+    if (answerTier === "pending" || answerTier === "next") {
+      actionHint =
+        `Still ${answerTier}? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today`;
     }
     return {
       ok: true,
@@ -443,6 +459,7 @@ function freshnessFooterReadTiers(counts) {
   const safe = counts && typeof counts === "object" ? counts : {};
   const tiers = {
     pre: freshnessFooterTierCount(safe, "pre", safe.preDue),
+    gmail: freshnessFooterTierCount(safe, "gmail", safe.gmailDue),
     new: freshnessFooterTierCount(safe, "new", safe.new),
     projects: freshnessFooterTierCount(safe, "projects", safe.projectsDue),
     pending: freshnessFooterTierCount(safe, "pending", safe.pendingDue),
@@ -734,6 +751,7 @@ function freshnessFooterView(memo, options = {}) {
     if (currentEntry) {
       const presentation = freshnessReviewEntryView(currentEntry, {
         todayText: options.todayText,
+        now: options.now,
       });
       if (presentation.ok) {
         const rank = Number.isInteger(currentEntry.rank)
@@ -746,6 +764,7 @@ function freshnessFooterView(memo, options = {}) {
             rank,
             total,
             tier: presentation.tier,
+            baseTier: freshnessReviewAnswerTier(currentEntry),
             label:
               freshnessTierFooterLabel(presentation.tier) ||
               presentation.label,
@@ -853,6 +872,7 @@ function freshnessFooterView(memo, options = {}) {
     const shownTiers = new Set(groups.map((group) => group.key));
     if (current && current.tier) {
       shownTiers.add(current.tier);
+      shownTiers.add(current.baseTier);
     }
     const legendParts = [];
     if (shownTiers.has("pending")) {

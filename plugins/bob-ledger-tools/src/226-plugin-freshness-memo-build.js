@@ -111,6 +111,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       tasksGen: this.freshnessTasksGen || 0,
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
+      mailGen: this.freshnessMailGen || 0,
     };
   }
 
@@ -252,7 +253,14 @@ class BobLedgerToolsFreshnessMemoMixin {
     const snapshot = job.inputs.snapshot;
     const dateText = job.inputs.dateText;
     const rows = job.rows;
-    const fullEvaluated = job.fullEvaluated;
+    // GMAIL reads mail notes and child bullets, which the per-note cache does
+    // not sign, so it is laid over the evaluations here and never cached.
+    const fullEvaluated = freshnessApplyGmailOverlays(
+      rows,
+      job.fullEvaluated,
+      (row) => this.gmailTasksWiresOf(row),
+      dateText,
+    );
     const list = job.list;
     this.freshnessNoteCache = job.nextCache;
     const identityFacts = new Map();
@@ -357,6 +365,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       tasks: job.inputs.tasks,
       dateText,
       frontGen: job.inputs.frontGen || 0,
+      mailGen: job.inputs.mailGen || 0,
       configKey: job.inputs.configKey,
       config: snapshot.config,
       invalid: snapshot.invalid,

@@ -130,15 +130,15 @@
     const ledger = loadPlugin(ledgerSource);
     const nav = loadPlugin(navSource);
     const tierKeys = [
-      "pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
+      "pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
     ];
     const labels = {
-      pre: "PRE", new: "NEW", projects: "PROJECTS", pending: "PENDING",
+      pre: "PRE", gmail: "GMAIL", new: "NEW", projects: "PROJECTS", pending: "PENDING",
       next: "NEXT", recurring: "RECURRING", tickler: "TICKLER",
       rotten: "ROTTEN", post: "POST",
     };
     const morning = {
-      pre: 1, new: 2, projects: 1, pending: 1, next: 2,
+      pre: 1, gmail: 3, new: 2, projects: 1, pending: 1, next: 2,
       recurring: 1, tickler: 1, rotten: 3, post: 1,
     };
     function memoFor(counts, queue) {
@@ -172,9 +172,29 @@
       detail: "Alt+P: decay P2 → P3, 9–31 days out",
       parts: { keyLabel: "Alt+P", verb: "decay", fromLabel: "P2", toLabel: "P3", step: null, limit: null },
     };
+    // GMAIL rows as the queue publishes them, beside NEW, which shares its red.
+    const gmailNow = new Date("2026-12-22T12:00:00-05:00");
+    const gmailMorning = { gmail: 3, new: 4, tickler: 5, rotten: 5 };
+    function gmailRow(baseTier, mail, overrides = {}) {
+      return reviewRow("gmail", {
+        baseTier, state: baseTier === "tickler" ? "resurfaced" : "rotten", rank: 1, tierTotal: 3,
+        fresh: "2026-12-10", dueOn: "2026-12-17", daysOverdue: 5,
+        mail: { note: "mail/ada.md", who: "Ada", turnSince: "2026-12-13T12:00:00-05:00", reply: true, ...mail },
+        ...overrides,
+      });
+    }
+    function gmailFixture(row, options = {}) {
+      return ledger.walkerFooterReviewView(memoFor(gmailMorning, row ? [row] : undefined), {
+        current: row, navAvailable: true, todayText: "2026-12-22", now: gmailNow, queue: row ? [row] : [], ...options,
+      });
+    }
     const reviewFixtures = [
-      { id: "s-all", title: "s · off-row · all nine groups", make: () => ledger.walkerFooterReviewView(memoFor({ pre: 1, new: 1, projects: 1, pending: 1, next: 1, recurring: 1, tickler: 1, rotten: 1, post: 1 }), { navAvailable: true, todayText: "2026-10-30" }) },
+      { id: "s-all", title: "s · off-row · all ten groups", make: () => ledger.walkerFooterReviewView(memoFor({ pre: 1, gmail: 1, new: 1, projects: 1, pending: 1, next: 1, recurring: 1, tickler: 1, rotten: 1, post: 1 }), { navAvailable: true, todayText: "2026-10-30" }) },
       { id: "s-morning", title: "s · typical morning", make: () => ledger.walkerFooterReviewView(memoFor(morning, [reviewRow("next")]), { current: reviewRow("next"), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("next")] }) },
+      { id: "s-gmail-off", title: "s · GMAIL beside NEW · off a row", make: () => gmailFixture(null) },
+      { id: "s-gmail-reply", title: "s · GMAIL · a reply", make: () => gmailFixture(gmailRow("rotten")) },
+      { id: "s-gmail-lane", title: "s · GMAIL · a reply on a NEXT row, long sender", make: () => gmailFixture(gmailRow("next", { who: "Ada Lovelace-Byron of the Analytical Engine" })) },
+      { id: "s-gmail-nudge", title: "s · GMAIL · a due nudge keeps its TICKS chip", make: () => gmailFixture(gmailRow("tickler", { reply: false }, { originalMarkdown: "- [ ] #task #awaiting_reply Roof", returnedBy: "scheduled" }), { quickRoll: reviewTickDecay }) },
       { id: "s-rotten-first", title: "s · ROTTEN first · only ROTTEN due", make: () => ledger.walkerFooterReviewView(memoFor({ rotten: 1 }, [reviewRow("rotten", { rank: 1, tierTotal: 1 })]), { current: reviewRow("rotten", { rank: 1, tierTotal: 1 }), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("rotten", { rank: 1, tierTotal: 1 })] }) },
       { id: "s-post-first", title: "s · POST first · only POST due", make: () => ledger.walkerFooterReviewView(memoFor({ post: 1 }, [reviewRow("post", { rank: 1, tierTotal: 1 })]), { current: reviewRow("post", { rank: 1, tierTotal: 1 }), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("post", { rank: 1, tierTotal: 1 })] }) },
       { id: "s-clear", title: "s · empty queue · Review clear", make: () => ledger.walkerFooterReviewView(memoFor({}, []), { navAvailable: true, todayText: "2026-10-30", queue: [] }) },
@@ -634,6 +654,42 @@
       if (!node || !visible(node)) return null;
       return contrast(getComputedStyle(node).color, background);
     }
+    function labelShift(label, neighbor) {
+      // No boxes: the fit dropped this group from a narrow bar.
+      if (!label || !neighbor || !label.getClientRects().length || !neighbor.getClientRects().length) return 0;
+      const top = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().top;
+      };
+      return top(label) - top(neighbor);
+    }
+    // The envelope: its box and ink from the pseudo-element, and the space it
+    // really takes, from where the label's text starts.
+    function measureGlyph(host, pseudo, background) {
+      if (!host || !visible(host)) return null;
+      const style = getComputedStyle(host, pseudo);
+      const range = document.createRange();
+      range.selectNodeContents(host);
+      const text = range.getBoundingClientRect();
+      const box = host.getBoundingClientRect();
+      const separator = getComputedStyle(host, pseudo === "::after" ? "::before" : "::after");
+      const before = pseudo === "::after"
+        ? parseFloat(separator.width) + parseFloat(separator.marginLeft) + parseFloat(separator.marginRight)
+        : 0;
+      return {
+        text: host.textContent,
+        content: style.content,
+        width: parseFloat(style.width),
+        height: parseFloat(style.height),
+        masked: style.maskImage.startsWith("url("),
+        inFlow: style.position === "static" && style.display !== "none",
+        sameInk: style.backgroundColor === getComputedStyle(host).color,
+        contrast: resolvedContrast(style.backgroundColor, background),
+        lead: text.left - box.left - before,
+        hostHeight: box.height,
+      };
+    }
     function measureFooter(footer, view, background) {
       if (document.getAnimations) {
         try { document.getAnimations().forEach((anim) => { try { anim.finish(); } catch (ignored) {} }); } catch (ignored) {}
@@ -668,6 +724,19 @@
           square: Math.abs(icon.getBoundingClientRect().width - icon.getBoundingClientRect().height) <= 0.5,
           contrast: contrast(iconStyle.color, background),
         },
+        gmailGlyphs: {
+          group: measureGlyph(footer.querySelector('.bob-freshness-group[data-review-tier="gmail"]'), "::before", background),
+          context: measureGlyph(footer.querySelector('.bob-freshness-context[data-review-tier="gmail"]'), "::after", background),
+          // Pixels each label sits off its neighbor's line.
+          groupShift: labelShift(
+            footer.querySelector('.bob-freshness-group[data-review-tier="gmail"] .bob-freshness-group-label'),
+            footer.querySelector('.bob-freshness-group:not([data-review-tier="gmail"]) .bob-freshness-group-label'),
+          ),
+          contextShift: labelShift(context, due),
+          others: Array.from(footer.querySelectorAll('.bob-freshness-group:not([data-review-tier="gmail"])'))
+            .filter((token) => getComputedStyle(token, "::before").content !== "none").length,
+        },
+        answerTier: (footer.querySelector(".bob-freshness-answer") || { getAttribute: () => null }).getAttribute("data-review-tier"),
         elements: footer.querySelectorAll("img, b").length,
         dueContrast: textInk(due, background),
         contextContrast: textInk(context, background),
@@ -919,6 +988,7 @@
       for (const fixture of panelFixtures) {
         const section = document.createElement("section");
         section.className = "preview-case";
+        section.setAttribute("data-fixture", fixture.id);
         const heading = document.createElement("h2");
         heading.className = "preview-title";
         heading.textContent = fixture.title;

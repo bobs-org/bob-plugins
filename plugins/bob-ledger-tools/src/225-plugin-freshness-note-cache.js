@@ -950,6 +950,7 @@ function freshnessLookupFromEvaluated(evaluated) {
     state: safe.state,
     bucket: freshnessBucketForState(safe.state),
     tier: safe.tier || null,
+    baseTier: safe.baseTier || safe.tier || null,
     lane: safe.lane || null,
     fresh: safe.fresh,
     dueOn: safe.dueOn,

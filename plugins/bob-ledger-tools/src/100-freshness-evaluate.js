@@ -750,20 +750,27 @@ function freshnessRowKey(row) {
   return path + ":" + row.line;
 }
 
-// Walk tier order: PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING →
-// TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
-// `src/native/freshness/state.rs`.
+// Walk tier order: PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
+// RECURRING → TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
+// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers
+// `gmail`: that group is an overlay on the whole snapshot (`111`).
 const FRESHNESS_TIER_ORDER = {
   pre: 0,
-  new: 1,
-  projects: 2,
-  pending: 3,
-  next: 4,
-  recurring: 5,
-  tickler: 6,
-  rotten: 7,
-  post: 8,
+  gmail: 1,
+  new: 2,
+  projects: 3,
+  pending: 4,
+  next: 5,
+  recurring: 6,
+  tickler: 7,
+  rotten: 8,
+  post: 9,
 };
+
+// A zero count for every tier, in walk order.
+function freshnessEmptyTierCounts() {
+  return Object.fromEntries(Object.keys(FRESHNESS_TIER_ORDER).map((tier) => [tier, 0]));
+}
 
 // Project tracking-task identity is the exact `^prj` block ID.
 function freshnessTrackerFromRow(row) {
@@ -783,6 +790,9 @@ function freshnessTrackerFromRow(row) {
 function freshnessTierLabel(tier) {
   if (tier === "pre") {
     return "PRE";
+  }
+  if (tier === "gmail") {
+    return "GMAIL";
   }
   if (tier === "new") {
     return "NEW";

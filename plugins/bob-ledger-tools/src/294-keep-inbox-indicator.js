@@ -129,6 +129,12 @@ class BobLedgerToolsKeepInboxMixin {
       // The review footer owns its errors; the Keep item still mounts.
     }
     try {
+      // The review reads the mail index too, so it runs with or without the pill.
+      if (typeof this.setupGmailTasksIndex === "function") this.setupGmailTasksIndex();
+    } catch (error) {
+      // Without the index, email tasks wired by a child bullet keep their base group.
+    }
+    try {
       if (typeof this.setupGmailTasksIndicator === "function") this.setupGmailTasksIndicator();
     } catch (error) {
       // The Gmail task item never breaks the footer before it or Keep after it.

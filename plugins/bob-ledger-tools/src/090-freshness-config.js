@@ -4,7 +4,7 @@
 // `next_interval`, `rotten_daily_budget`, `decay`).
 // The removed `stale_daily_budget` key still supplies the budget for
 // one release with a deprecation lint.
-// Mirrors `docs/freshness.md` §§2-2a/4 in bob-cli (freshness namespace v14).
+// Mirrors `docs/freshness.md` §§2-2a/4 in bob-cli (freshness namespace v15).
 
 // Whether the compatible review-walk decision card is present: nav exposes
 // `api.freshnessDecayCard.version >= 2` (ungated handler contract). Version

@@ -12,6 +12,9 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     if (typeof this.teardownGmailTasksIndicator === "function") {
       this.teardownGmailTasksIndicator();
     }
+    if (typeof this.teardownGmailTasksIndex === "function") {
+      this.teardownGmailTasksIndex();
+    }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
     }
@@ -107,6 +110,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     }
     this.freshnessConfigCache = null;
     this.freshnessTasksGen = 0;
+    this.freshnessMailGen = 0;
     this.noteReadyMemo = null;
     this.noteReadyFrontGen = 0;
     this.noteReadyEligibilityReady = false;

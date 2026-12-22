@@ -160,7 +160,7 @@ test("obsolete reference interval keys are ignored and project config still vali
   assert.equal(coerceFreshnessConfig({ project_interval: 366 }).invalid, true);
 });
 
-test("references use ordinary keep decisions and the nine-tier queue shape", () => {
+test("references use ordinary keep decisions and the ten-tier queue shape", () => {
   const config = {
     ...CFG,
     decay: {
@@ -199,7 +199,7 @@ test("references use ordinary keep decisions and the nine-tier queue shape", () 
   assert.deepEqual(queue.map((entry) => entry.tier), ["new", "new", "rotten"]);
   const counts = freshnessCounts(rows, D, CFG);
   assert.deepEqual(Object.keys(counts.byTier), [
-    "pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
+    "pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
   ]);
   assert.equal(counts.walk, 3);
   assert.equal(counts.referencesDue, undefined);
@@ -349,12 +349,12 @@ test("CL8-CL12: nine tier order, checklist-only due counts, and completion seman
   assert.equal(helpers.freshnessEvaluate(missingWhenDone, D, CFG).tier, "pre");
 });
 
-test("freshness namespace v14 retains the tracker capability contract", () => {
+test("freshness namespace v15 retains the tracker capability contract", () => {
   withMissingConfig(() => {
     const plugin = new LedgerToolsPlugin(makeFreshnessApp({}), {});
     plugin.onload();
     try {
-      assert.equal(plugin.api.freshness.version, 14);
+      assert.equal(plugin.api.freshness.version, 15);
       assert.equal(plugin.api.freshness.perRungDecay, true);
       assert.equal(plugin.api.freshness.referenceReview, undefined);
       assert.equal(plugin.api.freshness.refTagIdentity, undefined);

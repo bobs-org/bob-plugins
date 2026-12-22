@@ -9242,6 +9242,266 @@ function restoreReopenedTaskReferencesInText(
   const text = sourceLines.map((line) => `${line.text}${line.ending}`).join("");
   return { text, changed: text !== String(sourceText || ""), restored };
 }
+// ---- src/081-today-task-links.js ----
+// Closed Task Links in today's `## Pomodoros` ledger
+// (plan:202612/ctrl_enter_ledger_links.md). Mirrors bob-cli's
+// `retire_completed_links` for the tasks one Ctrl+Enter closed. bob-cli owns
+// the shared cases in `tests/fixtures/ledger_retire/vectors.json`. Reconcile
+// stays the authority, so a rule bob applies beyond this pass is left to it.
+
+const TODAY_LINK_ENTRY_RE = /^-\s+\[([^\]]*)\]\s/;
+
+function todayLinkIsListChild(line) {
+  const indentation = tookIndentLen(line);
+  return indentation > 0 && TASK_FENCE_LIST_RE.test(line.slice(indentation));
+}
+
+// Exclusive block end. A blank line belongs only when deeper text follows.
+function todayLinkBlockEnd(lines, start, limit, indentation) {
+  let end = start + 1;
+  while (end < limit) {
+    if (tookIndentLen(lines[end]) <= indentation) {
+      if (lines[end].trim()) break;
+      const next = lines.slice(end + 1, limit).find((line) => line.trim());
+      if (next === undefined || tookIndentLen(next) <= indentation) break;
+    }
+    end += 1;
+  }
+  return end;
+}
+
+// Entries and link bullets of the ledger, or null without the section.
+// Cancelled entries are not entries here, so nothing under them is touched.
+function scanTodayLinkLedger(lines) {
+  const { fenced } = taskMarkdownIndex(lines, null);
+  const find = (from, pattern) => {
+    let line = from;
+    while (line < lines.length && (fenced.has(line) || !pattern.test(lines[line]))) line += 1;
+    return line;
+  };
+  const heading = find((taskFenceFrontmatterEnd(lines) ?? -1) + 1, POMODOROS_HEADING_RE);
+  if (heading >= lines.length) return null;
+  const end = find(heading + 1, LEVEL_TWO_HEADING_RE);
+  const entries = [];
+  const bullets = [];
+  for (let line = heading + 1; line < end; line += 1) {
+    const match = fenced.has(line) ? null : TODAY_LINK_ENTRY_RE.exec(lines[line]);
+    const mark = match && match[1].trim().toLowerCase();
+    if (!match || mark === "-") continue;
+    const entry = {
+      line,
+      end: todayLinkBlockEnd(lines, line, end, 0),
+      open: mark !== "x",
+      timed: pomodoroClockParseRange(lines[line]) !== null,
+      // The first unfenced list child, even plain prose; null when childless.
+      childIndentation: null,
+    };
+    entries.push(entry);
+    for (let at = line + 1; at < entry.end; at += 1) {
+      if (fenced.has(at) || !todayLinkIsListChild(lines[at])) continue;
+      const indentation = lines[at].slice(0, tookIndentLen(lines[at]));
+      if (entry.childIndentation === null) entry.childIndentation = indentation;
+      const links = isTaskLinkExclusionLine(lines[at]) ? [] : getBlockLinkTokenCandidates(lines[at]);
+      if (links.length === 0) continue;
+      bullets.push({
+        entry,
+        line: at,
+        end: todayLinkBlockEnd(lines, at, entry.end, indentation.length),
+        indentation,
+        dedicated: getPomodoroWorkLogTaskLinkTarget(lines[at]) !== null,
+        links,
+      });
+    }
+  }
+  return { heading, end, entries, bullets };
+}
+
+function todayLinkLines(text) {
+  return splitTextByLineEndings(text).map((line) => line.text);
+}
+
+// True when the line is a link bullet under an open entry: the lines the
+// Ctrl+Enter pass owns, so no other strike may touch them.
+function todayTaskLinkIsPlanned(text, line) {
+  const ledger = scanTodayLinkLedger(todayLinkLines(text));
+  return Boolean(ledger && ledger.bullets.some((bullet) => bullet.line === line && bullet.entry.open));
+}
+
+// Character range of the section, heading included, or null.
+function todayLinkSectionRange(text) {
+  const rows = splitTextByLineEndings(text);
+  const ledger = scanTodayLinkLedger(rows.map((row) => row.text));
+  if (!ledger) return null;
+  const length = (from, to) => rows.slice(from, to)
+    .reduce((sum, row) => sum + row.text.length + row.ending.length, 0);
+  const start = length(0, ledger.heading);
+  return { start, end: start + length(ledger.heading, ledger.end) };
+}
+
+// Status symbol of the one task line that owns the block ID. Null when the ID
+// is missing, ambiguous, or not on a checkbox.
+function todayLinkTaskSymbol(text, blockId) {
+  const lines = todayLinkLines(text);
+  const { fenced } = taskMarkdownIndex(lines, null);
+  const hits = lines.filter((line, at) => !fenced.has(at) && getTrailingBlockId(line) === blockId);
+  const status = hits.length === 1 ? getTaskStatusForLine(hits[0]) : null;
+  return status ? status.symbol : null;
+}
+
+function todayLinkIdentityKey(link, dailyPath, resolveLinkPath) {
+  const resolved = link.pathPart ? resolveLinkPath(link.pathPart, dailyPath) : dailyPath;
+  const path = resolved && typeof resolved === "object" ? resolved.path : resolved;
+  return path ? retirementIdentityKey(path, link.blockId) : null;
+}
+
+// Strike one link and drop its `!`. Every 🍅 before it goes, and a completed
+// destination gets one back unless the link was an embed or an unmarked strike.
+function retireTodayLinkToken(line, link, completedDestination) {
+  const spans = getStrikethroughSpans(line);
+  const exact = spans.find((span) => span.start === link.startIndex && span.end === link.endIndex);
+  const struck = rangeIsStruck(link.startIndex, link.endIndex, spans);
+  const start = exact ? exact.start - 2 : link.startIndex;
+  const end = exact ? exact.end + 2 : link.endIndex;
+  const prefix = getPomodoroMarkerPrefix(line, start);
+  const wikilink = line.slice(link.startIndex + (link.embedded ? 1 : 0), link.endIndex);
+  const marked = completedDestination && !link.embedded && (!struck || prefix.count > 0);
+  // A neighbouring `~~` would otherwise merge with the new strike.
+  const before = !struck && line.slice(0, link.startIndex).endsWith("~~") ? " " : "";
+  const after = !struck && line.startsWith("~~", link.endIndex) ? " " : "";
+  const token = struck && !exact ? wikilink : `~~${wikilink}~~`;
+  return line.slice(0, prefix.start) + before + (marked ? `${POMODORO_MARKER} ` : "") +
+    token + after + line.slice(end);
+}
+
+// Plan the pass over one note text. Pure. Links to `closed` under open entries
+// are struck; a dedicated one joins the running session, else the last
+// completed one. `touchedEntryLines` are the 1-based lines of surviving open
+// entries, and `lineFor` maps a cursor line into the new text.
+function planTodayTaskLinkRetirement(text, dailyPath, closed, resolveLinkPath) {
+  const source = String(text || "");
+  const rows = splitTextByLineEndings(source);
+  const lines = rows.map((row) => row.text);
+  const ledger = scanTodayLinkLedger(lines);
+  const unchanged = { text: source, changed: false, retired: [], touchedEntryLines: [], lineFor: (line) => line };
+  if (!ledger) return unchanged;
+
+  const wanted = new Set(Array.from(closed || []).map(({ path, blockId }) => retirementIdentityKey(path, blockId)));
+  const keyOf = (link) => todayLinkIdentityKey(link, dailyPath, resolveLinkPath);
+  const parents = ledger.entries.filter((entry) => entry.childIndentation !== null);
+  const target = parents.find((entry) => entry.open && entry.timed) ||
+    parents.filter((entry) => !entry.open).pop() || null;
+  // Duplicates are judged against the destination as it stood before the pass.
+  const there = new Set(ledger.bullets.filter((bullet) => bullet.entry === target)
+    .flatMap((bullet) => bullet.links.map(keyOf)));
+
+  const edits = new Map();
+  const dropped = new Set();
+  const moves = [];
+  const gone = [];
+  const touched = new Set();
+  const retired = new Set();
+  for (const bullet of ledger.bullets) {
+    const links = bullet.entry.open ? bullet.links.filter((link) => wanted.has(keyOf(link))) : [];
+    if (links.length === 0) continue;
+    const leaving = Boolean(target) && bullet.entry !== target && bullet.dedicated;
+    const duplicate = leaving && bullet.end === bullet.line + 1 && there.has(keyOf(links[0]));
+    let next = lines[bullet.line];
+    for (const link of links.slice().reverse()) {
+      next = retireTodayLinkToken(next, link, leaving && !target.open);
+    }
+    if (!leaving && next === lines[bullet.line]) continue;
+    touched.add(bullet.entry);
+    links.forEach((link) => retired.add(keyOf(link)));
+    if (duplicate) {
+      dropped.add(bullet.line);
+      gone.push(bullet);
+      continue;
+    }
+    edits.set(bullet.line, next);
+    if (!leaving) continue;
+    touched.add(target);
+    // A nested bullet already travels inside its parent's block.
+    if (moves.length > 0 && bullet.line < moves[moves.length - 1].end) continue;
+    moves.push(bullet);
+    gone.push(bullet);
+  }
+  if (touched.size === 0) return unchanged;
+
+  const rowAt = (from) => ({ from, text: edits.get(from) ?? lines[from], ending: rows[from].ending });
+  const carried = [];
+  const removed = new Set(dropped);
+  for (const bullet of moves) {
+    for (let at = bullet.line; at < bullet.end; at += 1) {
+      removed.add(at);
+      if (dropped.has(at)) continue;
+      const row = rowAt(at);
+      if (row.text.startsWith(bullet.indentation)) {
+        row.text = target.childIndentation + row.text.slice(bullet.indentation.length);
+      }
+      carried.push(row);
+    }
+  }
+  let output = [];
+  for (let at = 0; at <= lines.length; at += 1) {
+    if (target && at === target.end) output.push(...carried);
+    if (at < lines.length && !removed.has(at)) output.push(rowAt(at));
+  }
+
+  // Entries keep their order, so ordinals pair each one with its old self.
+  // Only an entry this pass emptied goes, with whatever text it still holds.
+  const rescanned = scanTodayLinkLedger(output.map((row) => row.text));
+  const emptied = new Set();
+  rescanned.entries.forEach((entry, ordinal) => {
+    if (entry.childIndentation !== null || !touched.has(ledger.entries[ordinal])) return;
+    touched.delete(ledger.entries[ordinal]);
+    for (let at = entry.line; at < entry.end; at += 1) emptied.add(at);
+  });
+  output = output.filter((_row, at) => !emptied.has(at));
+
+  // Every line but the last needs an ending; the last keeps the file's own.
+  const ending = source.includes("\r\n") ? "\r\n" : "\n";
+  output.forEach((row, at) => {
+    row.ending = at === output.length - 1 ? rows[rows.length - 1].ending : row.ending || ending;
+  });
+
+  const placed = new Map(output.map((row, at) => [row.from, at]));
+  const lineFor = (line) => {
+    const block = gone.find((bullet) => line >= bullet.line && line < bullet.end);
+    if (!block && placed.has(line)) return placed.get(line);
+    // A second Ctrl+Enter on the row or a plain child could close the session,
+    // so prefer a sibling link, then the inert section heading.
+    const siblings = block ? ledger.bullets.filter((bullet) =>
+      bullet.entry === block.entry && bullet.dedicated &&
+      bullet.indentation === block.indentation && !removed.has(bullet.line)) : [];
+    const sibling = siblings.find((bullet) => bullet.line >= block.end) || siblings[siblings.length - 1];
+    return placed.get(sibling ? sibling.line : ledger.heading);
+  };
+  const next = output.map((row) => row.text + row.ending).join("");
+  return {
+    text: next,
+    changed: next !== source,
+    retired: [...retired],
+    touchedEntryLines: [...touched].filter((entry) => entry.open)
+      .map((entry) => placed.get(entry.line) + 1).sort((left, right) => left - right),
+    lineFor,
+  };
+}
+
+// Cursor line after putting a remembered section back: the reopened task's
+// planned link when the cursor was on that task, else the same line of text.
+function todayLinkRestoredLine(before, after, line, linksTask) {
+  const from = todayLinkLines(before);
+  const to = todayLinkLines(after);
+  const old = scanTodayLinkLedger(from);
+  const ledger = scanTodayLinkLedger(to);
+  if (line < old.heading) return line;
+  if (line >= old.end) return line + ledger.end - old.end;
+  const planned = linksTask(from[line]) &&
+    ledger.bullets.find((bullet) => bullet.entry.open && linksTask(to[bullet.line]));
+  if (planned) return planned.line;
+  const same = to.indexOf(from[line], ledger.heading);
+  return same >= 0 && same < ledger.end ? same : ledger.heading;
+}
 // ---- src/084-project-parent.js ----
 // Project-parent parsing and resolution (docs/task-dependencies.md §13).
 // Keep this pure so the cycler can mirror reconcile without metadataCache.
@@ -24207,8 +24467,8 @@ class TaskStatusCyclerReferencesMixin {
     if (reopened.length === 0) {
       return Promise.resolve({ restored: 0, failures: [] });
     }
-    const run = () =>
-      this.restoreReopenedTaskReferencesNow(reopened, context || {});
+    const run = () => this.restoreTodayTaskLinksNow(reopened, context || {})
+      .then(() => this.restoreReopenedTaskReferencesNow(reopened, context || {}));
     return this.enqueueTaskReferenceMutation(run);
   }
 
@@ -24340,6 +24600,7 @@ class TaskStatusCyclerReferencesMixin {
         snoozed = { removedCount: 0 };
       }
       const retirement = await this.retireClosedTaskReferencesNow(closed, context || {});
+      await this.retireTodayTaskLinksNow(closed, context || {});
       let successorNotice = null;
       try {
         successorNotice = this.presentSuccessorModel(successors, context || {});
@@ -34450,6 +34711,7 @@ class TaskStatusCyclerCompletionLinksMixin {
     if (!this.beginCtrlEnterTaskGesture()) return { resolved: true, changed: false };
     const gesture = {
       ...options,
+      todayLinksPath: this.todayLinksGesturePath(),
       successorNoticeBox: options.successorNoticeBox || {},
       successorJumpBox: options.successorJumpBox || {},
       ...(options.reviewOrigin ? {
@@ -34528,6 +34790,10 @@ class TaskStatusCyclerCompletionLinksMixin {
       originPath: activePath,
       ctrlEnterLink: !originDay || originDay === readTookTodaySnapshot(this.tookCaptureApi())?.day,
     };
+    this.addTodayLinksContext(context, options);
+    // The today-links pass keeps this row current when it moves lines above it.
+    const selection = { editor, candidate };
+    context.todayLinksSelection = selection;
     // Resolve from the agreed live target when open in another pane.
     // Saving an old buffer after a vault-only close could undo the close.
     let targetContext = context;
@@ -34585,7 +34851,7 @@ class TaskStatusCyclerCompletionLinksMixin {
           await this.unstrikeActiveSelectedTaskBlockLink(
             editor,
             activePath,
-            candidate,
+            selection.candidate,
           );
         } catch (error) {
           // Best effort: the reopen already landed; a missed unstrike is cosmetic.
@@ -34641,6 +34907,13 @@ class TaskStatusCyclerCompletionLinksMixin {
       item && item.path === resolvedTarget.file.path && item.blockId === resolvedTarget.blockId,
     );
     const choice = options.rootClosed && options.tookChoice;
+    this.addTodayLinksContext(context, options, resolvedTarget.file.path);
+    // The today-links pass owns a planned link, even when it refuses to write.
+    const planned = activePath === context.todayLinksPath &&
+      !(choice && choice.dayPath === activePath) &&
+      todayTaskLinkIsPlanned(
+        editor.getValue(), this.findActiveSelectedTaskBlockLinkLine(editor, candidate).targetLine,
+      );
     const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
       ...context,
       reqCloseOwners: result.reqCloseOwners || [],
@@ -34651,9 +34924,9 @@ class TaskStatusCyclerCompletionLinksMixin {
     if (order.finalized?.successors?.resolved) options.successorNoticeBox.excludeRefs = order.finalized.successors.resolved;
 
     const handedBullet = choice && choice.dayPath === activePath && choice.bulletLine === candidate.activeLine;
-    if (options.rootClosed && !handedBullet && !onDependencyLine && !candidate.snoozedRow) {
+    if (options.rootClosed && !planned && !handedBullet && !onDependencyLine && !candidate.snoozedRow) {
       try {
-        await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
+        await this.strikeActiveSelectedTaskBlockLink(editor, activePath, selection.candidate);
       } catch (_error) {
         // Best effort: the close already landed; a missed strike is cosmetic.
       }
@@ -35002,6 +35275,7 @@ class TaskStatusCyclerSnoozedCompletionMixin {
         joinHistory: true,
       });
       if (applied && applied.applied) {
+        this.noteTodayLinksOwnEdit(context, editor);
         return { removedCount: plan.detachedSubtrees.length, failures: [] };
       }
       if (String(editor.getValue() || "") !== before) {
@@ -35022,6 +35296,7 @@ class TaskStatusCyclerSnoozedCompletionMixin {
         const current = editor.getLine(cursor.line) || "";
         editor.setCursor({ line: cursor.line, ch: Math.min(cursor.ch, current.length) });
       }
+      this.noteTodayLinksOwnEdit(context, editor);
       return { removedCount: plan.detachedSubtrees.length, failures: [] };
     }
 
@@ -36232,6 +36507,7 @@ class TaskStatusCyclerTookLifecycleMixin {
   }
 
   addTookFinalizationContext(context, options, localIdentity, closing) {
+    this.addTodayLinksContext(context, options, context.activePath);
     if (!closing || !options || options.ctrlEnterGesture !== true ||
       !options.tookChoice || options.tookChoice.status !== "accepted") return;
     context.successorNoticeTarget = "return";
@@ -36383,6 +36659,7 @@ class TaskStatusCyclerTookLifecycleMixin {
     const options = {
       ctrlEnterGesture: true,
       ctrlEnterView: view,
+      todayLinksPath: this.todayLinksGesturePath(),
       openingKeys: ["Control", "Enter"],
       blockedRoot: true,
       successorNoticeBox,
@@ -36504,6 +36781,284 @@ class TaskStatusCyclerTookLifecycleMixin {
       return true;
     } catch (_error) {
       return false;
+    }
+  }
+}
+// ---- src/164c-plugin-today-links.js ----
+// Ctrl+Enter applies bob's completed-link retirement to today's ledger inside
+// the gesture (plan:202612/ctrl_enter_ledger_links.md). It runs once, in the
+// reference queue, after successor picks and before any jump or walk step.
+// `todayLinksPath` on a gesture's options and context is both the opt-in and
+// the day it started on. Nothing here throws or shows a notice: whatever a
+// refused write leaves behind is reconcile's to repair.
+
+// Replace only the changed lines, in one undo step.
+function applyTodayLinkEdit(editor, before, after, lineFor, joinHistory) {
+  const shared = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shared && before[start] === after[start]) start += 1;
+  let tail = 0;
+  while (tail < shared - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  // Widen to whole lines so an emoji or a CRLF pair is never split.
+  start = start > 0 ? before.lastIndexOf("\n", start - 1) + 1 : 0;
+  const newline = before.indexOf("\n", before.length - tail);
+  tail = newline < 0 ? 0 : before.length - newline;
+  const insert = after.slice(start, after.length - tail);
+
+  const lines = todayLinkLines(after);
+  const cursor = editor.getCursor();
+  const line = Math.min(lineFor(cursor.line), lines.length - 1);
+  const position = { line, ch: Math.min(cursor.ch, lines[line].length) };
+  const cm = editor.cm;
+  if (cm && typeof cm.dispatch === "function" && cm.state?.doc?.length === before.length && !before.includes("\r")) {
+    const offset = lines.slice(0, line).reduce((sum, text) => sum + text.length + 1, position.ch);
+    cm.dispatch({
+      changes: { from: start, to: before.length - tail, insert },
+      selection: { anchor: offset },
+      // CodeMirror joins a compose event to the preceding undo step.
+      userEvent: joinHistory ? "input.type.compose" : "bob.todayLinks",
+    });
+    return;
+  }
+  const from = snoozeEditorPosition(before, start);
+  const to = snoozeEditorPosition(before, before.length - tail);
+  if (typeof editor.transaction === "function") {
+    editor.transaction({ changes: [{ from, to, text: insert }], selection: { from: position } });
+    return;
+  }
+  editor.replaceRange(insert, from, to);
+  editor.setCursor(position);
+}
+
+class TaskStatusCyclerTodayLinksMixin {
+  todayLinksGesturePath() {
+    try {
+      return todayDailyPath(this.app) || "";
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  // Carry the opt-in into a finalize or reopen context. `wrotePath` is the note
+  // the gesture just edited; in today's own note that edit is the preceding one.
+  addTodayLinksContext(context, options, wrotePath) {
+    if (!options || !options.todayLinksPath) return;
+    context.todayLinksPath = options.todayLinksPath;
+    if (wrotePath === context.todayLinksPath && context.activePath === wrotePath) {
+      this.noteTodayLinksOwnEdit(context, context.editor);
+    }
+  }
+
+  noteTodayLinksOwnEdit(context, editor) {
+    context.todayLinksOwnEdit = { editor, text: editor.getValue() };
+  }
+
+  todayLinksResolver() {
+    const resolver = cyclerTookMetadataResolver(this.app);
+    return (linkPath, originPath) => resolver.resolve(originPath, linkPath);
+  }
+
+  // Live editors showing `path`: the gesture's own, then the active pane, then
+  // the rest. Read from the workspace every time, since a pane can close or
+  // load another note. A reading view shows the saved file, and its hidden
+  // editor may be out of date, so it does not count.
+  todayLinksEditors(path, context) {
+    const workspace = this.app && this.app.workspace;
+    const views = [];
+    if (workspace && typeof workspace.getActiveViewOfType === "function") {
+      views.push(workspace.getActiveViewOfType(MarkdownView));
+    }
+    if (workspace && typeof workspace.getLeavesOfType === "function") {
+      for (const leaf of workspace.getLeavesOfType("markdown")) views.push(leaf && leaf.view);
+    }
+    const editors = new Set(views
+      .filter((view) => view && view.file && view.file.path === path &&
+        view.editor && typeof view.editor.getValue === "function" &&
+        !(typeof view.getMode === "function" && view.getMode() === "preview"))
+      .map((view) => view.editor));
+    return editors.has(context.editor)
+      ? [...new Set([context.editor, ...editors])]
+      : [...editors];
+  }
+
+  // Current text of a note, or null when it is missing or its panes disagree.
+  async readTodayLinksNote(path, context) {
+    const texts = this.todayLinksEditors(path, context).map((editor) => editor.getValue());
+    if (texts.length > 0) return texts.every((text) => text === texts[0]) ? texts[0] : null;
+    const file = this.app.vault.getAbstractFileByPath(path);
+    const text = file ? await this.app.vault.read(file) : null;
+    return typeof text === "string" ? text : null;
+  }
+
+  async todayLinksTaskSymbol(identity, path, dayText, context) {
+    const text = identity.path === path ? dayText : await this.readTodayLinksNote(identity.path, context);
+    return typeof text === "string" ? todayLinkTaskSymbol(text, identity.blockId) : null;
+  }
+
+  // A status written to disk reaches the note's open pane a moment later. Give
+  // it that moment instead of trusting the pane's old text.
+  async settleTodayLinksPanes(identities, context, reached) {
+    const { vault } = this.app;
+    for (const { path, blockId } of identities) {
+      const shows = (text) => reached(todayLinkTaskSymbol(String(text || ""), blockId));
+      const stale = () => this.todayLinksEditors(path, context).some((editor) => !shows(editor.getValue()));
+      for (let wait = 0; wait < 10 && stale(); wait += 1) {
+        if (!shows(await vault.read(vault.getAbstractFileByPath(path)))) break;
+        await new Promise((resolve) => { setTimeout(resolve, 20); });
+      }
+    }
+  }
+
+  async doneTodayLinkIdentities(identities, path, dayText, context) {
+    const done = [];
+    for (const identity of identities) {
+      if (await this.todayLinksTaskSymbol(identity, path, dayText, context) === "x") done.push(identity);
+    }
+    return done;
+  }
+
+  async retireTodayTaskLinksNow(closedIdentities, context = {}) {
+    const closed = normalizeTaskReferenceIdentities(closedIdentities);
+    // Closing a task again, by any gesture, outdates what its last close did.
+    for (const identity of closed) this.takeTodayLinksReceipt(identity);
+    const path = context.todayLinksPath;
+    if (!path || closed.length === 0) return;
+    try {
+      const wanted = this.closedTaskRetirementIdentities(closed, context, path);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (await this.retireTodayTaskLinksOnce(wanted, path, context) !== "conflict") return;
+      }
+      console.error("Left today's Task Links to reconcile: the note kept changing", path);
+    } catch (error) {
+      console.error("Could not retire today's Task Links", error);
+    }
+  }
+
+  async retireTodayTaskLinksOnce(wanted, path, context) {
+    if (this.todayLinksGesturePath() !== path) return "stopped";
+    if (!this.app.vault.getAbstractFileByPath(path)) return "stopped";
+    await this.settleTodayLinksPanes(wanted, context, (symbol) => symbol === "x");
+    const before = await this.readTodayLinksNote(path, context);
+    if (before === null) return "stopped";
+    const done = await this.doneTodayLinkIdentities(wanted, path, before, context);
+    const plan = planTodayTaskLinkRetirement(before, path, done, this.todayLinksResolver());
+    if (!plan.changed) return "unchanged";
+    const after = await this.agreeTodayLinkEntries(plan, path);
+    const still = await this.doneTodayLinkIdentities(done, path, before, context);
+    if (still.length !== done.length) return "conflict";
+    const outcome = await this.writeTodayLinksNote(path, before, after, context, plan.lineFor);
+    if (outcome === "written") this.rememberTodayLinksReceipt(path, plan.retired, before, after);
+    return outcome;
+  }
+
+  // Let the open entries this pass changed match the links they still hold.
+  async agreeTodayLinkEntries(plan, path) {
+    try {
+      const themes = getSuccessorTaskThemesApi(this.app);
+      if (
+        plan.touchedEntryLines.length === 0 ||
+        !themes || typeof themes.agreeLedgerEntries !== "function" ||
+        typeof themes.available !== "function" || themes.available()?.available !== true
+      ) return plan.text;
+      const outcome = await themes.agreeLedgerEntries({
+        content: plan.text, path, entryLines: plan.touchedEntryLines,
+      });
+      const unknown = Array.isArray(outcome.unrepaired) &&
+        outcome.unrepaired.some((item) => item && item.code === "unknown_link");
+      // Agreement only renames rows; the cursor and receipt rely on that.
+      return !unknown && typeof outcome.content === "string" &&
+        todayLinkLines(outcome.content).length === todayLinkLines(plan.text).length
+        ? outcome.content
+        : plan.text;
+    } catch (_error) {
+      return plan.text;
+    }
+  }
+
+  // Write once, only over the exact planned input. "conflict" left the note
+  // untouched and is worth one retry; "stopped" is not.
+  async writeTodayLinksNote(path, before, after, context, lineFor) {
+    if (this.todayLinksGesturePath() !== path) return "stopped";
+    const editors = this.todayLinksEditors(path, context);
+    if (editors.length > 0) {
+      if (editors.some((editor) => editor.getValue() !== before)) return "conflict";
+      const editor = editors[0];
+      const own = context.todayLinksOwnEdit;
+      const selection = context.todayLinksSelection;
+      const selected = selection && selection.editor === editor
+        ? this.findActiveSelectedTaskBlockLinkLine(editor, selection.candidate).targetLine
+        : null;
+      applyTodayLinkEdit(editor, before, after, lineFor, Boolean(own && own.editor === editor && own.text === before));
+      if (editor.getValue() !== after) return "stopped";
+      if (selected !== null) {
+        selection.candidate = { ...selection.candidate, activeLine: lineFor(selected) };
+      }
+      return "written";
+    }
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file) return "stopped";
+    let written = false;
+    await this.app.vault.process(file, (text) => {
+      if (
+        text !== before || this.todayLinksEditors(path, context).length > 0 ||
+        this.todayLinksGesturePath() !== path
+      ) return text;
+      written = true;
+      return after;
+    });
+    return written ? "written" : "conflict";
+  }
+
+  // In-memory section bytes around the last close of one task, so reopening it
+  // the same day can put the plan back. Took keeps its own receipts.
+  rememberTodayLinksReceipt(path, retired, before, after) {
+    if (retired.length !== 1) return;
+    const section = (text) => {
+      const range = todayLinkSectionRange(text);
+      return text.slice(range.start, range.end);
+    };
+    this.todayLinksReceipts = this.todayLinksReceipts || new Map();
+    this.todayLinksReceipts.set(retired[0], {
+      day: formatLocalDate(), path, before: section(before), after: section(after),
+    });
+  }
+
+  takeTodayLinksReceipt(identity) {
+    const receipts = this.todayLinksReceipts;
+    if (!receipts) return null;
+    const day = formatLocalDate();
+    for (const [key, receipt] of receipts) {
+      if (receipt.day !== day) receipts.delete(key);
+    }
+    const key = retirementIdentityKey(identity.path, identity.blockId);
+    const receipt = receipts.get(key) || null;
+    receipts.delete(key);
+    return receipt;
+  }
+
+  async restoreTodayTaskLinksNow(reopenedIdentities, context = {}) {
+    const path = context.todayLinksPath;
+    for (const identity of normalizeTaskReferenceIdentities(reopenedIdentities)) {
+      const receipt = this.takeTodayLinksReceipt(identity);
+      if (!receipt || receipt.path !== path) continue;
+      try {
+        const reopened = (symbol) => DEPENDENCY_OPEN_TASK_SYMBOLS.has(symbol);
+        await this.settleTodayLinksPanes([identity], context, reopened);
+        const before = await this.readTodayLinksNote(path, context);
+        const range = before === null ? null : todayLinkSectionRange(before);
+        if (!range || before.slice(range.start, range.end) !== receipt.after) continue;
+        const symbol = await this.todayLinksTaskSymbol(identity, path, before, context);
+        if (!reopened(symbol)) continue;
+        const after = before.slice(0, range.start) + receipt.before + before.slice(range.end);
+        const resolve = this.todayLinksResolver();
+        const wanted = retirementIdentityKey(identity.path, identity.blockId);
+        const linksTask = (line) => getBlockLinkTokenCandidates(line)
+          .some((link) => todayLinkIdentityKey(link, path, resolve) === wanted);
+        await this.writeTodayLinksNote(path, before, after, context,
+          (line) => todayLinkRestoredLine(before, after, line, linksTask));
+      } catch (error) {
+        console.error("Could not restore today's Task Links", error);
+      }
     }
   }
 }
@@ -38889,6 +39444,7 @@ class TaskStatusCyclerTaskRecurCloseMixin {
     if (!identity && !(reqCloseOwners && reqCloseOwners.length > 0)) return { successorNotice: null };
     const context = { editor, activePath, reqCloseOwners };
     const active = options && typeof options === "object" ? options : {};
+    this.addTodayLinksContext(context, active, activePath);
     if (active.successorNoticeTarget === "return") {
       context.successorNoticeTarget = "return";
       if (active.successorNoticeBox && typeof active.successorNoticeBox === "object") {
@@ -38971,6 +39527,7 @@ class TaskStatusCyclerTaskRecurCloseMixin {
       const identity = closedTaskIdentity(activeFile && activeFile.path, taskStatus.lineText);
       if (identity) {
         const context = { editor, activePath: activeFile && activeFile.path };
+        this.addTodayLinksContext(context, options, context.activePath);
         try {
           await this.restoreReopenedTaskReferences([identity], context);
         } catch (_error) {
@@ -51188,6 +51745,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerTookCaptureMixin,
   TaskStatusCyclerTookCaptureSettleMixin,
   TaskStatusCyclerTookLifecycleMixin,
+  TaskStatusCyclerTodayLinksMixin,
   TaskStatusCyclerSnoozedCompletionMixin,
   TaskStatusCyclerEventTaskClockMixin,
   TaskStatusCyclerPomodoroClockMixin,
@@ -51354,6 +51912,7 @@ module.exports.helpers = {
   isExcludedSuccessorVaultPath,
   successorDefaultIsInbox,
   planSuccessors,
+  planTodayTaskLinkRetirement,
   normalizeSuccessorSelection,
   successorFnv1aHex,
   successorDigestForTask,

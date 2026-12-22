@@ -65,6 +65,7 @@ class TaskStatusCyclerTookLifecycleMixin {
   }
 
   addTookFinalizationContext(context, options, localIdentity, closing) {
+    this.addTodayLinksContext(context, options, context.activePath);
     if (!closing || !options || options.ctrlEnterGesture !== true ||
       !options.tookChoice || options.tookChoice.status !== "accepted") return;
     context.successorNoticeTarget = "return";
@@ -216,6 +217,7 @@ class TaskStatusCyclerTookLifecycleMixin {
     const options = {
       ctrlEnterGesture: true,
       ctrlEnterView: view,
+      todayLinksPath: this.todayLinksGesturePath(),
       openingKeys: ["Control", "Enter"],
       blockedRoot: true,
       successorNoticeBox,

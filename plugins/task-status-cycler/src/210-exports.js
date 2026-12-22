@@ -141,6 +141,7 @@ module.exports.helpers = {
   isExcludedSuccessorVaultPath,
   successorDefaultIsInbox,
   planSuccessors,
+  planTodayTaskLinkRetirement,
   normalizeSuccessorSelection,
   successorFnv1aHex,
   successorDigestForTask,

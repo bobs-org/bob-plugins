@@ -12,6 +12,7 @@ class TaskStatusCyclerCompletionLinksMixin {
     if (!this.beginCtrlEnterTaskGesture()) return { resolved: true, changed: false };
     const gesture = {
       ...options,
+      todayLinksPath: this.todayLinksGesturePath(),
       successorNoticeBox: options.successorNoticeBox || {},
       successorJumpBox: options.successorJumpBox || {},
       ...(options.reviewOrigin ? {
@@ -90,6 +91,10 @@ class TaskStatusCyclerCompletionLinksMixin {
       originPath: activePath,
       ctrlEnterLink: !originDay || originDay === readTookTodaySnapshot(this.tookCaptureApi())?.day,
     };
+    this.addTodayLinksContext(context, options);
+    // The today-links pass keeps this row current when it moves lines above it.
+    const selection = { editor, candidate };
+    context.todayLinksSelection = selection;
     // Resolve from the agreed live target when open in another pane.
     // Saving an old buffer after a vault-only close could undo the close.
     let targetContext = context;
@@ -147,7 +152,7 @@ class TaskStatusCyclerCompletionLinksMixin {
           await this.unstrikeActiveSelectedTaskBlockLink(
             editor,
             activePath,
-            candidate,
+            selection.candidate,
           );
         } catch (error) {
           // Best effort: the reopen already landed; a missed unstrike is cosmetic.
@@ -203,6 +208,13 @@ class TaskStatusCyclerCompletionLinksMixin {
       item && item.path === resolvedTarget.file.path && item.blockId === resolvedTarget.blockId,
     );
     const choice = options.rootClosed && options.tookChoice;
+    this.addTodayLinksContext(context, options, resolvedTarget.file.path);
+    // The today-links pass owns a planned link, even when it refuses to write.
+    const planned = activePath === context.todayLinksPath &&
+      !(choice && choice.dayPath === activePath) &&
+      todayTaskLinkIsPlanned(
+        editor.getValue(), this.findActiveSelectedTaskBlockLinkLine(editor, candidate).targetLine,
+      );
     const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
       ...context,
       reqCloseOwners: result.reqCloseOwners || [],
@@ -213,9 +225,9 @@ class TaskStatusCyclerCompletionLinksMixin {
     if (order.finalized?.successors?.resolved) options.successorNoticeBox.excludeRefs = order.finalized.successors.resolved;
 
     const handedBullet = choice && choice.dayPath === activePath && choice.bulletLine === candidate.activeLine;
-    if (options.rootClosed && !handedBullet && !onDependencyLine && !candidate.snoozedRow) {
+    if (options.rootClosed && !planned && !handedBullet && !onDependencyLine && !candidate.snoozedRow) {
       try {
-        await this.strikeActiveSelectedTaskBlockLink(editor, activePath, candidate);
+        await this.strikeActiveSelectedTaskBlockLink(editor, activePath, selection.candidate);
       } catch (_error) {
         // Best effort: the close already landed; a missed strike is cosmetic.
       }

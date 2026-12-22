@@ -58,6 +58,7 @@ class TaskStatusCyclerSnoozedCompletionMixin {
         joinHistory: true,
       });
       if (applied && applied.applied) {
+        this.noteTodayLinksOwnEdit(context, editor);
         return { removedCount: plan.detachedSubtrees.length, failures: [] };
       }
       if (String(editor.getValue() || "") !== before) {
@@ -78,6 +79,7 @@ class TaskStatusCyclerSnoozedCompletionMixin {
         const current = editor.getLine(cursor.line) || "";
         editor.setCursor({ line: cursor.line, ch: Math.min(cursor.ch, current.length) });
       }
+      this.noteTodayLinksOwnEdit(context, editor);
       return { removedCount: plan.detachedSubtrees.length, failures: [] };
     }
 

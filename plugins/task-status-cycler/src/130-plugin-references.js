@@ -35,8 +35,8 @@ class TaskStatusCyclerReferencesMixin {
     if (reopened.length === 0) {
       return Promise.resolve({ restored: 0, failures: [] });
     }
-    const run = () =>
-      this.restoreReopenedTaskReferencesNow(reopened, context || {});
+    const run = () => this.restoreTodayTaskLinksNow(reopened, context || {})
+      .then(() => this.restoreReopenedTaskReferencesNow(reopened, context || {}));
     return this.enqueueTaskReferenceMutation(run);
   }
 
@@ -168,6 +168,7 @@ class TaskStatusCyclerReferencesMixin {
         snoozed = { removedCount: 0 };
       }
       const retirement = await this.retireClosedTaskReferencesNow(closed, context || {});
+      await this.retireTodayTaskLinksNow(closed, context || {});
       let successorNotice = null;
       try {
         successorNotice = this.presentSuccessorModel(successors, context || {});

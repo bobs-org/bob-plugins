@@ -170,6 +170,7 @@ class TaskStatusCyclerTaskRecurCloseMixin {
     if (!identity && !(reqCloseOwners && reqCloseOwners.length > 0)) return { successorNotice: null };
     const context = { editor, activePath, reqCloseOwners };
     const active = options && typeof options === "object" ? options : {};
+    this.addTodayLinksContext(context, active, activePath);
     if (active.successorNoticeTarget === "return") {
       context.successorNoticeTarget = "return";
       if (active.successorNoticeBox && typeof active.successorNoticeBox === "object") {
@@ -252,6 +253,7 @@ class TaskStatusCyclerTaskRecurCloseMixin {
       const identity = closedTaskIdentity(activeFile && activeFile.path, taskStatus.lineText);
       if (identity) {
         const context = { editor, activePath: activeFile && activeFile.path };
+        this.addTodayLinksContext(context, options, context.activePath);
         try {
           await this.restoreReopenedTaskReferences([identity], context);
         } catch (_error) {

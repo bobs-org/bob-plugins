@@ -124,10 +124,11 @@ function reviewIsChecklistTier(tier) {
 }
 
 // Machine walk tier for a queue entry: v4 `tier` (plus `projects`,
-// legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers, and
-// the v9 `recurring` tier), else the legacy v3 `state` mapping
+// legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers,
+// the v9 `recurring` tier, and `gmail`), else the legacy v3 `state` mapping
 // (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
-// `tickler` for a v7 ledger api. Returns "".
+// `tickler` for a v7 ledger api. Returns "". This is where the row walks;
+// `reviewEntryAnswerTier` says what its keys do.
 function reviewEntryMachineTier(entry) {
   const tier =
     entry && typeof entry.tier === "string"
@@ -135,6 +136,7 @@ function reviewEntryMachineTier(entry) {
       : "";
   if (
     tier === "pre" ||
+    tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
     tier === "pending" ||
@@ -189,6 +191,7 @@ function reviewEntryHasTierRanks(entry) {
 function reviewIsCommitmentTier(tier) {
   return (
     tier === "pre" ||
+    tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
     tier === "pending" ||
@@ -809,8 +812,8 @@ function matchReviewRecurringCursor(queue, cursor) {
 }
 
 // Remaining walk counts after excluding handled keys: `{ commitments,
-// rotten, post, pre }`. Commitments are the PRE/NEW/PROJECTS/PENDING/
-// NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
+// rotten, post, pre }`. Commitments are the PRE/GMAIL/NEW/PROJECTS/
+// PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
 // only when marked from a freshness namespace <=10. POST is the closing tier.
 function reviewWalkRemaining(queue, excludedKeys) {
   const excluded =

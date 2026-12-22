@@ -42270,6 +42270,7 @@ function rottenKeepRungPreposition(rung) {
 
 // Whether the row is on its rung's due tier: PENDING for WIP, NEXT for
 // Next, ROTTEN/TICKLER for Ready and P-levels (`docs/freshness.md` §2a).
+// Pass the answer tier, so a GMAIL row counts as in its base group.
 function rottenKeepIsDueRung(lane, tier) {
   if (lane === "pending") return tier === "pending";
   if (lane === "next") return tier === "next";
@@ -42349,7 +42350,7 @@ function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, prio
   const uncounted = { counted: false, keepsBefore, keepsAfter: keepsBefore, rung: null };
   if (isPomodoroFreshnessLedgerLine(raw)) return uncounted;
   if (!match || !match.ok || !match.entry || typeof stamper !== "function") return uncounted;
-  if (!rottenKeepIsDueRung(match.entry.lane, reviewEntryMachineTier(match.entry))) return uncounted;
+  if (!rottenKeepIsDueRung(match.entry.lane, reviewEntryAnswerTier(match.entry))) return uncounted;
   if (match.entry.returnedBy === "unblocked" || isToday === true ||
       freshStampLineHasToday(raw, dateText) ||
       !classifyFreshStampTarget(raw).ok) return uncounted;
@@ -97234,7 +97235,7 @@ class BobNavigationHotkeysQuickRollPreviewMixin {
       const preview = quickRollPreviewForLine({
         content,
         line: resolved.line,
-        tier: reviewEntryMachineTier(entry),
+        tier: reviewEntryAnswerTier(entry),
       });
       if (!preview || preview.ok !== true) {
         return "";
@@ -111881,10 +111882,11 @@ function reviewIsChecklistTier(tier) {
 }
 
 // Machine walk tier for a queue entry: v4 `tier` (plus `projects`,
-// legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers, and
-// the v9 `recurring` tier), else the legacy v3 `state` mapping
+// legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers,
+// the v9 `recurring` tier, and `gmail`), else the legacy v3 `state` mapping
 // (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
-// `tickler` for a v7 ledger api. Returns "".
+// `tickler` for a v7 ledger api. Returns "". This is where the row walks;
+// `reviewEntryAnswerTier` says what its keys do.
 function reviewEntryMachineTier(entry) {
   const tier =
     entry && typeof entry.tier === "string"
@@ -111892,6 +111894,7 @@ function reviewEntryMachineTier(entry) {
       : "";
   if (
     tier === "pre" ||
+    tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
     tier === "pending" ||
@@ -111946,6 +111949,7 @@ function reviewEntryHasTierRanks(entry) {
 function reviewIsCommitmentTier(tier) {
   return (
     tier === "pre" ||
+    tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
     tier === "pending" ||
@@ -112566,8 +112570,8 @@ function matchReviewRecurringCursor(queue, cursor) {
 }
 
 // Remaining walk counts after excluding handled keys: `{ commitments,
-// rotten, post, pre }`. Commitments are the PRE/NEW/PROJECTS/PENDING/
-// NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
+// rotten, post, pre }`. Commitments are the PRE/GMAIL/NEW/PROJECTS/
+// PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
 // only when marked from a freshness namespace <=10. POST is the closing tier.
 function reviewWalkRemaining(queue, excludedKeys) {
   const excluded =
@@ -112715,6 +112719,79 @@ function applyReviewJumpRepeat(step, walkList, direction, repeatRaw) {
 // anchors without before/after keys keep the rank-skip behavior forward,
 // mirrored backward. Extra counted steps continue from that one-step
 // landing on the same walk list; `originTier` stays the one-step origin.
+// ---- src/472-review-gmail-rows.js ----
+// GMAIL review rows (`docs/freshness.md` §4 in bob-cli). GMAIL only moves a
+// due email task in the walk: its keys keep acting on the group it came
+// from, which Ledger Tools reports as `baseTier`.
+
+// The group that decides what a key does on this row: the base group when
+// the entry carries one, else its walk group. Older ledgers send no base
+// group, so their rows act as before. Returns "" for an unknown group.
+function reviewEntryAnswerTier(entry) {
+  const base = entry && typeof entry.baseTier === "string" ? entry.baseTier : "";
+  return (
+    (base && reviewEntryMachineTier({ ...entry, tier: base })) ||
+    reviewEntryMachineTier(entry)
+  );
+}
+
+// Time since `turnSince`, rounded like the reply badge: `now`, `5m`, `2h`,
+// `9d`; "" when the date is missing or unreadable.
+function reviewMailAge(turnSince, nowMs) {
+  const then = Date.parse(String(turnSince || "").trim().replace(" ", "T"));
+  if (!Number.isFinite(then)) {
+    return "";
+  }
+  const minutes = Math.max(0, Math.round((nowMs - then) / 60000));
+  if (minutes < 60) {
+    return minutes < 1 ? "now" : `${minutes}m`;
+  }
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+// Why a confirmed row with no newer reply is due again.
+function reviewMailDueAgainText(entry, todayText) {
+  if (reviewEntryAnswerTier(entry) === "tickler") {
+    if (
+      entry.returnedBy === "scheduled" &&
+      /(?:^|\s)#awaiting_reply(?![\w/-])/.test(String(entry.originalMarkdown || ""))
+    ) {
+      return "Follow-up due";
+    }
+    const today = reviewParseDayNumber(todayText);
+    const due = reviewParseDayNumber(entry.dueOn);
+    const days = today !== null && due !== null ? today - due : 0;
+    return days > 0 ? `Returned ${days}d ago` : "Returned today";
+  }
+  const overdue = Number.isFinite(entry.daysOverdue)
+    ? Math.floor(entry.daysOverdue)
+    : 0;
+  return overdue > 0 ? `Stale ${overdue}d` : "Stale";
+}
+
+// Landing detail for a GMAIL row, in the envelope tooltip's words:
+// `↩ Ada · 9d`, `New · Ada`, `Follow-up due · Ada`, `Stale 2d · Ada`. A lane
+// row adds `in NEXT` or `in WIP`, because Alt+N applies there. Used only
+// when Ledger Tools' `reviewEntryView` is missing or fails.
+function reviewMailDetail(entry, todayText, nowMs = Date.now()) {
+  const mail = entry && entry.mail && typeof entry.mail === "object" ? entry.mail : {};
+  const who = typeof mail.who === "string"
+    ? mail.who.split(/\r?\n/)[0].replace(/::/g, ":").trim()
+    : "";
+  const base = reviewEntryAnswerTier(entry);
+  const parts = [];
+  if (mail.reply === true) {
+    const age = reviewMailAge(mail.turnSince, nowMs);
+    parts.push(...(who ? [`↩ ${who}`, age] : [`↩ ${age}`.trim()]));
+  } else {
+    parts.push(base === "new" ? "New" : reviewMailDueAgainText(entry, todayText), who);
+  }
+  if (base === "next" || base === "pending") {
+    parts.push(base === "next" ? "in NEXT" : "in WIP");
+  }
+  return parts.filter(Boolean).join(" · ");
+}
 // ---- src/473-window-hint-view.js ----
 // Pure painter for the Ctrl+W window-prefix hint. Renders only from the view
 // model plus rects; no workspace access. Reuses one DOM tree, never throws.
@@ -114893,7 +114970,8 @@ function resolveReviewQueueLine(content, entry) {
 // `Review {rank}/{total} · {TIER} {tierRank}/{tierTotal} · {detail}`:
 // NEW has no detail; PROJECTS names the empty-project confirmation;
 // PENDING/NEXT name the confirmation age; TICKLER names the return
-// date; ROTTEN names the overdue age and interval (or `due today`).
+// date; ROTTEN names the overdue age and interval (or `due today`);
+// GMAIL names the reason and the sender.
 // Lane tiers add a second line with the keep/release/today actions.
 // Legacy v3 entries keep today's state text.
 function formatReviewJumpNoticeFromView(entry, rank, total, options = {}) {
@@ -114965,7 +115043,9 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     const tier = reviewEntryMachineTier(entry);
     const head = `Review ${rank}/${total} · ${label} ${entry.tierRank}/${entry.tierTotal}`;
     let detail = "";
-    if ((tier === "projects" || tier === "references") && trackers) {
+    if (tier === "gmail") {
+      detail = reviewMailDetail(entry, todayText);
+    } else if ((tier === "projects" || tier === "references") && trackers) {
       const fresh =
         entry && typeof entry.fresh === "string" && entry.fresh
           ? entry.fresh
@@ -115032,15 +115112,16 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
       detail = "closeout";
     }
     const lines = [detail ? `${head} · ${detail}` : head];
-    if (options.omitActionHint !== true && tier === "pending") {
+    const answerTier = reviewEntryAnswerTier(entry);
+    if (options.omitActionHint !== true && answerTier === "pending") {
       lines.push("Still pending? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today");
-    } else if (options.omitActionHint !== true && tier === "next") {
+    } else if (options.omitActionHint !== true && answerTier === "next") {
       lines.push("Still next? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today");
-    } else if (options.omitActionHint !== true && tier === "recurring") {
+    } else if (options.omitActionHint !== true && answerTier === "recurring") {
       lines.push("Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · ]s skip");
-    } else if (options.omitActionHint !== true && tier === "pre") {
+    } else if (options.omitActionHint !== true && answerTier === "pre") {
       lines.push("Ctrl+Enter done · ]s skip");
-    } else if (options.omitActionHint !== true && tier === "post") {
+    } else if (options.omitActionHint !== true && answerTier === "post") {
       lines.push("Ctrl+Enter done · closes the review");
     }
     const wrapped =
@@ -115434,7 +115515,7 @@ function matchFreshStampExactEntry(queueBefore, ref) {
   if (entry.lane !== "pending" && entry.lane !== "next" && entry.lane !== "ready") {
     return Object.freeze({ ok: false, entry, reason: "lane" });
   }
-  const tier = reviewEntryMachineTier(entry);
+  const tier = reviewEntryAnswerTier(entry);
   const due = typeof rottenKeepIsDueRung === "function"
     ? rottenKeepIsDueRung(entry.lane, tier)
     : entry.lane === "ready" && (tier === "rotten" || tier === "tickler");
@@ -115665,6 +115746,7 @@ function createCopyCardTaskScopeApi() {
 // identity helpers; never writes and never walks the `]w` lane model.
 const REVIEW_GROUP_TIER_ORDER = Object.freeze([
   "pre",
+  "gmail",
   "new",
   "projects",
   "pending",
@@ -176780,7 +176862,7 @@ module.exports.helpers = {
   reviewFreshnessSupportsChecklistTiers,
   reviewFreshnessSupportsRecurringTier,
   REVIEW_RECURRING_TIER_NOTICE,
-  reviewEntryMachineTier,
+  reviewEntryMachineTier, reviewEntryAnswerTier, reviewMailDetail,
   reviewEntryTierLabel,
   reviewQueueEntryKey,
   reviewIsChecklistTier,

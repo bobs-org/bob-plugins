@@ -470,7 +470,7 @@ class BobNavigationHotkeysQuickRollPreviewMixin {
       const preview = quickRollPreviewForLine({
         content,
         line: resolved.line,
-        tier: reviewEntryMachineTier(entry),
+        tier: reviewEntryAnswerTier(entry),
       });
       if (!preview || preview.ok !== true) {
         return "";

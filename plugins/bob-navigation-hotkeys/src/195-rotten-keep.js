@@ -31,6 +31,7 @@ function rottenKeepRungPreposition(rung) {
 
 // Whether the row is on its rung's due tier: PENDING for WIP, NEXT for
 // Next, ROTTEN/TICKLER for Ready and P-levels (`docs/freshness.md` §2a).
+// Pass the answer tier, so a GMAIL row counts as in its base group.
 function rottenKeepIsDueRung(lane, tier) {
   if (lane === "pending") return tier === "pending";
   if (lane === "next") return tier === "next";
@@ -110,7 +111,7 @@ function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, prio
   const uncounted = { counted: false, keepsBefore, keepsAfter: keepsBefore, rung: null };
   if (isPomodoroFreshnessLedgerLine(raw)) return uncounted;
   if (!match || !match.ok || !match.entry || typeof stamper !== "function") return uncounted;
-  if (!rottenKeepIsDueRung(match.entry.lane, reviewEntryMachineTier(match.entry))) return uncounted;
+  if (!rottenKeepIsDueRung(match.entry.lane, reviewEntryAnswerTier(match.entry))) return uncounted;
   if (match.entry.returnedBy === "unblocked" || isToday === true ||
       freshStampLineHasToday(raw, dateText) ||
       !classifyFreshStampTarget(raw).ok) return uncounted;

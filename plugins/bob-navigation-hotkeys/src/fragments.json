@@ -215,6 +215,7 @@
   "460-install-picker-mixins.js",
   "469-ctrl-modifiers.js",
   "470-keydown-and-freshness.js",
+  "472-review-gmail-rows.js",
   "473-window-hint-view.js",
   "474-section-map-view.js",
   "475-leaf-switch-guard.js",

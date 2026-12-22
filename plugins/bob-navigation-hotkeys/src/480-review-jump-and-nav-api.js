@@ -270,7 +270,8 @@ function resolveReviewQueueLine(content, entry) {
 // `Review {rank}/{total} · {TIER} {tierRank}/{tierTotal} · {detail}`:
 // NEW has no detail; PROJECTS names the empty-project confirmation;
 // PENDING/NEXT name the confirmation age; TICKLER names the return
-// date; ROTTEN names the overdue age and interval (or `due today`).
+// date; ROTTEN names the overdue age and interval (or `due today`);
+// GMAIL names the reason and the sender.
 // Lane tiers add a second line with the keep/release/today actions.
 // Legacy v3 entries keep today's state text.
 function formatReviewJumpNoticeFromView(entry, rank, total, options = {}) {
@@ -342,7 +343,9 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     const tier = reviewEntryMachineTier(entry);
     const head = `Review ${rank}/${total} · ${label} ${entry.tierRank}/${entry.tierTotal}`;
     let detail = "";
-    if ((tier === "projects" || tier === "references") && trackers) {
+    if (tier === "gmail") {
+      detail = reviewMailDetail(entry, todayText);
+    } else if ((tier === "projects" || tier === "references") && trackers) {
       const fresh =
         entry && typeof entry.fresh === "string" && entry.fresh
           ? entry.fresh
@@ -409,15 +412,16 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
       detail = "closeout";
     }
     const lines = [detail ? `${head} · ${detail}` : head];
-    if (options.omitActionHint !== true && tier === "pending") {
+    const answerTier = reviewEntryAnswerTier(entry);
+    if (options.omitActionHint !== true && answerTier === "pending") {
       lines.push("Still pending? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today");
-    } else if (options.omitActionHint !== true && tier === "next") {
+    } else if (options.omitActionHint !== true && answerTier === "next") {
       lines.push("Still next? Ctrl+Alt+F keep · Alt+N release · Ctrl+Shift+Enter today");
-    } else if (options.omitActionHint !== true && tier === "recurring") {
+    } else if (options.omitActionHint !== true && answerTier === "recurring") {
       lines.push("Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · ]s skip");
-    } else if (options.omitActionHint !== true && tier === "pre") {
+    } else if (options.omitActionHint !== true && answerTier === "pre") {
       lines.push("Ctrl+Enter done · ]s skip");
-    } else if (options.omitActionHint !== true && tier === "post") {
+    } else if (options.omitActionHint !== true && answerTier === "post") {
       lines.push("Ctrl+Enter done · closes the review");
     }
     const wrapped =
@@ -811,7 +815,7 @@ function matchFreshStampExactEntry(queueBefore, ref) {
   if (entry.lane !== "pending" && entry.lane !== "next" && entry.lane !== "ready") {
     return Object.freeze({ ok: false, entry, reason: "lane" });
   }
-  const tier = reviewEntryMachineTier(entry);
+  const tier = reviewEntryAnswerTier(entry);
   const due = typeof rottenKeepIsDueRung === "function"
     ? rottenKeepIsDueRung(entry.lane, tier)
     : entry.lane === "ready" && (tier === "rotten" || tier === "tickler");

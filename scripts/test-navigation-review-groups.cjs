@@ -49,6 +49,7 @@ const {
 const DAY = "2026-10-29";
 const TIERS = [
   "pre",
+  "gmail",
   "new",
   "projects",
   "pending",
@@ -120,7 +121,7 @@ function rowsForTiers(tiers, perTier = 2) {
   return rows;
 }
 
-function nineTierQueue() {
+function tenTierQueue() {
   return rowsForTiers(TIERS, 2);
 }
 
@@ -150,6 +151,7 @@ function firstOf(queue, tier, tierRank = 1) {
 test("canonical group order includes legacy references between tickler and rotten", () => {
   assert.deepEqual(REVIEW_GROUP_TIER_ORDER, [
     "pre",
+    "gmail",
     "new",
     "projects",
     "pending",
@@ -162,9 +164,9 @@ test("canonical group order includes legacy references between tickler and rotte
   ]);
 });
 
-test("nine current tiers: both directions from first, middle, and last rows land on group row one", () => {
-  const queue = nineTierQueue();
-  assert.equal(reviewGroupOccupiedTiers(queue).length, 9);
+test("ten current tiers: both directions from first, middle, and last rows land on group row one", () => {
+  const queue = tenTierQueue();
+  assert.equal(reviewGroupOccupiedTiers(queue).length, 10);
   for (const tier of TIERS) {
     const first = firstOf(queue, tier, 1);
     const last = firstOf(queue, tier, 2);
@@ -279,7 +281,7 @@ test("no origin: ]S first occupied, [S last occupied, initial entry is not a wra
 });
 
 test("origin prefers a live cursor row over the previous landing", () => {
-  const queue = nineTierQueue();
+  const queue = tenTierQueue();
   const pending = firstOf(queue, "pending", 2);
   const next = firstOf(queue, "next", 1);
   const current = reviewWalkCurrentRef(next, next.path, DAY);
@@ -294,7 +296,7 @@ test("origin prefers a live cursor row over the previous landing", () => {
 });
 
 test("off-queue cursor uses a live same-day current task", () => {
-  const queue = nineTierQueue();
+  const queue = tenTierQueue();
   const next = firstOf(queue, "next", 2);
   const current = reviewWalkCurrentRef(next, next.path, DAY);
   const plan = jump(queue, 1, {
@@ -497,7 +499,7 @@ test("pinned origin on retry recomputes from the original group, not the failed 
 });
 
 test("rank and total count remaining unanswered rows, including visited ones", () => {
-  const queue = nineTierQueue();
+  const queue = tenTierQueue();
   const next = firstOf(queue, "next", 2);
   const landing = buildReviewAnchor(queue, [next.key], next.rank, DAY);
   const plan = jump(queue, 1, {
@@ -593,7 +595,7 @@ function attachVimReviewView(plugin, vim, filePath) {
 }
 
 test("jumpToDueTask groupJump lands once, records a landing anchor, and never writes", async () => {
-  const queue = nineTierQueue();
+  const queue = tenTierQueue();
   const origin = firstOf(queue, "next", 2);
   const { plugin, seen } = groupMethodHarness({
     queues: [queue],
@@ -610,7 +612,7 @@ test("jumpToDueTask groupJump lands once, records a landing anchor, and never wr
 });
 
 test("groupJump bypasses return-to-current and wins over endpoint", async () => {
-  const queue = nineTierQueue();
+  const queue = tenTierQueue();
   const currentRow = firstOf(queue, "pending", 1);
   const { plugin, seen } = groupMethodHarness({
     queues: [queue],
@@ -656,7 +658,7 @@ test("stale group retry pins the original origin; a vanished target recomputes f
 });
 
 test("empty reread, repeated staleness, hard failure, missing API, and busy lock", async () => {
-  const queue = nineTierQueue();
+  const queue = tenTierQueue();
   const origin = firstOf(queue, "next");
   const empty = groupMethodHarness({
     queues: [queue, []],
@@ -826,7 +828,7 @@ test("]S from ROTTEN lands on POST row one with remaining counts and no skip-com
 });
 
 test("lowercase ]s continues from a group landing; a landing is not an answer", () => {
-  const queue = nineTierQueue();
+  const queue = tenTierQueue();
   const origin = firstOf(queue, "next", 2);
   const grouped = jump(queue, 1, { cursor: cursorFor(origin) });
   assert.equal(grouped.entry.tier, "recurring");

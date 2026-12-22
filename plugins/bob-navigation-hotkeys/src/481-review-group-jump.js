@@ -3,6 +3,7 @@
 // identity helpers; never writes and never walks the `]w` lane model.
 const REVIEW_GROUP_TIER_ORDER = Object.freeze([
   "pre",
+  "gmail",
   "new",
   "projects",
   "pending",

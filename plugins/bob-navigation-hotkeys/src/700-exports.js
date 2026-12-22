@@ -465,7 +465,7 @@ module.exports.helpers = {
   reviewFreshnessSupportsChecklistTiers,
   reviewFreshnessSupportsRecurringTier,
   REVIEW_RECURRING_TIER_NOTICE,
-  reviewEntryMachineTier,
+  reviewEntryMachineTier, reviewEntryAnswerTier, reviewMailDetail,
   reviewEntryTierLabel,
   reviewQueueEntryKey,
   reviewIsChecklistTier,

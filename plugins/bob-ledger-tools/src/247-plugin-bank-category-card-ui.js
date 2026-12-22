@@ -292,6 +292,9 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
     this.subscriptionRow = match || null;
     this.subscriptionContext = match && match.subscription ? match.subscription : null;
     this.subscriptionCandidate = Boolean(match && match.subscription_candidate === true && !match.subscription);
+    if (typeof this.pluginRef?.bankCategoryRowFlagged === "function" && this.context?.cardRow) {
+      this.context.cardRow.flagged = this.pluginRef.bankCategoryRowFlagged(this.context, report);
+    }
     if (this.didInteract) {
       this.paint();
       return false;

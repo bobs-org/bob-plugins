@@ -316,6 +316,7 @@ test("Category Card openCardFlagModal forwards fallbackContext and Flag Card clo
   const context = plugin.bankCategoryContextAt(editor, view, 6);
   assert.ok(context);
   let catPaints = 0;
+  let painted = null;
   const catModal = new h.BankCategoryCardModal(app, {
     plugin,
     mode: "close",
@@ -324,7 +325,13 @@ test("Category Card openCardFlagModal forwards fallbackContext and Flag Card clo
   });
   catModal.editor = editor;
   catModal.view = view;
-  catModal.paint = () => { catPaints += 1; };
+  const paintCard = catModal.paint;
+  catModal.paint = () => {
+    catPaints += 1;
+    painted = paintDoc().root;
+    catModal.contentEl = painted;
+    paintCard.call(catModal);
+  };
   plugin.bankCategoryModal = catModal;
 
   // Empty basket + cursor on line 0 (heading/frontmatter) -> fallbackContext still targets row 6!
@@ -342,9 +349,91 @@ test("Category Card openCardFlagModal forwards fallbackContext and Flag Card clo
   assert.equal(catPaints, 1);
   assert.equal(catModal.context.capture.lineText, "- [ ] $4.79 Corner Cafe [[cash#^flag-12345678|⚑]] ^bank-aaaa1111");
   assert.equal(catModal.context.token.flagLinks.length, 1);
+  assert.match(painted.textContent, /⚑ flagged/);
 
   plugin.teardownBankFlagging();
   plugin.teardownBankActions();
+});
+
+// Open a real Category Card on `row` and return the chips it paints.
+function renderedChips(row, { cached = null, report = null, basketRow = null } = {}) {
+  const monthPath = "bank/2026-12.md";
+  const other = "- [ ] $8.00 Market [[cash#^flag-0000000f|⚑]] ^bank-bbbb2222";
+  const editor = new TransactionEditor(
+    ["---", "month: 2026-12", "---", "", "## Wed Dec 16", row, other].join("\n"),
+    { line: 5, ch: 0 },
+  );
+  const view = { editor, file: { path: monthPath } };
+  const app = {
+    vault: { getAbstractFileByPath: () => null, getMarkdownFiles: () => [] },
+    workspace: { getActiveFile: () => view.file, getActiveViewOfType: () => view, getLeavesOfType: () => [], on: () => ({}) },
+    metadataCache: { getFileCache: () => null },
+    plugins: { plugins: {} },
+  };
+  const plugin = new LedgerToolsPlugin(app);
+  plugin.setupBankFlagging();
+  plugin.bankCategoryCachedReport = () => cached;
+  if (basketRow) plugin.bankFlagToggleFromContext(plugin.bankCategoryContextAt(editor, view, basketRow));
+  const modal = new h.BankCategoryCardModal(app, {
+    plugin, mode: "close", categories: CATEGORIES, context: plugin.bankCategoryContextAt(editor, view, 6),
+  });
+  const { root } = paintDoc();
+  modal.contentEl = root;
+  if (report) modal.setReport(report);
+  else modal.paint();
+  const chips = [];
+  const visit = (node) => {
+    if (node.className === "bob-bank-category-chip") chips.push(node.textContent);
+    node.children.forEach(visit);
+  };
+  visit(root);
+  plugin.teardownBankFlagging();
+  return chips;
+}
+
+test("Category Card paints ⚑ flagged from the row itself, whatever the report says", () => {
+  const ROW = "- [ ] $4.79 Corner Cafe";
+  const ID = "^bank-aaaa1111";
+  const link = (id) => `[[cash#^flag-${id}|⚑]]`;
+  const reportWith = (statuses, extra = {}) => ({
+    categories: CATEGORIES,
+    days: [{ path: "bank/2026-12.md", date: "2026-12-16", rows: [{
+      id: "aaaa1111", line: 6, cents: -479, payee: "Corner Cafe",
+      flag_tasks: Object.entries(statuses).map(([id, status]) => ({
+        target: "cash", path: "cash.md", id: `flag-${id}`, status, title: "",
+      })),
+      ...extra,
+    }] }],
+  });
+  const FLAGGED = ["⚑ flagged"];
+
+  // An already fresh editor, before any report.
+  assert.deepEqual(renderedChips(`${ROW} ${link("00000001")} ${ID}`), FLAGGED);
+  // A stale report, cached or arriving late, knows nothing of the new link.
+  const stale = reportWith({}, { flagged: false });
+  assert.deepEqual(renderedChips(`${ROW} ${link("00000001")} ${ID}`, { cached: stale, report: stale }), FLAGGED);
+  // A stale report also cannot flag a row whose link is gone.
+  const old = reportWith({ "00000001": "open" }, { flagged: true });
+  assert.deepEqual(renderedChips(`${ROW} ${ID}`, { cached: old, report: old }), []);
+
+  const pair = `${ROW} ${link("00000001")} ${link("00000002")} ${ID}`;
+  for (const [second, expected] of [["open", FLAGGED], ["missing", FLAGGED], ["cancelled", []], ["done", []]]) {
+    const report = reportWith({ "00000001": "done", "00000002": second });
+    assert.deepEqual(renderedChips(pair, { cached: report }), expected, `cached done + ${second}`);
+    assert.deepEqual(renderedChips(pair, { report }), expected, `reported done + ${second}`);
+  }
+
+  // Bare marks stay flagged next to a closed inquiry.
+  const closed = reportWith({ "00000001": "done" });
+  assert.deepEqual(renderedChips(`${ROW} ⚑ ${ID}`, { report: closed }), FLAGGED);
+  assert.deepEqual(renderedChips(`${ROW} ${link("00000001")} !! ${ID}`, { report: closed }), FLAGGED);
+
+  // Marking or flagging some other row leaves this one alone.
+  assert.deepEqual(renderedChips(`${ROW} ${ID}`, { basketRow: 7, report: stale }), ["⚑ staged"]);
+
+  // Typed rows match the report by path and line.
+  const typed = reportWith({ "00000001": "done" }, { id: null });
+  assert.deepEqual(renderedChips(`${ROW} ${link("00000001")}`, { report: typed }), []);
 });
 
 test("api.bank v3 exposes claimRowFlag, toggleRowFlagMark, and stagedFlagSummary", () => {

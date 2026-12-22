@@ -118452,6 +118452,64 @@ function bankFlagCollectExistingTasks(options = {}) {
     a.title.localeCompare(b.title));
   return out;
 }
+// ---- src/241oba-plugin-bank-flag-focus.js ----
+// Focus snapshots for the Bank Flag Card. A repaint replaces every control, so
+// the card remembers the focused one by its `data-flag-*` identity and finds
+// its successor afterwards.
+
+const BANK_FLAG_FOCUS_ATTRS = [
+  "data-flag-title-input",
+  "data-flag-note-input",
+  "data-flag-picker-input",
+  "data-flag-picker-route",
+  "data-flag-home",
+  "data-flag-home-other",
+  "data-flag-tab",
+  "data-flag-existing-target",
+  "data-flag-submit",
+  "data-flag-remove",
+  "data-flag-open-existing",
+  "data-flag-drop-overlap",
+];
+
+// `where` is `inside`, `outside` (another panel owns focus), or `none` (focus
+// fell to the body, as it does when the focused control is removed).
+function bankFlagCaptureFocus(content) {
+  try {
+    const doc = content && content.ownerDocument;
+    const active = doc ? doc.activeElement : null;
+    if (!active || active === doc.body) return { where: "none" };
+    if (!content.contains(active)) return { where: "outside" };
+    const attr = BANK_FLAG_FOCUS_ATTRS.find((name) => active.getAttribute(name) !== null) || null;
+    const snapshot = { where: "inside", attr, value: attr ? active.getAttribute(attr) : null, selection: null };
+    if (Number.isInteger(active.selectionStart) && Number.isInteger(active.selectionEnd)) {
+      snapshot.selection = [active.selectionStart, active.selectionEnd, active.selectionDirection || "none"];
+    }
+    return snapshot;
+  } catch (_) {
+    return { where: "none" };
+  }
+}
+
+// False means the caller should focus the card's primary field instead.
+function bankFlagRestoreFocus(content, snapshot) {
+  if (!snapshot || snapshot.where === "none") return false;
+  if (snapshot.where === "outside") return true;
+  if (!snapshot.attr) return false;
+  try {
+    // Row keys hold raw note text, so compare values instead of building a selector.
+    const node = Array.from(content.querySelectorAll(`[${snapshot.attr}]`))
+      .find((entry) => entry.getAttribute(snapshot.attr) === snapshot.value);
+    if (!node || node.disabled === true) return false;
+    node.focus();
+    if (snapshot.selection && typeof node.setSelectionRange === "function") {
+      node.setSelectionRange(...snapshot.selection);
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 // ---- src/241ob-plugin-bank-flag-modal.js ----
 // Keyboard-first Bank Flag Card modal (`bob-key-card` shell).
 // Supports removable marked rows, overlap warnings (`warn_allow_second`),
@@ -118459,6 +118517,8 @@ function bankFlagCollectExistingTasks(options = {}) {
 // pills (`fixed_cash` default + `kelly`/recent + `Other…` area/project
 // picker), `nav.api.proseField` note completion, `bobCardWireCloseKeys`
 // (`Esc` / `Ctrl+[` / `q`), and `Enter` (stay) / `Shift+Enter` (jump).
+// While a write runs the card is `busy`: it takes no keys, clicks, or edits
+// and cannot be dismissed.
 
 function bankFlagModalBase() {
   if (typeof Modal === "function") return Modal;
@@ -118551,7 +118611,11 @@ class BankFlagCardModal extends bankFlagModalBase() {
     this.submitBtnEl = null;
     this.submitJumpBtnEl = null;
     this.proseBinding = null;
-    this.escapeScopeRef = null;
+    this.appendTabEl = null;
+    this.existingHostEl = null;
+    this.painted = false;
+    this.lateExistingTasks = null;
+    this.keyScopeRef = null;
     this.keyDownListener = (event) => this.handleKeyDown(event);
   }
 
@@ -118605,13 +118669,12 @@ class BankFlagCardModal extends bankFlagModalBase() {
       this.contentEl?.addClass?.("bob-key-card");
       if (this.scope && typeof this.scope.register === "function") {
         try {
-          this.escapeScopeRef = this.scope.register([], "Escape", (event) => {
-            bobCardConsume(event);
-            this.handleBackOut(event);
-            return false;
-          });
+          // First, because the close-key handler answers `true` for keys it
+          // leaves alone, and a defined answer stops later handlers.
+          this.keyScopeRef = this.scope.register(null, null, (event) =>
+            (this.handleKeyDown(event) ? false : undefined));
         } catch (_) {
-          this.escapeScopeRef = null;
+          this.keyScopeRef = null;
         }
         if (typeof bobCardWireCloseKeys === "function") {
           bobCardWireCloseKeys(this, {
@@ -118619,7 +118682,9 @@ class BankFlagCardModal extends bankFlagModalBase() {
           });
         }
       }
-      this.contentEl?.addEventListener?.("keydown", this.keyDownListener, true);
+      if (!this.keyScopeRef) {
+        this.contentEl?.addEventListener?.("keydown", this.keyDownListener, true);
+      }
     } catch (_) {}
     this.paint();
     this.focusPrimaryControl(true);
@@ -118632,11 +118697,11 @@ class BankFlagCardModal extends bankFlagModalBase() {
     }
     this.detachProseField();
     try {
-      if (this.escapeScopeRef && this.scope && typeof this.scope.unregister === "function") {
-        this.scope.unregister(this.escapeScopeRef);
+      if (this.keyScopeRef && this.scope && typeof this.scope.unregister === "function") {
+        this.scope.unregister(this.keyScopeRef);
       }
     } catch (_) {}
-    this.escapeScopeRef = null;
+    this.keyScopeRef = null;
     try {
       if (typeof bobCardUnwireCloseKeys === "function") bobCardUnwireCloseKeys(this);
     } catch (_) {}
@@ -118646,6 +118711,32 @@ class BankFlagCardModal extends bankFlagModalBase() {
     try {
       this.plugin?.bankFlagModalClosed?.(this);
     } catch (_) {}
+  }
+
+  // Obsidian's × and backdrop call this too, so a write in flight holds it.
+  close() {
+    if (this.busy) return;
+    super.close();
+  }
+
+  // For plugin unload, which cannot wait for a write.
+  forceClose() {
+    this.busy = false;
+    this.close();
+  }
+
+  // Obsidian binds Escape to this method before `onOpen` runs.
+  onEscapeKey(event) {
+    bobCardConsume(event);
+    this.handleBackOut(event);
+    return false;
+  }
+
+  // Click handlers go through here so none can act while a write runs.
+  bindClick(node, action) {
+    node?.addEventListener?.("click", () => {
+      if (!this.busy && !this.closed) action();
+    });
   }
 
   focusPrimaryControl(selectText = false) {
@@ -118667,7 +118758,9 @@ class BankFlagCardModal extends bankFlagModalBase() {
     } catch (_) {}
   }
 
+  // One layer at a time: the note's `[[` popup, the home picker, the card.
   handleBackOut(event) {
+    if (this.busy) return true;
     if (this.proseBinding?.handle) {
       try {
         if (this.proseBinding.handle.backOut?.(event) === true) return true;
@@ -118680,25 +118773,46 @@ class BankFlagCardModal extends bankFlagModalBase() {
       this.focusPrimaryControl(false);
       return true;
     }
-    if (!this.busy) {
-      this.persistDraft();
-      this.close();
-    }
+    this.persistDraft();
+    this.close();
     return true;
   }
 
   setExistingTasks(tasks) {
     if (this.closed || !Array.isArray(tasks)) return;
+    if (this.busy) {
+      this.lateExistingTasks = tasks;
+      return;
+    }
     this.existingTasks = tasks.slice();
     const stillExists = this.existingTasks.some((task) => task.targetSpec === this.selectedExistingTarget);
     if (!stillExists) {
       const firstEligible = this.existingTasks.find((task) => !task.alreadyLinkedToSelected) || this.existingTasks[0] || null;
       this.selectedExistingTarget = firstEligible ? firstEligible.targetSpec : "";
     }
-    if (!this.homePickerOpen) this.paint();
+    this.refreshExistingTasks();
+  }
+
+  // Update the count and list in place. The fields stay, so typing, the caret,
+  // and an open `[[` popup survive a late list reply or a selection move.
+  refreshExistingTasks() {
+    if (this.homePickerOpen) return;
+    if (this.appendTabEl) this.appendTabEl.textContent = this.appendTabLabel();
+    if (this.mode !== "append" || !this.existingHostEl) return;
+    const focus = bankFlagCaptureFocus(this.contentEl);
+    this.paintExistingItems();
+    this.syncSubmitDisabled();
+    if (focus.attr === "data-flag-existing-target" && !bankFlagRestoreFocus(this.contentEl, focus)) {
+      this.focusPrimaryControl(false);
+    }
+  }
+
+  appendTabLabel() {
+    return `↳ Add to existing · ${this.existingTasks.length}`;
   }
 
   removeRow(rowKey) {
+    if (this.busy) return false;
     const index = this.rows.findIndex((row) => bankFlagRowKey(row) === rowKey);
     if (index < 0) return false;
     this.rows.splice(index, 1);
@@ -118722,13 +118836,14 @@ class BankFlagCardModal extends bankFlagModalBase() {
 
   selectHome(route) {
     const clean = bankFlagRouteFromPath(route);
-    if (!clean) return;
+    if (!clean || this.busy) return;
     this.selectedHome = clean;
     this.errorMessage = "";
     this.paint();
   }
 
   toggleMode(nextMode = null) {
+    if (this.busy) return;
     const target = nextMode || (this.mode === "new" ? "append" : "new");
     if (target === "append" && this.existingTasks.length === 0) {
       this.mode = "append";
@@ -118848,6 +118963,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
       return true;
     }
     if (event.key === "Enter") {
+      if (event.target?.getAttribute?.("data-flag-picker-route")) return false;
       bobCardConsume(event);
       const picked = items[this.homePickerSelected] || null;
       if (picked) {
@@ -118861,51 +118977,48 @@ class BankFlagCardModal extends bankFlagModalBase() {
     return false;
   }
 
+  // True when the card used the key. Anything else keeps its native meaning:
+  // typing, Tab, and Enter on a focused button.
   handleKeyDown(event) {
-    if (!event || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-    if (this.homePickerOpen) {
-      this.handleHomePickerKey(event);
-      return;
+    if (!event || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return false;
+    if (this.busy) {
+      bobCardConsume(event);
+      return true;
     }
-    if (this.handleProseKeyDown(event)) return;
+    if (this.homePickerOpen) return this.handleHomePickerKey(event);
+    if (this.handleProseKeyDown(event)) return true;
 
     if (event.ctrlKey && !event.altKey && !event.metaKey && event.key === "Tab") {
       bobCardConsume(event);
       this.toggleMode();
-      return;
+      return true;
     }
 
     const closeKind = typeof bobCardCloseKey === "function" ? bobCardCloseKey(event) : null;
-    if (closeKind === "escape" || closeKind === "ctrl-bracket") {
+    if (closeKind === "q" && bobCardTypesText(event, this.modalEl || this.contentEl || null)) return false;
+    if (closeKind) {
       bobCardConsume(event);
       this.handleBackOut(event);
-      return;
-    }
-    if (closeKind === "q") {
-      const panel = this.modalEl || this.contentEl || null;
-      const typing = typeof bobCardTypesText === "function" ? bobCardTypesText(event, panel) : false;
-      if (!typing) {
-        bobCardConsume(event);
-        this.handleBackOut(event);
-      }
-      return;
+      return true;
     }
 
+    const target = event.target && typeof event.target.getAttribute === "function" ? event.target : null;
     if (this.mode === "append" && (event.key === "ArrowDown" || event.key === "ArrowUp" ||
         (event.ctrlKey && ["n", "N", "p", "P"].includes(event.key)))) {
-      if (this.existingTasks.length > 0) {
-        bobCardConsume(event);
-        const dir = (event.key === "ArrowUp" || (event.ctrlKey && (event.key === "p" || event.key === "P"))) ? -1 : 1;
-        const idx = this.existingTasks.findIndex((t) => t.targetSpec === this.selectedExistingTarget);
-        const nextIdx = idx < 0 ? 0 : (idx + dir + this.existingTasks.length) % this.existingTasks.length;
-        this.selectedExistingTarget = this.existingTasks[nextIdx].targetSpec;
-        this.paint();
-      }
-      return;
+      if (this.existingTasks.length === 0) return false;
+      bobCardConsume(event);
+      const dir = (event.key === "ArrowUp" || (event.ctrlKey && (event.key === "p" || event.key === "P"))) ? -1 : 1;
+      const idx = this.existingTasks.findIndex((t) => t.targetSpec === this.selectedExistingTarget);
+      const nextIdx = idx < 0 ? 0 : (idx + dir + this.existingTasks.length) % this.existingTasks.length;
+      this.selectedExistingTarget = this.existingTasks[nextIdx].targetSpec;
+      const onItem = target?.getAttribute("data-flag-existing-target") != null;
+      this.refreshExistingTasks();
+      // Focus follows the selection only when it was already in the list.
+      if (onItem) this.focusControl("data-flag-existing-target", this.selectedExistingTarget);
+      return true;
     }
 
-    const target = event.target;
-    if (target && typeof target.getAttribute === "function") {
+    if (target) {
       const homeRoute = target.getAttribute("data-flag-home");
       if (homeRoute && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         bobCardConsume(event);
@@ -118920,38 +119033,86 @@ class BankFlagCardModal extends bankFlagModalBase() {
           const delta = event.key === "ArrowLeft" ? -1 : 1;
           const next = pills[(idx + delta + pills.length) % pills.length];
           this.selectHome(next.route);
-          const nextBtn = this.contentEl?.querySelector?.(`[data-flag-home="${next.route}"]`);
-          nextBtn?.focus?.();
+          this.focusControl("data-flag-home", next.route);
         }
-        return;
+        return true;
       }
       if (event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.metaKey) {
         if (target.getAttribute("data-flag-home-other") === "true") {
           bobCardConsume(event);
-          this.homePickerOpen = true;
-          this.homePickerQuery = "";
-          this.homePickerSelected = 0;
-          this.paint();
-          this.focusPrimaryControl(false);
-          return;
+          this.openHomePicker();
+          return true;
         }
         if (homeRoute && homeRoute !== this.selectedHome) {
           bobCardConsume(event);
           this.selectHome(homeRoute);
-          const sameBtn = this.contentEl?.querySelector?.(`[data-flag-home="${homeRoute}"]`);
-          sameBtn?.focus?.();
-          return;
+          return true;
         }
-        if (target.getAttribute("data-flag-action-button") === "true") {
-          return;
+        const existing = target.getAttribute("data-flag-existing-target");
+        if (existing && existing !== this.selectedExistingTarget) {
+          bobCardConsume(event);
+          this.selectExistingTask(existing);
+          return true;
         }
+        if (target.getAttribute("data-flag-action-button") === "true") return false;
       }
     }
 
     if (event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.metaKey) {
       bobCardConsume(event);
-      void this.submit(event.shiftKey === true);
+      // A held Enter that just picked a home must not also flag.
+      if (event.repeat !== true) void this.submit(event.shiftKey === true);
+      return true;
     }
+    return false;
+  }
+
+  focusControl(attr, value) {
+    if (!bankFlagRestoreFocus(this.contentEl, { where: "inside", attr, value })) {
+      this.focusPrimaryControl(false);
+    }
+  }
+
+  openHomePicker() {
+    this.homePickerOpen = true;
+    this.homePickerQuery = "";
+    this.homePickerSelected = 0;
+    this.paint();
+    this.focusPrimaryControl(false);
+  }
+
+  selectExistingTask(targetSpec) {
+    this.selectedExistingTarget = targetSpec;
+    this.refreshExistingTasks();
+  }
+
+  // Lock the card for one write and say so on the chosen button. Inputs turn
+  // read-only rather than disabled so they keep focus and the caret.
+  beginWrite(jumpToTask) {
+    const focus = bankFlagCaptureFocus(this.contentEl);
+    this.busy = true;
+    this.errorMessage = "";
+    this.detachProseField();
+    const chosen = jumpToTask ? this.submitJumpBtnEl : this.submitBtnEl;
+    if (chosen) chosen.textContent = this.mode === "append" ? "Appending…" : "Flagging…";
+    this.contentEl?.setAttribute?.("aria-busy", "true");
+    for (const node of Array.from(this.contentEl?.querySelectorAll?.("button, input") || [])) {
+      if (String(node.tagName).toUpperCase() === "INPUT") node.readOnly = true;
+      else node.disabled = true;
+    }
+    return focus;
+  }
+
+  failWrite(message, focus) {
+    if (this.closed) return false;
+    this.busy = false;
+    this.errorMessage = message || "Could not flag bank rows.";
+    this.contentEl?.setAttribute?.("aria-busy", "false");
+    const late = this.lateExistingTasks;
+    this.lateExistingTasks = null;
+    if (late) this.setExistingTasks(late);
+    this.paint(focus);
+    return false;
   }
 
   async submit(jumpToTask = false) {
@@ -118977,11 +119138,10 @@ class BankFlagCardModal extends bankFlagModalBase() {
       this.paint();
       return false;
     }
-    this.busy = true;
-    this.errorMessage = "";
-    this.syncSubmitDisabled();
+    const focus = this.beginWrite(jumpToTask === true);
+    let result = null;
     try {
-      const result = this.onSubmit
+      result = this.onSubmit
         ? await this.onSubmit({
             mode: this.mode,
             rows: this.rows.slice(),
@@ -118995,22 +119155,14 @@ class BankFlagCardModal extends bankFlagModalBase() {
             originLocation: this.originLocation,
           })
         : { ok: true };
-      if (!result || result.ok !== true) {
-        this.busy = false;
-        this.errorMessage = (result && result.message) || "Could not flag bank rows.";
-        this.paint();
-        return false;
-      }
-      this.committed = true;
-      this.busy = false;
-      this.close();
-      return true;
     } catch (error) {
-      this.busy = false;
-      this.errorMessage = (error && error.message) || "Could not flag bank rows.";
-      this.paint();
-      return false;
+      return this.failWrite(error && error.message, focus);
     }
+    if (!result || result.ok !== true) return this.failWrite(result && result.message, focus);
+    this.committed = true;
+    this.busy = false;
+    if (!this.closed) this.close();
+    return true;
   }
 
   paintHomePicker(root, doc) {
@@ -119020,6 +119172,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
       type: "text",
       placeholder: "Filter areas and open projects…",
       "aria-label": "Filter destination homes",
+      "data-flag-picker-input": "true",
       autocomplete: "off",
       spellcheck: "false",
     });
@@ -119063,7 +119216,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
       if (!btn) return;
       bankFlagAppend(btn, "span", "bob-bank-flag-picker-label", item.label);
       bankFlagAppend(btn, "span", "bob-bank-flag-picker-meta", `${item.kind} · ${item.route}`);
-      btn.addEventListener?.("click", () => {
+      this.bindClick(btn, () => {
         this.selectedHome = item.route;
         this.homePickerOpen = false;
         this.paint();
@@ -119097,7 +119250,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
         "data-flag-remove": rowKey,
         "data-flag-action-button": "true",
       });
-      removeBtn?.addEventListener?.("click", () => this.removeRow(rowKey));
+      this.bindClick(removeBtn, () => this.removeRow(rowKey));
 
       const openWarnings = bankFlagRowOverlapWarnings(row);
       for (const warn of openWarnings) {
@@ -119111,7 +119264,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
           "data-flag-open-existing": `${bankFlagRouteFromPath(warn.path)}#^${warn.id}`,
           "data-flag-action-button": "true",
         });
-        openBtn?.addEventListener?.("click", () => {
+        this.bindClick(openBtn, () => {
           this.committed = true;
           this.close();
           if (this.onOpenTask) {
@@ -119123,15 +119276,58 @@ class BankFlagCardModal extends bankFlagModalBase() {
           "data-flag-drop-overlap": rowKey,
           "data-flag-action-button": "true",
         });
-        dropBtn?.addEventListener?.("click", () => this.removeRow(rowKey));
+        this.bindClick(dropBtn, () => this.removeRow(rowKey));
       }
     }
   }
 
-  paint() {
+  paintExistingItems() {
+    const host = this.existingHostEl;
+    if (typeof host.empty === "function") host.empty();
+    else host.replaceChildren?.();
+    if (this.existingTasks.length === 0) {
+      bankFlagAppend(host, "p", "bob-bank-flag-empty", "No open flag tasks yet — press Ctrl+Tab to create a new one.");
+      return;
+    }
+    for (const task of this.existingTasks) {
+      const selected = task.targetSpec === this.selectedExistingTarget;
+      const item = bankFlagAppend(
+        host,
+        "button",
+        `bob-bank-flag-existing-item bob-key-card-row${selected ? " is-selected" : ""}${task.alreadyLinkedToSelected ? " is-linked" : ""}`,
+        null,
+        {
+          type: "button",
+          "data-flag-existing-target": task.targetSpec,
+          disabled: task.alreadyLinkedToSelected,
+        },
+      );
+      if (!item) continue;
+      bankFlagAppend(item, "span", "bob-bank-flag-existing-title", task.title);
+      const countBit = task.rowCount > 0 ? ` · ${task.rowCount} rows` : "";
+      const suffix = task.alreadyLinkedToSelected ? " · already linked" : "";
+      bankFlagAppend(item, "span", "bob-bank-flag-existing-meta", `${task.route}.md${countBit}${suffix}`);
+      this.bindClick(item, () => {
+        if (!task.alreadyLinkedToSelected) this.selectExistingTask(task.targetSpec);
+      });
+    }
+  }
+
+  // Rebuild the card, then put focus back on the same control (or the primary
+  // field when it is gone). `focus` overrides the snapshot taken here.
+  paint(focus = null) {
     const content = this.contentEl;
     if (!content) return;
+    const snapshot = focus || (this.painted ? bankFlagCaptureFocus(content) : null);
+    this.painted = true;
+    this.paintCard(content);
+    if (snapshot && !bankFlagRestoreFocus(content, snapshot)) this.focusPrimaryControl(false);
+  }
+
+  paintCard(content) {
     this.detachProseField();
+    this.appendTabEl = null;
+    this.existingHostEl = null;
     try {
       if (typeof content.empty === "function") content.empty();
       else if (typeof content.replaceChildren === "function") content.replaceChildren();
@@ -119170,12 +119366,12 @@ class BankFlagCardModal extends bankFlagModalBase() {
         "data-flag-action-button": "true",
       },
     );
-    newTab?.addEventListener?.("click", () => this.toggleMode("new"));
-    const appendTab = bankFlagAppend(
+    this.bindClick(newTab, () => this.toggleMode("new"));
+    this.appendTabEl = bankFlagAppend(
       tabs,
       "button",
       `bob-bank-flag-tab${this.mode === "append" ? " is-active" : ""}`,
-      `↳ Add to existing · ${this.existingTasks.length}`,
+      this.appendTabLabel(),
       {
         type: "button",
         role: "tab",
@@ -119184,7 +119380,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
         "data-flag-action-button": "true",
       },
     );
-    appendTab?.addEventListener?.("click", () => this.toggleMode("append"));
+    this.bindClick(this.appendTabEl, () => this.toggleMode("append"));
 
     if (this.mode === "new") {
       const titleGroup = bankFlagAppend(root, "div", "bob-bank-flag-field");
@@ -119229,49 +119425,16 @@ class BankFlagCardModal extends bankFlagModalBase() {
             "data-flag-home": pill.route,
           },
         );
-        pillBtn?.addEventListener?.("click", () => this.selectHome(pill.route));
+        this.bindClick(pillBtn, () => this.selectHome(pill.route));
       }
       const otherBtn = bankFlagAppend(pillsHost, "button", "bob-bank-flag-pill is-other", "Other…", {
         type: "button",
         "data-flag-home-other": "true",
       });
-      otherBtn?.addEventListener?.("click", () => {
-        this.homePickerOpen = true;
-        this.homePickerQuery = "";
-        this.homePickerSelected = 0;
-        this.paint();
-        this.focusPrimaryControl(false);
-      });
+      this.bindClick(otherBtn, () => this.openHomePicker());
     } else {
-      const existingHost = bankFlagAppend(root, "div", "bob-bank-flag-existing", null, { role: "listbox" });
-      if (this.existingTasks.length === 0) {
-        bankFlagAppend(existingHost, "p", "bob-bank-flag-empty", "No open flag tasks yet — press Ctrl+Tab to create a new one.");
-      } else {
-        for (const task of this.existingTasks) {
-          const selected = task.targetSpec === this.selectedExistingTarget;
-          const item = bankFlagAppend(
-            existingHost,
-            "button",
-            `bob-bank-flag-existing-item bob-key-card-row${selected ? " is-selected" : ""}${task.alreadyLinkedToSelected ? " is-linked" : ""}`,
-            null,
-            {
-              type: "button",
-              "data-flag-existing-target": task.targetSpec,
-              disabled: task.alreadyLinkedToSelected,
-            },
-          );
-          if (!item) continue;
-          bankFlagAppend(item, "span", "bob-bank-flag-existing-title", task.title);
-          const countBit = task.rowCount > 0 ? ` · ${task.rowCount} rows` : "";
-          const suffix = task.alreadyLinkedToSelected ? " · already linked" : "";
-          bankFlagAppend(item, "span", "bob-bank-flag-existing-meta", `${task.route}.md${countBit}${suffix}`);
-          item.addEventListener?.("click", () => {
-            if (task.alreadyLinkedToSelected) return;
-            this.selectedExistingTarget = task.targetSpec;
-            this.paint();
-          });
-        }
-      }
+      this.existingHostEl = bankFlagAppend(root, "div", "bob-bank-flag-existing", null, { role: "listbox" });
+      this.paintExistingItems();
     }
 
     const noteGroup = bankFlagAppend(root, "div", "bob-bank-flag-field");
@@ -119306,7 +119469,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
       "data-flag-submit": "stay",
       "data-flag-action-button": "true",
     });
-    this.submitBtnEl?.addEventListener?.("click", () => { void this.submit(false); });
+    this.bindClick(this.submitBtnEl, () => { void this.submit(false); });
 
     this.submitJumpBtnEl = bankFlagAppend(actions, "button", "mod-ghost bob-bank-flag-submit-jump", "⇧↵ Flag & open", {
       type: "button",
@@ -119314,7 +119477,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
       "data-flag-submit": "jump",
       "data-flag-action-button": "true",
     });
-    this.submitJumpBtnEl?.addEventListener?.("click", () => { void this.submit(true); });
+    this.bindClick(this.submitJumpBtnEl, () => { void this.submit(true); });
 
     bankFlagAppend(
       root,
@@ -119430,7 +119593,7 @@ class BobLedgerToolsBankFlagMixin {
   }
 
   teardownBankFlagging() {
-    try { this.bankFlagModal?.close?.(); } catch (_) {}
+    try { this.bankFlagModal?.forceClose?.(); } catch (_) {}
     this.bankFlagModal = null;
     for (const unbind of Array.isArray(this.bankFlagKeyUnbinders) ? this.bankFlagKeyUnbinders : []) {
       try { unbind(); } catch (_) {}
@@ -119440,25 +119603,6 @@ class BobLedgerToolsBankFlagMixin {
     if (this.bankFlagBasket) this.bankFlagBasket.clear();
     this.bankFlagDraft = null;
     this.bankFlagStagingExpanded = false;
-  }
-
-  bankFlagModalClosed(modal) {
-    if (this.bankFlagModal === modal) this.bankFlagModal = null;
-    const catModal = this.bankCategoryModal;
-    if (catModal && !catModal.closed) {
-      const line = !catModal.summary && catModal.context && catModal.context.row &&
-        Number.isInteger(catModal.context.row.line)
-        ? catModal.context.row.line
-        : null;
-      if (line !== null && typeof this.bankCategoryContextAt === "function" && catModal.editor) {
-        const viewForPath = catModal.view && catModal.view.file
-          ? catModal.view
-          : (catModal.context && catModal.context.path ? { file: { path: catModal.context.path } } : catModal.view);
-        const refreshed = this.bankCategoryContextAt(catModal.editor, viewForPath, line);
-        if (refreshed) catModal.context = refreshed;
-      }
-      if (typeof catModal.paint === "function") catModal.paint();
-    }
   }
 
   bankFlagNotifySurfaces() {
@@ -119769,6 +119913,8 @@ class BobLedgerToolsBankFlagMixin {
   }
 
   bankFlagOpenModal(editor = null, view = null, options = {}) {
+    // A card with a write in flight stays the only one.
+    if (this.bankFlagModal && this.bankFlagModal.busy && !this.bankFlagModal.closed) return false;
     if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
     const activeView = view || (typeof schemaDoubleEqualsActiveView === "function"
       ? schemaDoubleEqualsActiveView(this)
@@ -119839,6 +119985,9 @@ class BobLedgerToolsBankFlagMixin {
     });
     this.bankFlagModal = modal;
     modal.open();
+    // Obsidian focuses the first button (a row's ×) after `onOpen`; take focus
+    // back so an immediate Enter flags every row.
+    modal.focusPrimaryControl(true);
 
     // Refresh flagged task list & area/project catalogs asynchronously without blocking modal open.
     if (typeof this.apiBankFetch === "function") {
@@ -119870,32 +120019,6 @@ class BobLedgerToolsBankFlagMixin {
       }).catch(() => {});
     }
     return true;
-  }
-
-  async bankFlagOpenTaskLocation(task, originLocation = null, newLeaf = false) {
-    if (!task || !task.path) return false;
-    const targetPath = bankFlagPath(task.path);
-    const targetLine = Number.isInteger(task.line) && task.line > 0 ? task.line : 1;
-    let resolvedLine = targetLine;
-    if (task.id && resolvedLine === 1) {
-      try {
-        const file = this.app?.vault?.getAbstractFileByPath?.(targetPath);
-        const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
-        const cachedLine = typeof taskLinkMarkCachedBlockLine === "function"
-          ? taskLinkMarkCachedBlockLine(cache, task.id)
-          : null;
-        if (Number.isInteger(cachedLine)) resolvedLine = cachedLine + 1;
-      } catch (_) {}
-    }
-    const opened = await this.bankOpenMonthPathAtLine(targetPath, resolvedLine, 0, { newLeaf });
-    if (opened && !newLeaf && originLocation && typeof this.bankCategoryRecordJump === "function") {
-      this.bankCategoryRecordJump(originLocation, {
-        path: targetPath,
-        line: Math.max(0, resolvedLine - 1),
-        ch: 0,
-      });
-    }
-    return opened;
   }
 
   async bankFlagReadBytes(filePath) {
@@ -120029,13 +120152,20 @@ class BobLedgerToolsBankFlagMixin {
       try { this.apiBankInvalidate("flag"); } catch (_) {}
     }
 
+    // bob just wrote the task, so an open pane on it may still hold older text.
+    let stalePath = null;
     if (payload.jumpToTask === true) {
-      void this.bankFlagOpenTaskLocation(report.task, payload.originLocation, false);
+      void this.bankFlagOpenTaskLocation(report.task, payload.originLocation, false, { skipPendingSave: true });
+    } else {
+      stalePath = await this.bankFlagSyncCategory(
+        bankFlagCommitWrites(report.write_images, flushed.preimages),
+      );
     }
 
     const totalsText = bankFlagFormatTotals(rows, " · ");
     const message = `⚑ Flagged ${rows.length} ${rows.length === 1 ? "row" : "rows"} (${totalsText}) → ${report.task.path}`;
     this.bankFlagShowSuccessNotice(message, report.task, undoPlan, payload.originLocation);
+    if (stalePath) new Notice(bankFlagReloadAdvice(stalePath));
     return { ok: true, report, undoPlan };
   }
 
@@ -120061,7 +120191,7 @@ class BobLedgerToolsBankFlagMixin {
       };
       if (task && task.path) {
         makeBtn("Open task", () => {
-          void this.bankFlagOpenTaskLocation(task, originLocation, false);
+          void this.bankFlagOpenTaskLocation(task, originLocation, false, { skipPendingSave: true });
         });
       }
       if (undoPlan && undoPlan.ok) {
@@ -120122,6 +120252,15 @@ class BobLedgerToolsBankFlagMixin {
       verified.push({ ...restore, file, afterText: disk.text });
     }
 
+    // Nothing may be filed from the Category card until it shows the old rows.
+    const category = this.bankCategoryModal;
+    const held = category && !category.closed && !category.busy ? category : null;
+    if (held) held.busy = true;
+    const release = () => {
+      if (!held || held.closed) return;
+      held.busy = false;
+      held.paint?.();
+    };
     const applied = [];
     try {
       for (const entry of verified) {
@@ -120144,6 +120283,7 @@ class BobLedgerToolsBankFlagMixin {
           }
         } catch (_) {}
       }
+      release();
       new Notice(`Undo failed: ${(error && error.message) || error}`);
       return false;
     }
@@ -120153,7 +120293,14 @@ class BobLedgerToolsBankFlagMixin {
       try { this.apiBankInvalidate("flag-undo"); } catch (_) {}
     }
     this.refreshBankMarks();
+    const stalePath = await this.bankFlagSyncCategory(verified.map((entry) => ({
+      path: bankFlagPath(entry.path),
+      isWanted: (disk) => disk.text === entry.beforeText,
+      priorText: entry.afterText,
+    })));
+    release();
     new Notice(`Undid bank flag — restored ${verified.length} ${verified.length === 1 ? "file" : "files"}`);
+    if (stalePath) new Notice(bankFlagReloadAdvice(stalePath));
     return true;
   }
 
@@ -120309,6 +120456,144 @@ class BobLedgerToolsBankFlagMixin {
       });
     } catch (_) {}
   }
+}
+// ---- src/241oe-plugin-bank-flag-follow-up.js ----
+// What follows a flag write or its Undo. The Category card under the Flag card
+// may file its row only once its editor shows the bytes bob wrote; filing from
+// the older buffer would drop the new flag link. A jump to the task leaves the
+// walk, so it closes that Category card.
+
+const BANK_FLAG_RELOAD_TIMEOUT_MS = 1500;
+const BANK_FLAG_RELOAD_POLL_MS = 50;
+
+function bankFlagReloadAdvice(path) {
+  return `Bank: ${path} has not reloaded here — reopen the note before filing more rows.`;
+}
+
+function bankFlagLineAt(text, oneBasedLine) {
+  const lines = String(text || "").replace(/^\uFEFF/, "").split("\n");
+  return (lines[oneBasedLine - 1] || "").replace(/\r$/, "");
+}
+
+// The months bob just rewrote, as `bankFlagSyncCategory` wants them.
+function bankFlagCommitWrites(writeImages, preimages) {
+  return (Array.isArray(writeImages) ? writeImages : [])
+    .filter((image) => image && image.path && bankFlagIsSha256Hex(image.after_sha256))
+    .map((image) => {
+      const path = bankFlagPath(image.path);
+      const wanted = image.after_sha256.toLowerCase();
+      return {
+        path,
+        isWanted: (disk) => bankFlagSha256Hex(disk.bytes).toLowerCase() === wanted,
+        priorText: preimages.get(path)?.text ?? null,
+      };
+    });
+}
+
+{
+  const mixin = BobLedgerToolsBankFlagMixin.prototype;
+
+  mixin.bankFlagModalClosed = function bankFlagModalClosed(modal) {
+    if (this.bankFlagModal === modal) this.bankFlagModal = null;
+    const category = this.bankCategoryModal;
+    if (!category || category.closed) return;
+    this.bankFlagRefreshCategory(category);
+    if (typeof category.paint === "function") category.paint();
+  };
+
+  // Re-read the card's own row from its editor. False means the row could not
+  // be identified, and the card keeps its old context. `priorText` is the note
+  // before the write; an ID-less row must still sit on its line there.
+  mixin.bankFlagRefreshCategory = function bankFlagRefreshCategory(category, priorText = null) {
+    try {
+      const { context, editor } = category;
+      const row = context && context.row;
+      if (category.summary || !row || !Number.isInteger(row.line) || !editor) return false;
+      let line = row.line;
+      if (row.id) {
+        const matches = bankScanSource(context.path, editor.getValue()).rows
+          .filter((entry) => entry.ackId === row.id);
+        if (matches.length !== 1) return false;
+        line = matches[0].line;
+      } else if (priorText !== null && bankFlagLineAt(priorText, line) !== context.capture.lineText) {
+        return false;
+      }
+      const next = this.bankCategoryContextAt(editor, { file: { path: context.path } }, line);
+      if (!next || (next.row.id || null) !== (row.id || null)) return false;
+      if (!row.id && ["cents", "payee", "date"].some((key) => next.row[key] !== row[key])) return false;
+      category.context = next;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  // Wait until the file holds the wanted bytes and the editor shows them.
+  mixin.bankFlagAwaitReload = async function bankFlagAwaitReload(path, editor, isWanted) {
+    const deadline = Date.now() + BANK_FLAG_RELOAD_TIMEOUT_MS;
+    for (;;) {
+      try {
+        const disk = await this.bankFlagReadBytes(path);
+        if (disk && isWanted(disk) && snapshotServiceSameText(disk.bytes, editor.getValue())) return true;
+      } catch (_) {}
+      if (Date.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, BANK_FLAG_RELOAD_POLL_MS));
+    }
+  };
+
+  // Bring the open Category card up to date with `writes`. When its row cannot
+  // be verified, close it so nothing is filed from the old text, and return the
+  // stale note's path; otherwise return null.
+  mixin.bankFlagSyncCategory = async function bankFlagSyncCategory(writes) {
+    const category = this.bankCategoryModal;
+    if (!category || category.closed || category.summary || !category.context) return null;
+    const path = bankFlagPath(category.context.path);
+    const write = writes.find((entry) => entry.path === path);
+    if (!write) return null;
+    const reloaded = await this.bankFlagAwaitReload(path, category.editor, write.isWanted);
+    if (category.closed || category !== this.bankCategoryModal) return null;
+    if (reloaded && this.bankFlagRefreshCategory(category, write.priorText)) {
+      category.paint();
+      return null;
+    }
+    category.close();
+    return path;
+  };
+
+  mixin.bankFlagOpenTaskLocation = async function bankFlagOpenTaskLocation(
+    task, originLocation = null, newLeaf = false, options = {},
+  ) {
+    if (!task || !task.path) return false;
+    const targetPath = bankFlagPath(task.path);
+    const targetLine = Number.isInteger(task.line) && task.line > 0 ? task.line : 1;
+    let resolvedLine = targetLine;
+    if (task.id && resolvedLine === 1) {
+      try {
+        const file = this.app?.vault?.getAbstractFileByPath?.(targetPath);
+        const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
+        const cachedLine = typeof taskLinkMarkCachedBlockLine === "function"
+          ? taskLinkMarkCachedBlockLine(cache, task.id)
+          : null;
+        if (Number.isInteger(cachedLine)) resolvedLine = cachedLine + 1;
+      } catch (_) {}
+    }
+    // The jump replaces the note under the Category card, so close it first.
+    if (!newLeaf) {
+      try { this.bankCategoryModal?.close?.(); } catch (_) {}
+    }
+    const opened = await this.bankOpenMonthPathAtLine(targetPath, resolvedLine, 0, {
+      newLeaf,
+      skipPendingSave: options.skipPendingSave === true,
+    });
+    if (opened && !newLeaf && originLocation && typeof this.bankCategoryRecordJump === "function") {
+      this.bankCategoryRecordJump(originLocation, {
+        path: targetPath,
+        line: Math.max(0, resolvedLine - 1),
+        ch: 0,
+      });
+    }
+    return opened;
+  };
 }
 // ---- src/241p-plugin-bank-marks.js ----
 // Live Preview bank-row marks, math-dollar protection, the session
@@ -132766,6 +133051,9 @@ class BankCategoryCardModal extends bankCategoryCardModalBase() {
     this.subscriptionRow = match || null;
     this.subscriptionContext = match && match.subscription ? match.subscription : null;
     this.subscriptionCandidate = Boolean(match && match.subscription_candidate === true && !match.subscription);
+    if (typeof this.pluginRef?.bankCategoryRowFlagged === "function" && this.context?.cardRow) {
+      this.context.cardRow.flagged = this.pluginRef.bankCategoryRowFlagged(this.context, report);
+    }
     if (this.didInteract) {
       this.paint();
       return false;
@@ -133368,14 +133656,14 @@ class BobLedgerToolsBankCategoryMixin {
       payee: token.payee,
       category: token.category && token.category.key ? token.category.key : null,
       account: token.account && token.account.alias ? token.account.alias : null,
-      flagged: token.flagged === true,
+      flagged: false,
       acknowledged: token.acknowledged === true,
       id: row.ackId || null,
       note: typeof token.note === "string" && token.note ? token.note : null,
       noteEditable: token.noteEditable === true,
       noteRaw: token.noteSpan ? current.raw.slice(token.noteSpan.start, token.noteSpan.end) : "",
     };
-    return {
+    const context = {
       path,
       month: bankMonthFromPath(path).key,
       source,
@@ -133385,6 +133673,23 @@ class BobLedgerToolsBankCategoryMixin {
       token,
       capture: bankCategoryCapture({ path, line: row.line, lineText: current.raw }),
     };
+    cardRow.flagged = this.bankCategoryRowFlagged(context, this.bankCategoryCachedReport(context.month));
+    return context;
+  }
+
+  // The row's own text decides which flags it has; a report only says how each
+  // linked task stands. So a stale report cannot hide a new link, and it cannot
+  // flag a row that has none.
+  bankCategoryRowFlagged(context, report = null) {
+    const token = context && context.token;
+    if (!token) return false;
+    if (token.flagged === true) return true;
+    const jsonRow = bankCategoryMatchJsonRow(context.cardRow, this.bankCategoryReportRows(report));
+    return bankFlagChipModelsForRow(
+      { ...token, path: context.path },
+      jsonRow,
+      (link, sourcePath) => this.bankFlagResolveLink(link, sourcePath),
+    ).some((model) => model.status === "open" || model.status === "missing");
   }
 
   // `options.noteDirect` opens set mode straight into the note stage

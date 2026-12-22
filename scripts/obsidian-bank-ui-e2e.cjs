@@ -161,6 +161,9 @@ function buildFixture(vaultDir, options = {}) {
   fs.writeFileSync(path.join(vaultDir, ".obsidian", "core-plugins.json"), JSON.stringify([
     "file-explorer", "global-search", "switcher", "page-preview", "command-palette", "editor-status", "outline", "daily-notes",
   ], null, 2));
+  fs.writeFileSync(path.join(vaultDir, ".obsidian", "hotkeys.json"), JSON.stringify({
+    "task-status-cycler:toggle-task-open-done": [{ modifiers: ["Ctrl"], key: "Enter" }],
+  }, null, 2));
   fs.writeFileSync(path.join(vaultDir, ".obsidian", "daily-notes.json"), JSON.stringify({
     format: "YYYY/YYYYMMDD", folder: "", template: "",
   }, null, 2));
@@ -394,16 +397,21 @@ function bankKeyDispatchEvents(options) {
     ? (key === "Enter" ? 13 : key === "Escape" ? 27 : key === "Tab" ? 9 : key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0)
     : settings.vk;
   const events = [];
-  const text = key.length === 1 ? key : undefined;
+  // CDP modifier bits. A shortcut types no text.
+  const modifiers = (settings.alt ? 1 : 0) | (settings.ctrl ? 2 : 0) | (settings.shift ? 8 : 0);
+  const text = settings.text !== undefined
+    ? settings.text
+    : key.length === 1 && !settings.alt && !settings.ctrl ? key : undefined;
   events.push({
     type: "keyDown",
     key,
     code,
+    modifiers,
     windowsVirtualKeyCode: vk,
     nativeVirtualKeyCode: vk,
     ...(text !== undefined ? { text } : {}),
   });
-  events.push({ type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  events.push({ type: "keyUp", key, code, modifiers, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
   return events;
 }
 
@@ -527,6 +535,20 @@ function runSelfTest() {
     ]) {
       if (bank.assertBankAmountVisible(lines, payee, expected).ok) throw new Error(`${label} must fail`);
     }
+    const ctrlEnter = bankKeyDispatchEvents({ key: "Enter", ctrl: true });
+    if (ctrlEnter[0].modifiers !== 2 || ctrlEnter[0].text !== undefined) throw new Error("Ctrl+Enter event is wrong");
+    const altF = bankKeyDispatchEvents({ key: "f", alt: true });
+    if (altF[0].modifiers !== 1 || altF[0].code !== "KeyF" || altF[0].text !== undefined) throw new Error("Alt+F event is wrong");
+    const flow = bank.flagFlowNotes();
+    const flowMonth = flow[bank.FLAG_FLOW_MONTH];
+    if (bank.assertFlagged(flowMonth, flow["cash.md"], "Flow Cafe").ok) throw new Error("an unflagged row must fail");
+    const linked = flowMonth.replace("Flow Cafe", "Flow Cafe [[cash#^flag-aaaabbbb|⚑]]");
+    const newTask = "- [ ] #task New ^flag-aaaabbbb\n\n";
+    const below = flow["cash.md"].replace("- [ ] #task Old", `${newTask}- [ ] #task Old`);
+    const placed = bank.assertFlagged(linked, below, "Flow Cafe");
+    if (!placed.ok) throw new Error(`flag helper failed: ${placed.reason}`);
+    const above = flow["cash.md"].replace(bank.FLAG_FLOW_STATUS_ROW, `${newTask}${bank.FLAG_FLOW_STATUS_ROW}`);
+    if (bank.assertFlagged(linked, above, "Flow Cafe").ok) throw new Error("a task above the status row must fail");
     const shimDir = path.join(tmp, "shim");
     const shimPath = bank.writeShim(shimDir, "");
     if (!fs.existsSync(shimPath)) throw new Error("shim was not written");
@@ -534,10 +556,19 @@ function runSelfTest() {
     const spawned = spawnSync(process.execPath, [shimPath, "bank", "list", "-f", "json"], { encoding: "utf8", timeout: 5_000 });
     const schema = JSON.parse(spawned.stdout || "{}");
     if (schema.schema_version !== 2) throw new Error("schema control did not serve schema 2");
+    // Passthrough must hand a flag request's stdin to the real bob.
+    const echoBob = path.join(tmp, "echo-bob");
+    fs.writeFileSync(echoBob, "#!/usr/bin/env node\nprocess.stdout.write(require('node:fs').readFileSync(0, 'utf8')); process.exitCode = 3;\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(shimDir, "real-bob-path.txt"), echoBob);
+    bank.setShimMode(shimDir, "passthrough");
+    const piped = spawnSync(process.execPath, [shimPath, "bank", "flag", "-i", "-", "-f", "json"], {
+      encoding: "utf8", input: '{"rows":[]}', timeout: 5_000,
+    });
+    if (piped.stdout !== '{"rows":[]}' || piped.status !== 3) throw new Error("shim did not forward the flag request");
     const log = bank.readArgvLog(shimDir);
     if (!log.length || log[0].argv[1] !== "list") throw new Error("shim did not log argv");
     const source = fs.readFileSync(__filename, "utf8");
-    for (const token of ["toggle-bank-marks", "bank-open-today", "cycle-task-status-forward", "window-open", "xvfb-run", "never $0.00", ".math", "bob-bank-category-modal", "bob-bank-category-card", "walk-ctrl-enter-c", "walk-note", "walk-note-suggest", "walk-note-suggest.png", "walk-note-suggest-cold", "walk-note-suggest-cold.png", "walk-card.png", "walk-real-key-swallowed", "Input.dispatchKeyEvent", "walk-learn-coffee", "walk-learn-accept", "assertBankAmountVisible", "marks-visible-after", "note-bytes-unchanged-navigation", "editorLines"]) {
+    for (const token of ["toggle-bank-marks", "bank-open-today", "cycle-task-status-forward", "window-open", "xvfb-run", "never $0.00", ".math", "bob-bank-category-modal", "bob-bank-category-card", "walk-ctrl-enter-c", "walk-note", "walk-note-suggest", "walk-note-suggest.png", "walk-note-suggest-cold", "walk-note-suggest-cold.png", "walk-card.png", "walk-real-key-swallowed", "Input.dispatchKeyEvent", "walk-learn-coffee", "walk-learn-accept", "assertBankAmountVisible", "marks-visible-after", "note-bytes-unchanged-navigation", "editorLines", "flag-enter", "flag-then-file", "flag-shift-enter"]) {
       if (!source.includes(token) && token !== "never $0.00") {
         if (token === "never $0.00") continue;
         throw new Error(`e2e source missing ${token}`);
@@ -653,6 +684,126 @@ async function waitLoaded(client, pluginId, timeoutMs = 30000) {
     await sleep(300);
   }
   return false;
+}
+
+const FLAG_FLOW_STATE = `(() => {
+  const ledger = window.app.plugins.plugins["bob-ledger-tools"];
+  const flag = ledger.bankFlagModal;
+  const category = ledger.bankCategoryModal;
+  const active = document.activeElement;
+  const editor = window.app.workspace.activeEditor && window.app.workspace.activeEditor.editor;
+  return {
+    flagOpen: Boolean(flag && !flag.closed && flag.contentEl.isConnected),
+    busy: Boolean(flag && flag.busy),
+    appendTab: flag && flag.contentEl.querySelector('[data-flag-tab="append"]')?.textContent || "",
+    error: flag && flag.contentEl.querySelector(".bob-bank-flag-error")?.textContent || "",
+    rows: flag ? flag.rows.length : 0,
+    titleFocused: Boolean(active && active.getAttribute("data-flag-title-input")),
+    titleSelected: Boolean(active && active.value && active.selectionStart === 0 && active.selectionEnd === active.value.length),
+    focus: active ? active.tagName + "." + active.className : "",
+    categoryOpen: Boolean(category && !category.closed && category.contentEl.isConnected),
+    categoryPayee: category && category.context?.cardRow?.payee || "",
+    chips: category ? Array.from(category.contentEl.querySelectorAll(".bob-bank-category-chip"), (chip) => chip.textContent) : [],
+    modals: document.querySelectorAll(".modal-container").length,
+    file: window.app.workspace.getActiveFile()?.path || "",
+    line: editor ? editor.getCursor().line : -1,
+    lineText: editor ? editor.getLine(editor.getCursor().line) : "",
+    notices: Array.from(document.querySelectorAll(".notice"), (notice) => notice.textContent),
+  };
+})()`;
+
+async function runFlagFlow({ client, outDir, report, record }) {
+  const month = bank.FLAG_FLOW_MONTH;
+  const state = () => client.evaluate(FLAG_FLOW_STATE);
+  const read = (file) => client.evaluate(`window.app.vault.adapter.read(${JSON.stringify(file)})`);
+  const shoot = async (name) => {
+    const shot = path.join(outDir, `${name}.png`);
+    await capturePage(client, shot);
+    report.screenshots.push(shot);
+  };
+  await client.evaluate(`(() => (async () => {
+    for (const [file, body] of Object.entries(${JSON.stringify(bank.flagFlowNotes())})) {
+      const existing = window.app.vault.getAbstractFileByPath(file);
+      if (existing) await window.app.vault.modify(existing, body);
+      else await window.app.vault.create(file, body);
+    }
+    window.app.plugins.plugins["bob-ledger-tools"].apiBankInvalidate("e2e");
+  })())()`, 15000);
+
+  // Leaves the Flag Card open over the Category Card, after its list reply.
+  const openCards = async (payee) => {
+    await openNote(client, month, "live");
+    await client.evaluate(`(() => {
+      const editor = window.app.workspace.activeLeaf.view.editor;
+      const line = editor.getValue().split("\\n").findIndex((text) => text.includes(${JSON.stringify(payee)}));
+      editor.setCursor({ line, ch: 8 });
+      editor.focus();
+    })()`);
+    await bankDispatchKey(client, { key: "Enter", ctrl: true });
+    const category = await waitFor(client, FLAG_FLOW_STATE, (value) => value.categoryOpen, `Category Card on ${payee}`);
+    await bankDispatchKey(client, { key: "f", alt: true });
+    const opened = await waitFor(client, FLAG_FLOW_STATE, (value) => value.flagOpen, `Flag Card on ${payee}`);
+    const replied = await waitFor(client, FLAG_FLOW_STATE, (value) => /· [1-9]/.test(value.appendTab), "the inquiry list", 20_000);
+    return { category, opened, replied };
+  };
+  const step = async (name, run) => {
+    try {
+      const { ok, detail } = await run();
+      record(name, ok, jsonDetail(detail));
+      return ok;
+    } catch (error) {
+      record(name, false, `${error.message} ${jsonDetail(await state().catch(() => null))}`);
+      return false;
+    }
+  };
+
+  const flagged = await step("flag-enter", async () => {
+    const { category, opened, replied } = await openCards("Flow Cafe");
+    await shoot("flag-card");
+    await bankDispatchKey(client, { key: "Enter", text: "\r" });
+    const after = await waitFor(client, FLAG_FLOW_STATE, (value) => !value.flagOpen, "the Flag Card to close");
+    await shoot("flag-after-enter");
+    const notes = bank.assertFlagged(await read(month), await read("cash.md"), "Flow Cafe");
+    return {
+      ok: category.chips.length === 0 && opened.titleFocused && opened.titleSelected && replied.titleFocused &&
+        replied.rows === 1 && notes.ok && after.categoryOpen && after.categoryPayee === "Flow Cafe" &&
+        after.chips.includes("⚑ flagged"),
+      detail: { notes, after, opened: opened.focus, replied: replied.focus },
+    };
+  });
+  if (flagged) {
+    await step("flag-then-file", async () => {
+      await bankDispatchKey(client, { key: "g" });
+      const deadline = Date.now() + 5000;
+      let row = "";
+      while (Date.now() < deadline && !/\[cat:: groceries\]/.test(row)) {
+        await sleep(100);
+        row = (await read(month)).split("\n").find((line) => line.includes("Flow Cafe")) || "";
+      }
+      return {
+        ok: /^- \[x\] \$4\.79 Flow Cafe \[cat:: groceries\] \[\[cash#\^flag-[0-9a-f]{8}\|⚑\]\] \^bank-f10a0001$/.test(row),
+        detail: row,
+      };
+    });
+  }
+  // Leave whatever is still open before the next row.
+  for (let press = 0; press < 4 && (await state()).modals > 0; press += 1) {
+    await bankDispatchKey(client, { key: "Escape" });
+    await sleep(250);
+  }
+  await step("flag-shift-enter", async () => {
+    await openCards("Flow Market");
+    await bankDispatchKey(client, { key: "Enter", shift: true, text: "\r" });
+    const after = await waitFor(client, FLAG_FLOW_STATE, (value) => !value.flagOpen && value.file === "cash.md", "the jump to the task");
+    await sleep(500);
+    const settled = await state();
+    await shoot("flag-shift-enter");
+    const notes = bank.assertFlagged(await read(month), await read("cash.md"), "Flow Market");
+    return {
+      ok: notes.ok && settled.file === "cash.md" && settled.line === notes.line && !settled.categoryOpen && settled.modals === 0,
+      detail: { notes, after: after.line, settled },
+    };
+  });
 }
 
 async function runE2e(parsed) {
@@ -1843,6 +1994,13 @@ async function runE2e(parsed) {
       swallowedAfter && swallowedAfter.after === swallowed.before &&
       swallowedAfter.filed !== true && swallowedAfter.stillOpen === true,
     ), jsonDetail({ swallowed, swallowedAfter }));
+
+    // Ctrl+Enter, Alt+F, Enter on a waiting row, with real keys and real bob.
+    if (realBob) {
+      await runFlagFlow({ client, outDir, report, record });
+    } else {
+      skip("flag-enter", "needs a real bob; set BOB_BIN");
+    }
 
     await openNote(client, "tasks/ordinary.md", "live");
     const ordinaryCycle = await client.evaluate(`(() => {

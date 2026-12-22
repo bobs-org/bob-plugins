@@ -103,7 +103,7 @@ class BobLedgerToolsBankFlagMixin {
   }
 
   teardownBankFlagging() {
-    try { this.bankFlagModal?.close?.(); } catch (_) {}
+    try { this.bankFlagModal?.forceClose?.(); } catch (_) {}
     this.bankFlagModal = null;
     for (const unbind of Array.isArray(this.bankFlagKeyUnbinders) ? this.bankFlagKeyUnbinders : []) {
       try { unbind(); } catch (_) {}
@@ -113,25 +113,6 @@ class BobLedgerToolsBankFlagMixin {
     if (this.bankFlagBasket) this.bankFlagBasket.clear();
     this.bankFlagDraft = null;
     this.bankFlagStagingExpanded = false;
-  }
-
-  bankFlagModalClosed(modal) {
-    if (this.bankFlagModal === modal) this.bankFlagModal = null;
-    const catModal = this.bankCategoryModal;
-    if (catModal && !catModal.closed) {
-      const line = !catModal.summary && catModal.context && catModal.context.row &&
-        Number.isInteger(catModal.context.row.line)
-        ? catModal.context.row.line
-        : null;
-      if (line !== null && typeof this.bankCategoryContextAt === "function" && catModal.editor) {
-        const viewForPath = catModal.view && catModal.view.file
-          ? catModal.view
-          : (catModal.context && catModal.context.path ? { file: { path: catModal.context.path } } : catModal.view);
-        const refreshed = this.bankCategoryContextAt(catModal.editor, viewForPath, line);
-        if (refreshed) catModal.context = refreshed;
-      }
-      if (typeof catModal.paint === "function") catModal.paint();
-    }
   }
 
   bankFlagNotifySurfaces() {
@@ -442,6 +423,8 @@ class BobLedgerToolsBankFlagMixin {
   }
 
   bankFlagOpenModal(editor = null, view = null, options = {}) {
+    // A card with a write in flight stays the only one.
+    if (this.bankFlagModal && this.bankFlagModal.busy && !this.bankFlagModal.closed) return false;
     if (!this.bankFlagBasket) this.bankFlagBasket = new BankFlagBasket();
     const activeView = view || (typeof schemaDoubleEqualsActiveView === "function"
       ? schemaDoubleEqualsActiveView(this)
@@ -512,6 +495,9 @@ class BobLedgerToolsBankFlagMixin {
     });
     this.bankFlagModal = modal;
     modal.open();
+    // Obsidian focuses the first button (a row's ×) after `onOpen`; take focus
+    // back so an immediate Enter flags every row.
+    modal.focusPrimaryControl(true);
 
     // Refresh flagged task list & area/project catalogs asynchronously without blocking modal open.
     if (typeof this.apiBankFetch === "function") {
@@ -543,32 +529,6 @@ class BobLedgerToolsBankFlagMixin {
       }).catch(() => {});
     }
     return true;
-  }
-
-  async bankFlagOpenTaskLocation(task, originLocation = null, newLeaf = false) {
-    if (!task || !task.path) return false;
-    const targetPath = bankFlagPath(task.path);
-    const targetLine = Number.isInteger(task.line) && task.line > 0 ? task.line : 1;
-    let resolvedLine = targetLine;
-    if (task.id && resolvedLine === 1) {
-      try {
-        const file = this.app?.vault?.getAbstractFileByPath?.(targetPath);
-        const cache = file ? this.app?.metadataCache?.getFileCache?.(file) : null;
-        const cachedLine = typeof taskLinkMarkCachedBlockLine === "function"
-          ? taskLinkMarkCachedBlockLine(cache, task.id)
-          : null;
-        if (Number.isInteger(cachedLine)) resolvedLine = cachedLine + 1;
-      } catch (_) {}
-    }
-    const opened = await this.bankOpenMonthPathAtLine(targetPath, resolvedLine, 0, { newLeaf });
-    if (opened && !newLeaf && originLocation && typeof this.bankCategoryRecordJump === "function") {
-      this.bankCategoryRecordJump(originLocation, {
-        path: targetPath,
-        line: Math.max(0, resolvedLine - 1),
-        ch: 0,
-      });
-    }
-    return opened;
   }
 
   async bankFlagReadBytes(filePath) {
@@ -702,13 +662,20 @@ class BobLedgerToolsBankFlagMixin {
       try { this.apiBankInvalidate("flag"); } catch (_) {}
     }
 
+    // bob just wrote the task, so an open pane on it may still hold older text.
+    let stalePath = null;
     if (payload.jumpToTask === true) {
-      void this.bankFlagOpenTaskLocation(report.task, payload.originLocation, false);
+      void this.bankFlagOpenTaskLocation(report.task, payload.originLocation, false, { skipPendingSave: true });
+    } else {
+      stalePath = await this.bankFlagSyncCategory(
+        bankFlagCommitWrites(report.write_images, flushed.preimages),
+      );
     }
 
     const totalsText = bankFlagFormatTotals(rows, " · ");
     const message = `⚑ Flagged ${rows.length} ${rows.length === 1 ? "row" : "rows"} (${totalsText}) → ${report.task.path}`;
     this.bankFlagShowSuccessNotice(message, report.task, undoPlan, payload.originLocation);
+    if (stalePath) new Notice(bankFlagReloadAdvice(stalePath));
     return { ok: true, report, undoPlan };
   }
 
@@ -734,7 +701,7 @@ class BobLedgerToolsBankFlagMixin {
       };
       if (task && task.path) {
         makeBtn("Open task", () => {
-          void this.bankFlagOpenTaskLocation(task, originLocation, false);
+          void this.bankFlagOpenTaskLocation(task, originLocation, false, { skipPendingSave: true });
         });
       }
       if (undoPlan && undoPlan.ok) {
@@ -795,6 +762,15 @@ class BobLedgerToolsBankFlagMixin {
       verified.push({ ...restore, file, afterText: disk.text });
     }
 
+    // Nothing may be filed from the Category card until it shows the old rows.
+    const category = this.bankCategoryModal;
+    const held = category && !category.closed && !category.busy ? category : null;
+    if (held) held.busy = true;
+    const release = () => {
+      if (!held || held.closed) return;
+      held.busy = false;
+      held.paint?.();
+    };
     const applied = [];
     try {
       for (const entry of verified) {
@@ -817,6 +793,7 @@ class BobLedgerToolsBankFlagMixin {
           }
         } catch (_) {}
       }
+      release();
       new Notice(`Undo failed: ${(error && error.message) || error}`);
       return false;
     }
@@ -826,7 +803,14 @@ class BobLedgerToolsBankFlagMixin {
       try { this.apiBankInvalidate("flag-undo"); } catch (_) {}
     }
     this.refreshBankMarks();
+    const stalePath = await this.bankFlagSyncCategory(verified.map((entry) => ({
+      path: bankFlagPath(entry.path),
+      isWanted: (disk) => disk.text === entry.beforeText,
+      priorText: entry.afterText,
+    })));
+    release();
     new Notice(`Undid bank flag — restored ${verified.length} ${verified.length === 1 ? "file" : "files"}`);
+    if (stalePath) new Notice(bankFlagReloadAdvice(stalePath));
     return true;
   }
 

@@ -61,6 +61,7 @@ class StubElement {
     this.value = "";
     this.focused = false;
     this.selectedAll = false;
+    if (this.tagName === "INPUT") this.setSelectionRange(0, 0);
     this.classList = {
       contains: (name) => this.className.split(/\s+/).includes(name),
       add: (name) => {
@@ -96,11 +97,14 @@ class StubElement {
     const idx = this.childNodes.indexOf(node);
     if (idx >= 0) this.childNodes.splice(idx, 1);
     node.parentNode = null;
+    // Removing the focused element drops focus to the body.
+    const doc = this.ownerDocument;
+    if (doc && node.contains?.(doc.activeElement)) doc.activeElement = doc.body;
     return node;
   }
-  empty() { this.childNodes = []; }
+  empty() { for (const node of this.childNodes.slice()) this.removeChild(node); }
   replaceChildren(...nodes) {
-    this.childNodes = [];
+    this.empty();
     for (const node of nodes) this.appendChild(node);
   }
   get firstChild() { return this.childNodes[0] || null; }
@@ -134,6 +138,7 @@ class StubElement {
     for (const fn of (this.listeners.get(event.type) || []).slice()) fn(event);
   }
   click() {
+    if (this.disabled) return;
     this.dispatchEvent({
       type: "click",
       target: this,
@@ -141,8 +146,17 @@ class StubElement {
       stopPropagation() {},
     });
   }
-  focus() { this.focused = true; if (this.ownerDocument) this.ownerDocument.activeElement = this; }
-  select() { this.selectedAll = true; }
+  focus() {
+    if (this.disabled) return;
+    this.focused = true;
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+  select() { this.selectedAll = true; this.setSelectionRange(0, String(this.value).length); }
+  setSelectionRange(start, end, direction = "none") {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+    this.selectionDirection = direction;
+  }
   contains(node) {
     let cur = node;
     while (cur) {
@@ -197,7 +211,7 @@ class StubElement {
 class StubDocument {
   constructor() {
     this.body = new StubElement("body", this);
-    this.activeElement = null;
+    this.activeElement = this.body;
     this.listeners = new Map();
   }
   createElement(tag) { return new StubElement(tag, this); }
@@ -245,8 +259,15 @@ class StubModal {
         this.scope.handlers = this.scope.handlers.filter((item) => item !== entry);
       },
     };
+    // Obsidian binds Escape in the constructor, before `onOpen`.
+    this.scope.register([], "Escape", this.onEscapeKey.bind(this));
   }
-  open() { this.onOpen?.(); }
+  onEscapeKey() { this.close(); }
+  // Obsidian focuses the first control once `onOpen` has run.
+  open() {
+    this.onOpen?.();
+    this.modalEl.querySelectorAll("button, input").find((node) => !node.disabled)?.focus();
+  }
   close() { this.onClose?.(); }
 }
 
@@ -404,6 +425,11 @@ function makeEditor(initialText, cursor = { line: 0, ch: 0 }, selections = null)
       cur = next;
       sels = [{ anchor: next, head: next }];
     },
+    replaceRange(next, from, to) {
+      const lines = text.split("\n");
+      lines[from.line] = lines[from.line].slice(0, from.ch) + next + lines[to.line].slice(to.ch);
+      text = lines.join("\n");
+    },
     listSelections() { return sels || [{ anchor: cur, head: cur }]; },
     setSelections(next) { sels = next; },
   };
@@ -489,6 +515,36 @@ function keyEvent(key, code, opts = {}) {
     stopPropagation() { this.stopped = true; },
     stopImmediatePropagation() { this.stoppedImmediate = true; },
   };
+}
+
+// Obsidian offers a key to the top modal's scope in registration order.
+// `undefined` passes it on, `false` consumes it, and any other answer stops the
+// search but leaves the key to the DOM: listeners, then the native action.
+function pressKey(modal, key, code = key, opts = {}) {
+  const doc = modal.contentEl.ownerDocument;
+  const target = doc.activeElement;
+  const event = keyEvent(key, code, { ...opts, target });
+  const plain = !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+  for (const handler of modal.scope.handlers.slice()) {
+    if (handler.key !== null && (handler.key !== key || !plain)) continue;
+    const result = handler.fn(event);
+    if (result === undefined) continue;
+    if (result === false) event.preventDefault();
+    break;
+  }
+  if (event.defaultPrevented) return event;
+  for (let node = target; node; node = node.parentNode) {
+    for (const fn of (node.listeners.get("keydown") || []).slice()) fn(event);
+  }
+  if (event.defaultPrevented) return event;
+  if (target.tagName === "BUTTON" && (key === "Enter" || key === " ")) target.click();
+  if (target.tagName === "INPUT" && !target.readOnly && key.length === 1 && !event.ctrlKey) {
+    const at = target.selectionStart;
+    target.value = target.value.slice(0, at) + key + target.value.slice(target.selectionEnd);
+    target.setSelectionRange(at + 1, at + 1);
+    target.dispatchEvent({ type: "input" });
+  }
+  return event;
 }
 
 // ---------------------------------------------------------------------------
@@ -1569,3 +1625,501 @@ test("updateFreshnessStatusBar runs on editor Alt+M, preview remove, Alt+Shift+M
 
   plugin.teardownBankFlagging();
 });
+
+// ---------------------------------------------------------------------------
+// Flag Card over a Category Card, driven through Obsidian's focus and key order
+// ---------------------------------------------------------------------------
+const MONTH_PATH = "bank/2026-12.md";
+const FLAG_LINK = "[[cash#^flag-aaaabbbb|⚑]]";
+const MONTH_TEXT = [
+  "---",
+  "month: 2026-12",
+  "---",
+  "",
+  "## Wed Dec 16",
+  "- [ ] $4.79 Acme ^bank-11111111",
+  "- [ ] $8.00 Market ^bank-22222222",
+  "- [ ] $3.00 Typed snack",
+  "",
+].join("\n");
+const CASH_TEXT = "---\ntype: [[area]]\n---\n## Tasks\n";
+const lineOf = (text, line) => text.split("\n")[line - 1];
+
+async function until(condition, label, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, `timed out waiting for ${label}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+// A month note open in one pane, a fake bob that writes both files, and an
+// editor that shows an outside write `reloadMs` later (null: never).
+function flagFixture({ month = MONTH_TEXT, line = 6, reloadMs = 0, bob = null } = {}) {
+  StubNotice.instances = [];
+  const editor = makeEditor(month, { line: line - 1, ch: 2 });
+  const view = { file: { path: MONTH_PATH }, editor };
+  const made = makeAppAndFiles({
+    "bank.md": "---\nparent: \"[[cash]]\"\n---\n",
+    "cash.md": CASH_TEXT,
+    "kelly.md": CASH_TEXT,
+    [MONTH_PATH]: month,
+  }, { activeView: view });
+  const { app, files, leaves } = made;
+  const fx = { ...made, editor, view, saves: 0, requests: [], opens: [], reloadMs };
+  const disk = (path) => files.get(path).content;
+  view.save = async () => {
+    fx.saves += 1;
+    files.get(MONTH_PATH).content = editor.getValue();
+  };
+  leaves.push({ view });
+  app.workspace.getActiveFile = () => ({ path: MONTH_PATH });
+  const writeOutside = (path, text) => {
+    files.get(path).content = text;
+    if (path === MONTH_PATH && fx.reloadMs !== null) setTimeout(() => editor.setValue(text), fx.reloadMs);
+  };
+  app.vault.modify = async (file, text) => writeOutside(file.path, text);
+
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.applyMarkGateClass = () => {};
+  plugin.registerMarkGatePopoutSync = () => {};
+  plugin.setupBankData();
+  plugin.setupBankActions();
+  plugin.setupBankMarks();
+  plugin.setupBankFlagging();
+  plugin.setupBankCategoryUi();
+  plugin.apiBankInvalidate = () => {};
+  plugin.apiBankRefresh = async () => ({ report: {
+    categories: [{ key: "groceries", label: "Groceries", hotkey: "g", group: "Everyday", hidden: false }],
+    days: [],
+  } });
+  plugin.apiBankFetch = () => new Promise((resolve) => {
+    fx.replyList = async (tasks) => {
+      resolve({ report: { days: [{ path: MONTH_PATH, rows: tasks.map((task, index) => ({
+        path: MONTH_PATH, line: 90 + index, flag_tasks: [{ target: "cash", path: "cash.md", status: "open", ...task }],
+      })) }] } });
+      await new Promise((done) => setImmediate(done));
+    };
+  });
+  plugin.bankOpenMonthPathAtLine = async (path, at, _ch, options) => {
+    fx.opens.push({ path, line: at, skipPendingSave: options.skipPendingSave });
+    return true;
+  };
+  plugin.bankSpawnBankCommand = async (_args, _decoder, _label, options) => {
+    const request = JSON.parse(options.stdin);
+    fx.requests.push(request);
+    if (bob) await bob(fx);
+    if (fx.refusal) return { ok: false, message: fx.refusal };
+    const before = { "cash.md": disk("cash.md"), [MONTH_PATH]: disk(MONTH_PATH) };
+    const rows = before[MONTH_PATH].split("\n");
+    for (const row of request.rows) {
+      rows[row.line - 1] = rows[row.line - 1].replace(/( \^bank-\w+)?$/, (id) => ` ${FLAG_LINK}${id}`);
+    }
+    const after = {
+      "cash.md": `${before["cash.md"]}\n- [ ] #task New ^flag-aaaabbbb\n`,
+      [MONTH_PATH]: rows.join("\n"),
+    };
+    for (const path of Object.keys(after)) writeOutside(path, after[path]);
+    return { ok: true, report: {
+      task: { path: "cash.md", line: 6, id: "flag-aaaabbbb" },
+      write_images: Object.keys(after).map((path) => ({
+        path, before_sha256: sha256(before[path]), after_sha256: sha256(after[path]),
+      })),
+    } };
+  };
+  return Object.assign(fx, {
+    plugin,
+    disk,
+    openCategory: async () => {
+      assert.equal(plugin.bankCategoryOpenAtCursor(editor, view, "close", true), true);
+      await new Promise((resolve) => setImmediate(resolve));
+      return plugin.bankCategoryModal;
+    },
+    openFlagFromCategory: () => {
+      pressKey(plugin.bankCategoryModal, "ƒ", "KeyF", { altKey: true });
+      return plugin.bankFlagModal;
+    },
+    notice: (pattern) => StubNotice.instances.find((entry) => pattern.test(entry.message)) || null,
+    noticeButton: (label) => StubNotice.instances
+      .flatMap((entry) => entry.noticeEl.querySelectorAll("button"))
+      .find((button) => button.textContent === label),
+  });
+}
+
+const categoryChips = (category) =>
+  category.contentEl.querySelectorAll(".bob-bank-category-chip").map((chip) => chip.textContent);
+const flagControl = (modal, attr, value) => modal.contentEl.querySelector(`[${attr}="${value}"]`);
+
+for (const when of ["at once", "after a late list reply", "with focus on the body"]) {
+  test(`Enter ${when} flags every marked row exactly once`, async () => {
+    const fx = flagFixture();
+    const tokens = H.bankTokenizeSource(MONTH_PATH, MONTH_TEXT).rows.slice(0, 2);
+    for (const token of tokens) fx.plugin.bankFlagBasket.toggle(H.bankFlagEntryFromToken(token, { path: MONTH_PATH }));
+    assert.equal(fx.plugin.bankFlagOpenModal(fx.editor, fx.view), true);
+    const modal = fx.plugin.bankFlagModal;
+    const title = modal.titleInputEl;
+    assert.equal(fx.doc.activeElement, title);
+    assert.deepEqual([title.selectionStart, title.selectionEnd], [0, title.value.length]);
+
+    if (when !== "at once") {
+      await fx.replyList([{ id: "flag-77777777", title: "Other inquiry" }]);
+      assert.equal(flagControl(modal, "data-flag-tab", "append").textContent, "↳ Add to existing · 1");
+      assert.equal(modal.titleInputEl, title, "the reply must not rebuild the fields");
+      assert.equal(fx.doc.activeElement, title);
+    }
+    if (when === "with focus on the body") fx.doc.activeElement = fx.doc.body;
+
+    for (let press = 0; press < 3; press += 1) pressKey(modal, "Enter");
+    await until(() => modal.closed, "the Flag Card to close");
+    assert.equal(fx.requests.length, 1);
+    assert.deepEqual(fx.requests[0].rows.map((row) => row.line), [6, 7]);
+    assert.equal(fx.requests[0].route, "cash");
+    assert.equal(fx.opens.length, 0);
+    fx.plugin.teardownBankFlagging();
+  });
+}
+
+test("a late list reply keeps typing, the caret, and an open [[ popup", async () => {
+  const fx = flagFixture();
+  const prose = { detached: 0 };
+  fx.app.plugins.plugins["bob-navigation-hotkeys"].api.proseField = {
+    version: 1,
+    attach: () => ({
+      isLinkOpen: () => true,
+      handleKeydown: () => false,
+      detach: () => { prose.detached += 1; },
+    }),
+  };
+  fx.plugin.bankFlagOpenModal(fx.editor, fx.view);
+  const modal = fx.plugin.bankFlagModal;
+  const note = modal.noteInputEl;
+  note.focus();
+  for (const key of "see [[q") pressKey(modal, key);
+  await fx.replyList([{ id: "flag-77777777", title: "Other inquiry" }]);
+  assert.equal(modal.noteInputEl, note);
+  assert.equal(fx.doc.activeElement, note);
+  assert.equal(modal.noteValue, "see [[q");
+  assert.equal(note.selectionStart, 7);
+  assert.equal(prose.detached, 0);
+  assert.equal(modal.selectedExistingTarget, "cash#^flag-77777777");
+  fx.plugin.teardownBankFlagging();
+});
+
+test("focus and caret survive a home change, a refused write, and list moves", async () => {
+  const fx = flagFixture();
+  fx.refusal = "bob said no";
+  fx.plugin.bankFlagOpenModal(fx.editor, fx.view);
+  const modal = fx.plugin.bankFlagModal;
+  modal.titleInputEl.value = "Custom title";
+  modal.titleInputEl.dispatchEvent({ type: "input" });
+  modal.titleInputEl.setSelectionRange(2, 5, "backward");
+  const caret = () => {
+    const el = fx.doc.activeElement;
+    return [el.selectionStart, el.selectionEnd, el.selectionDirection];
+  };
+
+  modal.selectHome("kelly");
+  assert.equal(fx.doc.activeElement, modal.titleInputEl);
+  assert.deepEqual(caret(), [2, 5, "backward"]);
+
+  pressKey(modal, "Enter");
+  await until(() => !modal.busy, "the refusal");
+  assert.equal(modal.closed, false);
+  assert.equal(fx.doc.activeElement, modal.titleInputEl);
+  assert.equal(modal.titleInputEl.value, "Custom title");
+  assert.equal(modal.titleInputEl.readOnly, undefined);
+  assert.deepEqual(caret(), [2, 5, "backward"]);
+  assert.equal(modal.contentEl.querySelector(".bob-bank-flag-error").textContent, "bob said no");
+  assert.equal(modal.submitBtnEl.textContent, "↵ Flag rows");
+  assert.equal(modal.submitBtnEl.disabled, false);
+
+  // A button that started the write gets focus back too.
+  modal.submitJumpBtnEl.focus();
+  pressKey(modal, "Enter");
+  assert.equal(modal.submitJumpBtnEl.textContent, "Flagging…");
+  await until(() => !modal.busy, "the second refusal");
+  assert.equal(fx.doc.activeElement, modal.submitJumpBtnEl);
+  assert.equal(fx.requests.length, 2);
+
+  await fx.replyList(["1", "2", "3"].map((n) => ({ id: `flag-${n.repeat(8)}`, title: `Inquiry ${n}` })));
+  pressKey(modal, "Tab", "Tab", { ctrlKey: true });
+  modal.noteInputEl.value = "receipt";
+  modal.noteInputEl.dispatchEvent({ type: "input" });
+  modal.noteInputEl.focus();
+  modal.noteInputEl.setSelectionRange(3, 3);
+  pressKey(modal, "ArrowDown");
+  pressKey(modal, "ArrowDown");
+  assert.equal(modal.selectedExistingTarget, "cash#^flag-33333333");
+  assert.match(modal.contentEl.querySelector(".is-selected").textContent, /Inquiry 3/);
+  assert.equal(fx.doc.activeElement, modal.noteInputEl);
+  assert.deepEqual(caret(), [3, 3, "none"]);
+
+  // Enter on another focused task selects it; only the next Enter appends.
+  flagControl(modal, "data-flag-existing-target", "cash#^flag-11111111").focus();
+  pressKey(modal, "Enter");
+  assert.equal(modal.selectedExistingTarget, "cash#^flag-11111111");
+  assert.equal(fx.requests.length, 2);
+  pressKey(modal, "Enter");
+  assert.equal(modal.submitBtnEl.textContent, "Appending…");
+  await until(() => !modal.busy, "the append refusal");
+  assert.equal(fx.requests[2].append, "cash#^flag-11111111");
+
+  // Removing a row by keyboard sends focus to the primary field.
+  pressKey(modal, "Tab", "Tab", { ctrlKey: true });
+  modal.contentEl.querySelector(".bob-bank-flag-row-remove").focus();
+  pressKey(modal, "Enter");
+  assert.equal(modal.rows.length, 0);
+  assert.equal(fx.doc.activeElement, modal.titleInputEl);
+  fx.plugin.teardownBankFlagging();
+});
+
+test("Esc, Ctrl+[, and q back out one layer at a time, and q types in the title", () => {
+  const closeKeys = [["Escape", "Escape", {}], ["[", "BracketLeft", { ctrlKey: true }], ["q", "KeyQ", {}]];
+  for (const [key, code, mods] of closeKeys) {
+    const fx = flagFixture();
+    let popupOpen = false;
+    fx.app.plugins.plugins["bob-navigation-hotkeys"].api.proseField = {
+      version: 1,
+      attach: () => ({
+        isLinkOpen: () => popupOpen,
+        handleKeydown: () => false,
+        backOut: () => {
+          const was = popupOpen;
+          popupOpen = false;
+          return was;
+        },
+        detach() {},
+      }),
+    };
+    fx.plugin.bankFlagOpenModal(fx.editor, fx.view);
+    const modal = fx.plugin.bankFlagModal;
+    if (key === "q") {
+      pressKey(modal, "q", "KeyQ");
+      assert.equal(modal.titleValue, "q");
+      assert.equal(modal.closed, false);
+    }
+    const leaveFields = () => { if (key === "q") fx.doc.activeElement = fx.doc.body; };
+
+    popupOpen = true;
+    leaveFields();
+    pressKey(modal, key, code, mods);
+    assert.equal(popupOpen, false, `${key} closes the popup`);
+    assert.equal(modal.closed, false, `${key} leaves the card open`);
+
+    modal.openHomePicker();
+    leaveFields();
+    pressKey(modal, key, code, mods);
+    assert.equal(modal.homePickerOpen, false, `${key} closes the picker`);
+    assert.equal(modal.closed, false, `${key} leaves the card open`);
+
+    leaveFields();
+    pressKey(modal, key, code, mods);
+    assert.equal(modal.closed, true, `${key} closes the card`);
+    assert.equal(fx.requests.length, 0);
+    fx.plugin.teardownBankFlagging();
+  }
+});
+
+test("Enter in the home picker picks once and a held Enter never flags", async () => {
+  const fx = flagFixture();
+  fx.plugin.bankFlagOpenModal(fx.editor, fx.view);
+  const modal = fx.plugin.bankFlagModal;
+  modal.areas = [{ path: "kelly.md", title: "Kelly" }];
+  modal.openHomePicker();
+  assert.equal(fx.doc.activeElement, modal.homePickerInputEl);
+  pressKey(modal, "Enter");
+  pressKey(modal, "Enter", "Enter", { repeat: true });
+  assert.equal(modal.selectedHome, "kelly");
+  assert.equal(modal.busy, false);
+  assert.equal(fx.requests.length, 0);
+  fx.plugin.teardownBankFlagging();
+});
+
+test("a busy card shows progress and ignores keys, clicks, dismissal, and late replies", async () => {
+  let finish = null;
+  const fx = flagFixture({
+    month: MONTH_TEXT.replace("Acme ^", "Acme [[kelly#^flag-99999999|⚑]] ^"),
+    bob: () => new Promise((resolve) => { finish = resolve; }),
+  });
+  fx.caches.set("kelly.md", {
+    blocks: { "flag-99999999": { position: { start: { line: 4 } } } },
+    listItems: [{ task: " ", position: { start: { line: 4 } } }],
+  });
+  fx.plugin.bankFlagOpenModal(fx.editor, fx.view);
+  const modal = fx.plugin.bankFlagModal;
+  assert.ok(modal.contentEl.querySelector("[data-flag-open-existing]"));
+  pressKey(modal, "Enter");
+  await until(() => finish, "bob to start");
+  assert.equal(modal.submitBtnEl.textContent, "Flagging…");
+  assert.equal(modal.submitJumpBtnEl.textContent, "⇧↵ Flag & open");
+  assert.equal(modal.contentEl.getAttribute("aria-busy"), "true");
+  assert.equal(modal.contentEl.querySelectorAll("button").every((button) => button.disabled), true);
+  assert.equal(modal.titleInputEl.readOnly, true);
+  assert.equal(fx.doc.activeElement, modal.titleInputEl);
+
+  const before = { title: modal.titleValue, html: modal.contentEl.textContent };
+  for (const [key, code, mods] of [
+    ["Enter", "Enter"], ["Enter", "Enter", { shiftKey: true }], ["Escape", "Escape"],
+    ["[", "BracketLeft", { ctrlKey: true }], ["x", "KeyX"], ["Tab", "Tab", { ctrlKey: true }],
+  ]) {
+    assert.equal(pressKey(modal, key, code, mods).defaultPrevented, true, `${key} is consumed`);
+  }
+  // Dispatch directly: the handlers must refuse even past the disabled state.
+  for (const button of modal.contentEl.querySelectorAll("button")) button.dispatchEvent({ type: "click" });
+  modal.close(); // Obsidian's × and backdrop.
+  assert.equal(fx.plugin.bankFlagOpenModal(fx.editor, fx.view), false);
+  await fx.replyList([{ id: "flag-77777777", title: "Late inquiry" }]);
+  assert.equal(modal.closed, false);
+  assert.equal(fx.plugin.bankFlagModal, modal);
+  assert.deepEqual({ title: modal.titleValue, html: modal.contentEl.textContent }, before);
+  assert.equal(modal.rows.length, 1);
+
+  // A refusal applies the reply that arrived meanwhile.
+  fx.refusal = "try again";
+  finish();
+  await until(() => !modal.busy, "the refusal");
+  assert.match(flagControl(modal, "data-flag-tab", "append").textContent, /· 1$/);
+  assert.equal(fx.requests.length, 1);
+  assert.equal(fx.opens.length, 0);
+
+  // Unloading the plugin closes a card that is still writing.
+  finish = null;
+  pressKey(modal, "Enter");
+  await until(() => finish, "the second write");
+  fx.plugin.teardownBankFlagging();
+  assert.equal(modal.closed, true);
+  finish();
+});
+
+test("Shift+Enter, Open task, and Open existing leave the Category Card", async () => {
+  // Shift+Enter jumps and never saves a stale pane over the new task.
+  const jump = flagFixture();
+  const jumpCategory = await jump.openCategory();
+  const jumpModal = jump.openFlagFromCategory();
+  pressKey(jumpModal, "Enter", "Enter", { shiftKey: true });
+  await until(() => jumpModal.closed, "the jump");
+  await until(() => jump.jumps.length, "the jump history");
+  assert.equal(jumpCategory.closed, true);
+  assert.deepEqual(jump.opens, [{ path: "cash.md", line: 6, skipPendingSave: true }]);
+  assert.deepEqual(jump.jumps, [{
+    from: { path: MONTH_PATH, line: 5, ch: 2 }, to: { path: "cash.md", line: 5, ch: 0 },
+  }]);
+  jump.plugin.teardownBankFlagging();
+
+  // Enter stays; the notice's Open task button jumps later.
+  const later = flagFixture();
+  const laterCategory = await later.openCategory();
+  const laterModal = later.openFlagFromCategory();
+  pressKey(laterModal, "Enter");
+  await until(() => laterModal.closed, "the write");
+  assert.equal(laterCategory.closed, false);
+  assert.equal(later.opens.length, 0);
+  later.noticeButton("Open task").click();
+  await until(() => later.opens.length, "Open task");
+  assert.equal(laterCategory.closed, true);
+  assert.deepEqual(later.opens, [{ path: "cash.md", line: 6, skipPendingSave: true }]);
+  later.plugin.teardownBankFlagging();
+
+  // Open existing writes nothing, so the task pane still saves first.
+  const existing = flagFixture({ month: MONTH_TEXT.replace("Acme ^", "Acme [[kelly#^flag-99999999|⚑]] ^") });
+  existing.caches.set("kelly.md", {
+    blocks: { "flag-99999999": { position: { start: { line: 4 } } } },
+    listItems: [{ task: " ", position: { start: { line: 4 } } }],
+  });
+  const existingCategory = await existing.openCategory();
+  const existingModal = existing.openFlagFromCategory();
+  existingModal.contentEl.querySelector("[data-flag-open-existing]").focus();
+  pressKey(existingModal, "Enter");
+  await until(() => existing.opens.length, "Open existing");
+  assert.equal(existingModal.closed, true);
+  assert.equal(existingCategory.closed, true);
+  assert.deepEqual(existing.opens, [{ path: "kelly.md", line: 5, skipPendingSave: false }]);
+  assert.equal(existing.requests.length, 0);
+  existing.plugin.teardownBankFlagging();
+});
+
+for (const [kind, line, filed] of [
+  ["imported", 6, `- [x] $4.79 Acme [cat:: groceries] ${FLAG_LINK} ^bank-11111111`],
+  ["ID-less", 8, `- [x] $3.00 Typed snack [cat:: groceries] ${FLAG_LINK}`],
+]) {
+  test(`filing an ${kind} row after a slow editor reload keeps its flag link`, async () => {
+    const fx = flagFixture({ line, reloadMs: 100 });
+    const category = await fx.openCategory();
+    assert.deepEqual(categoryChips(category), []);
+    const modal = fx.openFlagFromCategory();
+    pressKey(modal, "Enter");
+    await until(() => fx.requests.length && fx.disk(MONTH_PATH).includes(FLAG_LINK), "bob's write");
+    assert.equal(modal.busy, true, "the card waits for the editor");
+    const savesBeforeReload = fx.saves;
+    await until(() => modal.closed, "the reload");
+    assert.equal(fx.saves, savesBeforeReload, "nothing is saved while waiting");
+    assert.equal(category.closed, false);
+    assert.deepEqual(categoryChips(category), ["⚑ flagged"]);
+
+    pressKey(category, "g", "KeyG");
+    await until(() => fx.saves > savesBeforeReload, "the filing");
+    assert.equal(lineOf(fx.disk(MONTH_PATH), line), filed);
+    fx.plugin.teardownBankCategoryUi();
+    fx.plugin.teardownBankFlagging();
+  });
+}
+
+test("an editor that never reloads closes the Category Card without saving or retrying", async () => {
+  const fx = flagFixture({ reloadMs: null });
+  const category = await fx.openCategory();
+  const modal = fx.openFlagFromCategory();
+  pressKey(modal, "Enter");
+  await until(() => fx.requests.length && fx.disk(MONTH_PATH).includes(FLAG_LINK), "bob's write");
+  const written = Date.now();
+  const saves = fx.saves;
+  await until(() => modal.closed, "the deadline");
+  assert.ok(Date.now() - written >= 1300, "the card waits out the deadline");
+  assert.equal(category.closed, true);
+  assert.equal(fx.plugin.bankCategoryModal, null);
+  assert.equal(fx.saves, saves);
+  assert.equal(fx.requests.length, 1);
+  assert.match(lineOf(fx.disk(MONTH_PATH), 6), /\|⚑\]\]/);
+  assert.ok(fx.notice(/⚑ Flagged 1 row/));
+  assert.ok(fx.noticeButton("Undo"));
+  assert.ok(fx.notice(/bank\/2026-12\.md has not reloaded here/));
+  fx.plugin.teardownBankFlagging();
+});
+
+test("a month bob did not touch needs no reload wait", async () => {
+  const fx = flagFixture({ reloadMs: null });
+  await fx.openCategory();
+  assert.equal(await fx.plugin.bankFlagSyncCategory([{ path: "bank/2026-11.md", isWanted: () => false }]), null);
+  assert.equal(fx.plugin.bankCategoryModal.closed, false);
+  fx.plugin.teardownBankCategoryUi();
+  fx.plugin.teardownBankFlagging();
+});
+
+for (const line of [6, 8]) {
+  test(`Undo refreshes the open Category Card for the row on line ${line}`, async () => {
+    const fx = flagFixture({ line });
+    const category = await fx.openCategory();
+    const modal = fx.openFlagFromCategory();
+    pressKey(modal, "Enter");
+    await until(() => modal.closed, "the write");
+    assert.deepEqual(categoryChips(category), ["⚑ flagged"]);
+
+    fx.reloadMs = 100;
+    const saves = fx.saves;
+    fx.noticeButton("Undo").click();
+    await until(() => fx.disk(MONTH_PATH) === MONTH_TEXT, "the restore");
+    pressKey(category, "g", "KeyG");
+    assert.equal(fx.saves, saves, "no filing from the old buffer");
+    await until(() => fx.notice(/Undid bank flag/), "Undo");
+    assert.equal(category.closed, false);
+    assert.equal(category.busy, false);
+    assert.deepEqual(categoryChips(category), []);
+    assert.equal(category.context.capture.lineText, lineOf(MONTH_TEXT, line));
+
+    pressKey(category, "g", "KeyG");
+    await until(() => fx.saves > saves, "the filing");
+    assert.match(lineOf(fx.disk(MONTH_PATH), line), /^- \[x\] .*\[cat:: groceries\]/);
+    assert.doesNotMatch(fx.disk(MONTH_PATH), /⚑/);
+    fx.plugin.teardownBankCategoryUi();
+    fx.plugin.teardownBankFlagging();
+  });
+}

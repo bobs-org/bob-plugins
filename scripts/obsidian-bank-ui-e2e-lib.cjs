@@ -248,6 +248,57 @@ function shopriteNote() {
   return ["---", 'type: "[[note]]"', "---", "", "# ShopRite", "", "A grocery store.", ""].join("\n");
 }
 
+// A month and home for the Flag Card flow: one inquiry already open, so the
+// card has a list reply to wait for, and a task to place new ones above.
+const FLAG_FLOW_MONTH = "bank/2026-06.md";
+const FLAG_FLOW_STATUS_ROW =
+  "[`⚪ 1 open`](#Tasks) · [`🔵 0 next/wip`](#Tasks#Next%20&%20In%20Progress) · [`🔴 0 blocked`](#Tasks#Blocked) · [`🟢 0 done/canceled`](#Tasks#Done%20&%20Canceled)";
+
+function flagFlowNotes() {
+  return {
+    [FLAG_FLOW_MONTH]: [
+      "---",
+      'parent: "[[bank]]"',
+      'type: "[[bank_month]]"',
+      "month: 2026-06",
+      "---",
+      "",
+      "# 🏦 June 2026",
+      "",
+      "## Mon Jun 1",
+      "",
+      "- [ ] $4.79 Flow Cafe ^bank-f10a0001",
+      "- [ ] $8.00 Flow Market",
+      "- [ ] $2.50 Flow Kiosk [[cash#^flag-0f0f0f0f|⚑]] ^bank-f10a0003",
+      "",
+    ].join("\n"),
+    "cash.md": [
+      cashNote(),
+      "## Tasks",
+      FLAG_FLOW_STATUS_ROW,
+      "",
+      "- [ ] #task Old inquiry [created:: 2026-06-01] ^flag-0f0f0f0f",
+      "",
+    ].join("\n"),
+  };
+}
+
+// Check the notes a flag of `payee` left behind.
+function assertFlagged(month, cash, payee) {
+  const row = String(month).split("\n").find((line) => line.includes(payee)) || "";
+  const id = (row.match(/\[\[cash#\^(flag-[0-9a-f]{8})\|⚑\]\]/) || [])[1];
+  if (!id) return { ok: false, reason: `${payee} has no flag link: ${row}` };
+  const lines = String(cash).split("\n");
+  const status = lines.indexOf(FLAG_FLOW_STATUS_ROW);
+  const task = lines.findIndex((line) => line.startsWith("- [ ] #task") && line.endsWith(`^${id}`));
+  const old = lines.findIndex((line) => line.endsWith("^flag-0f0f0f0f"));
+  if (task < 0) return { ok: false, reason: `cash.md has no task ^${id}` };
+  if (status < 0 || task !== status + 2 || lines[status + 1] !== "" || old <= task || lines[old - 1] !== "") {
+    return { ok: false, reason: `task placement: status ${status}, new ${task}, old ${old}` };
+  }
+  return { ok: true, id, row, line: task };
+}
+
 function fixtureNotes() {
   return {
     "bank.md": hubNote(),
@@ -692,7 +743,15 @@ let realBob = "";
 try { realBob = fs.readFileSync(realBobPath, "utf8").trim(); } catch {}
 if (realBob) {
   const env = { ...process.env, NO_COLOR: "1" };
-  const spawned = spawnSync(realBob, argv, { encoding: "utf8", env, timeout: 15000, maxBuffer: 32 * 1024 * 1024 });
+  // Only "-i -" requests carry stdin; reading it for others could block.
+  const input = argv.includes("-") ? fs.readFileSync(0, "utf8") : undefined;
+  const spawned = spawnSync(realBob, argv, { encoding: "utf8", env, input, timeout: 15000, maxBuffer: 32 * 1024 * 1024 });
+  // A fixture must never stand in for a flag write.
+  if (argv[1] === "flag") {
+    process.stdout.write(spawned.stdout || "");
+    process.stderr.write(spawned.stderr || "");
+    process.exit(spawned.status === null ? 1 : spawned.status);
+  }
   if (spawned.status === 0 && spawned.stdout && String(spawned.stdout).trim().startsWith("{")) {
     process.stdout.write(spawned.stdout);
     if (spawned.stderr) process.stderr.write(spawned.stderr);
@@ -1440,6 +1499,10 @@ function assertScopedHide(probe, expectedHidden) {
 }
 
 module.exports = {
+  FLAG_FLOW_MONTH,
+  FLAG_FLOW_STATUS_ROW,
+  assertFlagged,
+  flagFlowNotes,
   HELP_TEXT,
   SETUP_HELP_TEXT,
   FIXTURE_TODAY,

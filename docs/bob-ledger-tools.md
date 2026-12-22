@@ -145,19 +145,18 @@ unresolved, and bare `⚑` tooltips for manual marks. Click opens the task
 (`⌘`-click in a new tab; mobile uses `metadataCache`); while bank marks are
 on, `task-link-marks` skips `|⚑` links on bank rows.
 
-In `bank/YYYY-MM.md`, `Alt+M` (`KeyM` so macOS `Option+M` avoids `µ`) toggles
-the cursor line, Visual selection, or `N<Alt+M>` count in the session basket;
-`Alt+Shift+M` clears marks. Marked rows keep an amber gutter rail, inline
-ordinals, and a floating staging pill across months and edits. `Alt+F`
-(delegated from `bob-navigation-hotkeys` via `api.bank` v3 `claimRowFlag`, plus
-capture handling for Visual/Insert/macOS) opens the **Bank Flag Card** over
-the basket or cursor row: `+ New task` / `↳ Add to existing · N` (`Ctrl+Tab`),
-`cash` default + `kelly`/recent homes + `Other…`, `nav.api.proseField` note
-completion, overlap warnings, `Esc`/`Ctrl+[`/`q` close, `Enter` (stay) /
-`Shift+Enter` (jump with `<C-o>`), `bob bank flag -i - -f json`, and
-`write_images`-verified `[Undo]`. In Category Card, `!` toggles the row's
-mark, `Alt+F` opens the Flag Card, and `Enter` at walk end hands off when
-rows are marked.
+In `bank/YYYY-MM.md`, `Alt+M` (`KeyM`, avoiding macOS `µ`) marks the cursor line,
+Visual selection, or `N<Alt+M>` rows; `Alt+Shift+M` clears. Marks keep an amber
+rail, ordinals, and a staging pill across months and edits. `Alt+F` (`api.bank`
+v3 `claimRowFlag`) opens the **Bank Flag Card** over marked rows or the cursor
+row: `+ New task` / `↳ Add to existing · N` (`Ctrl+Tab`), `cash`/`kelly`/recent
+homes/`Other…`, `[[` completion, overlap warnings, `Enter` (stay) /
+`Shift+Enter` (jump; `<C-o>` returns), `Esc`/`Ctrl+[`/`q`, verified `[Undo]`. The title starts focused; late replies and failures keep focus and
+typing; input is ignored during writes.
+
+In Category Card, `!` marks, `Alt+F` flags, and `Enter` at walk end hands off
+marked rows. `⚑ flagged` means a bare mark or an open or missing inquiry. After a
+flag or Undo it awaits the note's reload, closing with a warning after 1.5 s.
 
 The **bank card** owns `bank.md`'s top (`[🏦] BANK · Cash` kicker, `Bank` title,
 `summary` subtitle) and hides `# 🏦 Bank`. Setup stays closed; attention shows in the closed header. `--` or `-1` toggles the Setup [cabinet](cabinets.md). Expanded foot shows `parent`,

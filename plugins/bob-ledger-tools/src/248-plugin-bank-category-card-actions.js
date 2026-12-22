@@ -63,14 +63,14 @@ class BobLedgerToolsBankCategoryMixin {
       payee: token.payee,
       category: token.category && token.category.key ? token.category.key : null,
       account: token.account && token.account.alias ? token.account.alias : null,
-      flagged: token.flagged === true,
+      flagged: false,
       acknowledged: token.acknowledged === true,
       id: row.ackId || null,
       note: typeof token.note === "string" && token.note ? token.note : null,
       noteEditable: token.noteEditable === true,
       noteRaw: token.noteSpan ? current.raw.slice(token.noteSpan.start, token.noteSpan.end) : "",
     };
-    return {
+    const context = {
       path,
       month: bankMonthFromPath(path).key,
       source,
@@ -80,6 +80,23 @@ class BobLedgerToolsBankCategoryMixin {
       token,
       capture: bankCategoryCapture({ path, line: row.line, lineText: current.raw }),
     };
+    cardRow.flagged = this.bankCategoryRowFlagged(context, this.bankCategoryCachedReport(context.month));
+    return context;
+  }
+
+  // The row's own text decides which flags it has; a report only says how each
+  // linked task stands. So a stale report cannot hide a new link, and it cannot
+  // flag a row that has none.
+  bankCategoryRowFlagged(context, report = null) {
+    const token = context && context.token;
+    if (!token) return false;
+    if (token.flagged === true) return true;
+    const jsonRow = bankCategoryMatchJsonRow(context.cardRow, this.bankCategoryReportRows(report));
+    return bankFlagChipModelsForRow(
+      { ...token, path: context.path },
+      jsonRow,
+      (link, sourcePath) => this.bankFlagResolveLink(link, sourcePath),
+    ).some((model) => model.status === "open" || model.status === "missing");
   }
 
   // `options.noteDirect` opens set mode straight into the note stage

@@ -58,6 +58,8 @@ class BobLedgerToolsMailLinkMarksMixin {
     }
   }
 
+  // The row's own first mail link. The no-reply pill and the "Also replied"
+  // tooltip line read this; the reply badge reads `gmailTaskWiresForRow`.
   mailNoteFacts(lineText, sourcePath) {
     try {
       const empty = Object.freeze({ who: "", turn: "", turnSince: "" });
@@ -85,6 +87,78 @@ class BobLedgerToolsMailLinkMarksMixin {
       return empty;
     } catch (error) {
       return Object.freeze({ who: "", turn: "", turnSince: "" });
+    }
+  }
+
+  // The mail note a wikilink target names, as `{ path, frontmatter }`, or
+  // null when it names none or a bare name could mean several notes.
+  gmailTaskResolveMail(target, sourcePath) {
+    try {
+      const metadataCache = this.app && this.app.metadataCache;
+      if (
+        !metadataCache ||
+        typeof metadataCache.getFirstLinkpathDest !== "function" ||
+        typeof metadataCache.getFileCache !== "function"
+      ) {
+        return null;
+      }
+      const file = metadataCache.getFirstLinkpathDest(String(target || ""), String(sourcePath || ""));
+      if (!file || typeof file.path !== "string") return null;
+      const cache = metadataCache.getFileCache(file);
+      const frontmatter = cache && cache.frontmatter;
+      if (!blockMarkIsMailFrontmatter(frontmatter)) return null;
+      const vault = this.app.vault;
+      if (
+        String(target).indexOf("/") === -1 &&
+        vault && typeof vault.getMarkdownFiles === "function" &&
+        gmailTaskBareTargetIsAmbiguous(target, vault.getMarkdownFiles())
+      ) {
+        return null;
+      }
+      return { path: file.path, frontmatter };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Every mail note wired to the task at `lines[lineIndex]`. `inCode(token)`
+  // lets Live Preview veto a row link its syntax tree places in code.
+  gmailTaskWiresForRow(lineText, lines, lineIndex, sourcePath, inCode) {
+    try {
+      const children = Array.isArray(lines) && lineIndex >= 0
+        ? gmailTaskLinkChildren(lines, lineIndex)
+        : [];
+      if (!children.length && String(lineText || "").indexOf("[[") === -1) return Object.freeze([]);
+      return gmailTaskWires(lineText, children, (target, token) =>
+        token && typeof inCode === "function" && inCode(token)
+          ? null
+          : this.gmailTaskResolveMail(target, sourcePath));
+    } catch (error) {
+      return Object.freeze([]);
+    }
+  }
+
+  // The one reply badge a task row shows: `{ wire, model }`, or null.
+  mailReplyBadgeForRow(lineText, lines, lineIndex, sourcePath, today, now, inCode) {
+    try {
+      const wires = this.gmailTaskWiresForRow(lineText, lines, lineIndex, sourcePath, inCode);
+      const wire = gmailTaskReplyWire(lineText, wires, today);
+      const model = wire ? mailReplyBadgeModel(lineText, wire.facts, today, now) : null;
+      return model ? { wire, model } : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  mailLinkMarkTokenInCode(view, updateToken, tree, position) {
+    try {
+      if (typeof editorPositionExcludedBySyntax === "function" && updateToken) {
+        return Boolean(editorPositionExcludedBySyntax(view, updateToken, position));
+      }
+      return Boolean(tree && typeof freshnessMarkPosInCode === "function" &&
+        freshnessMarkPosInCode(tree, position));
+    } catch (error) {
+      return false;
     }
   }
 
@@ -500,7 +574,28 @@ class BobLedgerToolsMailLinkMarksMixin {
           try {
             const lineKey = Number.isInteger(line.number) && line.number > 0 ? line.number : `from:${line.from}`;
             const archiveIndex = Number.isInteger(line.number) && line.number > 0 ? line.number - 1 : -1;
-            if (line.text.indexOf("#task") !== -1 && lines && archiveIndex >= 0 && !archiveLines.has(lineKey)) {
+            const isTask = line.text.indexOf("#task") !== -1;
+            // The badge goes first: after a row link it sits before the
+            // archive chip, and the builder takes positions in order.
+            const inCode = (at) => this.mailLinkMarkTokenInCode(view, updateToken, tree, line.from + at + 1);
+            const reply = isTask
+              ? this.mailReplyBadgeForRow(line.text, lines, archiveIndex, sourcePath, today, now,
+                (token) => inCode(token.start))
+              : null;
+            // A child bullet's link is on another line, so a fenced example
+            // row is ruled out by its own tag.
+            if (reply && !(reply.wire.source === "child" && inCode(line.text.indexOf("#task")))) {
+              const abs = reply.wire.source === "line" ? line.from + reply.wire.end : line.to;
+              const badge = Decoration.widget({
+                widget: new MailReplyBadgeWidget(reply.model),
+                side: MAIL_REPLY_BADGE_SIDE,
+              });
+              builder.add(abs, abs, badge);
+              if (additions && typeof dailyContextEmit === "function") {
+                dailyContextEmit(null, additions, abs, abs, badge);
+              }
+            }
+            if (isTask && lines && archiveIndex >= 0 && !archiveLines.has(lineKey)) {
               archiveLines.add(lineKey);
               const models = this.mailArchiveReceiptModelsForTask(lines, archiveIndex, sourcePath, today, tree, line.from);
               if (models.length > 0 && MailArchiveChipWidget) {
@@ -511,40 +606,6 @@ class BobLedgerToolsMailLinkMarksMixin {
                 builder.add(line.to, line.to, chip);
                 if (additions && typeof dailyContextEmit === "function") {
                   dailyContextEmit(null, additions, line.to, line.to, chip);
-                }
-              }
-            }
-            if (line.text.indexOf("[[") !== -1 && line.text.indexOf("#task") !== -1) {
-              const tokens = mailLinkMarkTokens(line.text);
-              const facts = tokens.length ? this.mailNoteFacts(line.text, sourcePath) : null;
-              const model = facts ? mailReplyBadgeModel(line.text, facts, today, now) : null;
-              if (model) {
-                for (const token of tokens) {
-                  try {
-                    const abs = line.from + token.end;
-                    let inCode = false;
-                    try {
-                      if (typeof editorPositionExcludedBySyntax === "function" && updateToken) {
-                        inCode = editorPositionExcludedBySyntax(view, updateToken, line.from + token.start + 1);
-                      } else if (tree && typeof freshnessMarkPosInCode === "function") {
-                        inCode = freshnessMarkPosInCode(tree, line.from + token.start + 1);
-                      }
-                    } catch (error) {
-                      inCode = false;
-                    }
-                    if (inCode) continue;
-                    const badge = Decoration.widget({
-                      widget: new MailReplyBadgeWidget(model),
-                      side: MAIL_REPLY_BADGE_SIDE,
-                    });
-                    builder.add(abs, abs, badge);
-                    if (additions && typeof dailyContextEmit === "function") {
-                      dailyContextEmit(null, additions, abs, abs, badge);
-                    }
-                    break;
-                  } catch (error) {
-                    continue;
-                  }
                 }
               }
             }

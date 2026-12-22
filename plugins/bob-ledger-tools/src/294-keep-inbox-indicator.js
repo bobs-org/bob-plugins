@@ -129,6 +129,11 @@ class BobLedgerToolsKeepInboxMixin {
       // The review footer owns its errors; the Keep item still mounts.
     }
     try {
+      if (typeof this.setupGmailTasksIndicator === "function") this.setupGmailTasksIndicator();
+    } catch (error) {
+      // The Gmail task item never breaks the footer before it or Keep after it.
+    }
+    try {
       this.setupKeepInboxIndicator();
     } catch (error) {
       // The Keep item never breaks the review footer.

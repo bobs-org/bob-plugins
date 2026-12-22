@@ -9923,6 +9923,119 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
   }
 }
 
+/* Gmail task indicator (`bob-gmail-tasks`): email tasks with news, then
+   email tasks due again. Keep's pill geometry; this item never flexes
+   either, so the review footer still shrinks first. */
+.bob-gmail-tasks {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  flex: 0 0 auto;
+  font-size: var(--font-ui-smaller, 12px);
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-interface);
+  line-height: 1;
+  --bob-gmail-tasks-ink-l: 0.5;
+}
+.theme-dark .bob-gmail-tasks {
+  --bob-gmail-tasks-ink-l: 0.78;
+}
+.bob-gmail-tasks-hidden {
+  display: none !important;
+}
+/* Two classes outrank Obsidian's `button:not(.clickable-icon)` defaults.
+   Height is left alone, so the pill is always exactly as tall as Keep's. */
+.bob-gmail-tasks .bob-gmail-tasks-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  margin: 0;
+  padding: 0 0.5em 0 0.4em;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: oklch(from var(--bob-gmail-tasks-hue) var(--bob-gmail-tasks-ink-l) min(c, 0.16) h);
+  cursor: pointer;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+.bob-gmail-tasks .bob-gmail-tasks-pill[data-kind="news"] {
+  --bob-gmail-tasks-hue: var(--color-red);
+  background: color-mix(in oklch, var(--color-red) 15%, transparent);
+  border-color: color-mix(in oklch, var(--color-red) 30%, transparent);
+}
+.bob-gmail-tasks .bob-gmail-tasks-pill[data-kind="due"] {
+  --bob-gmail-tasks-hue: var(--color-orange);
+  border-style: dashed;
+  border-color: color-mix(in oklch, var(--color-orange) 45%, transparent);
+}
+.bob-gmail-tasks .bob-gmail-tasks-pill[data-muted="true"] {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--text-faint);
+  color: var(--text-muted);
+}
+.bob-gmail-tasks .bob-gmail-tasks-pill:hover {
+  background-image: linear-gradient(var(--background-modifier-hover) 0 0);
+}
+.bob-gmail-tasks .bob-gmail-tasks-pill:focus {
+  outline: none;
+}
+.bob-gmail-tasks .bob-gmail-tasks-pill:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+.bob-gmail-tasks-icon,
+.bob-gmail-tasks-connector {
+  display: inline-flex;
+  align-items: center;
+}
+.bob-gmail-tasks-icon svg {
+  width: 1.05em;
+  height: 1.05em;
+}
+.bob-gmail-tasks-count {
+  font-weight: 600;
+}
+.bob-gmail-tasks-connector {
+  color: var(--text-faint);
+}
+.bob-gmail-tasks-connector svg {
+  width: 0.85em;
+  height: 0.85em;
+}
+/* Two names for one fade: swapping them restarts it without a timer. */
+.bob-gmail-tasks-count[data-fade="a"] {
+  animation: bob-gmail-tasks-fade-a 240ms ease-out;
+}
+.bob-gmail-tasks-count[data-fade="b"] {
+  animation: bob-gmail-tasks-fade-b 240ms ease-out;
+}
+@keyframes bob-gmail-tasks-fade-a {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes bob-gmail-tasks-fade-b {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bob-gmail-tasks-count[data-fade] {
+    animation: none;
+  }
+}
+@media (forced-colors: active) {
+  .bob-gmail-tasks .bob-gmail-tasks-pill[data-kind="news"]:not([data-muted="true"]) {
+    forced-color-adjust: none;
+    background: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+}
+
 
 /* Period-note agent callouts (`> [!agent]- ...`): one quiet folded line.
  * No tinted background; a small muted title; the expanded body reads in the

@@ -189,6 +189,9 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       } catch (error) {
         // Marks paint is best-effort after publication.
       }
+      if (typeof self.scheduleGmailTasksStatusBar === "function") {
+        self.scheduleGmailTasksStatusBar();
+      }
     }, 0);
   }
 

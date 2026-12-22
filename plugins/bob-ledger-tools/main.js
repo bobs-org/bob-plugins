@@ -41449,6 +41449,186 @@ function agentMachineEl(doc, machine, text) {
   el.textContent = String(text);
   return el;
 }
+// ---- src/142q-gmail-task-wires.js ----
+// --- Gmail task wires: which mail notes a task row belongs to --------------
+// Owned by bob-cli `docs/mail-link-marks.md`. Pure: the caller injects the
+// link resolver, nothing here reads the vault, and no helper throws.
+//
+// A row is wired to a mail note by a wikilink on the row itself or by a
+// direct child bullet holding nothing but that link. Embeds, inline code,
+// struck links, prose mentions, nested bullets and checkbox children never
+// wire. This mirrors the predicate half of the mail-close twin in
+// bob-navigation-hotkeys (`061-mail-close-model-twin.js`); both run the
+// `P-*` vectors in bob-cli `tests/fixtures/mail_close/vectors.json`.
+
+const GMAIL_TASK_LIST_ITEM_RE = /^\s*(?:[-+*]|\d+[.)])[ \t]+/;
+const GMAIL_TASK_FENCE_HINT_RE = /`{3}|~{3}/;
+
+// `[start, end)` of every `~~struck~~` span in already-masked text.
+function gmailTaskStruckRanges(visible) {
+  const ranges = [];
+  const matcher = /~~(?=\S)[\s\S]*?~~/g;
+  let match = matcher.exec(visible);
+  while (match !== null) {
+    ranges.push([match.index, match.index + match[0].length]);
+    match = matcher.exec(visible);
+  }
+  return ranges;
+}
+
+// The wikilink tokens on a task row that may wire it, in order.
+function gmailTaskRowTokens(line) {
+  try {
+    const text = String(line || "");
+    const tokens = mailLinkMarkTokens(text);
+    if (!tokens.length || text.indexOf("~~") === -1) return tokens;
+    const struck = gmailTaskStruckRanges(blockMarkMaskInlineCode(text));
+    return tokens.filter(
+      (token) => !struck.some(([start, end]) => token.start >= start && token.end <= end),
+    );
+  } catch (error) {
+    return Object.freeze([]);
+  }
+}
+
+// The one link token of a link-only child bullet, or null.
+function gmailTaskLinkOnlyToken(line) {
+  try {
+    const text = String(line || "");
+    if (text.indexOf("[[") === -1 || !GMAIL_TASK_LIST_ITEM_RE.test(text)) return null;
+    const visible = blockMarkMaskInlineCode(text);
+    const body = visible.replace(GMAIL_TASK_LIST_ITEM_RE, "").trim();
+    if (!/^\[\[[^\]]+\]\]$/.test(body)) return null;
+    return mailLinkMarkTokens(text)[0] || null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// The direct children among `children`: the shallowest list items.
+function gmailTaskDirectChildren(children) {
+  const items = (Array.isArray(children) ? children : [])
+    .map((child) => String(child || ""))
+    .filter((child) => GMAIL_TASK_LIST_ITEM_RE.test(child));
+  let direct = Infinity;
+  for (const child of items) direct = Math.min(direct, gmailOpenHintIndent(child));
+  return items.filter((child) => gmailOpenHintIndent(child) === direct);
+}
+
+// The direct link-only child bullets below `lines[lineIndex]`. `fenced` is
+// the note's fenced-line set when the caller has one; without it the block
+// is checked only if it holds a fence marker, so the usual row costs one
+// short scan.
+function gmailTaskLinkChildren(lines, lineIndex, fenced) {
+  try {
+    if (!Array.isArray(lines) || !Number.isInteger(lineIndex) || lineIndex < 0) return [];
+    const parent = String(lines[lineIndex] || "");
+    const parentIndent = gmailOpenHintIndent(parent);
+    let hidden = fenced instanceof Set ? fenced : null;
+    let offset = 0;
+    const block = [];
+    let sawFence = false;
+    let sawLink = false;
+    for (let index = lineIndex + 1; index < lines.length; index += 1) {
+      const text = String(lines[index] || "");
+      if (!text.trim()) continue;
+      if (gmailOpenHintIndent(text) <= parentIndent) break;
+      if (!sawFence && GMAIL_TASK_FENCE_HINT_RE.test(text)) sawFence = true;
+      if (!sawLink && text.indexOf("[[") !== -1) sawLink = true;
+      block.push({ index, text });
+    }
+    if (!sawLink) return [];
+    if (!hidden && sawFence) {
+      offset = lineIndex;
+      const last = block[block.length - 1].index;
+      const slice = lines.slice(lineIndex, last + 1).map((line) => String(line || ""));
+      hidden = taskMarkdownIndex(slice, "#task", 0).fenced;
+    }
+    const visible = block
+      .filter(({ index }) => !(hidden && hidden.has(index - offset)))
+      .map(({ text }) => text);
+    return gmailTaskDirectChildren(visible).filter((child) => gmailTaskLinkOnlyToken(child));
+  } catch (error) {
+    return [];
+  }
+}
+
+// True when a bare `[[name]]` could mean more than one note. Navigation and
+// `bob gmail sync` both refuse such a link instead of guessing.
+function gmailTaskBareTargetIsAmbiguous(target, files) {
+  try {
+    const name = String(target || "").trim();
+    if (!name || name.indexOf("/") !== -1 || !Array.isArray(files)) return false;
+    const wanted = name.replace(/\.md$/i, "").toLowerCase();
+    let found = 0;
+    for (const file of files) {
+      const path = String(file && file.path || "");
+      const base = path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "").toLowerCase();
+      if (base === wanted && (found += 1) > 1) return true;
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+// The ordered, de-duplicated mail notes wired to one task row: links on the
+// row first, then its direct link-only child bullets. `resolve(target,
+// token)` answers `{ path, frontmatter }` or null; `token` is null for a
+// child. Each wire is `{ path, source, start, end, facts }`, where a "line"
+// wire's offsets locate its link on the row. Closed rows wire too, so the
+// caller owns the open-status check. Never throws.
+function gmailTaskWires(line, children, resolve) {
+  try {
+    const text = String(line || "");
+    if (typeof resolve !== "function" || freshnessManagedTaskStatus(text) === null) {
+      return Object.freeze([]);
+    }
+    const wires = [];
+    const seen = new Set();
+    const push = (target, source, token) => {
+      try {
+        const resolved = resolve(target, token);
+        const path = resolved && typeof resolved.path === "string" ? resolved.path : "";
+        if (!path || seen.has(path)) return;
+        const facts = mailNoteFactsFromFrontmatter(resolved.frontmatter);
+        if (!facts) return;
+        seen.add(path);
+        wires.push(Object.freeze({
+          path,
+          source,
+          start: token ? token.start : -1,
+          end: token ? token.end : -1,
+          facts,
+        }));
+      } catch (error) {
+        // One unreadable link never hides the others.
+      }
+    };
+    for (const token of gmailTaskRowTokens(text)) push(token.pathPart, "line", token);
+    for (const child of gmailTaskDirectChildren(children)) {
+      const token = gmailTaskLinkOnlyToken(child);
+      if (token) push(token.pathPart, "child", null);
+    }
+    return Object.freeze(wires);
+  } catch (error) {
+    return Object.freeze([]);
+  }
+}
+
+// The first wire whose thread has a reply newer than the row's
+// confirmation, or null. The reply badge and the status-bar pill both ask
+// this, so the pill never counts a reply the row does not show.
+function gmailTaskReplyWire(line, wires, today) {
+  try {
+    for (const wire of Array.isArray(wires) ? wires : []) {
+      if (wire && mailReplyBadgeShouldShow(line, wire.facts, today)) return wire;
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
 // ---- src/142d-block-marks-render.js ----
 // --- Blocked-reason marks: miniature renderer ------------------------------
 // Owned by bob-cli `docs/blocked-marks.md`. `buildBlockMarkElement` is the
@@ -55324,6 +55504,9 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     } catch (error) {
       // Unsubscribe is best-effort.
     }
+    if (typeof this.teardownGmailTasksIndicator === "function") {
+      this.teardownGmailTasksIndicator();
+    }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
     }
@@ -65678,6 +65861,11 @@ class BobLedgerToolsHeadingReviewMixin {
       // One missed schedule never breaks the fan-out.
     }
     try {
+      if (typeof this.scheduleGmailTasksStatusBar === "function") this.scheduleGmailTasksStatusBar(options);
+    } catch (error) {
+      // One missed schedule never breaks the fan-out.
+    }
+    try {
       this.scheduleFreshnessMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.
@@ -67602,6 +67790,9 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         }
       } catch (error) {
         // Marks paint is best-effort after publication.
+      }
+      if (typeof self.scheduleGmailTasksStatusBar === "function") {
+        self.scheduleGmailTasksStatusBar();
       }
     }, 0);
   }
@@ -232059,6 +232250,8 @@ class BobLedgerToolsMailLinkMarksMixin {
     }
   }
 
+  // The row's own first mail link. The no-reply pill and the "Also replied"
+  // tooltip line read this; the reply badge reads `gmailTaskWiresForRow`.
   mailNoteFacts(lineText, sourcePath) {
     try {
       const empty = Object.freeze({ who: "", turn: "", turnSince: "" });
@@ -232086,6 +232279,78 @@ class BobLedgerToolsMailLinkMarksMixin {
       return empty;
     } catch (error) {
       return Object.freeze({ who: "", turn: "", turnSince: "" });
+    }
+  }
+
+  // The mail note a wikilink target names, as `{ path, frontmatter }`, or
+  // null when it names none or a bare name could mean several notes.
+  gmailTaskResolveMail(target, sourcePath) {
+    try {
+      const metadataCache = this.app && this.app.metadataCache;
+      if (
+        !metadataCache ||
+        typeof metadataCache.getFirstLinkpathDest !== "function" ||
+        typeof metadataCache.getFileCache !== "function"
+      ) {
+        return null;
+      }
+      const file = metadataCache.getFirstLinkpathDest(String(target || ""), String(sourcePath || ""));
+      if (!file || typeof file.path !== "string") return null;
+      const cache = metadataCache.getFileCache(file);
+      const frontmatter = cache && cache.frontmatter;
+      if (!blockMarkIsMailFrontmatter(frontmatter)) return null;
+      const vault = this.app.vault;
+      if (
+        String(target).indexOf("/") === -1 &&
+        vault && typeof vault.getMarkdownFiles === "function" &&
+        gmailTaskBareTargetIsAmbiguous(target, vault.getMarkdownFiles())
+      ) {
+        return null;
+      }
+      return { path: file.path, frontmatter };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Every mail note wired to the task at `lines[lineIndex]`. `inCode(token)`
+  // lets Live Preview veto a row link its syntax tree places in code.
+  gmailTaskWiresForRow(lineText, lines, lineIndex, sourcePath, inCode) {
+    try {
+      const children = Array.isArray(lines) && lineIndex >= 0
+        ? gmailTaskLinkChildren(lines, lineIndex)
+        : [];
+      if (!children.length && String(lineText || "").indexOf("[[") === -1) return Object.freeze([]);
+      return gmailTaskWires(lineText, children, (target, token) =>
+        token && typeof inCode === "function" && inCode(token)
+          ? null
+          : this.gmailTaskResolveMail(target, sourcePath));
+    } catch (error) {
+      return Object.freeze([]);
+    }
+  }
+
+  // The one reply badge a task row shows: `{ wire, model }`, or null.
+  mailReplyBadgeForRow(lineText, lines, lineIndex, sourcePath, today, now, inCode) {
+    try {
+      const wires = this.gmailTaskWiresForRow(lineText, lines, lineIndex, sourcePath, inCode);
+      const wire = gmailTaskReplyWire(lineText, wires, today);
+      const model = wire ? mailReplyBadgeModel(lineText, wire.facts, today, now) : null;
+      return model ? { wire, model } : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  mailLinkMarkTokenInCode(view, updateToken, tree, position) {
+    try {
+      if (typeof editorPositionExcludedBySyntax === "function" && updateToken) {
+        return Boolean(editorPositionExcludedBySyntax(view, updateToken, position));
+      }
+      return Boolean(tree && typeof freshnessMarkPosInCode === "function" &&
+        freshnessMarkPosInCode(tree, position));
+    } catch (error) {
+      return false;
     }
   }
 
@@ -232501,7 +232766,28 @@ class BobLedgerToolsMailLinkMarksMixin {
           try {
             const lineKey = Number.isInteger(line.number) && line.number > 0 ? line.number : `from:${line.from}`;
             const archiveIndex = Number.isInteger(line.number) && line.number > 0 ? line.number - 1 : -1;
-            if (line.text.indexOf("#task") !== -1 && lines && archiveIndex >= 0 && !archiveLines.has(lineKey)) {
+            const isTask = line.text.indexOf("#task") !== -1;
+            // The badge goes first: after a row link it sits before the
+            // archive chip, and the builder takes positions in order.
+            const inCode = (at) => this.mailLinkMarkTokenInCode(view, updateToken, tree, line.from + at + 1);
+            const reply = isTask
+              ? this.mailReplyBadgeForRow(line.text, lines, archiveIndex, sourcePath, today, now,
+                (token) => inCode(token.start))
+              : null;
+            // A child bullet's link is on another line, so a fenced example
+            // row is ruled out by its own tag.
+            if (reply && !(reply.wire.source === "child" && inCode(line.text.indexOf("#task")))) {
+              const abs = reply.wire.source === "line" ? line.from + reply.wire.end : line.to;
+              const badge = Decoration.widget({
+                widget: new MailReplyBadgeWidget(reply.model),
+                side: MAIL_REPLY_BADGE_SIDE,
+              });
+              builder.add(abs, abs, badge);
+              if (additions && typeof dailyContextEmit === "function") {
+                dailyContextEmit(null, additions, abs, abs, badge);
+              }
+            }
+            if (isTask && lines && archiveIndex >= 0 && !archiveLines.has(lineKey)) {
               archiveLines.add(lineKey);
               const models = this.mailArchiveReceiptModelsForTask(lines, archiveIndex, sourcePath, today, tree, line.from);
               if (models.length > 0 && MailArchiveChipWidget) {
@@ -232512,40 +232798,6 @@ class BobLedgerToolsMailLinkMarksMixin {
                 builder.add(line.to, line.to, chip);
                 if (additions && typeof dailyContextEmit === "function") {
                   dailyContextEmit(null, additions, line.to, line.to, chip);
-                }
-              }
-            }
-            if (line.text.indexOf("[[") !== -1 && line.text.indexOf("#task") !== -1) {
-              const tokens = mailLinkMarkTokens(line.text);
-              const facts = tokens.length ? this.mailNoteFacts(line.text, sourcePath) : null;
-              const model = facts ? mailReplyBadgeModel(line.text, facts, today, now) : null;
-              if (model) {
-                for (const token of tokens) {
-                  try {
-                    const abs = line.from + token.end;
-                    let inCode = false;
-                    try {
-                      if (typeof editorPositionExcludedBySyntax === "function" && updateToken) {
-                        inCode = editorPositionExcludedBySyntax(view, updateToken, line.from + token.start + 1);
-                      } else if (tree && typeof freshnessMarkPosInCode === "function") {
-                        inCode = freshnessMarkPosInCode(tree, line.from + token.start + 1);
-                      }
-                    } catch (error) {
-                      inCode = false;
-                    }
-                    if (inCode) continue;
-                    const badge = Decoration.widget({
-                      widget: new MailReplyBadgeWidget(model),
-                      side: MAIL_REPLY_BADGE_SIDE,
-                    });
-                    builder.add(abs, abs, badge);
-                    if (additions && typeof dailyContextEmit === "function") {
-                      dailyContextEmit(null, additions, abs, abs, badge);
-                    }
-                    break;
-                  } catch (error) {
-                    continue;
-                  }
                 }
               }
             }
@@ -232730,66 +232982,77 @@ class BobLedgerToolsMailLinkMarksReadingMixin {
     }
   }
 
-  mailLinkMarkReadingAnchors(li) {
+  // Nodes under `li` that belong to that row and not to a nested one.
+  mailLinkMarkReadingOwned(li, selector) {
     try {
       const found = li && typeof li.querySelectorAll === "function"
-        ? li.querySelectorAll("a.internal-link")
+        ? li.querySelectorAll(selector)
         : [];
-      const anchors = [];
+      const owned = [];
       for (const node of found || []) {
-        let owner = node;
+        let owner = node.parentNode || null;
         let guard = 0;
-        let mine = false;
-        while (owner && guard++ < 40) {
-          if (owner === li) { mine = true; break; }
+        while (owner && guard++ < 40 && String(owner.tagName || "").toUpperCase() !== "LI") {
           owner = owner.parentNode || null;
         }
-        if (mine) anchors.push(node);
+        if (owner === li) owned.push(node);
       }
-      return anchors;
+      return owned;
     } catch (error) {
       return [];
     }
   }
 
-  mailLinkMarkReadingOwnedHosts(li) {
+  // The rendered link of a row wire, skipping struck and unrelated links.
+  mailLinkMarkReadingAnchor(li, wire, sourcePath) {
     try {
-      const found = li && typeof li.querySelectorAll === "function"
-        ? li.querySelectorAll("." + MAIL_REPLY_BADGE_CLASS)
-        : [];
-      const hosts = [];
-      for (const host of found || []) {
-        let owner = host;
-        let guard = 0;
-        while (owner && guard++ < 40) {
-          if (owner === li) { hosts.push(host); break; }
+      const struck = (node) => {
+        let owner = node.parentNode || null;
+        while (owner && owner !== li) {
+          if (/^(?:DEL|S)$/.test(String(owner.tagName || "").toUpperCase())) return true;
           owner = owner.parentNode || null;
         }
+        return false;
+      };
+      for (const anchor of this.mailLinkMarkReadingOwned(li, "a.internal-link")) {
+        const href = String(anchor.getAttribute("data-href") || anchor.getAttribute("href") || "")
+          .split(/[#^]/)[0].trim();
+        if (!href || struck(anchor)) continue;
+        const mail = this.gmailTaskResolveMail(href, sourcePath);
+        if (mail && mail.path === wire.path) return anchor;
       }
-      return hosts;
+      return null;
     } catch (error) {
-      return [];
+      return null;
     }
   }
 
-  mailArchiveReadingOwnedHosts(li) {
-    try {
-      const found = li && typeof li.querySelectorAll === "function"
-        ? li.querySelectorAll(".bob-mail-archive-chip-group")
-        : [];
-      const hosts = [];
-      for (const host of found || []) {
-        let owner = host;
-        let guard = 0;
-        while (owner && guard++ < 40) {
-          if (owner === li) { hosts.push(host); break; }
-          owner = owner.parentNode || null;
-        }
+  // Where a mark at the end of the row's own text goes: before the first
+  // nested list, and inside the last paragraph when the list is loose.
+  mailLinkMarkReadingRowEnd(li) {
+    let last = null;
+    for (const child of Array.from(li.childNodes || li.children || [])) {
+      const tag = String(child.tagName || "").toUpperCase();
+      if (tag === "UL" || tag === "OL") {
+        return last ? { parent: last, before: null } : { parent: li, before: child };
       }
-      return hosts;
-    } catch (error) {
-      return [];
+      if (tag === "P") last = child;
+      else if (tag) last = null;
     }
+    return last ? { parent: last, before: null } : { parent: li, before: null };
+  }
+
+  // Moves the badge only when row content separates it from its place, so
+  // two sweeps never trade places with another mark at the same spot.
+  mailLinkMarkReadingPlace(host, parent, before) {
+    if (host.parentNode === parent) {
+      let next = host.nextSibling;
+      while (next && next !== before && /(?:^|\s)bob-/.test(String(next.className || ""))) {
+        next = next.nextSibling;
+      }
+      if ((next || null) === (before || null)) return;
+    }
+    parent.insertBefore(host, before);
   }
 
   sweepMailLinkMarksReadingView(record) {
@@ -232818,58 +233081,51 @@ class BobLedgerToolsMailLinkMarksReadingMixin {
       const seenArchive = new Set();
       for (const li of items) {
         try {
-          const archiveHosts = this.mailArchiveReadingOwnedHosts(li);
-          const existing = this.mailLinkMarkReadingOwnedHosts(li);
+          for (const host of this.mailLinkMarkReadingOwned(li, ".bob-mail-archive-chip-group")) {
+            this.removeMailReplyBadgeHost(host);
+          }
           const info = record.ctx && typeof record.ctx.getSectionInfo === "function"
             ? record.ctx.getSectionInfo(li) || record.ctx.getSectionInfo(root)
             : null;
-          let lineText = info && typeof info.text === "string" ? info.text : "";
-          const sourceLines = lineText ? lineText.split(/\r?\n/) : [];
-          const archiveLineIndex = sourceLines.length > 0 && mailArchiveReceiptTaskStatus(sourceLines[0])
-            ? 0
-            : -1;
-          const archiveModels = archiveLineIndex >= 0
-            ? this.mailArchiveReceiptModelsForTask(sourceLines, archiveLineIndex, sourcePath, this.dateMarksToday())
-            : Object.freeze([]);
-          for (const host of archiveHosts) this.removeMailReplyBadgeHost(host);
-          if (archiveModels.length > 0) {
-            const group = buildMailArchiveChipGroupElement(doc, archiveModels);
-            if (group && typeof li.appendChild === "function") {
-              li.appendChild(group);
-              seenArchive.add(group);
+          // `info.text` is the whole note, so the row's own line comes from
+          // its `data-line`, never from the top of that text.
+          const lines = info && typeof info.text === "string" ? info.text.split(/\r?\n/) : [];
+          const row = this.taskReqReadingSectionLine(li, info, lines);
+          if (!row) continue;
+          const reply = this.mailReplyBadgeForRow(row.sourceLine, lines, row.lineIndex, sourcePath, today, now);
+          if (reply) {
+            const host = this.mailLinkMarkReadingOwned(li, "." + MAIL_REPLY_BADGE_CLASS)[0] ||
+              buildMailReplyBadgeElement(doc, reply.model);
+            if (host) {
+              if (host.getAttribute("aria-label") !== reply.model.tooltip) {
+                host.setAttribute("aria-label", reply.model.tooltip);
+              }
+              if (host.textContent !== reply.model.text) host.textContent = reply.model.text;
+              let after = reply.wire.source === "line"
+                ? this.mailLinkMarkReadingAnchor(li, reply.wire, sourcePath)
+                : null;
+              if (after && typeof taskLinkAgentMarkReadingIsHost === "function" &&
+                  taskLinkAgentMarkReadingIsHost(after.nextSibling)) {
+                after = after.nextSibling;
+              }
+              if (!after) {
+                const end = this.mailLinkMarkReadingRowEnd(li);
+                this.mailLinkMarkReadingPlace(host, end.parent, end.before);
+              } else if (after.nextSibling !== host) {
+                after.parentNode.insertBefore(host, after.nextSibling || null);
+              }
+              seen.add(host);
             }
           }
-          const facts = this.mailNoteFacts(lineText, sourcePath);
-          const model = mailReplyBadgeModel(lineText, facts, today, now);
-          if (!model) {
-            for (const host of existing) this.removeMailReplyBadgeHost(host);
-            continue;
+          const archiveModels = this.mailArchiveReceiptModelsForTask(lines, row.lineIndex, sourcePath, today);
+          const group = archiveModels.length > 0
+            ? buildMailArchiveChipGroupElement(doc, archiveModels)
+            : null;
+          if (group) {
+            const end = this.mailLinkMarkReadingRowEnd(li);
+            end.parent.insertBefore(group, end.before);
+            seenArchive.add(group);
           }
-          const anchors = this.mailLinkMarkReadingAnchors(li);
-          const anchor = anchors[0];
-          if (!anchor) {
-            for (const host of existing) this.removeMailReplyBadgeHost(host);
-            continue;
-          }
-          let host = existing[0] || buildMailReplyBadgeElement(doc, model);
-          if (!host) continue;
-          host.setAttribute("aria-label", model.tooltip);
-          host.textContent = model.text;
-          let after = anchor;
-          try {
-            if (typeof taskLinkAgentMarkReadingIsHost === "function" &&
-              taskLinkAgentMarkReadingIsHost(after.nextSibling)) {
-              after = after.nextSibling;
-            }
-          } catch (error) {
-            after = anchor;
-          }
-          const parent = after && after.parentNode;
-          if (parent && typeof parent.insertBefore === "function" && host.previousSibling !== after) {
-            parent.insertBefore(host, after.nextSibling || null);
-          }
-          seen.add(host);
-          for (let index = 1; index < existing.length; index += 1) this.removeMailReplyBadgeHost(existing[index]);
         } catch (error) {
           continue;
         }
@@ -265861,6 +266117,7 @@ class BobLedgerToolsTodayLocationMixin {
     }
     if (changed || becameReady || detailsChanged || dateOrPathChanged) {
       this.scheduleFreshnessStatusBar();
+      if (typeof this.scheduleGmailTasksStatusBar === "function") this.scheduleGmailTasksStatusBar();
       if (typeof this.scheduleTodayMarksRefresh === "function") {
         try {
           this.scheduleTodayMarksRefresh();
@@ -299078,6 +299335,11 @@ class BobLedgerToolsKeepInboxMixin {
       // The review footer owns its errors; the Keep item still mounts.
     }
     try {
+      if (typeof this.setupGmailTasksIndicator === "function") this.setupGmailTasksIndicator();
+    } catch (error) {
+      // The Gmail task item never breaks the footer before it or Keep after it.
+    }
+    try {
       this.setupKeepInboxIndicator();
     } catch (error) {
       // The Keep item never breaks the review footer.
@@ -300225,6 +300487,745 @@ BobLedgerToolsKeepInboxMixin.prototype.keepInboxActionShowMenu = function (event
   }
 };
 
+// ---- src/295a-gmail-tasks-model.js ----
+// --- Gmail task indicator: pure model --------------------------------------
+// Owned by bob-cli `docs/mail-link-marks.md`, "Gmail task indicator". Turns
+// the published freshness memo plus each row's mail wires into one immutable
+// snapshot. The counts, tooltips and click targets all come from it, so the
+// pill can never count one thing and open another. No vault, no DOM.
+
+const GMAIL_TASKS_OPEN_STATUSES = Object.freeze([" ", "*", "/", "?"]);
+const GMAIL_TASKS_TOOLTIP_ROWS = 3;
+const GMAIL_TASKS_UNAVAILABLE = "Email task count unavailable";
+
+// Open `#task` rows outside `_conflicts`/`_templates` and without `#hide`,
+// under the same path and tag rules as the lanes (`planLaneVisible`).
+function gmailTasksRowEligible(row) {
+  if (!row || typeof row !== "object" || !row.path) return false;
+  const path = String(row.path).toLowerCase();
+  if (path.includes("_conflicts") || path.includes("_templates")) return false;
+  const tags = Array.isArray(row.tags) ? row.tags : [];
+  if (tags.some((tag) => String(tag).toLowerCase().includes("#hide"))) return false;
+  return GMAIL_TASKS_OPEN_STATUSES.includes(freshnessManagedTaskStatus(row.rawLine));
+}
+
+// Which list one wired row belongs to: `{ kind: "news"|"due", wire, reply }`
+// or null. `state` is the row's freshness state.
+function gmailTasksClassify(rawLine, state, wires, today) {
+  if (!Array.isArray(wires) || !wires.length) return null;
+  const reply = gmailTaskReplyWire(rawLine, wires, today);
+  if (state === "new" || reply) {
+    return { kind: "news", wire: reply || wires[0], reply: state !== "new" };
+  }
+  if (state === "resurfaced" || state === "rotten") {
+    return { kind: "due", wire: wires[0], reply: false };
+  }
+  return null;
+}
+
+function gmailTasksTurnTime(wire) {
+  const time = Date.parse(String(wire && wire.facts.turnSince || "").replace(" ", "T"));
+  return Number.isFinite(time) ? time : Infinity;
+}
+
+// Why this row is listed, for one tooltip line: `↩ Ada · 9d`,
+// `New · Ada`, `Follow-up due · Ada`, `Returned today · Ada`, `Stale 2d · Ada`.
+function gmailTasksPhrase(row, evaluated, classified, today, now) {
+  const { wire, kind, reply } = classified;
+  const who = blockMarkAwaitingWho(wire.facts.who);
+  if (kind === "news" && reply) {
+    return mailReplyBadgeText(who, mailLinkMarkAge(wire.facts.turnSince, now));
+  }
+  let why = "New";
+  if (kind === "due" && evaluated.state === "resurfaced") {
+    const days = evaluated.dueOn ? freshDateDiffDays(evaluated.dueOn, today) : 0;
+    if (evaluated.returnedBy === "scheduled" && blockMarkAwaitingTagSource(row.rawLine)) {
+      why = "Follow-up due";
+    } else {
+      why = days > 0 ? `Returned ${days}d ago` : "Returned today";
+    }
+  } else if (kind === "due") {
+    why = evaluated.daysOverdue > 0 ? `Stale ${evaluated.daysOverdue}d` : "Stale";
+  }
+  return who ? `${why} · ${who}` : why;
+}
+
+function gmailTasksNoteName(path) {
+  const text = String(path || "");
+  return text.slice(text.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+}
+
+function gmailTasksLabel(kind, count) {
+  const noun = count === 1 ? "email task" : "email tasks";
+  return kind === "news" ? `${count} new or replied ${noun}` : `${count} ${noun} due again`;
+}
+
+function gmailTasksTooltip(kind, items) {
+  if (!items.length) return "";
+  const lines = [gmailTasksLabel(kind, items.length)];
+  for (const item of items.slice(0, GMAIL_TASKS_TOOLTIP_ROWS)) {
+    lines.push(`${item.phrase} — ${gmailTasksNoteName(item.path)}`);
+  }
+  if (items.length > GMAIL_TASKS_TOOLTIP_ROWS) {
+    lines.push(`+${items.length - GMAIL_TASKS_TOOLTIP_ROWS} more`);
+  }
+  return lines.join("\n");
+}
+
+// `input` is `{ rows, evaluated, rank, wiresOf(row), today, now }`, with
+// `evaluated` and `rows` sharing indexes as they do in the memo.
+function gmailTasksSnapshot(input) {
+  const { rows, evaluated, rank, wiresOf, today, now } = input;
+  const found = [];
+  rows.forEach((row, index) => {
+    if (!gmailTasksRowEligible(row)) return;
+    const state = evaluated[index] && typeof evaluated[index] === "object" ? evaluated[index] : {};
+    const classified = gmailTasksClassify(row.rawLine, state.state, wiresOf(row), today);
+    if (!classified) return;
+    const order = rank instanceof Map ? rank.get(freshnessRowKey(row)) : undefined;
+    found.push({
+      row,
+      turn: gmailTasksTurnTime(classified.wire),
+      rank: Number.isFinite(order) ? order : Infinity,
+      item: {
+        kind: classified.kind,
+        path: row.path,
+        line: Number.isInteger(row.lineNumber) ? row.lineNumber : row.line - 1,
+        rawLine: String(row.rawLine),
+        blockId: todayMarkTrailingBlockId(row.rawLine),
+        phrase: gmailTasksPhrase(row, state, classified, today, now),
+        state: state.state || null,
+        row,
+      },
+    });
+  });
+  // `a - b` is NaN for two Infinities; both unknown means a tie.
+  const byNumber = (a, b) => (a === b ? 0 : a < b ? -1 : 1);
+  const news = found.filter(({ item }) => item.kind === "news").sort((a, b) =>
+    byNumber(a.turn, b.turn) ||
+    freshnessCompareCreated(a.row.created, b.row.created, false) ||
+    freshnessComparePathLine(a.row, b.row));
+  const due = found.filter(({ item }) => item.kind === "due").sort((a, b) =>
+    byNumber(a.rank, b.rank) || freshnessComparePathLine(a.row, b.row));
+  // An item keeps its identity while its note is edited around it: by block
+  // ID, else by its exact text and which copy of that text it is.
+  const copies = new Map();
+  const freeze = (entries) => Object.freeze(entries.map(({ item }) => {
+    const base = item.blockId ? `${item.path}#${item.blockId}` : `${item.path}\0${item.rawLine}`;
+    const copy = copies.get(base) || 0;
+    copies.set(base, copy + 1);
+    return Object.freeze({ ...item, key: copy ? `${base}\0${copy}` : base });
+  }));
+  const lists = { news: freeze(news), due: freeze(due) };
+  const segment = (kind) => Object.freeze({
+    count: lists[kind].length,
+    label: gmailTasksLabel(kind, lists[kind].length),
+    tooltip: gmailTasksTooltip(kind, lists[kind]),
+  });
+  return Object.freeze({
+    ...lists,
+    segments: Object.freeze({ news: segment("news"), due: segment("due") }),
+  });
+}
+
+// What the status bar paints: `{ visible, news, due, paintKey }`. A failed
+// recount shows a muted dash only once a count has been shown to work.
+function gmailTasksView({ snapshot, failed, succeeded, enabled }) {
+  const hidden = { visible: false, paintKey: "hidden", news: null, due: null };
+  if (enabled === false) return hidden;
+  if (failed) {
+    if (!succeeded) return hidden;
+    const news = { text: "–", label: GMAIL_TASKS_UNAVAILABLE, tooltip: GMAIL_TASKS_UNAVAILABLE, muted: true };
+    return { visible: true, paintKey: "unavailable", news, due: null };
+  }
+  if (!snapshot) return hidden;
+  const segment = ({ count, label, tooltip }) =>
+    count ? { text: String(count), label, tooltip, muted: false } : null;
+  const news = segment(snapshot.segments.news);
+  const due = segment(snapshot.segments.due);
+  if (!news && !due) return hidden;
+  return { visible: true, paintKey: JSON.stringify([news, due]), news, due };
+}
+
+// The item after `lastKey`, wrapping; the first when that one has left.
+function gmailTasksNextItem(items, lastKey) {
+  if (!items.length) return null;
+  const at = lastKey ? items.findIndex((item) => item.key === lastKey) : -1;
+  return items[(at + 1) % items.length];
+}
+
+// The `#task` rows of a note as `{ indexes, fenced }`, leaving out fenced
+// and frontmatter lines.
+function gmailTasksNoteRows(lines) {
+  const start = (taskFenceFrontmatterEnd(lines) ?? -1) + 1;
+  const { fenced } = taskMarkdownIndex(lines, "#task", start);
+  const indexes = [];
+  for (let index = start; index < lines.length; index += 1) {
+    if (!fenced.has(index) && freshnessManagedTaskStatus(lines[index]) !== null) indexes.push(index);
+  }
+  return { indexes, fenced };
+}
+
+// Where `item` is among the note's live rows, or -1 when it is gone or
+// could be more than one line.
+function gmailTasksLocate(lines, indexes, item) {
+  const hits = indexes.filter((index) =>
+    item.blockId
+      ? todayMarkTrailingBlockId(lines[index]) === item.blockId
+      : lines[index].trimEnd() === item.rawLine.trimEnd());
+  if (hits.length === 1) return hits[0];
+  return hits.includes(item.line) ? item.line : -1;
+}
+
+// The kind (`news`, `due` or null) of `item`'s row as its note reads now.
+function gmailTasksLiveKind(liveLine, item, wires, today, config) {
+  const row = { ...item.row, rawLine: liveLine };
+  if (/(?:^|\s)#hide/i.test(liveLine)) row.tags = ["#hide"];
+  if (!gmailTasksRowEligible(row)) return null;
+  let state = item.state;
+  if (liveLine.trimEnd() !== item.rawLine.trimEnd()) {
+    row.statusSymbol = freshnessManagedTaskStatus(liveLine);
+    row.isTodo = row.statusSymbol === " ";
+    row.scheduled = freshnessInlineFields(liveLine, "scheduled")
+      .map((field) => parseFreshDateStrict(field.value.trim()))
+      .find((date) => date !== null) || null;
+    if (row.scheduled && row.scheduled > today) row.laneVisible = false;
+    state = freshnessEvaluate(row, today, config).state;
+  }
+  const classified = gmailTasksClassify(liveLine, state, wires, today);
+  return classified ? classified.kind : null;
+}
+
+// Every open `#task` row of a note with its direct link-only child bullets,
+// for the child-wire index.
+function gmailTasksChildRows(contents) {
+  const lines = String(contents || "").split(/\r?\n/);
+  const { indexes, fenced } = gmailTasksNoteRows(lines);
+  const rows = [];
+  for (const line of indexes) {
+    const text = lines[line];
+    if (!GMAIL_TASKS_OPEN_STATUSES.includes(freshnessManagedTaskStatus(text))) continue;
+    rows.push(Object.freeze({
+      line,
+      text: text.trimEnd(),
+      blockId: todayMarkTrailingBlockId(text),
+      children: Object.freeze(gmailTaskLinkChildren(lines, line, fenced)),
+    }));
+  }
+  return rows;
+}
+
+// The indexed children of a Tasks row. The two caches can be a moment
+// apart, so an exact line wins, then the block ID, then the nearest row
+// with the same text, then the same position.
+function gmailTasksChildrenOf(row, indexed) {
+  if (!Array.isArray(indexed) || !indexed.length) return [];
+  const line = Number.isInteger(row.lineNumber) ? row.lineNumber : row.line - 1;
+  const text = String(row.rawLine || "").trimEnd();
+  const blockId = todayMarkTrailingBlockId(text);
+  const nearest = (entries) => entries.reduce((best, entry) =>
+    !best || Math.abs(entry.line - line) < Math.abs(best.line - line) ? entry : best, null);
+  const here = indexed.find((entry) => entry.line === line);
+  const match = (here && here.text === text && here) ||
+    (blockId && nearest(indexed.filter((entry) => entry.blockId === blockId))) ||
+    nearest(indexed.filter((entry) => entry.text === text)) ||
+    here;
+  return match ? match.children : [];
+}
+// ---- src/295b-gmail-tasks-render.js ----
+// --- Gmail task indicator: status-bar DOM ----------------------------------
+// Builds and paints the `bob-gmail-tasks` item. No listeners, no vault. The
+// tiny node helpers are the Keep item's (`293-keep-inbox-render.js`).
+
+const GMAIL_TASKS_ICONS = Object.freeze({ news: "mail", due: "mail-open" });
+
+function gmailTasksCreateSegment(el, kind) {
+  const button = keepInboxCreateChild(el, "button", "bob-gmail-tasks-pill");
+  if (!button) return null;
+  keepInboxSetAttr(button, "type", "button");
+  keepInboxSetAttr(button, "data-kind", kind);
+  keepInboxSetAttr(button, "data-tooltip-position", "top");
+  const icon = keepInboxCreateChild(button, "span", "bob-gmail-tasks-icon");
+  keepInboxSetAttr(icon, "aria-hidden", "true");
+  keepInboxSetIcon(icon, GMAIL_TASKS_ICONS[kind]);
+  const count = keepInboxCreateChild(button, "span", "bob-gmail-tasks-count");
+  // Obsidian shows `aria-label` as the hover tooltip, so the short name a
+  // screen reader should say lives in a hidden label that outranks it.
+  const name = keepInboxCreateChild(button, "span", "bob-gmail-tasks-name");
+  keepInboxSetAttr(name, "id", `bob-gmail-tasks-${kind}-name`);
+  keepInboxSetAttr(name, "hidden", "hidden");
+  keepInboxSetAttr(button, "aria-labelledby", `bob-gmail-tasks-${kind}-name`);
+  return { button, count, name, text: "", fade: "b" };
+}
+
+function gmailTasksCreateDom(el) {
+  const news = gmailTasksCreateSegment(el, "news");
+  const connector = keepInboxCreateChild(el, "span", "bob-gmail-tasks-connector");
+  keepInboxSetAttr(connector, "aria-hidden", "true");
+  keepInboxSetIcon(connector, "chevron-right");
+  const due = gmailTasksCreateSegment(el, "due");
+  return news && due ? { news, connector, due, paintKey: null } : null;
+}
+
+function gmailTasksPaintSegment(part, segment) {
+  keepInboxSetOmitted(part.button, !segment);
+  if (!segment) {
+    part.text = "";
+    return;
+  }
+  keepInboxSetAttr(part.button, "aria-label", segment.tooltip);
+  keepInboxSetAttr(part.button, "data-muted", segment.muted ? "true" : "false");
+  keepInboxSetText(part.name, segment.label);
+  if (part.text === segment.text) return;
+  // Swapping between two identical animations restarts the fade, so no
+  // timer is needed to clear it.
+  if (part.text) {
+    part.fade = part.fade === "a" ? "b" : "a";
+    keepInboxSetAttr(part.count, "data-fade", part.fade);
+  }
+  part.text = segment.text;
+  keepInboxSetText(part.count, segment.text);
+}
+
+// Returns true when the DOM changed; an unchanged paint key costs nothing.
+function gmailTasksPaint(el, parts, view) {
+  if (!el || !parts || parts.paintKey === view.paintKey) return false;
+  parts.paintKey = view.paintKey;
+  keepInboxToggleClass(el, "bob-gmail-tasks-hidden", !view.visible);
+  keepInboxSetAttr(el, "aria-hidden", view.visible ? "false" : "true");
+  gmailTasksPaintSegment(parts.news, view.news);
+  gmailTasksPaintSegment(parts.due, view.due);
+  keepInboxSetOmitted(parts.connector, !(view.news && view.due));
+  return true;
+}
+// ---- src/295c-gmail-tasks-indicator.js ----
+// --- Gmail task indicator: status-bar item and recount lane ----------------
+// The `bob-gmail-tasks` item sits between the review footer and the Keep
+// item. It counts facts `bob tick` already synced: no Gmail call, no
+// subprocess, no polling and no vault write. Desktop only. The child-wire
+// index is `295d`, the clicks and commands `295e`.
+
+const GMAIL_TASKS_LANE = "gmail-tasks-status-bar";
+const GMAIL_TASKS_DEBOUNCE_MS = 150;
+
+class BobLedgerToolsGmailTasksMixin {
+  setupGmailTasksIndicator() {
+    if (!keepInboxIsDesktop() || typeof this.addStatusBarItem !== "function" || this.gmailTasksEl) {
+      return;
+    }
+    const el = this.addStatusBarItem();
+    if (!el) return;
+    keepInboxToggleClass(el, "bob-gmail-tasks", true);
+    this.gmailTasksEl = el;
+    this.gmailTasksParts = gmailTasksCreateDom(el);
+    this.gmailTasksTimer = null;
+    this.gmailTasksSnapshot = null;
+    this.gmailTasksFailed = false;
+    this.gmailTasksSucceeded = false;
+    if (typeof this.gmailTasksEnabled !== "boolean") this.gmailTasksEnabled = true;
+    this.gmailTasksIndexReset();
+    this.setupGmailTasksActions();
+    this.gmailTasksUpdateView();
+    const workspace = this.app && this.app.workspace;
+    if (workspace && typeof workspace.onLayoutReady === "function") {
+      workspace.onLayoutReady(() => this.gmailTasksOnLayoutReady());
+    }
+    if (typeof this.subscribeMinuteTick === "function") {
+      // Keeps ages honest and rolls the counts over at midnight. The shared
+      // ticker also catches up when Obsidian becomes visible again.
+      this.subscribeMinuteTick(GMAIL_TASKS_LANE, () => {
+        this.gmailTasksIndexRetryFailed();
+        this.scheduleGmailTasksStatusBar();
+      });
+    }
+  }
+
+  gmailTasksOnLayoutReady() {
+    if (!this.gmailTasksEl) return;
+    this.gmailTasksIndexSubscribe();
+    this.scheduleGmailTasksStatusBar();
+  }
+
+  scheduleGmailTasksStatusBar(options = {}) {
+    try {
+      if (!this.gmailTasksEl || this.burstRefreshWasTornDown) return;
+      const refresh = () => this.gmailTasksRecount();
+      // Within a burst the lane may already have run on older facts, so ask
+      // for another turn instead of being dropped as a repeat.
+      const active = this.burstRefreshIsActive();
+      const lane = active ? { ...options, freshFacts: true } : { bypass: options.bypass === true };
+      if (this.burstRefreshScheduleLane(GMAIL_TASKS_LANE, "gmailTasksTimer", refresh, lane)) return;
+      if (this.gmailTasksTimer !== null && this.gmailTasksTimer !== undefined) return;
+      const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout.bind(window)
+        : setTimeout;
+      this.gmailTasksTimer = schedule(() => {
+        this.gmailTasksTimer = null;
+        this.burstRefreshRunLane(GMAIL_TASKS_LANE, refresh, { freshFacts: true });
+      }, GMAIL_TASKS_DEBOUNCE_MS);
+    } catch (error) {
+      // The next trigger schedules again.
+    }
+  }
+
+  // Recounts and paints. While the memo or a child read is still catching
+  // up the last complete view stays, so no partial total ever shows.
+  gmailTasksRecount() {
+    if (!this.gmailTasksEl) return null;
+    let result = null;
+    try {
+      result = this.gmailTasksCount(new Date());
+    } catch (error) {
+      result = { status: "failed" };
+    }
+    if (result.status === "pending") return this.gmailTasksSnapshot;
+    this.gmailTasksFailed = result.status === "failed";
+    this.gmailTasksSnapshot = result.snapshot || null;
+    if (result.snapshot) this.gmailTasksSucceeded = true;
+    this.gmailTasksUpdateView();
+    return this.gmailTasksSnapshot;
+  }
+
+  // `{ status: "cold"|"pending"|"failed"|"ready", snapshot }`.
+  gmailTasksCount(now) {
+    if (this.tasksCacheState() !== "Warm" || !this.isTodayCacheReady(now)) return { status: "cold" };
+    const index = this.gmailTasksIndexSync();
+    // Never build the memo here: that is a synchronous whole-vault pass.
+    // A stale one is rebuilt in slices and announces itself when done.
+    const rebuilding = this.freshnessRequestBackgroundMemo();
+    const memo = this.freshnessMemo;
+    if (index === "failed") return { status: "failed" };
+    if (index !== "ready" || rebuilding || !memo || !memo.tasksAvailable) return { status: "pending" };
+    return {
+      status: "ready",
+      snapshot: gmailTasksSnapshot({
+        rows: memo.rows,
+        evaluated: memo.evaluatedFullByIndex,
+        rank: memo.rank,
+        wiresOf: (row) => this.gmailTasksWiresOf(row),
+        today: memo.dateText,
+        now,
+      }),
+    };
+  }
+
+  gmailTasksWiresOf(row) {
+    const children = this.gmailTasksChildren(row);
+    if (!children.length && row.rawLine.indexOf("[[") === -1) return [];
+    return gmailTaskWires(row.rawLine, children, (target) => this.gmailTaskResolveMail(target, row.path));
+  }
+
+  gmailTasksUpdateView() {
+    try {
+      const view = gmailTasksView({
+        snapshot: this.gmailTasksSnapshot,
+        failed: this.gmailTasksFailed,
+        succeeded: this.gmailTasksSucceeded,
+        enabled: this.gmailTasksEnabled,
+      });
+      gmailTasksPaint(this.gmailTasksEl, this.gmailTasksParts, view);
+    } catch (error) {
+      // The status bar never throws.
+    }
+  }
+
+  teardownGmailTasksIndicator() {
+    try {
+      if (this.gmailTasksTimer !== null && this.gmailTasksTimer !== undefined) {
+        clearTimeout(this.gmailTasksTimer);
+      }
+      this.unsubscribeMinuteTick(GMAIL_TASKS_LANE);
+    } catch (error) {
+      // Best-effort.
+    }
+    this.gmailTasksTimer = null;
+    this.gmailTasksIndexReset();
+    this.gmailTasksSnapshot = null;
+    this.gmailTasksEl = null;
+    this.gmailTasksParts = null;
+  }
+}
+// ---- src/295d-gmail-tasks-child-wires.js ----
+// --- Gmail task indicator: child-wire index --------------------------------
+// Tasks caches only the task line and `metadataCache` only positions, so the
+// text of a child bullet has to be read. A note is read only when it could
+// hold a child wire: it has an open `#task` row, and another list line links
+// a mail note. Reads happen off the paint path, through `vault.cachedRead`.
+
+class BobLedgerToolsGmailTasksIndexMixin {
+  // Also drops every read in flight: a settled read checks its own record
+  // is still the one in the map.
+  gmailTasksIndexReset() {
+    this.gmailTasksIndex = new Map();
+    this.gmailTasksIndexDirty = new Set();
+    this.gmailTasksMailPaths = new Set();
+    this.gmailTasksIndexRescan = true;
+  }
+
+  gmailTasksIndexSubscribe() {
+    if (typeof this.registerEvent !== "function") return;
+    const { metadataCache, vault } = this.app;
+    this.registerEvent(metadataCache.on("changed", (file) => this.gmailTasksOnFile(file && file.path)));
+    this.registerEvent(metadataCache.on("deleted", (file) => this.gmailTasksOnFile(file && file.path)));
+    this.registerEvent(vault.on("rename", (file, oldPath) => {
+      this.gmailTasksOnFile(oldPath);
+      this.gmailTasksOnFile(file && file.path);
+    }));
+    // The first `resolved` means every note is parsed; later ones follow
+    // each save and carry no file, so `changed` covers those.
+    let resolved = false;
+    this.registerEvent(metadataCache.on("resolved", () => {
+      if (resolved) return;
+      resolved = true;
+      this.gmailTasksIndexRescan = true;
+      this.scheduleGmailTasksStatusBar();
+    }));
+  }
+
+  // One note changed, moved or went away. Everything else on a task row
+  // reaches the pill through the Tasks cache and the freshness memo.
+  gmailTasksOnFile(path) {
+    try {
+      if (!this.gmailTasksEl || typeof path !== "string" || !path.endsWith(".md")) return;
+      const wasMail = this.gmailTasksMailPaths.has(path);
+      const isMail = this.gmailTasksIsMail(path);
+      // A link anywhere may have gained or lost its mail note.
+      if (wasMail !== isMail) this.gmailTasksIndexRescan = true;
+      const indexed = this.gmailTasksIndex.has(path) || this.gmailTasksIsCandidate(path);
+      if (indexed) this.gmailTasksIndexDirty.add(path);
+      if (!wasMail && !isMail && !indexed) return;
+      this.scheduleGmailTasksStatusBar();
+    } catch (error) {
+      // The minute tick recounts anyway.
+    }
+  }
+
+  gmailTasksFileCache(path) {
+    const file = this.app.vault.getAbstractFileByPath(path);
+    return file ? this.app.metadataCache.getFileCache(file) : null;
+  }
+
+  gmailTasksIsMail(path) {
+    const cache = this.gmailTasksFileCache(path);
+    return blockMarkIsMailFrontmatter(cache && cache.frontmatter);
+  }
+
+  gmailTasksIsCandidate(path) {
+    const lowered = path.toLowerCase();
+    if (lowered.includes("_conflicts") || lowered.includes("_templates")) return false;
+    const cache = this.gmailTasksFileCache(path);
+    if (!cache || !cache.links || !cache.listItems || !cache.tags) return false;
+    const open = new Set();
+    const bullets = new Set();
+    for (const item of cache.listItems) {
+      const line = item.position.start.line;
+      if (item.task === undefined) bullets.add(line);
+      else if (GMAIL_TASKS_OPEN_STATUSES.includes(item.task)) open.add(line);
+    }
+    if (!cache.tags.some(({ tag, position }) => tag === "#task" && open.has(position.start.line))) {
+      return false;
+    }
+    return cache.links.some(({ link, position }) =>
+      bullets.has(position.start.line) &&
+      this.gmailTaskResolveMail(String(link).split("#")[0].replace(/\.md$/i, ""), path) !== null);
+  }
+
+  // Brings the index up to date and says whether it can be counted:
+  // `ready`, `pending` while a read is in flight, or `failed`.
+  gmailTasksIndexSync() {
+    if (this.gmailTasksIndexRescan) {
+      this.gmailTasksIndexRescan = false;
+      const paths = this.app.vault.getMarkdownFiles().map((file) => file.path);
+      this.gmailTasksMailPaths = new Set(paths.filter((path) => this.gmailTasksIsMail(path)));
+      const candidates = new Set(paths.filter((path) => this.gmailTasksIsCandidate(path)));
+      for (const path of this.gmailTasksIndex.keys()) {
+        if (!candidates.has(path)) this.gmailTasksIndex.delete(path);
+      }
+      for (const path of candidates) {
+        if (!this.gmailTasksIndex.has(path)) this.gmailTasksIndexDirty.add(path);
+      }
+    }
+    for (const path of this.gmailTasksIndexDirty) {
+      if (this.gmailTasksIsCandidate(path)) this.gmailTasksIndexRead(path);
+      else this.gmailTasksIndex.delete(path);
+    }
+    this.gmailTasksIndexDirty.clear();
+    let status = "ready";
+    for (const record of this.gmailTasksIndex.values()) {
+      if (record.status === "reading") return "pending";
+      if (record.status === "failed") status = "failed";
+    }
+    return status;
+  }
+
+  gmailTasksIndexRead(path) {
+    const record = { status: "reading", rows: [] };
+    this.gmailTasksIndex.set(path, record);
+    const settle = (status, rows) => {
+      // A newer change, a delete or an unload has replaced this read.
+      if (this.gmailTasksIndex.get(path) !== record) return;
+      record.status = status;
+      record.rows = rows;
+      this.scheduleGmailTasksStatusBar();
+    };
+    const { vault } = this.app;
+    Promise.resolve()
+      .then(() => vault.cachedRead(vault.getAbstractFileByPath(path)))
+      .then((text) => settle("ready", gmailTasksChildRows(text)))
+      .catch(() => settle("failed", []));
+  }
+
+  gmailTasksIndexRetryFailed() {
+    for (const [path, record] of this.gmailTasksIndex) {
+      if (record.status === "failed") this.gmailTasksIndexDirty.add(path);
+    }
+  }
+
+  gmailTasksChildren(row) {
+    const record = this.gmailTasksIndex.get(row.path);
+    return record ? gmailTasksChildrenOf(row, record.rows) : [];
+  }
+}
+// ---- src/295e-gmail-tasks-actions.js ----
+// --- Gmail task indicator: jumps, menu and commands ------------------------
+// Every action only moves the cursor or hides the pill. None stamps
+// freshness, changes a lane, advances the `]s` walk or opens Gmail.
+
+const GMAIL_TASKS_STALE_NOTICE = "Gmail tasks changed — try again";
+const GMAIL_TASKS_EMPTY_NOTICE = "No Gmail tasks to review";
+
+class BobLedgerToolsGmailTasksActionsMixin {
+  setupGmailTasksActions() {
+    this.gmailTasksLastKeys = {};
+    this.gmailTasksJumping = false;
+    for (const kind of ["news", "due"]) {
+      const part = this.gmailTasksParts && this.gmailTasksParts[kind];
+      if (!part || typeof part.button.addEventListener !== "function") continue;
+      // A button turns Enter and Space into clicks by itself.
+      part.button.addEventListener("click", () => void this.gmailTasksGo(kind));
+      part.button.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        this.gmailTasksShowMenu(event);
+      });
+    }
+    if (typeof this.addCommand !== "function") return;
+    this.addCommand({
+      id: "go-to-next-gmail-task",
+      name: "Go to next Gmail task to review",
+      callback: () => void this.gmailTasksGo("all"),
+    });
+    this.addCommand({
+      id: "toggle-gmail-task-indicator",
+      name: "Toggle Gmail task indicator",
+      callback: () => {
+        this.gmailTasksSetEnabled(!this.gmailTasksEnabled);
+        // Hiding at zero looks the same either way, so say which it is.
+        new Notice(this.gmailTasksEnabled ? "Gmail task indicator on" : "Gmail task indicator off");
+      },
+    });
+  }
+
+  gmailTasksSetEnabled(enabled) {
+    this.gmailTasksEnabled = enabled;
+    this.gmailTasksUpdateView();
+  }
+
+  gmailTasksShowMenu(event) {
+    if (!KeepInboxActionMenu) return;
+    const menu = new KeepInboxActionMenu();
+    const snapshot = this.gmailTasksSnapshot;
+    if (snapshot && snapshot.news.length) {
+      this.keepInboxActionAddMenuItem(menu, "Go to oldest new or replied task", GMAIL_TASKS_ICONS.news, () =>
+        void this.gmailTasksGo("news", { first: true }));
+    }
+    if (snapshot && snapshot.due.length) {
+      this.keepInboxActionAddMenuItem(menu, "Go to first task due again", GMAIL_TASKS_ICONS.due, () =>
+        void this.gmailTasksGo("due", { first: true }));
+    }
+    this.keepInboxActionAddMenuItem(menu, "Hide until restart", "eye-off", () => this.gmailTasksSetEnabled(false));
+    menu.showAtMouseEvent(event);
+  }
+
+  // Goes to the next task of `scope` (`news`, `due` or `all`), wrapping.
+  // One jump runs at a time. Returns true only when the cursor moved.
+  async gmailTasksGo(scope, { first = false } = {}) {
+    if (this.gmailTasksJumping) return false;
+    this.gmailTasksJumping = true;
+    try {
+      const snapshot = this.gmailTasksRecount();
+      if (!snapshot) {
+        new Notice(GMAIL_TASKS_UNAVAILABLE);
+        return false;
+      }
+      const items = scope === "all" ? [...snapshot.news, ...snapshot.due] : snapshot[scope];
+      const item = gmailTasksNextItem(items, first ? null : this.gmailTasksLastKeys[scope]);
+      if (!item) {
+        new Notice(scope === "all" ? GMAIL_TASKS_EMPTY_NOTICE : GMAIL_TASKS_STALE_NOTICE);
+        return false;
+      }
+      const problem = await this.gmailTasksOpen(item);
+      if (problem) {
+        new Notice(problem);
+        this.scheduleGmailTasksStatusBar();
+        return false;
+      }
+      this.gmailTasksLastKeys[scope] = item.key;
+      return true;
+    } catch (error) {
+      new Notice(GMAIL_TASKS_STALE_NOTICE);
+      return false;
+    } finally {
+      this.gmailTasksJumping = false;
+    }
+  }
+
+  // The live line of `item`, or -1 when it is gone, ambiguous, or no longer
+  // belongs to the list it was counted in.
+  gmailTasksLiveLine(contents, item) {
+    const lines = String(contents).split(/\r?\n/);
+    const { indexes, fenced } = gmailTasksNoteRows(lines);
+    const line = gmailTasksLocate(lines, indexes, item);
+    if (line === -1) return -1;
+    const wires = gmailTaskWires(lines[line], gmailTaskLinkChildren(lines, line, fenced), (target) =>
+      this.gmailTaskResolveMail(target, item.path));
+    const { dateText, config } = this.freshnessMemo;
+    return gmailTasksLiveKind(lines[line], item, wires, dateText, config) === item.kind ? line : -1;
+  }
+
+  // Opens the item's note on its row. Returns a problem to show, or null.
+  async gmailTasksOpen(item) {
+    const { vault, workspace } = this.app;
+    const file = vault.getAbstractFileByPath(item.path);
+    if (!file) return `${item.path} not found`;
+    const existing = findOpenMarkdownLeafByPath(this.app, item.path);
+    const openEditor = existing && existing.view && existing.view.editor;
+    // Check first, so a stale target never opens or switches a tab.
+    const before = openEditor ? openEditor.getValue() : await vault.cachedRead(file);
+    if (this.gmailTasksLiveLine(before, item) === -1) return GMAIL_TASKS_STALE_NOTICE;
+    let view = null;
+    if (existing) {
+      view = await activateMarkdownLeaf(this.app, existing, { path: item.path });
+    } else {
+      const leaf = workspace.getLeaf("tab");
+      await leaf.openFile(file);
+      view = leaf.view;
+    }
+    const editor = view && view.editor;
+    if (!editor) return `Could not open ${item.path}`;
+    // The note may have changed while it was opening.
+    const line = this.gmailTasksLiveLine(editor.getValue(), item);
+    if (line === -1) return GMAIL_TASKS_STALE_NOTICE;
+    editor.setCursor({ line, ch: 0 });
+    if (typeof view.getMode === "function" && view.getMode() === "preview" &&
+        typeof view.setEphemeralState === "function") {
+      view.setEphemeralState({ line });
+    } else if (!centerEditorViewOnPosition(getEditorViewFromEditor(editor), line, 0)) {
+      scrollEditorIntoView(editor, line, 0);
+    }
+    focusEditor(editor);
+    return null;
+  }
+}
 // ---- src/300-plugin-vim-and-snippets.js ----
 class BobLedgerToolsVimSnippetsMixin {
   registerVimMappings() {
@@ -301171,6 +302172,9 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRelationMentionCardMixin,
   BobLedgerToolsCommandModeRefreshMixin,
   BobLedgerToolsKeepInboxMixin,
+  BobLedgerToolsGmailTasksMixin,
+  BobLedgerToolsGmailTasksIndexMixin,
+  BobLedgerToolsGmailTasksActionsMixin,
   BobLedgerToolsTodayLocationMixin,
   BobLedgerToolsSnoozedPlanChipMixin,
   BobLedgerToolsCrowdedPlanChipMixin,
@@ -308899,6 +309903,27 @@ try {
       agentWalkerFooterView,
       freshnessFooterPaintAgentAttributes,
       walkerFooterPushAgentAttention,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/399-gmail-tasks-exports.js ----
+// Gmail task test helpers (`142q`, `295a`, `295b`). Never throws.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      gmailTaskBareTargetIsAmbiguous,
+      gmailTaskLinkChildren,
+      gmailTaskReplyWire,
+      gmailTaskWires,
+      gmailTasksChildRows,
+      gmailTasksChildrenOf,
+      gmailTasksCreateDom,
+      gmailTasksNextItem,
+      gmailTasksPaint,
+      gmailTasksSnapshot,
+      gmailTasksView,
     });
   }
 } catch (error) {

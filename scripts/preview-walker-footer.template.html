@@ -55,11 +55,9 @@
       border: 1px solid var(--background-modifier-border); padding: 5px 8px;
       overflow: hidden;
     }
-    .preview-keep {
-      display: inline-flex; align-items: center; gap: 0.3em; flex: 0 0 auto;
-      font-size: var(--font-ui-smaller, 12px); color: var(--text-normal);
-      white-space: nowrap; margin-left: 0.5em;
-    }
+    /* Obsidian spaces status-bar items itself; a hidden item takes no gap. */
+    .preview-status-items { gap: 8px; }
+    .svg-icon { width: 18px; height: 18px; }
   </style>
   <style id="obsidian-baseline">
     :root { --input-height: 30px; }
@@ -90,11 +88,24 @@
     const ledgerSource = __LEDGER_SOURCE__;
     const navSource = __NAV_SOURCE__;
     const moduleShim = { exports: {} };
+    // The Lucide icons Obsidian draws for the Gmail and Keep items.
+    const lucide = {
+      mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
+      "mail-open": '<path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/>',
+      lightbulb: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
+      inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+      "chevron-right": '<path d="m9 18 6-6-6-6"/>',
+    };
+    function drawLucideIcon(node, name) {
+      if (!lucide[name]) return;
+      node.innerHTML = `<svg class="svg-icon lucide-${name}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${lucide[name]}</svg>`;
+    }
     const stubModules = {
       obsidian: {
         Plugin: class {}, MarkdownRenderChild: class {}, MarkdownView: class {},
         Modal: class {}, Notice: class {}, Platform: { isDesktopApp: false },
         normalizePath: (value) => value, parseYaml: () => ({}),
+        setIcon: drawLucideIcon,
       },
       "@codemirror/state": {
         Prec: { highest: (value) => value }, StateEffect: { define: () => ({}) },
@@ -578,6 +589,19 @@
         return rgb(colorText);
       }
     }
+    // A translucent wash as it looks on the bar behind it.
+    function compositeOver(colorText, backgroundText) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      for (const fill of [backgroundText, colorText]) {
+        ctx.fillStyle = String(fill);
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return `rgb(${r}, ${g}, ${b})`;
+    }
     function resolvedContrast(foregroundText, backgroundText) {
       const foreground = resolvedChannels(foregroundText);
       const background = resolvedChannels(backgroundText);
@@ -687,15 +711,120 @@
     // production-rendered selector, mirroring status-bar DOM order (footer,
     // keep, selector). Repainting modes here proves invariant 7: the
     // selector rect never moves while panel widths change.
+    function appendKeepItem(bar) {
+      const keep = document.createElement("div");
+      keep.className = "bob-keep-inbox";
+      bar.appendChild(keep);
+      const now = new Date("2026-10-28T12:00:00");
+      ledger.keepInboxPaint(keep, ledger.keepInboxViewModel({
+        status: {
+          ok: true,
+          report: {
+            schema_version: 1, ok: true, configured: true,
+            keep: {
+              state: "ok", verified: true, stale: false, checked_at: now.toISOString(),
+              pull: { total: 3, new: 1, links: 1, revised: 0, pending: 1 },
+              stays: { pinned: 0, shared: 0, empty: 0 },
+            },
+            inbox: { path: "gkeep_inbox.md", exists: true, open: 4 },
+          },
+        },
+        inboxCount: 4, inboxNotes: [], tasksReady: true, defaultTargetExists: true, enabled: true, now,
+      }));
+      return keep;
+    }
+    // Rows for the Gmail task pill, through the production model and paint.
+    const gmailPreviewStates = { "news only": [2, 0], "due only": [0, 1], both: [12, 3], zero: [0, 0] };
+    function gmailPreviewSnapshot(newsCount, dueCount) {
+      const row = (index, extra) => ({
+        path: `job_${index}.md`, line: 1, lineNumber: 0, tags: ["#task"], created: null,
+        rawLine: `- [ ] #task Reply [[mail/m${index}]]${extra}`,
+      });
+      const rows = [
+        ...Array.from({ length: newsCount }, (_, index) => row(index, "")),
+        ...Array.from({ length: dueCount }, (_, index) => row(100 + index, " [fresh:: 2026-10-20]")),
+      ];
+      return ledger.gmailTasksSnapshot({
+        rows,
+        evaluated: rows.map((_, index) => (index < newsCount
+          ? { state: "new" }
+          : { state: "rotten", dueOn: "2026-10-27", daysOverdue: 1 })),
+        rank: new Map(),
+        wiresOf: (item) => ledger.gmailTaskWires(item.rawLine, [], (target) => ({
+          path: `${target}.md`, frontmatter: { type: "[[mail]]", who: "Ada", turn: "theirs" },
+        })),
+        today: "2026-10-28",
+        now: new Date("2026-10-28T12:00:00"),
+      });
+    }
+    function boxOf(node) {
+      const rect = node.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, top: rect.top, width: rect.width, height: rect.height };
+    }
+    // One bar per pill state, plus one with no Gmail item at all, so the
+    // zero state can be compared with a bar that never had the pill.
+    function renderGmailStates(root, footerView, background) {
+      const read = {};
+      for (const [name, counts] of [["absent", null], ...Object.entries(gmailPreviewStates)]) {
+        const title = document.createElement("p");
+        title.className = "preview-title";
+        title.textContent = `gmail pill: ${name}`;
+        root.appendChild(title);
+        const bar = document.createElement("div");
+        bar.className = "preview-status-bar preview-status-items preview-case";
+        root.appendChild(bar);
+        const footer = document.createElement("div");
+        bar.appendChild(footer);
+        const gmail = document.createElement("div");
+        gmail.className = "bob-gmail-tasks";
+        if (counts) {
+          bar.appendChild(gmail);
+          const view = ledger.gmailTasksView({
+            snapshot: gmailPreviewSnapshot(...counts), failed: false, succeeded: true, enabled: true,
+          });
+          ledger.gmailTasksPaint(gmail, ledger.gmailTasksCreateDom(gmail), view);
+        }
+        const keep = appendKeepItem(bar);
+        const selector = document.createElement("div");
+        selector.className = "bob-bracket-mode";
+        bar.appendChild(selector);
+        const parts = nav.ensureBracketModeDom(selector);
+        nav.paintBracketModeIndicator(selector, parts, nav.buildBracketModeView("s", {}), "s");
+        ledger.freshnessFooterPaint(footer, footerView);
+        const pills = Array.from(gmail.querySelectorAll(".bob-gmail-tasks-pill")).filter(visible);
+        const keepPill = keep.querySelector(".bob-keep-pill");
+        read[name] = {
+          bar: boxOf(bar), footer: boxOf(footer), gmail: boxOf(gmail), keep: boxOf(keep),
+          keepPill: boxOf(keepPill), selector: boxOf(selector),
+          keepGap: keep.querySelector(".bob-keep-inbox-btn").getBoundingClientRect().left - keepPill.getBoundingClientRect().right,
+          pills: pills.map((pill) => {
+            const style = getComputedStyle(pill);
+            const icon = pill.querySelector("svg");
+            return {
+              kind: pill.getAttribute("data-kind"),
+              count: pill.querySelector(".bob-gmail-tasks-count").textContent,
+              name: pill.querySelector(".bob-gmail-tasks-name").textContent,
+              box: boxOf(pill), icon: boxOf(icon), iconName: icon.getAttribute("class"),
+              contrast: resolvedContrast(style.color, compositeOver(style.backgroundColor, background)),
+              borderStyle: style.borderTopStyle, borderRadius: style.borderTopLeftRadius,
+              fontSize: style.fontSize, fontWeight: getComputedStyle(pill.querySelector(".bob-gmail-tasks-count")).fontWeight,
+              shadow: style.boxShadow, background: style.backgroundColor,
+            };
+          }),
+          pillGap: pills.length === 2
+            ? pills[1].getBoundingClientRect().left - pills[0].getBoundingClientRect().right
+            : null,
+          keepFont: getComputedStyle(keepPill).fontSize,
+        };
+      }
+      return read;
+    }
     function buildIntegratedBar(root) {
       const bar = document.createElement("div");
       bar.className = "preview-status-bar";
       const footer = document.createElement("div");
       bar.appendChild(footer);
-      const keep = document.createElement("div");
-      keep.className = "preview-keep";
-      keep.textContent = "▢ 3";
-      bar.appendChild(keep);
+      const keep = appendKeepItem(bar);
       const selector = document.createElement("div");
       selector.className = "bob-bracket-mode";
       bar.appendChild(selector);
@@ -996,7 +1125,13 @@
         noopLead: readLead(noopLeadOverlay),
         narrow: readLead(narrowOverlay),
       };
-      return { width, theme, fixtures: measurement, allTierColors, integrated: modes, cabinetOverlay420, cabinetStates };
+      const gmailRoot = document.createElement("section");
+      gmailRoot.id = "gmail-states";
+      root.appendChild(gmailRoot);
+      const gmail = renderGmailStates(
+        gmailRoot, reviewFixtures[1].make(), getComputedStyle(integrated.bar).backgroundColor,
+      );
+      return { width, theme, fixtures: measurement, allTierColors, integrated: modes, cabinetOverlay420, cabinetStates, gmail };
     }
 
     window.walkerFooterPreview = { render, fixtureIds: panelFixtures.map((item) => item.id) };

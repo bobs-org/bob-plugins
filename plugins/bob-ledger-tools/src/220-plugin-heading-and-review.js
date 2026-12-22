@@ -659,6 +659,11 @@ class BobLedgerToolsHeadingReviewMixin {
       // One missed schedule never breaks the fan-out.
     }
     try {
+      if (typeof this.scheduleGmailTasksStatusBar === "function") this.scheduleGmailTasksStatusBar(options);
+    } catch (error) {
+      // One missed schedule never breaks the fan-out.
+    }
+    try {
       this.scheduleFreshnessMarksRefresh(options);
     } catch (error) {
       // One missed schedule never breaks the fan-out.

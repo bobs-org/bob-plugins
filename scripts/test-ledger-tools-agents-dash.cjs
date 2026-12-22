@@ -799,6 +799,7 @@ test("SBAR4: desktop status bar mounts in setupStatusBarItems, debounces metadat
   plugin.registerInterval = () => { throw new Error("zero polling allowed"); };
   // Isolated try/catch in setupStatusBarItems protects setupAgentsStatusBar.
   plugin.setupFreshnessStatusBar = () => { throw new Error("freshness failed"); };
+  plugin.setupGmailTasksIndicator = () => { throw new Error("gmail failed"); };
   plugin.setupKeepInboxIndicator = () => { throw new Error("keep failed"); };
   plugin.agentsDashFolder = () => "agents";
   plugin.agentsDashIsEnabled = () => true;
@@ -835,6 +836,7 @@ test("SBAR4: desktop status bar mounts in setupStatusBarItems, debounces metadat
   bootPlugin.addStatusBarItem = () => bootEl;
   bootPlugin.registerEvent = () => {};
   bootPlugin.setupFreshnessStatusBar = () => {};
+  bootPlugin.setupGmailTasksIndicator = () => {};
   bootPlugin.setupKeepInboxIndicator = () => {};
   bootPlugin.agentsStatusBarIsEnabled = () => true;
   bootPlugin.setupStatusBarItems();

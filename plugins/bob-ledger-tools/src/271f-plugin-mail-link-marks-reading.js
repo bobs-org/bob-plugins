@@ -47,66 +47,77 @@ class BobLedgerToolsMailLinkMarksReadingMixin {
     }
   }
 
-  mailLinkMarkReadingAnchors(li) {
+  // Nodes under `li` that belong to that row and not to a nested one.
+  mailLinkMarkReadingOwned(li, selector) {
     try {
       const found = li && typeof li.querySelectorAll === "function"
-        ? li.querySelectorAll("a.internal-link")
+        ? li.querySelectorAll(selector)
         : [];
-      const anchors = [];
+      const owned = [];
       for (const node of found || []) {
-        let owner = node;
+        let owner = node.parentNode || null;
         let guard = 0;
-        let mine = false;
-        while (owner && guard++ < 40) {
-          if (owner === li) { mine = true; break; }
+        while (owner && guard++ < 40 && String(owner.tagName || "").toUpperCase() !== "LI") {
           owner = owner.parentNode || null;
         }
-        if (mine) anchors.push(node);
+        if (owner === li) owned.push(node);
       }
-      return anchors;
+      return owned;
     } catch (error) {
       return [];
     }
   }
 
-  mailLinkMarkReadingOwnedHosts(li) {
+  // The rendered link of a row wire, skipping struck and unrelated links.
+  mailLinkMarkReadingAnchor(li, wire, sourcePath) {
     try {
-      const found = li && typeof li.querySelectorAll === "function"
-        ? li.querySelectorAll("." + MAIL_REPLY_BADGE_CLASS)
-        : [];
-      const hosts = [];
-      for (const host of found || []) {
-        let owner = host;
-        let guard = 0;
-        while (owner && guard++ < 40) {
-          if (owner === li) { hosts.push(host); break; }
+      const struck = (node) => {
+        let owner = node.parentNode || null;
+        while (owner && owner !== li) {
+          if (/^(?:DEL|S)$/.test(String(owner.tagName || "").toUpperCase())) return true;
           owner = owner.parentNode || null;
         }
+        return false;
+      };
+      for (const anchor of this.mailLinkMarkReadingOwned(li, "a.internal-link")) {
+        const href = String(anchor.getAttribute("data-href") || anchor.getAttribute("href") || "")
+          .split(/[#^]/)[0].trim();
+        if (!href || struck(anchor)) continue;
+        const mail = this.gmailTaskResolveMail(href, sourcePath);
+        if (mail && mail.path === wire.path) return anchor;
       }
-      return hosts;
+      return null;
     } catch (error) {
-      return [];
+      return null;
     }
   }
 
-  mailArchiveReadingOwnedHosts(li) {
-    try {
-      const found = li && typeof li.querySelectorAll === "function"
-        ? li.querySelectorAll(".bob-mail-archive-chip-group")
-        : [];
-      const hosts = [];
-      for (const host of found || []) {
-        let owner = host;
-        let guard = 0;
-        while (owner && guard++ < 40) {
-          if (owner === li) { hosts.push(host); break; }
-          owner = owner.parentNode || null;
-        }
+  // Where a mark at the end of the row's own text goes: before the first
+  // nested list, and inside the last paragraph when the list is loose.
+  mailLinkMarkReadingRowEnd(li) {
+    let last = null;
+    for (const child of Array.from(li.childNodes || li.children || [])) {
+      const tag = String(child.tagName || "").toUpperCase();
+      if (tag === "UL" || tag === "OL") {
+        return last ? { parent: last, before: null } : { parent: li, before: child };
       }
-      return hosts;
-    } catch (error) {
-      return [];
+      if (tag === "P") last = child;
+      else if (tag) last = null;
     }
+    return last ? { parent: last, before: null } : { parent: li, before: null };
+  }
+
+  // Moves the badge only when row content separates it from its place, so
+  // two sweeps never trade places with another mark at the same spot.
+  mailLinkMarkReadingPlace(host, parent, before) {
+    if (host.parentNode === parent) {
+      let next = host.nextSibling;
+      while (next && next !== before && /(?:^|\s)bob-/.test(String(next.className || ""))) {
+        next = next.nextSibling;
+      }
+      if ((next || null) === (before || null)) return;
+    }
+    parent.insertBefore(host, before);
   }
 
   sweepMailLinkMarksReadingView(record) {
@@ -135,58 +146,51 @@ class BobLedgerToolsMailLinkMarksReadingMixin {
       const seenArchive = new Set();
       for (const li of items) {
         try {
-          const archiveHosts = this.mailArchiveReadingOwnedHosts(li);
-          const existing = this.mailLinkMarkReadingOwnedHosts(li);
+          for (const host of this.mailLinkMarkReadingOwned(li, ".bob-mail-archive-chip-group")) {
+            this.removeMailReplyBadgeHost(host);
+          }
           const info = record.ctx && typeof record.ctx.getSectionInfo === "function"
             ? record.ctx.getSectionInfo(li) || record.ctx.getSectionInfo(root)
             : null;
-          let lineText = info && typeof info.text === "string" ? info.text : "";
-          const sourceLines = lineText ? lineText.split(/\r?\n/) : [];
-          const archiveLineIndex = sourceLines.length > 0 && mailArchiveReceiptTaskStatus(sourceLines[0])
-            ? 0
-            : -1;
-          const archiveModels = archiveLineIndex >= 0
-            ? this.mailArchiveReceiptModelsForTask(sourceLines, archiveLineIndex, sourcePath, this.dateMarksToday())
-            : Object.freeze([]);
-          for (const host of archiveHosts) this.removeMailReplyBadgeHost(host);
-          if (archiveModels.length > 0) {
-            const group = buildMailArchiveChipGroupElement(doc, archiveModels);
-            if (group && typeof li.appendChild === "function") {
-              li.appendChild(group);
-              seenArchive.add(group);
+          // `info.text` is the whole note, so the row's own line comes from
+          // its `data-line`, never from the top of that text.
+          const lines = info && typeof info.text === "string" ? info.text.split(/\r?\n/) : [];
+          const row = this.taskReqReadingSectionLine(li, info, lines);
+          if (!row) continue;
+          const reply = this.mailReplyBadgeForRow(row.sourceLine, lines, row.lineIndex, sourcePath, today, now);
+          if (reply) {
+            const host = this.mailLinkMarkReadingOwned(li, "." + MAIL_REPLY_BADGE_CLASS)[0] ||
+              buildMailReplyBadgeElement(doc, reply.model);
+            if (host) {
+              if (host.getAttribute("aria-label") !== reply.model.tooltip) {
+                host.setAttribute("aria-label", reply.model.tooltip);
+              }
+              if (host.textContent !== reply.model.text) host.textContent = reply.model.text;
+              let after = reply.wire.source === "line"
+                ? this.mailLinkMarkReadingAnchor(li, reply.wire, sourcePath)
+                : null;
+              if (after && typeof taskLinkAgentMarkReadingIsHost === "function" &&
+                  taskLinkAgentMarkReadingIsHost(after.nextSibling)) {
+                after = after.nextSibling;
+              }
+              if (!after) {
+                const end = this.mailLinkMarkReadingRowEnd(li);
+                this.mailLinkMarkReadingPlace(host, end.parent, end.before);
+              } else if (after.nextSibling !== host) {
+                after.parentNode.insertBefore(host, after.nextSibling || null);
+              }
+              seen.add(host);
             }
           }
-          const facts = this.mailNoteFacts(lineText, sourcePath);
-          const model = mailReplyBadgeModel(lineText, facts, today, now);
-          if (!model) {
-            for (const host of existing) this.removeMailReplyBadgeHost(host);
-            continue;
+          const archiveModels = this.mailArchiveReceiptModelsForTask(lines, row.lineIndex, sourcePath, today);
+          const group = archiveModels.length > 0
+            ? buildMailArchiveChipGroupElement(doc, archiveModels)
+            : null;
+          if (group) {
+            const end = this.mailLinkMarkReadingRowEnd(li);
+            end.parent.insertBefore(group, end.before);
+            seenArchive.add(group);
           }
-          const anchors = this.mailLinkMarkReadingAnchors(li);
-          const anchor = anchors[0];
-          if (!anchor) {
-            for (const host of existing) this.removeMailReplyBadgeHost(host);
-            continue;
-          }
-          let host = existing[0] || buildMailReplyBadgeElement(doc, model);
-          if (!host) continue;
-          host.setAttribute("aria-label", model.tooltip);
-          host.textContent = model.text;
-          let after = anchor;
-          try {
-            if (typeof taskLinkAgentMarkReadingIsHost === "function" &&
-              taskLinkAgentMarkReadingIsHost(after.nextSibling)) {
-              after = after.nextSibling;
-            }
-          } catch (error) {
-            after = anchor;
-          }
-          const parent = after && after.parentNode;
-          if (parent && typeof parent.insertBefore === "function" && host.previousSibling !== after) {
-            parent.insertBefore(host, after.nextSibling || null);
-          }
-          seen.add(host);
-          for (let index = 1; index < existing.length; index += 1) this.removeMailReplyBadgeHost(existing[index]);
         } catch (error) {
           continue;
         }

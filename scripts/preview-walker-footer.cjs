@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Render the production walker footer (s/t/w/n, bank `b`, and agents `a`), the
-// Keep chip, and the production bracket-mode selector in Chromium. The page
+// production Gmail task and Keep items, and the production bracket-mode
+// selector in Chromium. The page
 // paints every panel state from the walker_footers, today_walk, and
 // bank_walk_family_b plans plus an integrated bar that repaints
 // s → t → w → n → b in one host to prove the selector rect never moves
@@ -135,6 +136,18 @@ async function waitForPreview(client) {
   throw new Error(`Walker footer preview did not become ready: ${JSON.stringify(lastState)}`);
 }
 
+// The Gmail pill states at 3x, close enough to judge an icon at 12px.
+async function captureGmailStates(client, output) {
+  const clip = await client.evaluate(`(() => {
+    const rect = document.querySelector("#gmail-states").getBoundingClientRect();
+    return { x: rect.left + scrollX, y: rect.top + scrollY, width: rect.width, height: rect.height, scale: 3 };
+  })()`);
+  const response = await client.call("Page.captureScreenshot", {
+    format: "png", fromSurface: true, captureBeyondViewport: true, clip,
+  });
+  fs.writeFileSync(output, Buffer.from(response.data, "base64"));
+}
+
 async function capturePage(client, output) {
   await client.evaluate("document.fonts && document.fonts.ready");
   await client.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
@@ -192,8 +205,69 @@ function todayMarkFailures(mode) {
   return failures;
 }
 
-function validateMatrix(entry) {
+// The Gmail pill beside the footer and Keep: same height and type as Keep's
+// pill, readable ink, the right segments, and no trace of it at zero.
+function gmailPillFailures(gmail) {
   const failures = [];
+  const near = (a, b, slack = 0.5) => Math.abs(a - b) <= slack;
+  const expected = {
+    absent: [],
+    "news only": ["news 2 lucide-mail solid", "2 new or replied email tasks"],
+    "due only": ["due 1 lucide-mail-open dashed", "1 email task due again"],
+    both: [
+      "news 12 lucide-mail solid", "12 new or replied email tasks",
+      "due 3 lucide-mail-open dashed", "3 email tasks due again",
+    ],
+    zero: [],
+  };
+  for (const [name, want] of Object.entries(expected)) {
+    const state = gmail[name];
+    const painted = state.pills.flatMap((pill) => [
+      `${pill.kind} ${pill.count} ${pill.iconName.replace("svg-icon ", "")} ${pill.borderStyle}`, pill.name,
+    ]);
+    if (painted.join("|") !== want.join("|")) failures.push(`${name} paints ${JSON.stringify(painted)}`);
+    for (const pill of state.pills) {
+      const at = `${name} ${pill.kind}`;
+      if (!near(pill.box.height, state.keepPill.height) || !near(pill.box.top, state.keepPill.top)) {
+        failures.push(`${at} is ${pill.box.height}px at ${pill.box.top}, Keep ${state.keepPill.height}px at ${state.keepPill.top}`);
+      }
+      if (!(pill.contrast >= 4.5)) failures.push(`${at} contrast is ${pill.contrast}:1`);
+      if (pill.fontSize !== state.keepFont || pill.fontWeight !== "600") failures.push(`${at} type is ${pill.fontSize} ${pill.fontWeight}`);
+      if (pill.shadow !== "none") failures.push(`${at} keeps a button shadow`);
+    }
+    if (state.pills.length && !near(state.keep.left - state.gmail.right, 8)) {
+      failures.push(`${name} sits ${state.keep.left - state.gmail.right}px from Keep`);
+    }
+  }
+  if (!near(gmail.both.pillGap, gmail.both.keepGap, 1)) {
+    failures.push(`the chevron gap is ${gmail.both.pillGap}px, Keep's is ${gmail.both.keepGap}px`);
+  }
+  for (const part of ["footer", "keep", "selector"]) {
+    if (!near(gmail.zero[part].left, gmail.absent[part].left) || !near(gmail.zero[part].width, gmail.absent[part].width)) {
+      failures.push(`zero moves the ${part}: ${JSON.stringify([gmail.zero[part], gmail.absent[part]])}`);
+    }
+  }
+  return failures;
+}
+
+// Across widths: the pill keeps its natural size and only the footer gives.
+function gmailShrinkFailures(matrix) {
+  const failures = [];
+  for (const theme of ["light", "dark"]) {
+    const entries = matrix.filter((entry) => entry.theme === theme);
+    const width = (entry, part) => entry.gmail.both[part].width;
+    for (const part of ["gmail", "keep"]) {
+      const widths = entries.map((entry) => width(entry, part));
+      if (Math.max(...widths) - Math.min(...widths) > 0.5) failures.push(`${theme}: the ${part} item flexes: ${widths}`);
+    }
+    const footers = entries.map((entry) => width(entry, "footer"));
+    if (!(footers.at(-1) < footers[0])) failures.push(`${theme}: the footer does not shrink: ${footers}`);
+  }
+  return failures;
+}
+
+function validateMatrix(entry) {
+  const failures = gmailPillFailures(entry.gmail).map((failure) => `gmail pill: ${failure}`);
   if (entry.cabinetOverlay420?.width < 400 || entry.cabinetOverlay420?.cancelHidden !== true
     || entry.cabinetOverlay420?.labelVisible !== true || entry.cabinetOverlay420?.keysVisible !== true
     || entry.cabinetOverlay420?.nounEllipsisReady !== true) {
@@ -441,12 +515,14 @@ async function main() {
         );
         const screenshot = path.join(args.out, `${theme}-${width}.png`);
         await capturePage(client, screenshot);
+        await captureGmailStates(client, path.join(args.out, `gmail-${theme}-${width}.png`));
         entry.screenshot = path.basename(screenshot);
         entry.failures = validateMatrix(entry);
         failures.push(...entry.failures.map((failure) => `${theme} ${width}px: ${failure}`));
         matrix.push(entry);
       }
     }
+    failures.push(...gmailShrinkFailures(matrix));
     const summary = {
       browser: browser.product || "Chromium",
       rendererRevision: spawnSync("git", ["rev-parse", "--short=12", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).stdout.trim(),
@@ -459,9 +535,9 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/a/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data.",
+      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/a/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data, and the Gmail task pill beside the footer and Keep for news only, due only, both, and zero (`gmail-<theme>-<width>.png`, 3x).",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
-      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/a/n/b immediately and after frames while footer widths change; b attention dot off-b; a count in place of its dot; t dot/ink, title, and aria-label only while Today is red; fixed host height.",
+      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/a/n/b immediately and after frames while footer widths change; b attention dot off-b; a count in place of its dot; t dot/ink, title, and aria-label only while Today is red; fixed host height; Gmail pill height, type and chevron gap equal to Keep's, ink at 4.5:1 or better on its own wash, no shift at zero, and only the footer shrinking.",
       "",
       "| Width | Theme | Fixtures | Worst contrast | Overflow | Selector stable | Result | Screenshot |",
       "| ---: | --- | --- | ---: | ---: | --- | --- | --- |",

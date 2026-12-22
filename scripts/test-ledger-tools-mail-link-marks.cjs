@@ -8,6 +8,9 @@ const test = require("node:test");
 const editorInfoField = { _mailField: "info" };
 const editorLivePreviewField = { _mailField: "live" };
 
+// Which document positions the stub syntax tree places in code.
+let inCode = () => false;
+
 class StubWidgetType {}
 class StubRangeSetBuilder {
   constructor() { this.adds = []; }
@@ -71,7 +74,7 @@ Module._load = function loadMailLinkStubs(request, parent, isMain) {
     };
   }
   if (request === "@codemirror/language") {
-    return { syntaxTree: () => ({ resolveInner: () => null }) };
+    return { syntaxTree: () => ({ resolveInner: (at) => (inCode(at) ? { name: "codetext" } : null) }) };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -138,6 +141,10 @@ function pluginWithMail(facts) {
   plugin.mailLinkMarksEnabled = true;
   plugin.dateMarksToday = () => TODAY;
   plugin.mailNoteFacts = () => facts;
+  plugin.gmailTaskResolveMail = (target) => ({
+    path: `${target}.md`,
+    frontmatter: { type: "[[mail]]", ...facts },
+  });
   plugin.app = {};
   return plugin;
 }
@@ -273,6 +280,286 @@ test("styles.css contract: muted badge, no pill, toggle hide", () => {
   assert.ok(rules.indexOf("cursor: default") !== -1);
   assert.ok(rules.indexOf("background: none") !== -1);
   assert.ok(css.indexOf("color-mix(in srgb, var(--text-muted) 70%, var(--text-normal))") !== -1);
+});
+
+// --- Wires: badge placement for row links and child bullets ----------------
+
+// A vault of mail notes keyed by link target, resolved the way
+// `metadataCache` resolves a linkpath.
+function mailVault(notes) {
+  const files = Object.keys(notes).map((path) => ({ path }));
+  return {
+    vault: { getMarkdownFiles: () => files },
+    metadataCache: {
+      getFirstLinkpathDest(target) {
+        const wanted = String(target).replace(/\.md$/, "");
+        return files.find((file) => {
+          const bare = file.path.replace(/\.md$/, "");
+          return bare === wanted || bare.endsWith("/" + wanted);
+        }) || null;
+      },
+      getFileCache: (file) => ({ frontmatter: notes[file.path] }),
+    },
+  };
+}
+const mailNote = (who, turn, turnSince) => ({ type: "[[mail]]", who, turn, turn_since: turnSince });
+const WIRE_NOTES = Object.freeze({
+  "mail/2026/261107_lease.md": mailNote("Ada", "yours", "2026-11-07T14:00:00"),
+  "mail/2026/261108_oak.md": mailNote("Bo", "yours", "2026-11-05T16:00:00"),
+  "mail/2026/261101_quiet.md": mailNote("Cy", "theirs", "2026-11-07T15:00:00"),
+  "job.md": { type: "[[project]]" },
+});
+function pluginWithNotes(notes = WIRE_NOTES) {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.mailLinkMarksEnabled = true;
+  plugin.dateMarksToday = () => TODAY;
+  plugin.mailLinkMarksReadingViews = new Map();
+  plugin.app = mailVault(notes);
+  return plugin;
+}
+
+// A tiny DOM: enough tree for the Reading view sweep to move hosts around.
+class Dom {
+  constructor(tag, doc) {
+    this.tagName = String(tag).toUpperCase();
+    this.nodeType = 1;
+    this.ownerDocument = doc;
+    this.childNodes = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.text = "";
+  }
+  get children() { return this.childNodes; }
+  get className() { return this.attrs.get("class") || ""; }
+  get classList() {
+    const has = (name) => this.className.split(/\s+/).includes(name);
+    return { contains: has };
+  }
+  setAttribute(name, value) { this.attrs.set(name, String(value)); }
+  getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
+  hasAttribute(name) { return this.attrs.has(name); }
+  removeAttribute(name) { this.attrs.delete(name); }
+  get textContent() { return this.text + this.childNodes.map((child) => child.textContent).join(""); }
+  set textContent(value) { this.childNodes = []; this.text = String(value); }
+  get nextSibling() {
+    const siblings = this.parentNode ? this.parentNode.childNodes : [];
+    return siblings[siblings.indexOf(this) + 1] || null;
+  }
+  get previousSibling() {
+    const siblings = this.parentNode ? this.parentNode.childNodes : [];
+    return siblings[siblings.indexOf(this) - 1] || null;
+  }
+  insertBefore(node, ref) {
+    if (node.parentNode) node.parentNode.removeChild(node);
+    const at = ref ? this.childNodes.indexOf(ref) : this.childNodes.length;
+    this.childNodes.splice(at, 0, node);
+    node.parentNode = this;
+    return node;
+  }
+  appendChild(node) { return this.insertBefore(node, null); }
+  removeChild(node) {
+    this.childNodes = this.childNodes.filter((child) => child !== node);
+    node.parentNode = null;
+    return node;
+  }
+  matches(selector) {
+    const [tag, ...classes] = selector.split(".");
+    return (!tag || this.tagName === tag.toUpperCase()) &&
+      classes.every((name) => this.classList.contains(name));
+  }
+  querySelectorAll(selector) {
+    const found = [];
+    for (const child of this.childNodes) {
+      if (child.matches(selector)) found.push(child);
+      found.push(...child.querySelectorAll(selector));
+    }
+    return found;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+}
+const domDoc = { createElement: (tag) => new Dom(tag, domDoc) };
+function dom(tag, attrs = {}, ...children) {
+  const el = domDoc.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+  for (const child of children) {
+    if (typeof child === "string") {
+      const text = domDoc.createElement("span");
+      text.textContent = child;
+      el.appendChild(text);
+    } else el.appendChild(child);
+  }
+  return el;
+}
+const link = (target) => dom("a", { class: "internal-link", "data-href": target }, target);
+const taskItem = (line, status, ...children) =>
+  dom("li", { class: "task-list-item", "data-line": line, "data-task": status }, ...children);
+// Obsidian hands back the whole note's text; `lineStart` and `lineEnd`
+// locate the rendered section inside it.
+function readingRecord(root, note, lineStart, lineEnd) {
+  const text = note.join("\n");
+  return {
+    el: root,
+    sourcePath: "Projects/Example.md",
+    ctx: { getSectionInfo: () => ({ text, lineStart, lineEnd }) },
+  };
+}
+const badgesIn = (el) => el.querySelectorAll(".bob-mail-reply-badge").map((host) => host.textContent);
+
+test("Reading view maps each row inside the whole note, not from its first line", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const note = [
+    "# Project",
+    "",
+    "- [ ] #task Quiet row",
+    "- [ ] #task Reply [[mail/2026/261107_lease]]",
+  ];
+  const quiet = taskItem(0, "", "Quiet row");
+  const lease = link("mail/2026/261107_lease");
+  const reply = taskItem(1, "", "Reply ", lease);
+  const root = dom("div", {}, dom("ul", {}, quiet, reply));
+  const plugin = pluginWithNotes();
+  assert.equal(plugin.sweepMailLinkMarksReadingView(readingRecord(root, note, 2, 3)), true);
+  assert.deepEqual(badgesIn(quiet), []);
+  assert.deepEqual(badgesIn(reply), ["\u21a9 Ada \u00b7 2h"]);
+  assert.equal(lease.nextSibling && lease.nextSibling.className, "bob-mail-reply-badge");
+});
+
+test("Reading view: a child wire marks the end of its own row, above the nested list", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const note = ["- [ ] #task Reply to Ada", "  - [[mail/2026/261107_lease]]"];
+  const nested = dom("ul", {}, dom("li", {}, link("mail/2026/261107_lease")));
+  const row = taskItem(0, "", "Reply to Ada", nested);
+  const root = dom("div", {}, dom("ul", {}, row));
+  const plugin = pluginWithNotes();
+  const record = readingRecord(root, note, 0, 1);
+  plugin.sweepMailLinkMarksReadingView(record);
+  assert.deepEqual(badgesIn(root), ["\u21a9 Ada \u00b7 2h"]);
+  const host = nested.previousSibling;
+  assert.equal(host.className, "bob-mail-reply-badge");
+  // A repeat sweep reuses the host; another mark after it stays put.
+  const other = dom("span", { class: "bob-agent-chip" });
+  row.insertBefore(other, nested);
+  plugin.sweepMailLinkMarksReadingView(record);
+  assert.equal(other.previousSibling, host);
+  assert.deepEqual(badgesIn(root).length, 1);
+});
+
+test("Reading view: a loose row keeps the badge inside its last paragraph", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const note = ["- [ ] #task Reply to Ada", "", "  - [[mail/2026/261107_lease]]"];
+  const paragraph = dom("p", {}, "Reply to Ada");
+  const row = taskItem(0, "", paragraph, dom("ul", {}, dom("li", {}, link("mail/2026/261107_lease"))));
+  const plugin = pluginWithNotes();
+  plugin.sweepMailLinkMarksReadingView(readingRecord(dom("div", {}, row), note, 0, 2));
+  assert.deepEqual(badgesIn(paragraph), ["\u21a9 Ada \u00b7 2h"]);
+});
+
+test("Reading view: the badge follows the firing link, and leaves when it stops firing", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const note = ["- [ ] #task [[mail/2026/261101_quiet]] and [[mail/2026/261107_lease]]"];
+  const quiet = link("mail/2026/261101_quiet");
+  const lease = link("mail/2026/261107_lease");
+  const row = taskItem(0, "", quiet, lease);
+  const root = dom("div", {}, dom("ul", {}, row));
+  const plugin = pluginWithNotes();
+  const record = readingRecord(root, note, 0, 0);
+  plugin.sweepMailLinkMarksReadingView(record);
+  assert.deepEqual(badgesIn(root), ["\u21a9 Ada \u00b7 2h"]);
+  assert.equal(lease.nextSibling.className, "bob-mail-reply-badge");
+  note[0] += " [fresh:: 2026-11-07]";
+  plugin.sweepMailLinkMarksReadingView(readingRecord(root, note, 0, 0));
+  assert.deepEqual(badgesIn(root), []);
+});
+
+// The badge offset and text on each row of a Live Preview note.
+function livePreviewBadges(note, notes) {
+  const adds = pluginWithNotes(notes).buildMailLinkMarkDecorations(makeView(note.join("\n"))).adds || [];
+  return adds.map(({ from, value }) => [from, value.widget.model.text]);
+}
+
+test("ML11–ML17: which wire carries the badge, and where", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const child = "- [ ] #task Reply to Ada";
+  assert.deepEqual(
+    livePreviewBadges([child, "  - [[mail/2026/261107_lease]]"]),
+    [[child.length, "\u21a9 Ada \u00b7 2h"]],
+    "ML11 child bullet wire: end of the task row",
+  );
+  const second = "- [ ] #task [[mail/2026/261101_quiet]] then [[mail/2026/261107_lease]] today";
+  assert.deepEqual(
+    livePreviewBadges([second]),
+    [[second.lastIndexOf("]]") + 2, "\u21a9 Ada \u00b7 2h"]],
+    "ML12 second wire on the row: after that link",
+  );
+  const both = "- [ ] #task [[mail/2026/261108_oak]] [[mail/2026/261107_lease]]";
+  assert.deepEqual(
+    livePreviewBadges([both, "  - [[mail/2026/261107_lease]]"]),
+    [[both.indexOf("]]") + 2, "\u21a9 Bo \u00b7 2d"]],
+    "ML13 several firing wires: one badge, first wire wins",
+  );
+  const quietRow = "- [ ] #task [[mail/2026/261101_quiet]]";
+  assert.deepEqual(
+    livePreviewBadges([quietRow, "  - [[mail/2026/261107_lease]]"]),
+    [[quietRow.length, "\u21a9 Ada \u00b7 2h"]],
+    "ML14 the row's own thread is quiet, a child's is not",
+  );
+  for (const [name, note] of Object.entries({
+    "ML15 checkbox child": [child, "  - [ ] [[mail/2026/261107_lease]]"],
+    "ML15 nested bullet": [child, "  - notes", "    - [[mail/2026/261107_lease]]"],
+    "ML15 prose mention": [child, "  - see [[mail/2026/261107_lease]]"],
+    "ML15 struck child": [child, "  - ~~[[mail/2026/261107_lease]]~~"],
+    "ML15 embed": [child, "  - ![[mail/2026/261107_lease]]"],
+    "ML16 struck row link": ["- [ ] #task ~~[[mail/2026/261107_lease]]~~"],
+    "ML16 fenced child": [child, "  ```", "  - [[mail/2026/261107_lease]]", "  ```"],
+    "ML16 not a #task row": ["- [ ] #tasks [[mail/2026/261107_lease]]"],
+  })) {
+    assert.deepEqual(livePreviewBadges(note), [], name);
+  }
+  assert.deepEqual(
+    livePreviewBadges(["- [ ] #task Reply [[lease]]"], {
+      "mail/a/lease.md": mailNote("Ada", "yours", "2026-11-07T14:00:00"),
+      "mail/b/lease.md": mailNote("Bo", "yours", "2026-11-07T14:00:00"),
+    }),
+    [],
+    "ML17 a bare name that fits two notes",
+  );
+});
+
+test("a row the syntax tree places in code shows no badge for either kind of wire", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const child = ["- [ ] #task Reply to Ada", "  - [[mail/2026/261107_lease]]"];
+  const twice = ["- [ ] #task [[mail/2026/261108_oak]] [[mail/2026/261107_lease]]"];
+  try {
+    inCode = () => true;
+    assert.deepEqual(livePreviewBadges(child), []);
+    assert.deepEqual(livePreviewBadges(twice), []);
+    // Only the first link is in code: the second one carries the badge.
+    inCode = (at) => at < twice[0].indexOf("]]") + 2;
+    assert.deepEqual(livePreviewBadges(twice), [[twice[0].length, "\u21a9 Ada \u00b7 2h"]]);
+  } finally {
+    inCode = () => false;
+  }
+});
+
+test("the no-reply pill's lookup still reads the row's own first mail link", () => {
+  const plugin = pluginWithNotes();
+  const row = "- [ ] #task [[job]] [[mail/2026/261101_quiet]] [[mail/2026/261107_lease]]";
+  assert.equal(plugin.mailNoteFacts(row, "Projects/Example.md").who, "Cy");
+});
+
+test("Live Preview keeps the reply badge and the archive chip on one closed row", () => {
+  const line = "- [x] #task [[mail/2026/261113_lease|Lease]] done";
+  const plugin = pluginWithNotes();
+  const metadataCache = archiveMetadataCache();
+  const base = metadataCache.getFileCache({}).frontmatter;
+  metadataCache.getFileCache = () => ({
+    frontmatter: { ...base, who: "Ada", turn: "yours", turn_since: "2026-11-07T14:00:00" },
+  });
+  plugin.app = { metadataCache };
+  plugin.mailArchiveReceiptSnapshotStale = false;
+  plugin.mailArchiveReceiptCache = archiveCache();
+  const adds = plugin.buildMailLinkMarkDecorations(makeView(line)).adds;
+  assert.deepEqual(adds.map(({ from }) => from), [line.indexOf("]]") + 2, line.length]);
 });
 
 const ARCHIVED_AT = "2026-11-13T08:15:00-05:00";
@@ -476,6 +763,9 @@ test("AR Reading view paints each receipt chip under its closed task row", () =>
   const li = node("li");
   li.ownerDocument = doc;
   li.setAttribute("class", "task-list-item");
+  li.setAttribute("data-line", "0");
+  li.setAttribute("data-task", "x");
+  li.insertBefore = (child) => li.appendChild(child);
   root.appendChild(li);
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   plugin.mailLinkMarksEnabled = true;

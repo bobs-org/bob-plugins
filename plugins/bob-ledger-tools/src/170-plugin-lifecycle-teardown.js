@@ -9,6 +9,9 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     } catch (error) {
       // Unsubscribe is best-effort.
     }
+    if (typeof this.teardownGmailTasksIndicator === "function") {
+      this.teardownGmailTasksIndicator();
+    }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
     }

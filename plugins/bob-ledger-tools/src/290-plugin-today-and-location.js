@@ -142,6 +142,7 @@ class BobLedgerToolsTodayLocationMixin {
     }
     if (changed || becameReady || detailsChanged || dateOrPathChanged) {
       this.scheduleFreshnessStatusBar();
+      if (typeof this.scheduleGmailTasksStatusBar === "function") this.scheduleGmailTasksStatusBar();
       if (typeof this.scheduleTodayMarksRefresh === "function") {
         try {
           this.scheduleTodayMarksRefresh();

@@ -19,10 +19,10 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.191.0 |
+| Version | 1.192.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
-| Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
+| Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
 <!-- END GENERATED: facts -->
 
 <!-- BEGIN GENERATED: commands -->
@@ -49,6 +49,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Edit record | `edit-record` | — |
 | Expand Bob snippet | `expand-ledger-time-range-snippet` | — |
 | Gap Notes: note a gap | `note-gap` | Alt+G |
+| Go to next Gmail task to review | `go-to-next-gmail-task` | — |
 | Go to the Snoozed row | `go-to-snoozed-row` | — |
 | Go to today's Task Link | `go-to-today-task-link` | — |
 | Jump to current Pomodoro line | `jump-to-current-pomodoro` | Ctrl+9 |
@@ -68,6 +69,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Toggle Day ribbon | `toggle-day-ribbon` | — |
 | Toggle Day stats | `toggle-day-stats` | — |
 | Toggle Gmail sync on daily-note creation | `toggle-gmail-sync-on-create` | — |
+| Toggle Gmail task indicator | `toggle-gmail-task-indicator` | — |
 | Toggle Google Calendar sync on daily-note creation | `toggle-gcal-sync-on-create` | — |
 | Toggle Keep inbox indicator | `toggle-keep-inbox-indicator` | — |
 | Toggle Pomodoro home chips | `toggle-pomodoro-home-chips` | — |
@@ -594,6 +596,13 @@ task; a missing note shows a Notice and never creates the file. The context
 menu's **Open `gkeep_inbox.md`** still opens the Keep pull target. Turning off
 the session toggle stops automatic and manual `-r` requests until next Obsidian
 restart.
+
+## Gmail task indicator
+
+`bob-gmail-tasks` sits before the Keep item: a sealed envelope counts new or
+replied email tasks, an opened one those due again. Click to step through them.
+Rules and actions: "Gmail task indicator" in the [mail link marks
+contract](../../mail-link-marks.md).
 
 ## Session toggles
 

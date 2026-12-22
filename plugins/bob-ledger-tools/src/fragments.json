@@ -85,6 +85,7 @@
   "142n-agent-card-model.js",
   "142o-agent-gateway-model.js",
   "142p-agent-machines.js",
+  "142q-gmail-task-wires.js",
   "142d-block-marks-render.js",
   "142e-block-marks-runtime.js",
   "142f-block-marks-editor.js",
@@ -652,6 +653,11 @@
   "293-keep-inbox-render.js",
   "294-keep-inbox-indicator.js",
   "295-keep-inbox-actions.js",
+  "295a-gmail-tasks-model.js",
+  "295b-gmail-tasks-render.js",
+  "295c-gmail-tasks-indicator.js",
+  "295d-gmail-tasks-child-wires.js",
+  "295e-gmail-tasks-actions.js",
   "300-plugin-vim-and-snippets.js",
   "300a-plugin-vim-top-reveal.js",
   "310-install-methods.js",
@@ -770,5 +776,6 @@
   "397-pomodoro-theme-expansion-exports.js",
   "398-today-walk-exports.js",
   "398a-agent-walk-exports.js",
+  "399-gmail-tasks-exports.js",
   "242x-plugin-record-card-area-rules.js"
 ]

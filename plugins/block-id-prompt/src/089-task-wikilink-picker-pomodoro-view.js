@@ -144,11 +144,28 @@ function renderTaskWikilinkDetail(el, detail) {
   }
 }
 
-function renderTaskWikilinkFooter(el, footer) {
+function renderTaskWikilinkFooter(el, footer, options) {
   el.empty();
   const hints = footer && footer.hints ? footer.hints : [];
   for (const hint of hints) {
     const group = el.createDiv({ cls: "bid-tlp-hint" });
+    if (hint.action === "scope-toggle" && options && typeof options.onToggleScope === "function") {
+      group.addClass("is-clickable");
+      group.setAttribute("role", "button");
+      group.setAttribute("tabindex", "0");
+      group.setAttribute("aria-label", `${hint.keys.join(" ")} ${hint.label}`);
+      group.addEventListener("mousedown", (event) => event.preventDefault());
+      group.addEventListener("click", (event) => {
+        event.preventDefault();
+        options.onToggleScope();
+      });
+      group.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          options.onToggleScope();
+        }
+      });
+    }
     for (const key of hint.keys || []) {
       group.createEl("kbd", { cls: "bid-tlp-kbd", text: key });
     }

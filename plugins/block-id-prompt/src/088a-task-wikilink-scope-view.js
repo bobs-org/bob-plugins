@@ -199,7 +199,11 @@ function buildTaskWikilinkPickerPlan(input) {
       hints: [
         ...taskWikilinkFooterHints(!String(query).trim(), Boolean(options.narrow)),
         ...(!pomodoroMode && (scope === "open" || scope === "closed")
-          ? [{ keys: [closedScopeToggleHint(showClosed).split(" ")[0]], label: `show ${showClosed ? "open" : "closed"}` }]
+          ? [{
+              keys: [closedScopeToggleHint(showClosed).split(" ")[0]],
+              label: `show ${showClosed ? "open" : "closed"}`,
+              action: "scope-toggle",
+            }]
           : []),
       ],
       warningNote: options.warningNote || null,

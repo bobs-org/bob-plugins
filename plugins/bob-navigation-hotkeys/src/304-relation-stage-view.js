@@ -877,8 +877,8 @@ function planLinkedFromStageView(args = {}) {
       disabledReason: `type to search ${hiddenCount} more`,
     }));
   }
-  if (ordered.length === 0 && out.length === 0) {
-    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query));
+  if (ordered.length === 0) {
+    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query), "from");
     out.push(Object.freeze({
       kind: "relation-scope-empty",
       stageSection: "results",

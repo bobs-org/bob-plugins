@@ -124,7 +124,8 @@ can still use `((`.
 `((` differs from `^^`: it searches the whole vault and names the note in
 every link (`[[note#^id]]`, never `[[#^id]]`). A fresh picker searches Open
 tasks only. Press `⌘X` on macOS or `Ctrl+X` elsewhere to switch to Closed
-history, ordered newest close first; the pill reads `✓ Closed`. Closed rows
+history, ordered newest close first; the pill reads `✓ Closed`. Clicking the
+pill or the footer `⌘X` hint also switches scope. Closed rows
 show `Done` or `Cancelled` with a close date when available, and archived
 `done/` rows also show `Archived`. Press the same key to return to Open.
 Typing never changes the scope: a miss reads

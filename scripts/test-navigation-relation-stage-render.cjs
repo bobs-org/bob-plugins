@@ -225,6 +225,76 @@ test("zero-match scope copy names the matching rows in the other scope", () => {
   assert.equal(noMatch.toggleLabel, "");
 });
 
+test("Linked from Closed miss names read-only archives and offers no toggle", () => {
+  const stage = buildRelationVaultStage({
+    "Current.md": "- [ ] #task Owner task ^owner",
+    "Open.md": "- [ ] #task Needle open ^open",
+    "done/Archive.md": "- [x] #task Needle archived [completion:: 2026-12-19] ^archive",
+  }, "Current.md", [0], "from");
+  const miss = (target, query) => helpers.planRelationStageItemsFromVault(target, query, null, "closed")
+    .find((row) => row.kind === "relation-scope-empty");
+
+  const filtered = miss(stage, "needle");
+  assert.equal(
+    filtered.displayText,
+    "No editable closed tasks match “needle” · archived tasks are read-only (~ flips to Links To)",
+  );
+  assert.equal(filtered.toggleLabel, "", "an Open match never adds a toggle label");
+
+  const unfiltered = miss(stage, "  ");
+  assert.equal(
+    unfiltered.displayText,
+    "No editable closed tasks · archived tasks are read-only (~ flips to Links To)",
+  );
+  assert.equal(unfiltered.toggleLabel, "");
+
+  const toStage = buildRelationVaultStage({
+    "Current.md": "- [ ] #task Owner task ^owner",
+    "Open.md": "- [ ] #task Needle open ^open",
+  }, "Current.md", [0], "to");
+  const linksTo = miss(toStage, "needle");
+  assert.equal(linksTo.displayText, "No closed tasks match “needle”");
+  assert.equal(linksTo.toggleLabel, "Ctrl+X shows 1 open");
+});
+
+test("Linked from shows its miss row below CURRENT rows", () => {
+  const stage = buildRelationVaultStage({
+    "Current.md": "- [ ] #task Owner task ^owner",
+    "Open.md": "- [ ] #task Open source ^open",
+  }, "Current.md", [0], "from");
+  const linked = {
+    ...stage,
+    current: [{ path: "Linked.md", blockId: "linked", line: 0, displayText: "Linked source", text: "Linked source" }],
+    linkedKeys: new Set([helpers.relationStageRowKey("Linked.md", "linked")]),
+  };
+  const closed = helpers.planRelationStageItemsFromVault(linked, "absent", null, "closed");
+  assert.deepEqual(closed.map((row) => row.kind), ["local-task", "relation-scope-empty"]);
+  assert.equal(closed[0].stageSection, "current");
+  assert.equal(closed[1].stageSection, "results");
+  assert.equal(
+    closed[1].displayText,
+    "No editable closed tasks match “absent” · archived tasks are read-only (~ flips to Links To)",
+  );
+  const open = helpers.planRelationStageItemsFromVault(linked, "absent", null, "open");
+  assert.deepEqual(open.map((row) => row.kind), ["local-task", "relation-scope-empty"]);
+  assert.equal(open[1].displayText, "No tasks match “absent”");
+  const matched = helpers.planRelationStageItemsFromVault(linked, "source", null, "open");
+  assert.ok(matched.every((row) => row.kind !== "relation-scope-empty"), "a match adds no miss row");
+});
+
+test("Linked from Open miss keeps the shared scope copy", () => {
+  const stage = buildRelationVaultStage({
+    "Current.md": "- [ ] #task Owner task ^owner",
+    "Other.md": "- [x] #task Needle task [completion:: 2026-12-20] ^needle",
+  }, "Current.md", [0], "from");
+  const miss = (query) => helpers.planRelationStageItemsFromVault(stage, query, null, "open")
+    .find((row) => row.kind === "relation-scope-empty");
+  assert.equal(miss("needle").displayText, "No open tasks match “needle”");
+  assert.equal(miss("needle").toggleLabel, "Ctrl+X shows 1 closed");
+  assert.equal(miss("absent").displayText, "No tasks match “absent”");
+  assert.equal(miss("absent").toggleLabel, "");
+});
+
 test("marked subtitle keeps the marked count in either scope", () => {
   assert.equal(
     helpers.relationStageSubtitle({ current: [], candidates: [], direction: "to" }, { marked: 2, add: 1, remove: 1 }, { scope: "closed" }),

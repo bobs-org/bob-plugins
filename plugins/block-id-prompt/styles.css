@@ -365,6 +365,10 @@
   gap: var(--size-2-2);
 }
 
+.bid-tlp-hint.is-clickable {
+  cursor: pointer;
+}
+
 .bid-tlp-hint-label {
   color: var(--text-muted);
 }
@@ -417,16 +421,21 @@
   letter-spacing: 0.02em;
 }
 
-.bid-twl-scope-pill {
+/* Two classes plus the element outrank Obsidian's own button colors. */
+.bid-twl button.bid-twl-scope-pill,
+.bid-twl button.bid-twl-scope-pill:hover {
   display: inline-flex;
   width: fit-content;
+  height: auto;
   margin-top: var(--size-2-2);
   padding: 1px 7px;
   border: 1px solid color-mix(in srgb, var(--color-orange) 38%, transparent);
   border-radius: var(--radius-s);
   background: color-mix(in srgb, var(--color-orange) 14%, transparent);
+  box-shadow: none;
   color: var(--color-orange);
   font-size: var(--font-ui-smaller);
+  cursor: pointer;
 }
 
 .bid-twl-search {

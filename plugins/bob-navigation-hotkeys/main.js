@@ -78525,8 +78525,8 @@ function planLinkedFromStageView(args = {}) {
       disabledReason: `type to search ${hiddenCount} more`,
     }));
   }
-  if (ordered.length === 0 && out.length === 0) {
-    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query));
+  if (ordered.length === 0) {
+    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query), "from");
     out.push(Object.freeze({
       kind: "relation-scope-empty",
       stageSection: "results",
@@ -79074,10 +79074,18 @@ function relationStageScopeMatchCount(candidates, query) {
   return orderDependencyStageMatches(candidates, query, () => 0).length;
 }
 
-function relationStageEmptyCopy(query, scope, otherCount) {
+function relationStageEmptyCopy(query, scope, otherCount, direction = "to") {
   const trimmed = String(query || "").trim();
   const shown = trimmed ? ` match “${trimmed}”` : "";
   const currentScope = scope === "closed" ? "closed" : "open";
+  // Linked from Closed omits read-only archives, so its miss names them and the
+  // flip that can reach them instead of offering the other scope.
+  if (direction === "from" && currentScope === "closed") {
+    return {
+      displayText: `No editable closed tasks${shown} · archived tasks are read-only (~ flips to Links To)`,
+      toggleLabel: "",
+    };
+  }
   const otherScope = currentScope === "closed" ? "open" : "closed";
   const prefix = `No ${currentScope} tasks${shown}`;
   const count = Math.max(0, Math.floor(numericOrDefault(otherCount, 0)));

@@ -12750,7 +12750,7 @@ class TaskWikilinkPickerModal extends Modal {
       ? plugin.taskWikilinkPomodoroContext(source)
       : null;
     this.showClosed = !this.pomodoroContext && Boolean(pickerState && pickerState.showClosed);
-    this.scopeAnnouncement = null;
+    this.scopeToggled = false;
     this.pomodoroDependencies = null;
     this.pomodoroDependenciesReady = !this.pomodoroContext;
     this.pomodoroDetailCache = new Map();
@@ -12806,7 +12806,7 @@ class TaskWikilinkPickerModal extends Modal {
     const headerText = header.createDiv({ cls: "bid-tlp-header-text" });
     this.titleEl = headerText.createDiv({ cls: "bid-tlp-title" });
     this.subtitleEl = headerText.createDiv({ cls: "bid-tlp-subtitle" });
-    this.scopePillEl = headerText.createDiv({ cls: "bid-twl-scope-pill" });
+    this.scopePillEl = this.pomodoroContext ? null : this.createScopePill(headerText);
 
     const searchEl = contentEl.createDiv({ cls: "bid-tlp-search bid-twl-search" });
     const searchIcon = searchEl.createDiv({ cls: "bid-tlp-search-icon" });
@@ -12863,6 +12863,21 @@ class TaskWikilinkPickerModal extends Modal {
         this.inputEl.focus();
       }
     }, 0);
+  }
+
+  createScopePill(parentEl) {
+    // Out of the tab order so Obsidian's initial focus lands on the filter; the
+    // key chord and the footer hint cover the keyboard.
+    const pill = parentEl.createEl("button", {
+      cls: "bid-twl-scope-pill",
+      attr: { type: "button", tabindex: "-1", "aria-label": "Show open tasks" },
+    });
+    pill.addEventListener("mousedown", (event) => event.preventDefault());
+    pill.addEventListener("click", (event) => {
+      event.preventDefault();
+      this.toggleScope();
+    });
+    return pill;
   }
 
   subscribeToIndex() {
@@ -13063,9 +13078,11 @@ class TaskWikilinkPickerModal extends Modal {
       this.bannerEl.style.display = plan.banner ? "" : "none";
     }
     if (this.liveEl) {
-      const live = [this.scopeAnnouncement || plan.live.count, plan.live.selected].filter(Boolean).join(". ");
-      this.liveEl.setText(live);
-      this.scopeAnnouncement = null;
+      const count = this.scopeToggled
+        ? `Showing ${this.showClosed ? "closed" : "open"} tasks, ${plan.selectableKeys.length} matches`
+        : plan.live.count;
+      this.liveEl.setText([count, plan.live.selected].filter(Boolean).join(". "));
+      this.scopeToggled = false;
     }
     if (this.resultsEl && this.restoreScrollTop !== null) {
       this.resultsEl.scrollTop = this.restoreScrollTop;
@@ -13097,11 +13114,12 @@ class TaskWikilinkPickerModal extends Modal {
     this.showClosed = !this.showClosed;
     this.selectedKey = null;
     this.rowLimit = TASK_WIKILINK_PICKER_WINDOW;
-    const count = (this.snapshot.rows || []).filter((row) =>
-      this.showClosed ? isClosedOrArchivedTask(row) : !isClosedOrArchivedTask(row),
-    ).length;
-    this.scopeAnnouncement = `Showing ${this.showClosed ? "closed" : "open"} tasks, ${count} matches`;
+    this.scopeToggled = true;
     this.renderAll();
+    // The footer hint is rebuilt above, so a keyboard press on it would lose focus.
+    if (this.inputEl) {
+      this.inputEl.focus();
+    }
   }
 
   renderDetail(plan) {
@@ -13115,7 +13133,9 @@ class TaskWikilinkPickerModal extends Modal {
     if (!this.footerEl) {
       return;
     }
-    renderTaskWikilinkFooter(this.footerEl, plan.footer);
+    renderTaskWikilinkFooter(this.footerEl, plan.footer, {
+      onToggleScope: () => this.toggleScope(),
+    });
   }
 
   onResultsScroll() {
@@ -14468,7 +14488,11 @@ function buildTaskWikilinkPickerPlan(input) {
       hints: [
         ...taskWikilinkFooterHints(!String(query).trim(), Boolean(options.narrow)),
         ...(!pomodoroMode && (scope === "open" || scope === "closed")
-          ? [{ keys: [closedScopeToggleHint(showClosed).split(" ")[0]], label: `show ${showClosed ? "open" : "closed"}` }]
+          ? [{
+              keys: [closedScopeToggleHint(showClosed).split(" ")[0]],
+              label: `show ${showClosed ? "open" : "closed"}`,
+              action: "scope-toggle",
+            }]
           : []),
       ],
       warningNote: options.warningNote || null,
@@ -14637,11 +14661,28 @@ function renderTaskWikilinkDetail(el, detail) {
   }
 }
 
-function renderTaskWikilinkFooter(el, footer) {
+function renderTaskWikilinkFooter(el, footer, options) {
   el.empty();
   const hints = footer && footer.hints ? footer.hints : [];
   for (const hint of hints) {
     const group = el.createDiv({ cls: "bid-tlp-hint" });
+    if (hint.action === "scope-toggle" && options && typeof options.onToggleScope === "function") {
+      group.addClass("is-clickable");
+      group.setAttribute("role", "button");
+      group.setAttribute("tabindex", "0");
+      group.setAttribute("aria-label", `${hint.keys.join(" ")} ${hint.label}`);
+      group.addEventListener("mousedown", (event) => event.preventDefault());
+      group.addEventListener("click", (event) => {
+        event.preventDefault();
+        options.onToggleScope();
+      });
+      group.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          options.onToggleScope();
+        }
+      });
+    }
     for (const key of hint.keys || []) {
       group.createEl("kbd", { cls: "bid-tlp-kbd", text: key });
     }

@@ -430,6 +430,120 @@ test("Mod+X toggles the (( picker between open and closed without stealing selec
   }
 });
 
+function findAllByClass(root, cls) {
+  const found = [];
+  const visit = (el) => {
+    if (el.classes && el.classes.includes(cls)) found.push(el);
+    for (const child of el.children || []) visit(child);
+  };
+  visit(root);
+  return found;
+}
+
+function clickableHints(picker) {
+  return findAllByClass(picker.footerEl, "bid-tlp-hint").filter((el) => el.classes.includes("is-clickable"));
+}
+
+/** A real mouse press: mousedown may keep focus where it is, then click fires. */
+function mousePress(el) {
+  const event = () => ({
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+  });
+  const down = event();
+  el.listeners.mousedown(down);
+  el.listeners.click(event());
+  return down;
+}
+
+function openScopePicker(pomodoro = false) {
+  const harness = createPlugin({
+    files: {
+      "note.md": "See ((",
+      "Tasks.md": [
+        "- [ ] #task Oven door ^open-oven",
+        "- [ ] #task Garden gate ^open-gate",
+        "- [x] #task Oven cleaned [completion:: 2026-12-14] ^closed-oven",
+        "- [x] #task Oven bought [completion:: 2026-12-13] ^closed-buy",
+        "- [x] #task Garden dug [completion:: 2026-12-12] ^closed-dig",
+      ].join("\n"),
+    },
+    activePath: "note.md",
+    cursor: { line: 0, ch: 6 },
+  });
+  const source = openFromToken(harness);
+  if (pomodoro) {
+    harness.plugin.taskWikilinkPomodoroContext = () => ({
+      title: "Current", range: "09:20–09:50", sourcePath: "note.md", entry: { links: [] },
+    });
+    harness.plugin.taskWikilinkPomodoroAlreadyLinked = () => false;
+    harness.plugin.taskWikilinkPomodoroDocuments = async () => ({ documents: [], failures: [] });
+  }
+  const picker = new helpers.TaskWikilinkPickerModal(
+    harness.plugin.app,
+    harness.plugin,
+    source,
+    harness.plugin.taskWikilinkSnapshot(source),
+  );
+  picker.open();
+  picker.inputEl.focus();
+  return picker;
+}
+
+test("the Closed pill and the footer scope hint toggle scope and keep filter focus", () => {
+  const picker = openScopePicker();
+  assert.equal(picker.scopePillEl.tagName, "BUTTON");
+  assert.equal(picker.scopePillEl.style.display, "none", "Open shows no pill");
+
+  let hints = clickableHints(picker);
+  assert.equal(hints.length, 1, "only the scope hint is clickable");
+  assert.equal(hints[0].getAttribute("aria-label"), "Ctrl+X show closed");
+  assert.equal(mousePress(hints[0]).defaultPrevented, true);
+  assert.equal(picker.showClosed, true);
+  assert.equal(picker.inputEl.focused, true);
+
+  assert.equal(picker.scopePillEl.textContent, "✓ Closed");
+  assert.equal(picker.scopePillEl.style.display, "");
+  assert.equal(mousePress(picker.scopePillEl).defaultPrevented, true);
+  assert.equal(picker.showClosed, false);
+  assert.equal(picker.scopePillEl.style.display, "none");
+  assert.equal(picker.inputEl.focused, true);
+
+  hints = clickableHints(picker);
+  hints[0].focus();
+  pressKey(picker, "Enter", { target: hints[0] });
+  assert.equal(picker.showClosed, true, "the hint also works from the keyboard");
+  assert.equal(picker.inputEl.focused, true, "focus returns to the filter");
+  assert.equal(clickableHints(picker)[0].getAttribute("aria-label"), "Ctrl+X show open");
+});
+
+test("a scope toggle announces the rows that match the filter", () => {
+  const picker = openScopePicker();
+  picker.toggleScope();
+  assert.match(picker.liveEl.textContent, /^Showing closed tasks, 3 matches\b/);
+  picker.toggleScope();
+  assert.match(picker.liveEl.textContent, /^Showing open tasks, 2 matches\b/);
+
+  picker.inputEl.value = "oven";
+  picker.inputEl.listeners.input();
+  assert.doesNotMatch(picker.liveEl.textContent, /Showing/, "typing announces no scope change");
+  picker.toggleScope();
+  assert.match(picker.liveEl.textContent, /^Showing closed tasks, 2 matches\b/);
+  picker.toggleScope();
+  assert.match(picker.liveEl.textContent, /^Showing open tasks, 1 matches\b/);
+});
+
+test("the Pomodoro (( picker shows no scope pill or scope hint", () => {
+  const picker = openScopePicker(true);
+  assert.equal(picker.scopePillEl, null);
+  assert.equal(findAllByClass(picker.contentEl, "bid-twl-scope-pill").length, 0);
+  assert.equal(clickableHints(picker).length, 0);
+  assert.ok(picker.plan.footer.hints.every((hint) => !hint.label.startsWith("show ")));
+  picker.toggleScope();
+  assert.equal(picker.showClosed, false);
+});
+
 test("Backspace undoes closed ((q)) to () and unclosed ((q to (", () => {
   const closed = createPlugin({
     files: { "note.md": "Hi ((q))" },

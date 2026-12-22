@@ -62,6 +62,7 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
   const { StateEffect, StateField } = require("@codemirror/state");
   const { EditorView, showTooltip, ViewPlugin } = require("@codemirror/view");
   const display = StateEffect.define();
+  const typedFence = StateField.define({ create: () => null, update: saseTypedFence });
   const popup = StateField.define({
     create: () => null,
     update(list, tr) {
@@ -74,7 +75,7 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
     // A hidden list, such as the prefetch for a bare #, has no tooltip.
     provide: field => showTooltip.from(field, list => list?.open || list?.status ? list : null),
   });
-  const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover));
+  const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover, typedFence));
   // Focus never leaves the editor, so it has to name the selected row.
   const attributes = EditorView.contentAttributes.compute([popup], state => {
     const list = state.field(popup);
@@ -83,13 +84,13 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
       "aria-activedescendant": list.id + "-" + list.rows.indexOf(list.selected),
     } : {};
   });
-  return { popup, assist, extension: [popup, attributes, assist] };
+  return { popup, assist, extension: [popup, typedFence, attributes, assist] };
 }
 
 let saseMenus = 0;
 
 class SaseCompletion {
-  constructor(plugin, view, popup, display, hideHover) {
+  constructor(plugin, view, popup, display, hideHover, typedFence) {
     this.plugin = plugin;
     this.view = view;
     this.popup = popup;
@@ -101,7 +102,8 @@ class SaseCompletion {
     // Resolve has its own key, so it never cancels a completion request.
     this.resolveKey = {};
     this.onKey = event => {
-      if (event.defaultPrevented || view.composing || !this.key(event)) return;
+      if (event.defaultPrevented || view.composing) return;
+      if (!this.key(event) && (this.stops || !saseStartRecipe(plugin, view, typedFence, event))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -489,7 +491,6 @@ class SaseCompletion {
 
   apply(mapped, userEvent) {
     const completing = userEvent === "input.complete";
-    const isolate = requireOptionalNodeModule("@codemirror/commands")?.isolateHistory;
     // A plain completion inside a snippet field leaves the fields after it.
     if (!completing || mapped.stops.length > 1) this.stops = null;
     this.retire();
@@ -497,7 +498,7 @@ class SaseCompletion {
       changes: mapped.changes,
       selection: completing ? mapped.stops[0] : undefined,
       effects: this.display.of(null),
-      annotations: isolate ? isolate.of("full") : undefined,
+      annotations: saseIsolated(),
       userEvent, scrollIntoView: true,
     });
     if (completing && mapped.stops.length > 1) this.stops = mapped.stops;

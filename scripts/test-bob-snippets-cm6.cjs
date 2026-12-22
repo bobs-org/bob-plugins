@@ -972,6 +972,16 @@ test("explicit project precedes the note route, missing projects explain the vet
   assert.equal(inferred.statusPill.el.getAttribute("data-state"), "active");
 });
 
+test("api reports a snippet session until the caret leaves it", () => {
+  const h = recipeHarness("- [ ] #task T\n\t~~~sase\n\t+demo-app #plan\n\tbd\n\t~~~");
+  const { snippets } = h.plugin.snippetsBuildApi();
+  assert.equal(snippets.isSessionActive(h.view), false);
+  assert.equal(h.tab(), true);
+  assert.equal(snippets.isSessionActive(h.view), true);
+  h.view.dispatch({ selection: { anchor: 0 } });
+  assert.equal(snippets.isSessionActive(h.view), false);
+});
+
 test("picker refuses a changed recipe and expands a fresh bound preview with its stops", () => {
   const h = recipeHarness("- [ ] #task T\n\t~~~sase\n\t+one\n\t\n\t~~~");
   const origin = h.plugin.snippetsCapturePickerOrigin();

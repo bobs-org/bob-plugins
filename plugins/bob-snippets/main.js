@@ -5003,6 +5003,10 @@ class BobSnippetsPlugin extends SnippetsPluginBase {
           return [];
         }
       },
+      isSessionActive(view) {
+        const field = plugin.cm6Extension?.snippetSessionField;
+        return Boolean(field && view?.state?.field?.(field, false));
+      },
       openPicker(pickerOptions = {}) {
         try {
           return plugin.openSnippetPicker(pickerOptions);

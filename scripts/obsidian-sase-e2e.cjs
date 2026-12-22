@@ -403,6 +403,115 @@ async function menuLook(client, mode) {
   console.log("PASS " + mode + " menu windows 150 rows and keeps the selection in view across row 100");
 }
 
+// Printable keys as real key events, so Obsidian pairs backticks itself.
+async function strokes(client, value) {
+  const codes = { "`": [192, "Backquote"], "~": [192, "Backquote"], "@": [50, "Digit2"], "#": [51, "Digit3"], "%": [53, "Digit5"], " ": [32, "Space"] };
+  for (const key of value) {
+    const [windowsVirtualKeyCode, code] = codes[key] ?? [key.toUpperCase().charCodeAt(0), "Key" + key.toUpperCase()];
+    const event = { key, code, windowsVirtualKeyCode };
+    await client.call("Input.dispatchKeyEvent", { type: "keyDown", text: key, unmodifiedText: key, ...event });
+    await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  }
+}
+
+// Type an opener key by key, then Enter. Obsidian pairs three backticks with
+// their closer and handles that Enter itself. Bob SASE takes the rest.
+async function newRecipes(client, mode) {
+  const wait = (expression, predicate, label) => shared.waitFor(client, expression, predicate, label, 3500);
+  const adapter = editor + ".cm.cm";
+  const now = () => client.evaluate(`(() => { const { doc, selection: { main: { head } } } = ${editor}.cm.state;
+    return doc.sliceString(0, head) + "|" + doc.sliceString(head); })()`);
+  const task = "- [ ] #task Try it\n";
+  const below = "\n\t- note  \n\t\t- deeper\n- [ ] #task Next\n\t~~~sase\n\t#x\n\t~~~\n";
+  // Put the caret at the | and type there.
+  const type = async (doc, opener, vim) => {
+    const caret = doc.indexOf("|");
+    await client.evaluate(`${editor}.setValue(${JSON.stringify(doc.replace("|", ""))});
+      ${editor}.cm.dispatch({ selection: { anchor: ${caret} } }); ${editor}.focus();`);
+    if (vim && !await client.evaluate(adapter + ".state.vim.insertMode")) {
+      await press(client, "i");
+      await client.evaluate(`${editor}.cm.dispatch({ selection: { anchor: ${caret} } })`);
+    }
+    await strokes(client, opener);
+  };
+  const configure = async (pairing, vim) => {
+    await client.evaluate(`app.vault.setConfig("autoPairMarkdown", ${pairing}); app.vault.setConfig("vimMode", ${vim})`);
+    await wait("Boolean(" + adapter + "?.state.vim)", on => on === vim, "Vim " + (vim ? "on" : "off"));
+  };
+
+  assert.ok((await shared.openNote(client, note, mode)).ok);
+  await client.evaluate(plugin + '.documents.client.request("test/release", { immediate: true, hold: false, many: 0 })');
+  for (const vim of [true, false]) for (const pairing of [true, false]) {
+    await configure(pairing, vim);
+    for (const [line, opener, first] of [
+      ["\t", "```sase", "%"], ["\t", "````sase", "#p"], ["\t- ", "```sase @work", "#p"], ["\t- ", "`````sase", "%"],
+      ["\t", "~~~sase @work", "%"], ["\t- ", "~~~~sase", "#p"],
+    ]) {
+      const label = [mode, "pairing " + pairing, "vim " + vim, line + opener].join(", ");
+      const native = pairing && opener.startsWith("```") && opener[3] !== "`";
+      const indent = line === "\t" ? "\t" : native ? "\t  " : "      ";
+      const [run] = /^[`~]+/.exec(opener);
+      const expected = task + line + opener + "\n" + indent + "|\n" + indent + run + below;
+      await type(task + line + "|" + below, opener, vim);
+      const typed = await now();
+      if (pairing && run[0] === "`") assert.match(typed, /\|\n\t(?: {2})?```\n\t- note/, label + ": Obsidian paired it");
+      else assert.equal(typed, task + line + opener + "|" + below, label);
+      // Native edits join within half a second. Ours never joins.
+      if (native) await shared.sleep(600);
+      await press(client, "Enter");
+      assert.equal(await now(), expected, label);
+      await client.evaluate(editor + ".undo()");
+      assert.equal(await now(), typed, label + ": one undo");
+
+      // The next key completes on its own, with every scan held back.
+      await type(task + line + "|" + below, opener, vim);
+      await client.evaluate(`void (${plugin}.schedule = () => {})`);
+      await press(client, "Enter");
+      await strokes(client, first);
+      await wait('document.querySelector(".bob-sase-completion [aria-selected=true] .bob-sase-label")?.textContent',
+        name => name === (first === "%" ? "%effort" : "#paint"), label + ": rows for the first key");
+      await client.evaluate(`delete ${plugin}.schedule`);
+      assert.equal(await now(), expected.replace("|", first + "|"), label);
+      await press(client, "Escape");
+    }
+  }
+
+  // Enter still belongs to Obsidian everywhere else.
+  await configure(true, true);
+  const block = "\n\t#x\n\t~~~";
+  const fences = value => value.split("\n").filter(row => /^\s*(?:- )?(?:`{3,}|~{3,})/.test(row)).length;
+  for (const [label, doc, opener] of [
+    ["invalid suffix", task + "\t|", "~~~sase now"], ["under a note", task + "\t- note\n\t\t|", "~~~sase"],
+    ["inside a recipe", task + "\t~~~~sase\n\t|\n\t~~~~", "~~~sase"], ["ambiguous indent", task + "\t\t|", "~~~sase"],
+    ["existing closer", task + "\t|" + block, "~~~sase"], ["duplicate", task + "\t|\n\t~~~sase" + block, "~~~~sase"],
+    ["trailing text", task + "\t| later", "~~~sase"], ["unproven suffix", task + "\t````sas|\n\t```\n\t- note", "e"],
+    ["no task", "|", "~~~sase"],
+  ]) {
+    await type(doc, opener, true);
+    const typed = await now();
+    await press(client, "Enter");
+    const next = await now();
+    assert.equal(fences(next.replace("|", "")), fences(typed.replace("|", "")), label + " gains no fence");
+    assert.equal(next.split("\n").length, typed.split("\n").length + 1, label + " gets one plain line");
+  }
+  await type(task + "\t|", "~~~sase", true);
+  await client.call("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8 });
+  await client.call("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 8 });
+  assert.equal(fences((await now()).replace("|", "")), 1, "Shift+Enter");
+  for (const keys of [["Escape"], ["Escape", "R"]]) {
+    await type(task + "\t|\n\t", "~~~sase", true);
+    for (const key of keys) key === "R" ? await strokes(client, key) : await press(client, key);
+    await client.evaluate(`${editor}.setCursor({ line: 1, ch: 8 })`);
+    const { mode: state } = await client.evaluate(`({ mode: ${adapter}.state.vim.mode })`);
+    assert.equal(state, keys.length > 1 ? "replace" : "normal");
+    await press(client, "Enter");
+    assert.equal(fences((await now()).replace("|", "")), 1, "Vim " + state + " mode");
+    await press(client, "Escape");
+  }
+  await client.evaluate(editor + ".setValue(" + JSON.stringify(text) + ")");
+  console.log("PASS " + mode + " Enter opens new recipes with pairing and Vim on and off, and stays native elsewhere");
+}
+
 // Real layout and paint work for one typed letter over a full reply. Timing
 // here is a report. The CPU budget has its own test.
 async function menuCost(client) {
@@ -625,6 +734,7 @@ async function run() {
     for (const mode of ["source", "live"]) await stage(mode + " highlights and hover", 25000, () => exercise(client, mode));
     await stage("editing", 40000, () => editing(client));
     for (const mode of ["source", "live"]) await stage(mode + " menu", 40000, () => menuLook(client, mode));
+    for (const mode of ["source", "live"]) await stage(mode + " new recipes", 60000, () => newRecipes(client, mode));
     await stage("long list cost", 20000, () => menuCost(client));
     await stage("cold typing", 20000, () => coldTyping(client));
     await stage("lexical fallback", 15000, async () => {

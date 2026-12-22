@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
-const { ChangeSet, EditorState, StateField } = require("@codemirror/state");
+const { ChangeSet, EditorState, StateField, Transaction } = require("@codemirror/state");
 const fake = path.join(__dirname, "fake-sase.cjs");
 const note = "A #1/é.md";
 
@@ -109,7 +109,7 @@ function openEditor(t, instance, doc, caret) {
     edits: [], shown: null, opened: 0,
     dispatch(spec) {
       assert.ok(!view.updating, "CM6 rejects a dispatch during an update");
-      const tr = view.state.update(spec);
+      const tr = spec instanceof Transaction ? spec : view.state.update(spec);
       if (tr.docChanged) view.edits.push(tr);
       run([tr], tr.changes);
     },
@@ -162,9 +162,9 @@ function openEditor(t, instance, doc, caret) {
       run([], ChangeSet.empty(view.state.doc.length), true);
     },
     // True when completion took the key from the editor.
-    press(key, ctrlKey = false) {
+    press(key, ctrlKey = false, extra = {}) {
       const event = {
-        key, ctrlKey, defaultPrevented: false, target: view.contentDOM,
+        key, ctrlKey, ...extra, defaultPrevented: false, target: view.contentDOM,
         preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() {},
       };
       view.controller.onKey(event);
@@ -199,7 +199,7 @@ async function until(condition, label = String(condition), timeout = 8000) {
 }
 
 // A warm server with the given mode and an editor at the | in the payload.
-async function open(t, payload, config = {}, { ready = true, ...options } = {}) {
+async function open(t, payload, config = {}, { ready = true, doc = recipe(payload), ...options } = {}) {
   const { SaseDocuments } = require("../plugins/bob-sase/main.js").helpers;
   const { instance, renders } = await loadPlugin(t, options);
   instance.cancelScans();
@@ -215,7 +215,7 @@ async function open(t, payload, config = {}, { ready = true, ...options } = {}) 
     onAnalysis() {}, onSync: resume, onReady: resume, onLost: resume, previewDelay: 30000,
   });
   docs.client.retryMs = 5;
-  const view = openEditor(t, instance, recipe(payload));
+  const view = openEditor(t, instance, doc);
   const connect = () => {
     instance.documents = docs;
     docs.update(note, instance.fences(view.state.doc));

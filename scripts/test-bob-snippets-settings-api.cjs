@@ -166,7 +166,7 @@ test("api.snippets v1 is frozen and serves live snapshot and status", () => {
   assert.equal(api.snippets.version, 1);
   assert.equal(api.snippets.snapshot.revision, "rev-9");
   assert.equal(api.snippets.status.kind, "ok");
-  for (const method of ["resolveAt", "rankPicker", "openPicker", "reload", "onChange"]) {
+  for (const method of ["resolveAt", "rankPicker", "isSessionActive", "openPicker", "reload", "onChange"]) {
     assert.equal(typeof api.snippets[method], "function");
   }
   const match = api.snippets.resolveAt("fe", 2, {});
@@ -212,6 +212,7 @@ test("api resolveAt and rankPicker never throw on bad input", () => {
   const api = plugin.snippetsBuildApi();
   assert.doesNotThrow(() => api.snippets.resolveAt(null, -1, null));
   assert.doesNotThrow(() => api.snippets.rankPicker(null));
+  for (const view of [undefined, null, {}, { state: {} }]) assert.equal(api.snippets.isSessionActive(view), false);
   assert.doesNotThrow(() => api.snippets.openPicker());
 });
 

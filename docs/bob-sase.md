@@ -40,6 +40,19 @@ one tab for the opener, payload, and closer.
 	```
 ````
 
+To start one, type the opener under the task and press `Enter` at its end.
+Bob SASE adds the closer and leaves the cursor on an empty, indented line
+between them, ready for `%` or `#p`. One undo removes both lines. This
+covers bullet openers, tildes, longer runs and a machine name. When
+Obsidian has already paired three backticks with their closer, its own
+`Enter` gives the same result.
+
+`Enter` adds only a plain new line when the block already has a closer, the
+task already owns a recipe, the opener is invalid, or text follows the
+cursor. The same goes for lines below an opener you did not just type,
+because they may be its unfinished recipe. With Vim on, the shortcut needs
+insert mode.
+
 Bob SASE recognizes open and closed tasks, longer backtick runs, tilde
 fences, and a bullet before the opener. A task can own one block. A second
 block, ambiguous indentation, or a missing closer prevents projection for

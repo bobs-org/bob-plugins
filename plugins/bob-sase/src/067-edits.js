@@ -28,6 +28,11 @@ function saseSnippet(source, prefix, snippet = true) {
   return { text, stops };
 }
 
+// One undo takes back exactly this edit, not the typing around it.
+function saseIsolated() {
+  return requireOptionalNodeModule("@codemirror/commands")?.isolateHistory?.of("full");
+}
+
 // Reject an entire edit set if any range crosses a virtual document
 // boundary or overlaps a sibling edit. CM6 consumes original coordinates.
 function saseEdits(fence, edits, snippet = false) {

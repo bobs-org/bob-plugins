@@ -298,6 +298,11 @@ function taskSaseFences(contents, globalFilter = "#task") {
   return spans;
 }
 // ---- src/030-projection.js ----
+// A tolerant bullet opener still has plain whitespace continuation lines.
+function saseContentPrefix(fence) {
+  return fence.list ? " ".repeat(fence.contentColumn) : fence.containerPrefix;
+}
+
 // CM6 Text.toString() uses one code unit per line break, even for a CRLF
 // file. When given a raw string instead, offsets index that exact string.
 function saseFences(source) {
@@ -316,8 +321,7 @@ function saseFences(source) {
       to: starts[closeIndex] + lines[closeIndex].length,
       text: payloadLines.join("\n"),
       payloadStarts,
-      // A tolerant bullet opener still has plain whitespace continuation lines.
-      contentPrefix: span.list ? " ".repeat(span.contentColumn) : span.containerPrefix,
+      contentPrefix: saseContentPrefix(span),
     };
   });
 }
@@ -1271,6 +1275,11 @@ function saseSnippet(source, prefix, snippet = true) {
   return { text, stops };
 }
 
+// One undo takes back exactly this edit, not the typing around it.
+function saseIsolated() {
+  return requireOptionalNodeModule("@codemirror/commands")?.isolateHistory?.of("full");
+}
+
 // Reject an entire edit set if any range crosses a virtual document
 // boundary or overlaps a sibling edit. CM6 consumes original coordinates.
 function saseEdits(fence, edits, snippet = false) {
@@ -1361,6 +1370,100 @@ function saseCompletionKey(event, open, snippet) {
   }
   return null;
 }
+// ---- src/067-opener.js ----
+// Enter at the end of a new recipe opener. Obsidian pairs ``` with a closer
+// on the next line, and its own Enter then leaves a recipe ready to type.
+// This covers what it leaves open: tildes, longer runs and pairing turned off.
+
+// The fence line being typed, and the closer Obsidian paired with it. Only the
+// edit that made them proves they are new, so text that merely looks like a
+// closer never counts. Leaving the line or an edit below it ends that.
+function saseTypedFence(last, tr) {
+  if (!tr.docChanged && (!last || !tr.selection)) return last;
+  const { changes, newDoc, newSelection: { main: { head } } } = tr;
+  const line = newDoc.lineAt(head);
+  if (last) {
+    const end = last.pair?.from ?? tr.startState.doc.lineAt(last.at).to;
+    let kept = true;
+    changes.iterChanges((_from, to, _start, _end, insert) => {
+      if (to > end || (to > last.at && insert.lines > 1)) kept = false;
+    });
+    const at = changes.mapPos(last.at, 1);
+    if (!kept || at < line.from || at > line.to) return null;
+    const pair = last.pair && { from: changes.mapPos(last.pair.from, 1), to: changes.mapPos(last.pair.to, -1) };
+    const text = newDoc.sliceString(line.from, pair ? pair.from : line.to);
+    return taskFenceMarker(text) ? { at, pair } : null;
+  }
+
+  if (saseCause(tr) !== "typed") return null;
+  const open = taskFenceMarker(newDoc.sliceString(line.from, head));
+  if (!open) return null;
+  const edits = [];
+  changes.iterChanges((from, to, _start, end) => edits.push({ from, to, end }));
+  const [edit] = edits;
+  const old = tr.startState.doc.lineAt(edit.from);
+  if (edits.length !== 1 || edit.to > old.to || taskFenceMarker(old.text)) return null;
+  const tail = newDoc.sliceString(head, edit.end);
+  if (!tail) return { at: line.from, pair: null };
+  const closer = tail.endsWith(open.marker) && /^(?:\n[ \t]*)?$/.test(tail.slice(0, -open.marker.length)) &&
+    newDoc.lineAt(edit.end).to === edit.end;
+  return closer ? { at: line.from, pair: { from: head, to: edit.end } } : null;
+}
+
+// Obsidian attaches the Vim adapter only while Vim is on, and replace mode
+// also reports insertMode. Anything unconfirmed belongs to the host.
+function saseInserting({ app }, { cm }) {
+  const vim = cm?.state?.vim;
+  if (!vim) return !app.vault.getConfig?.("vimMode");
+  return vim.insertMode === true && !vim.visualMode && vim.mode !== "replace" && !cm.state.overwrite;
+}
+
+function saseHostBusy({ app }, view) {
+  const suggest = app.workspace.editorSuggest?.currentSuggest;
+  return (!!suggest && suggest.isOpen !== false) ||
+    !!app.plugins?.plugins?.["bob-snippets"]?.api?.snippets?.isSessionActive?.(view);
+}
+
+// True when Enter was taken. Every doubt leaves the key to Obsidian.
+function saseStartRecipe(plugin, view, field, event) {
+  if (event.key !== "Enter" || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+  const { state } = view;
+  const { doc, selection: { main, ranges } } = state;
+  if (ranges.length !== 1 || !main.empty || state.readOnly || !view.hasFocus) return false;
+  const { head } = main;
+  const typed = state.field(field, false);
+  const pair = typed?.pair;
+  const line = doc.lineAt(head);
+  if (head !== (pair ? pair.from : line.to)) return false;
+  const opener = taskSaseOpenerInfo(taskFenceMarker(doc.sliceString(line.from, head))?.info);
+  if (!opener.sase || opener.invalid || !saseInserting(plugin, view) || saseHostBusy(plugin, view)) return false;
+
+  const openIndex = line.number - 1;
+  const inspect = text => {
+    const lines = text.split("\n");
+    return { lines, fence: taskMarkdownIndex(lines).fences.find(fence => fence.openIndex === openIndex) };
+  };
+  const now = inspect(doc.toString());
+  // A fence that has its closer is ready for the host's own Enter.
+  if (now.fence && now.fence.closeIndex !== null) return false;
+  const { lines, fence } = pair ? inspect(doc.sliceString(0, head) + doc.sliceString(pair.to)) : now;
+  if (!fence?.direct || fence.ambiguousIndent || fence.closeIndex !== null) return false;
+  // Without a closer, the fence claims the lines below. They predate an
+  // opener typed just now. Under an older one they can be an unfinished body.
+  if (!typed && lines.slice(openIndex + 1, fence.endIndex).some(text => /\S/.test(text))) return false;
+
+  const prefix = saseContentPrefix(fence);
+  const tr = state.update({
+    changes: { from: head, to: pair ? pair.to : head, insert: "\n" + prefix + "\n" + prefix + fence.marker },
+    selection: { anchor: head + 1 + prefix.length },
+    annotations: saseIsolated(), userEvent: "input.recipe", scrollIntoView: true,
+  });
+  // Closing this fence can uncover another recipe the task already owns.
+  const recipe = plugin.fences(tr.newDoc).find(span => span.openIndex === openIndex);
+  if (recipe?.closeIndex !== openIndex + 2 || recipe.text || recipe.payloadStarts[0] !== tr.newSelection.main.head) return false;
+  view.dispatch(tr);
+  return true;
+}
 // ---- src/068-completion.js ----
 // Completion has three separate parts. The session is the token the user is
 // typing in. A job is the one request in flight for it. The popup field holds
@@ -1426,6 +1529,7 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
   const { StateEffect, StateField } = require("@codemirror/state");
   const { EditorView, showTooltip, ViewPlugin } = require("@codemirror/view");
   const display = StateEffect.define();
+  const typedFence = StateField.define({ create: () => null, update: saseTypedFence });
   const popup = StateField.define({
     create: () => null,
     update(list, tr) {
@@ -1438,7 +1542,7 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
     // A hidden list, such as the prefetch for a bare #, has no tooltip.
     provide: field => showTooltip.from(field, list => list?.open || list?.status ? list : null),
   });
-  const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover));
+  const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover, typedFence));
   // Focus never leaves the editor, so it has to name the selected row.
   const attributes = EditorView.contentAttributes.compute([popup], state => {
     const list = state.field(popup);
@@ -1447,13 +1551,13 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
       "aria-activedescendant": list.id + "-" + list.rows.indexOf(list.selected),
     } : {};
   });
-  return { popup, assist, extension: [popup, attributes, assist] };
+  return { popup, assist, extension: [popup, typedFence, attributes, assist] };
 }
 
 let saseMenus = 0;
 
 class SaseCompletion {
-  constructor(plugin, view, popup, display, hideHover) {
+  constructor(plugin, view, popup, display, hideHover, typedFence) {
     this.plugin = plugin;
     this.view = view;
     this.popup = popup;
@@ -1465,7 +1569,8 @@ class SaseCompletion {
     // Resolve has its own key, so it never cancels a completion request.
     this.resolveKey = {};
     this.onKey = event => {
-      if (event.defaultPrevented || view.composing || !this.key(event)) return;
+      if (event.defaultPrevented || view.composing) return;
+      if (!this.key(event) && (this.stops || !saseStartRecipe(plugin, view, typedFence, event))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -1853,7 +1958,6 @@ class SaseCompletion {
 
   apply(mapped, userEvent) {
     const completing = userEvent === "input.complete";
-    const isolate = requireOptionalNodeModule("@codemirror/commands")?.isolateHistory;
     // A plain completion inside a snippet field leaves the fields after it.
     if (!completing || mapped.stops.length > 1) this.stops = null;
     this.retire();
@@ -1861,7 +1965,7 @@ class SaseCompletion {
       changes: mapped.changes,
       selection: completing ? mapped.stops[0] : undefined,
       effects: this.display.of(null),
-      annotations: isolate ? isolate.of("full") : undefined,
+      annotations: saseIsolated(),
       userEvent, scrollIntoView: true,
     });
     if (completing && mapped.stops.length > 1) this.stops = mapped.stops;

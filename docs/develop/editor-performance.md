@@ -120,6 +120,7 @@ still involved and is a migration target unless the row calls out a structural r
 | `plugins/bob-navigation-hotkeys/src/677f-highlights-open-cue.js` | D/S/E | StateField open cue driven by its effect and gated to the cursor line; document edits map the anchor. | Separate navigation behavior; cursor-line gating is the only selection read, registered by 490. |
 | `plugins/bob-sase/src/065-highlights.js` | D/E | A StateField uses the cached fence scan for each immutable document. A marker check skips the structural scan on ordinary notes. Marks map through edits inside payloads until the next semantic response. Selection and scrolling reuse the decoration set. | Bob SASE owns the fence scan, local highlights, semantic tokens and diagnostic underlines. |
 | `plugins/bob-sase/src/066-hover.js` | E/S | A CM6 hover tooltip waits 400 ms over the editor. The command opens a keyboard tooltip at the cursor. Both query only a synchronized payload and offer fixes on diagnostics. Edits and cursor movement dismiss the card. | Bob SASE renders Markdown on demand and unloads the renderer with the tooltip. |
+| `plugins/bob-sase/src/067-opener.js` | D/S/E | A StateField follows the fence line being typed and the closer Obsidian paired with it. It holds `null` elsewhere and reads one line per typed key. Only Enter at the end of a `sase` opener indexes the note. | Bob SASE checks the proposed document before the edit, and that projection is the one the next key reuses. |
 | `plugins/bob-sase/src/068-completion.js` | D/S/E | A view plugin follows typing and deletion in one payload token and owns the request in flight. The tooltip field maps held rows through each edit, narrows them, and closes on anything else. The editor captures keys before Vim. | Only payload requests flush the cached fence projection early. Held rows are for display. An accept needs the current reply within 250 ms, and moves, blur and rebinds cancel it. |
 | `plugins/bob-sase/src/068-menu.js` | S/E | The completion and quick-fix list keeps one DOM and one key scope while rows show, and repaints changed rows in place. It mounts at most 100 rows around the selection. Ctrl+N and Ctrl+P stay scoped until it closes. | Bob SASE shares the list between completion and quick fixes. The documentation pane has a fixed height, so a selection change never resizes the menu, and its Markdown renderer unloads with the row. The startup message has its own class and owns no keys. |
 | `plugins/bob-sase/src/068-suggest-guard.js` | D/S | The EditorSuggest trigger closes vault suggestions inside a task recipe and delegates everywhere else. | The cursor lookup reuses the cached CM6 Text snapshot and its marker check, even offline. |
@@ -176,8 +177,9 @@ in prose, snippet tabstops, spacer collapse, and quick fixes through both
 the command and the hover card. The menu checks run in both editor modes
 and cover its colors, fixed size, placement near an edge and under a
 wrapped token, movement past row 100, and typing before the server is
-ready. The script also reports the time per edit for 1,700 held rows with
-real layout.
+ready. New recipe openers are typed as individual key events, with backtick
+pairing and Vim each on and off. The script also reports the time per edit
+for 1,700 held rows with real layout.
 
 `scripts/test-editor-update-cpu-performance.cjs` builds its historical timing
 composition after bob-chips settles, preserving `chips:livePreview` in typing, cursor,

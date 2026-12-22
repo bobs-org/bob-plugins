@@ -1181,6 +1181,9 @@ if (snippets?.version >= 1) {
   trigger at a UTF-16 caret or `null`; the plugin merges its live settings.
 - `rankPicker(query)` ranks `canonicalRows` (exact trigger, trigger prefix,
   case-insensitive body/description substring) and returns `[]` on failure.
+- `isSessionActive(view)` reports whether the caret of a CM6 view sits in an
+  expanded snippet with tabstops, paused or not. Bob SASE leaves `Enter`
+  alone there.
 - `openPicker(options = {})` opens the Snippet Picker, or `null` when it
   cannot open.
 - `reload()` refreshes the snapshot from `snipstop` and resolves the store

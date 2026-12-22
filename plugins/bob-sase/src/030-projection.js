@@ -1,3 +1,8 @@
+// A tolerant bullet opener still has plain whitespace continuation lines.
+function saseContentPrefix(fence) {
+  return fence.list ? " ".repeat(fence.contentColumn) : fence.containerPrefix;
+}
+
 // CM6 Text.toString() uses one code unit per line break, even for a CRLF
 // file. When given a raw string instead, offsets index that exact string.
 function saseFences(source) {
@@ -16,8 +21,7 @@ function saseFences(source) {
       to: starts[closeIndex] + lines[closeIndex].length,
       text: payloadLines.join("\n"),
       payloadStarts,
-      // A tolerant bullet opener still has plain whitespace continuation lines.
-      contentPrefix: span.list ? " ".repeat(span.contentColumn) : span.containerPrefix,
+      contentPrefix: saseContentPrefix(span),
     };
   });
 }

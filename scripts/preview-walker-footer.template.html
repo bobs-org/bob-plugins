@@ -248,6 +248,47 @@
       { id: "t-red-empty", title: "t · red budget, no walkable task", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 12, linksCap: 10, linksOver: true, hasSection: true, unresolved: 11, snoozed: 0, nextWakeAt: null } }, { navVersion: 9 }) },
       { id: "t-no-plan", title: "t · no ## Pomodoros plan yet", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: false, snoozed: 0, nextWakeAt: null } }, { navVersion: 9 }) },
     ];
+    // Panel a fixtures: a landing in each agent group, off-task counts,
+    // clear, both loading states, a refused config, and hostile agent text.
+    // Navigation's selector gains its `A` with the walk itself.
+    const agentNotes = [
+      ["ask", { state: "needs_you", reason: "Which paint color should the hallway get?" }],
+      ["bob-cli-11z", { state: "failed", reason: "finalizer failed" }],
+      ["k1", { state: "review", summary: "Images load on the first visit" }],
+      ["k2", { state: "review_thin" }],
+      ["研修-🚀", { agent: "研修 🚀 <b>bold</b>", state: "review", summary: `<img src=x onerror=alert(1)> ${"very ".repeat(60)}long` }],
+    ];
+    const agentNow = new Date("2026-12-19T17:00:00Z");
+    const agentLine = (name) => `- [ ] #task Preview ${name} [[agents/2026/${name}|🤖 ${name}]]`;
+    function agentPreviewSnapshot(notes, factsFor) {
+      const byPath = new Map(notes.map(([name, note]) => [`agents/2026/${name}`, {
+        ...ledger.agentNoteFactsFromFrontmatter({
+          agent: name, run: "run", evidence: 1, state_since: "2026-12-19T14:00:00Z", ...note,
+        }),
+        machine: { name: "athena" },
+      }]));
+      return {
+        available: true,
+        ...ledger.agentWalkQueueFromTasks(notes.map(([name], lineNumber) => ({
+          path: "work.md", lineNumber, status: { symbol: " " }, description: name, originalMarkdown: agentLine(name),
+        })), factsFor || ((linkPath) => byPath.get(linkPath)), { now: agentNow }),
+      };
+    }
+    const agentView = (index) => ledger.agentWalkerFooterView(agentPreviewSnapshot(agentNotes), {
+      now: agentNow,
+      cursor: index === null ? null : { path: "work.md", line0: index, sourceLine: agentLine(agentNotes[index][0]) },
+    });
+    const agentFixtures = [
+      { id: "a-needs-you", title: "a · on a task that needs you", make: () => agentView(0) },
+      { id: "a-failed", title: "a · on a failed run", make: () => agentView(1) },
+      { id: "a-review", title: "a · on a run to review", make: () => agentView(2) },
+      { id: "a-hostile", title: "a · long, marked-up agent text stays text", make: () => agentView(4) },
+      { id: "a-offtask", title: "a · off a waiting task", make: () => agentView(null) },
+      { id: "a-clear", title: "a · Agents clear", make: () => ledger.agentWalkerFooterView(agentPreviewSnapshot([])) },
+      { id: "a-indexing", title: "a · agent notes still indexing", make: () => ledger.agentWalkerFooterView(agentPreviewSnapshot(agentNotes, () => ({ unindexed: true }))) },
+      { id: "a-loading", title: "a · Tasks still loading", make: () => ledger.agentWalkerFooterView({ available: false, reason: "tasks" }) },
+      { id: "a-config", title: "a · config Bob refuses", make: () => ledger.agentWalkerFooterView({ available: false, reason: "config", message: "agents.folder in ~/.config/bob/config.yml must be a string" }) },
+    ];
     // Panel w fixtures: every row of the lanes state table, plus stress
     // cases (huge counts, over-cap everywhere).
     function laneEntry(lane, path, lineNumber, rank, total, laneRank, laneTotal, overrides = {}) {
@@ -473,7 +514,7 @@
         entries: [], days: [], files: {},
       }, { hue: "magenta" }) },
     ];
-    const panelFixtures = [...reviewFixtures, ...todayFixtures, ...laneFixtures, ...linksFixtures, ...bankFixtures];
+    const panelFixtures = [...reviewFixtures, ...todayFixtures, ...laneFixtures, ...linksFixtures, ...bankFixtures, ...agentFixtures];
 
     function visible(node) {
       return Boolean(node)
@@ -581,6 +622,8 @@
       const hint = footer.querySelector(".bob-freshness-hint");
       const meter = footer.querySelector(".bob-freshness-meter");
       const due = footer.querySelector(".bob-freshness-due");
+      const icon = footer.querySelector(".bob-freshness-icon");
+      const iconStyle = getComputedStyle(icon);
       const linkPrev = footer.querySelector(".bob-freshness-link-prev");
       const linkNext = footer.querySelector(".bob-freshness-link-next");
       const linkStatus = footer.querySelector(".bob-freshness-link-status");
@@ -596,6 +639,13 @@
         meterText: view && view.meterText ? String(view.meterText) : "",
         overflow: footer.scrollWidth - footer.clientWidth,
         hostHeight: footer.getBoundingClientRect().height,
+        icon: {
+          group: icon.getAttribute("data-review-tier") || "",
+          masked: iconStyle.maskImage !== "none" && iconStyle.maskImage !== "",
+          square: Math.abs(icon.getBoundingClientRect().width - icon.getBoundingClientRect().height) <= 0.5,
+          contrast: contrast(iconStyle.color, background),
+        },
+        elements: footer.querySelectorAll("img, b").length,
         dueContrast: textInk(due, background),
         contextContrast: textInk(context, background),
         detailContrast: textInk(detail, background),

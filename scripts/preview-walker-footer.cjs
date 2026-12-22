@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Render the production walker footer (s/t/w/n plus the bank `b` panel), the
+// Render the production walker footer (s/t/w/n, bank `b`, and agents `a`), the
 // Keep chip, and the production bracket-mode selector in Chromium. The page
 // paints every panel state from the walker_footers, today_walk, and
 // bank_walk_family_b plans plus an integrated bar that repaints
@@ -232,7 +232,9 @@ function validateMatrix(entry) {
             ? "n"
             : fixture.id.startsWith("b-")
               ? "b"
-              : "n";
+              : fixture.id.startsWith("a-")
+                ? "a"
+                : "n";
     if (fixture.panel !== wantPanel) failures.push(`${fixture.id} paints panel ${fixture.panel}, not ${wantPanel}`);
     if (fixture.overflow > 1) failures.push(`${fixture.id} overflows its host by ${fixture.overflow}px`);
     failures.push(...contrastFailures(fixture).map((failure) => `${entry.theme} ${entry.width}px: ${failure}`));
@@ -315,6 +317,27 @@ function validateMatrix(entry) {
   }
   for (const id of ["b-waiting-row", "b-waiting-inbank", "b-all-row", "b-wrap"]) {
     if (linksMatch(id) === false) failures.push(`${id} painted arms differ from the view arms`);
+  }
+  for (const [id, group, due, context, detail] of [
+    ["a-needs-you", "needs_you", "Agents 1/5", "NEEDS YOU 1/1", /^ask · athena · 3h — Which paint/],
+    ["a-failed", "failed", "Agents 2/5", "FAILED 1/1", /^bob-cli-11z · athena · 3h — finalizer failed$/],
+    ["a-review", "review", "Agents 3/5", "REVIEW 1/3", /^k1 · athena · 3h — Images load/],
+    ["a-hostile", "review", "Agents 5/5", "REVIEW 3/3", /<img src=x onerror=alert\(1\)>.*…$/],
+    ["a-offtask", "needs_you", "Agents 5", "", /^$/],
+    ["a-clear", "", "Agents clear", "", /^$/],
+    ["a-indexing", "", "Agents indexing…", "", /^$/],
+    ["a-loading", "", "Agents indexing…", "", /^$/],
+    ["a-config", "", "Agents unavailable", "", /^check bob\/config\.yml$/],
+  ]) {
+    const item = byId[id];
+    if (!item || item.dueText !== due || item.contextText !== context || !detail.test(item.detailText) || item.icon.group !== group) {
+      failures.push(`${id} mismatch: ${JSON.stringify(item)}`);
+    } else if (!item.icon.masked || !item.icon.square || item.icon.contrast < 4.5 || item.elements !== 0) {
+      failures.push(`${id} robot or text is painted wrong: ${JSON.stringify([item.icon, item.elements])}`);
+    }
+  }
+  if (byId["a-offtask"] && byId["a-offtask"].meterText !== "]a start") {
+    failures.push(`a-offtask start hint is ${JSON.stringify(byId["a-offtask"].meterText)}`);
   }
   // Fixed item height: every fixture host must agree within 2px.
   const heights = entry.fixtures.map((item) => item.hostHeight).filter(Number.isFinite);
@@ -433,7 +456,7 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap), plus an integrated s/t/w/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data.",
+      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data.",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
       "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/n/b immediately and after frames while footer widths change; b attention dot off-b; t dot/ink, title, and aria-label only while Today is red; fixed host height.",
       "",

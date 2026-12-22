@@ -924,7 +924,7 @@ a.bob-plan-ready:hover {
    a fixed item height so swapping panels never grows the status bar, and a
    calm ~120 ms content crossfade plays only when the active family changes.
    Count-only repaints keep `data-walker-panel`, so counts never animate: the
-   attribute flip (s/w/n/b) selects a different animation name, which restarts
+   attribute flip (s/t/w/n/b/a) selects a different animation name, which restarts
    the fade without any JS timing. */
 .bob-freshness {
   min-height: 1.6em;
@@ -949,6 +949,10 @@ a.bob-plan-ready:hover {
   from { opacity: 0.35; }
   to { opacity: 1; }
 }
+@keyframes bob-walker-panel-in-a {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .bob-freshness[data-walker-panel="s"] .bob-freshness-main {
     animation: bob-walker-panel-in-s 120ms ease-out;
@@ -964,6 +968,9 @@ a.bob-plan-ready:hover {
   }
   .bob-freshness[data-walker-panel="t"] .bob-freshness-main {
     animation: bob-walker-panel-in-t 120ms ease-out;
+  }
+  .bob-freshness[data-walker-panel="a"] .bob-freshness-main {
+    animation: bob-walker-panel-in-a 120ms ease-out;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1099,6 +1106,45 @@ a.bob-plan-ready:hover {
   .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-over,
   .bob-freshness[data-walker-panel="t"] .bob-freshness-meter.bob-freshness-meter-warn {
     color: Highlight;
+  }
+}
+
+/* Agent Walk panel: group hues reuse the review ink, so NEEDS YOU, FAILED,
+   and REVIEW clear the same contrast as every other group label. The robot is
+   the shared anatomy mask, tinted with the group it stands for; its emoji
+   text stays in the DOM, pushed out of the box. */
+.bob-freshness[data-walker-panel="a"] {
+  font-variant-numeric: tabular-nums;
+}
+.bob-freshness[data-walker-panel="a"] [data-review-tier="needs_you"] {
+  --bob-review-hue: var(--interactive-accent, #7852ee);
+}
+.bob-freshness[data-walker-panel="a"] [data-review-tier="failed"] {
+  --bob-review-hue: var(--color-red, #e93147);
+}
+.bob-freshness[data-walker-panel="a"] [data-review-tier="review"] {
+  --bob-review-hue: var(--color-green, #08b94e);
+}
+.bob-freshness[data-walker-panel="a"] .bob-freshness-icon {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-indent: 2em;
+  background-color: currentColor;
+  -webkit-mask: var(--bob-anatomy-glyph-agent) center / 0.92em 0.92em no-repeat;
+  mask: var(--bob-anatomy-glyph-agent) center / 0.92em 0.92em no-repeat;
+}
+@media (forced-colors: active) {
+  .bob-freshness[data-walker-panel="a"] .bob-freshness-icon {
+    forced-color-adjust: none;
+    background-color: CanvasText;
+  }
+  .bob-freshness[data-walker-panel="a"] .bob-freshness-context,
+  .bob-freshness[data-walker-panel="a"] .bob-freshness-group {
+    color: CanvasText;
   }
 }
 

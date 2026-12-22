@@ -257,6 +257,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.snoozeWakeGeneration = 0;
     this.laneWalkMemo = null;
     this.todayWalkMemo = null;
+    this.resetAgentWalk();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     this.statsAppendQueue = Promise.resolve();
@@ -306,6 +307,7 @@ class BobLedgerToolsPlugin extends Plugin {
       dashboardLaneBudget: (lane) => this.dashboardLaneBudget(lane),
       laneWalk: this.laneWalkApi(),
       todayWalk: this.todayWalkApi(),
+      agentWalk: this.agentWalkApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),
@@ -746,6 +748,7 @@ class BobLedgerToolsPlugin extends Plugin {
     } catch (error) {
       // Note-cache listeners are best-effort; Tasks generation still rebuilds.
     }
+    this.setupAgentWalk();
 
     this.setupStatusBarItems();
     this.scheduleFreshnessStatusBar();

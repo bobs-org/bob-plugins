@@ -418,7 +418,7 @@ function walkerFooterWalkMode(plugin) {
       // s": fall back to today's ungated footer rather than hiding.
       return { legacy: true, mode: null };
     }
-    if (mode !== "s" && mode !== "t" && mode !== "w" && mode !== "n" && mode !== "b") {
+    if (mode !== "s" && mode !== "t" && mode !== "w" && mode !== "n" && mode !== "b" && mode !== "a") {
       mode = null;
     }
     return { legacy: false, mode };

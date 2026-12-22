@@ -23,6 +23,7 @@
   "070-ready-and-review.js",
   "071-lane-walk-model.js",
   "072-today-walk-model.js",
+  "073-agent-walk-model.js",
   "075-work-badge-tone.js",
   "080-freshness-placement.js",
   "080a-freshness-trailing-run.js",
@@ -38,6 +39,7 @@
   "122-walker-footer-host.js",
   "123-lane-walker-footer.js",
   "123a-today-walker-footer.js",
+  "123b-agent-walker-footer.js",
   "124-links-walker-footer.js",
   "125-bank-walker-footer.js",
   "130-freshness-marks.js",
@@ -133,6 +135,7 @@
   "176-plugin-task-settle-api.js",
   "180-plugin-plan-and-ready.js",
   "180a-plugin-today-walk.js",
+  "180b-plugin-agent-walk.js",
   "181-plugin-plan-budget-off-clock.js",
   "190-plugin-note-ready.js",
   "200-plugin-dashboard.js",
@@ -766,5 +769,6 @@
   "396-chain-display-exports.js",
   "397-pomodoro-theme-expansion-exports.js",
   "398-today-walk-exports.js",
+  "398a-agent-walk-exports.js",
   "242x-plugin-record-card-area-rules.js"
 ]

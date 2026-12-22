@@ -8,9 +8,23 @@
 // with the plugin-only click hint stripped, so the assertion equals
 // bob's contract label byte-for-byte. The T vectors run in
 // `test-ledger-tools-today-attention.cjs`, through the live Today cache.
+//
+// The A vectors run here through the pure queue model and the agent push
+// against a version 10 walkMode, the first that accepts `a`; the live plugin
+// runs them again in `test-ledger-tools-agent-walk.cjs`.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const Module = require("node:module");
 const test = require("node:test");
+const {
+  AGENT_WALK_FIXTURE,
+  agentWalkFixture,
+  vectorConfig,
+  vectorNoteFrontmatter,
+  vectorQueueRows,
+  vectorTasks,
+} = require("./agent-walk-vector-helpers.cjs");
+const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
 
 class TestPlugin {
   constructor(app) {
@@ -65,9 +79,14 @@ const {
 } = require("./ledger-tools-harness.cjs");
 
 const {
+  agentLinkTokens,
+  agentNoteFactsFromFrontmatter,
+  agentWalkConfigFromParsed,
+  agentWalkQueueFromTasks,
   bankWalkBuildEntries,
   defaultPlanCaps,
   laneWalkQueueFromTasks,
+  walkerFooterPushAgentAttention,
   walkerFooterPushBankAttention,
   walkerFooterPushLaneAttention,
   walkerFooterPushReviewAttention,
@@ -92,13 +111,14 @@ function stripClickHint(label) {
     .replace("; click to show", "");
 }
 
-// A stub nav walkMode at version 6 that records every setAttention call.
-function pushPlugin(mode = "w") {
+// A stub nav walkMode, version 6 by default, that records every setAttention
+// call.
+function pushPlugin(mode = "w", version = 6) {
   const calls = [];
   const plugin = {
     dependencyNavApi: () => ({
       walkMode: {
-        version: 6,
+        version,
         current: () => mode,
         setAttention: (type, value) => {
           calls.push({ type, value });
@@ -589,3 +609,66 @@ test("B4: an unavailable bank clears b while s and w still report", () => {
   });
   assert.notEqual(lanes, null);
 });
+
+// --- a: agents -------------------------------------------------------------
+
+test("agent-attention fixture copy matches bob-cli byte for byte", { skip: BOB_CLI_SKIP }, () => {
+  assert.ok(fs.readFileSync(AGENT_WALK_FIXTURE).equals(
+    fs.readFileSync(bobCliFixturePath("walks", "agent-attention.json")),
+  ));
+});
+
+for (const vector of agentWalkFixture.vectors) {
+  test(`${vector.id}: ${vector.title}`, () => {
+    const notes = {};
+    let configText = agentWalkFixture.defaults.config;
+    for (const step of vector.steps) {
+      const where = `${vector.id} ${step.name}`;
+      if (step.config !== undefined) configText = step.config;
+      for (const [notePath, text] of Object.entries(step.notes)) {
+        if (text === null) delete notes[notePath];
+        else notes[notePath] = text;
+      }
+      const expected = step.agent_walk;
+      const config = agentWalkConfigFromParsed(vectorConfig(configText), "<config>");
+      assert.equal(config.ok, expected.available, where);
+      const snapshot = config.ok
+        ? {
+          available: true,
+          ...agentWalkQueueFromTasks(
+            vectorTasks(notes),
+            (linkPath) => (notes[`${linkPath}.md`] === undefined
+              ? null
+              : agentNoteFactsFromFrontmatter(vectorNoteFrontmatter(notes[`${linkPath}.md`]))),
+            {
+              folder: config.folder,
+              hasRootNote: (stem) => notes[`${stem}.md`] !== undefined,
+              now: new Date(agentWalkFixture.defaults.now),
+            },
+          ),
+        }
+        : { available: false, reason: "config", message: config.message };
+      if (expected.available) {
+        assert.deepEqual(snapshot.counts, expected.counts, where);
+        assert.equal(snapshot.tier, expected.tier, where);
+        assert.equal(snapshot.label, expected.label, where);
+        assert.deepEqual(
+          vectorQueueRows(snapshot.entries, (line) => agentLinkTokens(line, config.folder)), step.queue, where,
+        );
+      } else {
+        assert.equal(config.message, expected.reason, where);
+      }
+      for (const mode of ["w", "a"]) {
+        const { plugin, calls } = pushPlugin(mode, 10);
+        walkerFooterPushAgentAttention(plugin, { legacy: false, mode }, snapshot);
+        const hint = mode === "a" ? "" : " — click to show";
+        assert.deepEqual(calls, [{
+          type: "a",
+          value: expected.attention
+            ? { tier: expected.tier, label: expected.label + hint, count: expected.counts.tasks }
+            : null,
+        }], `${where}: mode ${mode}`);
+      }
+    }
+  });
+}

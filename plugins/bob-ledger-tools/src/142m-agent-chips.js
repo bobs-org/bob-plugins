@@ -20,6 +20,8 @@ const AGENT_CHIP_LINE_PREFILTER = /\[\[agents\//i;
 // Agent notes live at `agents/<YYYY>/<stem>.md` (bob-cli `agents.folder`
 // default). Only that shape is an agent link.
 const AGENT_LINK_PATH_RE = /^agents\/(\d{4})\/([^\/]+)$/i;
+// The last configured folder's `{ folder, prefilter, path }`; a session has one.
+let agentLinkFolderMatchers = null;
 // The robot emoji (optionally with VS16) that opens an agent link alias,
 // followed by whitespace and a name.
 const AGENT_LINK_ROBOT_RE = /^\u{1F916}️?(?=[ \t]+\S)/u;
@@ -86,14 +88,34 @@ const AGENT_CHIP_NEUTRAL_REASONS = Object.freeze({
   unrecognized: "Agent note has an unrecognized state",
 });
 
+// The prefilter and path pattern for one agents folder. Without a folder (or
+// with the default one) these are the constants the chips use.
+function agentLinkMatchersFor(folder) {
+  const root = typeof folder === "string" ? folder.replace(/\/+$/, "") : "";
+  if (!root || root === "agents") {
+    return { prefilter: AGENT_CHIP_LINE_PREFILTER, path: AGENT_LINK_PATH_RE };
+  }
+  if (!agentLinkFolderMatchers || agentLinkFolderMatchers.folder !== root) {
+    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    agentLinkFolderMatchers = {
+      folder: root,
+      prefilter: new RegExp("\\[\\[" + escaped + "\\/", "i"),
+      path: new RegExp("^" + escaped + "\\/(\\d{4})\\/([^\\/]+)$", "i"),
+    };
+  }
+  return agentLinkFolderMatchers;
+}
+
 // Wikilinks into the agents folder, in source order. Inline code is masked
 // first so offsets stay aligned, and embeds (`![[…]]`) are skipped. Each
 // token carries the link span, its stem, and the line-relative range of a
-// leading robot emoji in the alias (null without one).
-function agentLinkTokens(lineText) {
+// leading robot emoji in the alias (null without one). `folder` is the
+// configured `agents.folder`; without it the default `agents` applies.
+function agentLinkTokens(lineText, folder) {
   try {
     const text = String(lineText || "");
-    if (!AGENT_CHIP_LINE_PREFILTER.test(text)) return Object.freeze([]);
+    const matchers = agentLinkMatchersFor(folder);
+    if (!matchers.prefilter.test(text)) return Object.freeze([]);
     const visible = typeof blockMarkMaskInlineCode === "function"
       ? blockMarkMaskInlineCode(text)
       : text;
@@ -110,7 +132,7 @@ function agentLinkTokens(lineText) {
         }
         let pathPart = String(match[1] || "").trim();
         if (/\.md$/i.test(pathPart)) pathPart = pathPart.slice(0, -3);
-        const shape = AGENT_LINK_PATH_RE.exec(pathPart);
+        const shape = matchers.path.exec(pathPart);
         if (shape) {
           let glyph = null;
           if (match[3] !== undefined) {
@@ -208,6 +230,9 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       hostOutcome: agentChipString(frontmatter.host_outcome).toLowerCase(),
       hostCommits: agentChipCount(frontmatter.host_commits),
       hostArtifacts: agentChipCount(frontmatter.host_artifacts),
+      // Redo stamps this on a returned run without changing its state, so a
+      // nonempty value means Bryan already answered it.
+      changeRequest: agentChipString(frontmatter.change_request),
     });
   } catch (error) {
     return null;

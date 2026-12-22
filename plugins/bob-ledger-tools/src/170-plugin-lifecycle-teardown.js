@@ -159,6 +159,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.todayCacheGen = 0;
     this.laneWalkMemo = null;
     this.todayWalkMemo = null;
+    this.resetAgentWalk();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     if (

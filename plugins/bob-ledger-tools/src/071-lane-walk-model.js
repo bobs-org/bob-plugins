@@ -39,7 +39,9 @@ function laneWalkCompareEntries(left, right) {
   return freshnessComparePathLine(left, right);
 }
 
-function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
+// Identity and line fields shared by every walk entry built from one Tasks
+// task; each family adds its own group fields. Null without a path.
+function walkEntryIdentityFromTask(task, index, list, todayDay, todayFlag) {
   let row = null;
   try {
     row = freshnessRowFromTask(task, index, {
@@ -75,14 +77,17 @@ function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
       ? row.created
       : null;
   const key = row ? freshnessRowKey(row) : `${path}:${line}`;
+  return { key, path, line, lineNumber, originalMarkdown, text, blockId, created };
+}
+
+function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
+  const identity = walkEntryIdentityFromTask(task, index, list, todayDay, todayFlag);
+  if (!identity) {
+    return null;
+  }
+  const { created, ...line } = identity;
   return {
-    key,
-    path,
-    line,
-    lineNumber,
-    originalMarkdown,
-    text,
-    blockId,
+    ...line,
     lane,
     laneLabel: laneWalkLaneLabel(lane),
     created,

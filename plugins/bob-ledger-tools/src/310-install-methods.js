@@ -23,6 +23,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsSnoozeWakerMixin,
   BobLedgerToolsPlanAndReadyMixin,
   BobLedgerToolsTodayWalkMixin,
+  BobLedgerToolsAgentWalkMixin,
   BobLedgerToolsPlanBudgetOffClockMixin,
   BobLedgerToolsNoteReadyMixin,
   BobLedgerToolsDashboardMixin,

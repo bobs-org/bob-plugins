@@ -585,7 +585,10 @@ class BobLedgerToolsAgentCardMixin {
       if (!editor || typeof editor.getCursor !== "function" || typeof editor.getLine !== "function") return false;
       const cursor = editor.getCursor();
       const lineText = String(editor.getLine(cursor && cursor.line) || "");
-      const tokens = agentLinkTokens(lineText);
+      // The configured agents folder first, as on the `]a` walk; the default
+      // folder's links keep the cards their chips open.
+      const configured = agentLinkTokens(lineText, this.agentWalkFolder());
+      const tokens = configured.length ? configured : agentLinkTokens(lineText);
       const file = view && view.file;
       const sourcePath = file && typeof file.path === "string" ? file.path : "";
       if (tokens.length) {

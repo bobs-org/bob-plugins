@@ -9782,7 +9782,9 @@ function laneWalkCompareEntries(left, right) {
   return freshnessComparePathLine(left, right);
 }
 
-function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
+// Identity and line fields shared by every walk entry built from one Tasks
+// task; each family adds its own group fields. Null without a path.
+function walkEntryIdentityFromTask(task, index, list, todayDay, todayFlag) {
   let row = null;
   try {
     row = freshnessRowFromTask(task, index, {
@@ -9818,14 +9820,17 @@ function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
       ? row.created
       : null;
   const key = row ? freshnessRowKey(row) : `${path}:${line}`;
+  return { key, path, line, lineNumber, originalMarkdown, text, blockId, created };
+}
+
+function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
+  const identity = walkEntryIdentityFromTask(task, index, list, todayDay, todayFlag);
+  if (!identity) {
+    return null;
+  }
+  const { created, ...line } = identity;
   return {
-    key,
-    path,
-    line,
-    lineNumber,
-    originalMarkdown,
-    text,
-    blockId,
+    ...line,
     lane,
     laneLabel: laneWalkLaneLabel(lane),
     created,
@@ -10532,6 +10537,250 @@ function todayWalkQueueFromTasks(tasks, todayCache, options = {}) {
       snoozed: snoozedCount,
       nextWakeAt,
     }),
+  });
+}
+// ---- src/073-agent-walk-model.js ----
+// --- Agent walk queue (api.agentWalk v1): pure model ------------------------
+// The `a` rule from bob-cli's `docs/walks.md`: open tasks whose agent waits on
+// Bryan. A task counts once, under the most urgent agent its own line links;
+// the later link wins a tie, as on task-link robot marks. Planning state never
+// hides a task here. Pinned against Bob by the A vectors at
+// plugins/bob-ledger-tools/scripts/fixtures/walks/agent-attention.json.
+
+// Most urgent first: this is the walk order, and the first occupied group is
+// the attention tier. Indexes match `taskLinkAgentMarkRank`.
+const AGENT_WALK_GROUPS = Object.freeze([
+  Object.freeze({ key: "needs_you", label: "NEEDS YOU" }),
+  Object.freeze({ key: "failed", label: "FAILED" }),
+  Object.freeze({ key: "review", label: "REVIEW" }),
+]);
+const AGENT_WALK_OPEN_STATUSES = Object.freeze([" ", "*", "/", "?"]);
+const AGENT_WALK_EXCLUDED_DIRS = Object.freeze(["_templates", "_generated", "_conflicts"]);
+const AGENT_WALK_DEFAULT_FOLDER = "agents";
+// Agent-written text is untrusted: every entry carries it as one bounded line.
+const AGENT_WALK_NAME_MAX = 60;
+const AGENT_WALK_TEXT_MAX = 160;
+
+// `<folder>` exactly as bob-cli's `is_plain_relative_folder` accepts it.
+function agentWalkPlainFolder(folder) {
+  if (folder.startsWith("/")) return false;
+  const parts = folder.split("/").filter((part, index) => part && !(part === "." && index > 0));
+  return parts.length > 0 && parts.every((part) => !part.startsWith("."));
+}
+
+function agentWalkHostIsValid(value) {
+  const host = value.trim();
+  return host.length > 0 && host.length <= 253 &&
+    host.split(".").every((label) => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label));
+}
+
+// Bob's `parse_agents_config`, for the parts that can make the family
+// unavailable. Returns `{ ok: true, folder }` or `{ ok: false, message }` with
+// Bob's own wording.
+function agentWalkConfigFromParsed(parsed, configPath) {
+  const invalid = (message) => Object.freeze({ ok: false, message });
+  const valid = (folder) => Object.freeze({ ok: true, folder });
+  if (parsed === null || parsed === undefined) return valid(AGENT_WALK_DEFAULT_FOLDER);
+  if (typeof parsed !== "object" || Array.isArray(parsed)) {
+    return invalid(`parse ${configPath}: expected a mapping`);
+  }
+  const agents = parsed.agents;
+  if (agents === null || agents === undefined) return valid(AGENT_WALK_DEFAULT_FOLDER);
+  if (typeof agents !== "object" || Array.isArray(agents)) {
+    return invalid(`agents in ${configPath} must be a mapping`);
+  }
+  const hosts = agents.evidence_link_hosts;
+  if (hosts !== null && hosts !== undefined) {
+    if (!Array.isArray(hosts)) {
+      return invalid(`agents.evidence_link_hosts in ${configPath} must be a sequence of host names`);
+    }
+    for (const host of hosts) {
+      if (typeof host !== "string") {
+        return invalid(`agents.evidence_link_hosts in ${configPath} must contain only host names`);
+      }
+      if (!agentWalkHostIsValid(host)) {
+        return invalid(
+          `agents.evidence_link_hosts in ${configPath} contains invalid host ${JSON.stringify(host.trim().toLowerCase())}`,
+        );
+      }
+    }
+  }
+  if (agents.folder === null || agents.folder === undefined) return valid(AGENT_WALK_DEFAULT_FOLDER);
+  if (typeof agents.folder !== "string") {
+    return invalid(`agents.folder in ${configPath} must be a string`);
+  }
+  const folder = agents.folder.trim();
+  if (!folder) return invalid(`agents.folder in ${configPath} must not be empty`);
+  if (!agentWalkPlainFolder(folder)) {
+    return invalid(`agents.folder in ${configPath} must be a relative path without parent segments`);
+  }
+  return valid(folder.replace(/\/+$/, ""));
+}
+
+// The live config, validated. `null` means the file was changing underneath
+// the read, so the caller keeps what it had. A device with no filesystem has
+// no config to break and uses the default, like a missing file. `key` changes
+// with the file, so it also covers the machine names an entry shows.
+function agentWalkConfigLive(options) {
+  try {
+    const snapshot = sharedConfigSnapshotSafe(options || {});
+    if (!snapshot || snapshot.status === "unstable") return null;
+    const configPath = snapshot.configPath;
+    let config = null;
+    if (snapshot.status === "ok") {
+      config = agentWalkConfigFromParsed(snapshot.parsed, configPath);
+    } else if (snapshot.status === "missing" || snapshot.status === "unavailable") {
+      config = agentWalkConfigFromParsed(null, configPath);
+    } else {
+      const verb = snapshot.status === "invalid" ? "parse" : "read";
+      const cause = snapshot.parseError && snapshot.parseError.message || snapshot.errorCode;
+      config = Object.freeze({ ok: false, message: `${verb} ${configPath}: ${cause}` });
+    }
+    return Object.freeze({
+      ...config,
+      key: [configPath, snapshot.status, snapshot.fingerprint, config.folder || config.message].join("\0"),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// The exact `#task` word outside inline code. Tasks may match its global
+// filter as a substring, so `#tasks` can reach this rule too.
+function agentWalkHasTaskTag(line) {
+  return agentLinkStripMaskCode(line).split(/\s+/).includes("#task");
+}
+
+// A live note's path. `hasRootNote(stem)` answers whether `<stem>.md` sits at
+// the vault root, which is what makes `<stem>/tracks/` an album's.
+function agentWalkIsLivePath(path, hasRootNote) {
+  const value = String(path || "");
+  if (!value || value.toLowerCase() === "dash.md" || isDoneArchivePath(value)) return false;
+  const segments = value.split("/");
+  const folders = segments.slice(0, -1);
+  if (folders.some((part) => part.startsWith(".") || AGENT_WALK_EXCLUDED_DIRS.includes(part))) return false;
+  return !(segments.length > 2 && segments[1] === "tracks" &&
+    typeof hasRootNote === "function" && hasRootNote(segments[0]));
+}
+
+// Links Bob would count, from the tokenizer "Open agent card" uses, so a
+// landing column always means the same link to both. Chips are laxer than Bob
+// about letter case, `^` in a path, and unclosed code spans.
+function agentWalkLinks(line, folder) {
+  const tokens = agentLinkTokens(line, folder);
+  if (!tokens.length) return [];
+  const masked = agentLinkStripMaskCode(line);
+  const links = [];
+  tokens.forEach((token, index) => {
+    if (!masked.startsWith("[[", token.start)) return;
+    const target = agentLinkStripTarget(line.slice(token.start + 2, token.end - 2));
+    const linkPath = target.endsWith(".md") ? target.slice(0, -3) : target;
+    if (linkPath !== token.pathPart || !linkPath.startsWith(folder + "/")) return;
+    if (token.stem !== token.stem.trim() || /^\.|\.md$|[\\:\u0000-\u001f\u007f-\u009f]/.test(token.stem)) return;
+    // The command opens the line's first link from anywhere outside a link.
+    // A later one needs the caret past its `[[`: adjacent links share the
+    // boundary column, and the earlier link would win it.
+    links.push({ linkPath, stem: token.stem, linkCh: index === 0 ? 0 : token.start + 2 });
+  });
+  return links;
+}
+
+// The group these facts wait in, or -1. A `next` pointer means a newer run
+// took over; a change request means Bryan sent a returned run back.
+function agentWalkGroupIndex(facts) {
+  if (!facts || (Array.isArray(facts.next) && facts.next.length > 0)) return -1;
+  const chip = agentChipModel(facts, null, "");
+  if (!chip || chip.neutral) return -1;
+  const rank = taskLinkAgentMarkRank(facts.state);
+  if (rank === null || rank >= AGENT_WALK_GROUPS.length) return -1;
+  return AGENT_WALK_GROUPS[rank].key !== "needs_you" && facts.changeRequest ? -1 : rank;
+}
+
+function agentWalkLabel(counts) {
+  const parts = [];
+  if (counts.needs_you > 0) parts.push(`${counts.needs_you} ${counts.needs_you === 1 ? "needs" : "need"} you`);
+  if (counts.failed > 0) parts.push(`${counts.failed} failed`);
+  if (counts.review > 0) parts.push(`${counts.review} to review`);
+  return parts.length ? `Agents: ${parts.join(" · ")}` : null;
+}
+
+// Pure queue over Tasks-plugin task objects. `factsFor(linkPath)` returns the
+// linked note's facts, `{ unindexed: true }` while its metadata is still
+// loading, or null for no such note. `options` is `{ folder, hasRootNote,
+// now }`. Returns a frozen `{ entries, counts, tier, label, indexing }`:
+// `counts` and `label` are Bob's, and `indexing` is how many linked notes
+// could not be read yet. Each entry carries the lane walk's identity and line
+// fields, its group and ranks, and the winning link. `linkCh` is the UTF-16
+// column where "Open agent card" opens that agent.
+function agentWalkQueueFromTasks(tasks, factsFor, options = {}) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const folder = options.folder || AGENT_WALK_DEFAULT_FOLDER;
+  const todayDay = planDayNumber(options.now === undefined ? new Date() : options.now);
+  const indexing = new Set();
+  const built = [];
+  for (let index = 0; index < list.length; index += 1) {
+    const task = list[index];
+    const line = task && typeof task.originalMarkdown === "string" ? task.originalMarkdown : "";
+    if (!line.includes("[[") || !AGENT_WALK_OPEN_STATUSES.includes(planTaskStatusSymbol(task))) continue;
+    const links = agentWalkLinks(line, folder);
+    if (!links.length || !agentWalkHasTaskTag(line)) continue;
+    if (!agentWalkIsLivePath(planTaskPath(task), options.hasRootNote)) continue;
+    let winner = null;
+    for (const link of links) {
+      const facts = factsFor(link.linkPath);
+      if (facts && facts.unindexed) {
+        indexing.add(link.linkPath);
+        continue;
+      }
+      const groupIndex = agentWalkGroupIndex(facts);
+      if (groupIndex >= 0 && (!winner || groupIndex <= winner.groupIndex)) winner = { link, facts, groupIndex };
+    }
+    const identity = winner && walkEntryIdentityFromTask(task, index, list, todayDay, false);
+    if (!identity) continue;
+    const { link, facts, groupIndex } = winner;
+    built.push({
+      groupIndex,
+      sinceMs: agentsDashStateSinceMs(facts),
+      entry: {
+        ...identity,
+        group: AGENT_WALK_GROUPS[groupIndex].key,
+        groupLabel: AGENT_WALK_GROUPS[groupIndex].label,
+        linkPath: link.linkPath,
+        linkCh: link.linkCh,
+        stem: link.stem,
+        agent: agentChipTrim(facts.agent, AGENT_WALK_NAME_MAX),
+        machine: facts.machine ? agentChipTrim(facts.machine.name, AGENT_WALK_NAME_MAX) : "",
+        state: facts.state,
+        reason: agentChipTrim(facts.reason, AGENT_WALK_TEXT_MAX),
+        stateSince: facts.stateSince,
+        summary: agentChipTrim(facts.summary, AGENT_WALK_TEXT_MAX),
+        origin: agentChipTrim(facts.origin, AGENT_WALK_NAME_MAX),
+      },
+    });
+  }
+  built.sort((left, right) =>
+    left.groupIndex - right.groupIndex ||
+    right.sinceMs - left.sinceMs ||
+    freshnessComparePathLine(left.entry, right.entry));
+  const counts = { tasks: built.length, needs_you: 0, failed: 0, review: 0 };
+  for (const { entry } of built) counts[entry.group] += 1;
+  let groupRank = 0;
+  const entries = built.map(({ entry }, index) => {
+    groupRank = index > 0 && built[index - 1].entry.group === entry.group ? groupRank + 1 : 1;
+    return Object.freeze({
+      ...entry,
+      rank: index + 1,
+      total: built.length,
+      groupRank,
+      groupTotal: counts[entry.group],
+    });
+  });
+  return Object.freeze({
+    entries: Object.freeze(entries),
+    counts: Object.freeze(counts),
+    tier: entries.length ? entries[0].group : null,
+    label: agentWalkLabel(counts),
+    indexing: indexing.size,
   });
 }
 // ---- src/075-work-badge-tone.js ----
@@ -16741,6 +16990,7 @@ function freshnessFooterPaint(el, view) {
     "bob-freshness-links",
     "bob-freshness-bank",
     "bob-freshness-today",
+    "bob-freshness-agents",
     "bob-freshness-hidden",
   ];
   const wanted = visible
@@ -16777,7 +17027,9 @@ function freshnessFooterPaint(el, view) {
           ? "b"
           : view && view.panel === "today"
             ? "t"
-          : "s";
+            : view && view.panel === "agents"
+              ? "a"
+              : "s";
   freshnessFooterSetAttr(el, "data-walker-panel", walkerPanel);
   if (visible && view && view.panel === "bank") {
     freshnessFooterSetAttr(el, "data-bank-hue", view.hue || "magenta");
@@ -16787,6 +17039,7 @@ function freshnessFooterPaint(el, view) {
     freshnessFooterRemoveAttr(el, "data-bank-scope");
   }
   freshnessFooterPaintTodayAttributes(el, parts, view);
+  freshnessFooterPaintAgentAttributes(parts, view);
   if (parts.button) {
     try {
       parts.button.disabled = !visible;
@@ -16855,6 +17108,7 @@ function freshnessFooterPaint(el, view) {
       : null;
   const currentTier =
     currentLane ||
+    (view.panel === "agents" && view.current ? view.current.group : null) ||
     (view.current && FRESHNESS_FOOTER_TIERS.includes(view.current.tier)
       ? view.current.tier
       : null);
@@ -17429,7 +17683,7 @@ function walkerFooterWalkMode(plugin) {
       // s": fall back to today's ungated footer rather than hiding.
       return { legacy: true, mode: null };
     }
-    if (mode !== "s" && mode !== "t" && mode !== "w" && mode !== "n" && mode !== "b") {
+    if (mode !== "s" && mode !== "t" && mode !== "w" && mode !== "n" && mode !== "b" && mode !== "a") {
       mode = null;
     }
     return { legacy: false, mode };
@@ -18418,6 +18672,172 @@ function todayWalkerFooterSubscribeThemes(plugin) {
   } catch (_error) {
     return null;
   }
+}
+// ---- src/123b-agent-walker-footer.js ----
+// Agent-walk footer panel and attention mark for family `a`. Both read the
+// one queue snapshot the paint was given, so they can never disagree. Agent
+// names, reasons, and summaries are the agent's own words: the queue has
+// already bounded them, and the footer paints them only as text.
+const AGENT_WALKER_FOOTER_DETAIL_MAX = 90;
+// Navigation accepts `a` from walkMode v10 on.
+const AGENT_WALKER_FOOTER_NAV_VERSION = 10;
+
+// Push the walk's mark through nav `api.walkMode` v10: the first occupied
+// group as the tier, Bob's label, and the task count. A mark that navigation
+// already accepted is not sent again; a reloaded navigation plugin brings a
+// new `walkMode` object and gets it afresh. Never throws.
+function walkerFooterPushAgentAttention(plugin, route, snapshot) {
+  try {
+    const api = typeof plugin.dependencyNavApi === "function" ? plugin.dependencyNavApi() : null;
+    const walkMode = api && api.walkMode;
+    if (
+      !walkMode ||
+      !(Number(walkMode.version) >= AGENT_WALKER_FOOTER_NAV_VERSION) ||
+      typeof walkMode.setAttention !== "function"
+    ) {
+      plugin.agentWalkAttentionSent = null;
+      return;
+    }
+    const lit = Boolean(route) && !route.legacy && Boolean(snapshot) &&
+      snapshot.available === true && Boolean(snapshot.label);
+    const value = lit
+      ? {
+        tier: snapshot.tier,
+        label: route.mode === "a" ? snapshot.label : `${snapshot.label} — click to show`,
+        count: snapshot.counts.tasks,
+      }
+      : null;
+    const key = JSON.stringify(value);
+    const sent = plugin.agentWalkAttentionSent;
+    if (sent && sent.walkMode === walkMode && sent.key === key) return;
+    plugin.agentWalkAttentionSent = null;
+    const result = walkMode.setAttention("a", value);
+    if (result && result.ok === true) plugin.agentWalkAttentionSent = { walkMode, key };
+  } catch (_error) {
+    // A stale or throwing nav listener never blocks footer painting.
+  }
+}
+
+// `<name> · <machine> · <elapsed>`, then what the agent last said.
+function agentWalkerFooterDetail(entry, now) {
+  const who = freshnessFooterJoin([
+    entry.agent || entry.stem,
+    entry.machine,
+    agentChipElapsed(entry.stateSince, now),
+  ]);
+  const said = agentChipTrim(entry.reason || entry.summary, AGENT_WALKER_FOOTER_DETAIL_MAX);
+  return { who, text: said ? `${who} — ${said}` : who };
+}
+
+// The panel for one queue snapshot. `options` is `{ cursor, now }`. Every
+// state paints, so a selected family never looks like a missing one: waiting
+// tasks, clear, still indexing, and a config that Bob refuses.
+function agentWalkerFooterView(snapshot, options = {}) {
+  try {
+    const available = Boolean(snapshot) && snapshot.available === true;
+    const entries = available && Array.isArray(snapshot.entries) ? snapshot.entries : [];
+    const counts = available ? snapshot.counts : {};
+    const indexing = available ? snapshot.indexing : 0;
+    const current = entries.length ? freshnessMatchQueueCursor(entries, options.cursor) : null;
+    const currentIndex = current ? AGENT_WALK_GROUPS.findIndex((group) => group.key === current.group) : -1;
+    const groups = AGENT_WALK_GROUPS
+      .filter((group, index) => index > currentIndex && counts[group.key] > 0)
+      .map((group) => ({ key: group.key, label: group.label, count: counts[group.key] }));
+    const groupsText = groups.map((group) => `${group.label} ${group.count}`).join(" · ");
+    let mode = "agents";
+    let dueText = "";
+    let contextText = "";
+    let detail = { who: "", text: "" };
+    let hintText = "";
+    // The start hint follows the groups, so it uses the last slot.
+    let meterText = "";
+    let explain = "";
+    if (current) {
+      dueText = `Agents ${current.rank}/${current.total}`;
+      contextText = `${current.groupLabel} ${current.groupRank}/${current.groupTotal}`;
+      detail = agentWalkerFooterDetail(current, options.now);
+      hintText = WALKER_FOOTER_REPEAT_HINT;
+    } else if (entries.length) {
+      dueText = `Agents ${entries.length}`;
+      meterText = "]a start";
+    } else if (available && !indexing) {
+      mode = "clear";
+      dueText = "Agents clear";
+      explain = "No open task has an agent waiting on you";
+    } else if (available || (snapshot && snapshot.reason === "tasks")) {
+      mode = "unavailable";
+      dueText = "Agents indexing…";
+      explain = available ? "" : "Tasks is still loading";
+    } else {
+      mode = "unavailable";
+      dueText = "Agents unavailable";
+      if (snapshot && snapshot.reason === "config") {
+        detail = { who: "", text: "check bob/config.yml" };
+        explain = agentChipTrim(snapshot.message, AGENT_WALK_TEXT_MAX);
+      }
+    }
+    if (indexing > 0) {
+      explain = `${indexing} agent ${indexing === 1 ? "note is" : "notes are"} still indexing`;
+    }
+    const tooltip = [
+      freshnessFooterJoin([dueText, contextText, detail.text, groupsText]),
+      current && current.reason && current.summary ? current.summary : "",
+      explain,
+      entries.length ? "]] / [[ step · ]} / [{ jump groups" : "",
+    ].filter(Boolean).join("\n");
+    return {
+      visible: true,
+      panel: "agents",
+      mode,
+      glyph: "🤖",
+      glyphGroup: current ? current.group : available ? snapshot.tier : null,
+      walk: entries.length,
+      commitments: 0,
+      dueText,
+      contextText,
+      detailText: detail.text,
+      detailCompactText: detail.who || detail.text,
+      hintText,
+      groups,
+      groupsText,
+      meterText,
+      tooltip,
+      ariaLabel: freshnessFooterJoin([
+        dueText, contextText, detail.text, explain, groupsText, hintText, meterText,
+      ]),
+      current: current
+        ? { key: current.key, group: current.group, rank: current.rank, total: current.total }
+        : null,
+      action: "jump",
+      answer: null,
+    };
+  } catch (_error) {
+    return freshnessFooterHiddenView();
+  }
+}
+
+// The robot is a monochrome mask, so its group is a color cue only; the
+// label beside it says the same in words.
+function freshnessFooterPaintAgentAttributes(parts, view) {
+  const group = view && view.visible && view.panel === "agents" ? view.glyphGroup : null;
+  if (group) freshnessFooterSetAttr(parts.icon, "data-review-tier", group);
+  else freshnessFooterRemoveAttr(parts.icon, "data-review-tier");
+}
+
+function agentWalkerFooterRequest(plugin, snapshot) {
+  const view = agentWalkerFooterView(snapshot, {
+    cursor: plugin.freshnessFooterCursor(false),
+    now: plugin.agentChipsNow(),
+  });
+  const paintKey = [
+    "walker:a", view.visible ? "1" : "0", view.mode, view.glyphGroup || "",
+    view.dueText, view.contextText, view.detailText, view.hintText,
+    view.groupsText, view.meterText, view.tooltip, view.current ? view.current.key : "",
+  ].join("\0");
+  if (paintKey === plugin.freshnessFooterPaintKey && plugin.freshnessFooterParts) return;
+  plugin.freshnessFooterLastView = view;
+  plugin.freshnessFooterPaintKey = paintKey;
+  plugin.freshnessFooterParts = freshnessFooterPaint(plugin.freshnessStatusEl, view);
 }
 // ---- src/124-links-walker-footer.js ----
 // Read-only destination compass for the `n` bracket walk. Preview requests
@@ -38967,6 +39387,8 @@ const AGENT_CHIP_LINE_PREFILTER = /\[\[agents\//i;
 // Agent notes live at `agents/<YYYY>/<stem>.md` (bob-cli `agents.folder`
 // default). Only that shape is an agent link.
 const AGENT_LINK_PATH_RE = /^agents\/(\d{4})\/([^\/]+)$/i;
+// The last configured folder's `{ folder, prefilter, path }`; a session has one.
+let agentLinkFolderMatchers = null;
 // The robot emoji (optionally with VS16) that opens an agent link alias,
 // followed by whitespace and a name.
 const AGENT_LINK_ROBOT_RE = /^\u{1F916}️?(?=[ \t]+\S)/u;
@@ -39033,14 +39455,34 @@ const AGENT_CHIP_NEUTRAL_REASONS = Object.freeze({
   unrecognized: "Agent note has an unrecognized state",
 });
 
+// The prefilter and path pattern for one agents folder. Without a folder (or
+// with the default one) these are the constants the chips use.
+function agentLinkMatchersFor(folder) {
+  const root = typeof folder === "string" ? folder.replace(/\/+$/, "") : "";
+  if (!root || root === "agents") {
+    return { prefilter: AGENT_CHIP_LINE_PREFILTER, path: AGENT_LINK_PATH_RE };
+  }
+  if (!agentLinkFolderMatchers || agentLinkFolderMatchers.folder !== root) {
+    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    agentLinkFolderMatchers = {
+      folder: root,
+      prefilter: new RegExp("\\[\\[" + escaped + "\\/", "i"),
+      path: new RegExp("^" + escaped + "\\/(\\d{4})\\/([^\\/]+)$", "i"),
+    };
+  }
+  return agentLinkFolderMatchers;
+}
+
 // Wikilinks into the agents folder, in source order. Inline code is masked
 // first so offsets stay aligned, and embeds (`![[…]]`) are skipped. Each
 // token carries the link span, its stem, and the line-relative range of a
-// leading robot emoji in the alias (null without one).
-function agentLinkTokens(lineText) {
+// leading robot emoji in the alias (null without one). `folder` is the
+// configured `agents.folder`; without it the default `agents` applies.
+function agentLinkTokens(lineText, folder) {
   try {
     const text = String(lineText || "");
-    if (!AGENT_CHIP_LINE_PREFILTER.test(text)) return Object.freeze([]);
+    const matchers = agentLinkMatchersFor(folder);
+    if (!matchers.prefilter.test(text)) return Object.freeze([]);
     const visible = typeof blockMarkMaskInlineCode === "function"
       ? blockMarkMaskInlineCode(text)
       : text;
@@ -39057,7 +39499,7 @@ function agentLinkTokens(lineText) {
         }
         let pathPart = String(match[1] || "").trim();
         if (/\.md$/i.test(pathPart)) pathPart = pathPart.slice(0, -3);
-        const shape = AGENT_LINK_PATH_RE.exec(pathPart);
+        const shape = matchers.path.exec(pathPart);
         if (shape) {
           let glyph = null;
           if (match[3] !== undefined) {
@@ -39155,6 +39597,9 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       hostOutcome: agentChipString(frontmatter.host_outcome).toLowerCase(),
       hostCommits: agentChipCount(frontmatter.host_commits),
       hostArtifacts: agentChipCount(frontmatter.host_artifacts),
+      // Redo stamps this on a returned run without changing its state, so a
+      // nonempty value means Bryan already answered it.
+      changeRequest: agentChipString(frontmatter.change_request),
     });
   } catch (error) {
     return null;
@@ -54256,6 +54701,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.snoozeWakeGeneration = 0;
     this.laneWalkMemo = null;
     this.todayWalkMemo = null;
+    this.resetAgentWalk();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     this.statsAppendQueue = Promise.resolve();
@@ -54305,6 +54751,7 @@ class BobLedgerToolsPlugin extends Plugin {
       dashboardLaneBudget: (lane) => this.dashboardLaneBudget(lane),
       laneWalk: this.laneWalkApi(),
       todayWalk: this.todayWalkApi(),
+      agentWalk: this.agentWalkApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),
@@ -54745,6 +55192,7 @@ class BobLedgerToolsPlugin extends Plugin {
     } catch (error) {
       // Note-cache listeners are best-effort; Tasks generation still rebuilds.
     }
+    this.setupAgentWalk();
 
     this.setupStatusBarItems();
     this.scheduleFreshnessStatusBar();
@@ -55026,6 +55474,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.todayCacheGen = 0;
     this.laneWalkMemo = null;
     this.todayWalkMemo = null;
+    this.resetAgentWalk();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     if (
@@ -62266,6 +62715,195 @@ class BobLedgerToolsTodayWalkMixin {
       version: 1,
       queue: () => this.apiTodayWalkQueue(),
     });
+  }
+}
+// ---- src/180b-plugin-agent-walk.js ----
+// --- Agent walk runtime (api.agentWalk v1) ----------------------------------
+// One frozen queue snapshot feeds the `a` attention mark, the footer panel,
+// and navigation. It joins live Tasks with agent-note frontmatter from the
+// metadata cache, and it never writes. The snapshot is rebuilt only after a
+// Tasks update, a config change, or an agent-note change; a cursor move
+// reuses the last one, stale or not, because the event that staled it has
+// already scheduled a repaint. Agent chips and the Agents Dash have their own
+// switches; neither affects the walk.
+const AGENT_WALK_TICK_NAME = "agent-walk";
+const AGENT_WALK_UNINDEXED = Object.freeze({ unindexed: true });
+
+class BobLedgerToolsAgentWalkMixin {
+  setupAgentWalk() {
+    try {
+      const metadataCache = this.app && this.app.metadataCache;
+      const vault = this.app && this.app.vault;
+      const workspace = this.app && this.app.workspace;
+      const listen = (source, event, handler) => {
+        if (!source || typeof source.on !== "function" || typeof this.registerEvent !== "function") return;
+        this.registerEvent(source.on(event, (...args) => {
+          try {
+            handler(...args);
+          } catch (error) {
+            // One bad event never breaks the walk; the next one repairs it.
+          }
+        }));
+      };
+      listen(workspace, "obsidian-tasks-plugin:cache-update", () => this.agentWalkInvalidate());
+      listen(metadataCache, "changed", (file) => {
+        if (this.agentWalkWatches(file)) this.agentWalkInvalidate();
+      });
+      // `resolved` follows every save, so it matters only while a linked note
+      // is still waiting for its metadata.
+      listen(metadataCache, "resolved", () => {
+        if (this.agentWalkLast && this.agentWalkLast.indexing > 0) this.agentWalkInvalidate();
+      });
+      for (const event of ["create", "delete", "rename"]) {
+        listen(vault, event, (file, oldPath) => {
+          const paths = [file && file.path, oldPath].filter((path) => typeof path === "string" && path);
+          for (const path of paths) this.agentWalkFactsByPath.delete(path);
+          if (paths.some((path) => this.agentWalkWatches(path) || !path.includes("/"))) this.agentWalkInvalidate();
+        });
+      }
+      const unsubscribe = this.subscribeMinuteTick(AGENT_WALK_TICK_NAME, () => this.agentWalkMinuteTick());
+      if (typeof this.register === "function") this.register(unsubscribe);
+    } catch (error) {
+      // Best-effort: the queue still builds on demand.
+    }
+  }
+
+  // Whether a path can change the queue: anything in the agents folder, or
+  // the folder itself. Root notes matter too (`<album>.md` decides what
+  // `<album>/tracks/` is), which the vault listener checks.
+  agentWalkWatches(file) {
+    const path = typeof file === "string" ? file : String(file && file.path || "");
+    const folder = this.agentWalkFolder();
+    return Boolean(path) && (`${path}/`.startsWith(`${folder}/`) || `${folder}/`.startsWith(`${path}/`));
+  }
+
+  agentWalkInvalidate() {
+    this.agentWalkGeneration = (this.agentWalkGeneration || 0) + 1;
+    this.scheduleFreshnessStatusBar();
+  }
+
+  // Picks up a config edit within a minute, and moves the panel's elapsed
+  // time along while it is showing.
+  agentWalkMinuteTick() {
+    try {
+      const before = this.agentWalkConfig;
+      const after = this.agentWalkRefreshConfig();
+      const route = walkerFooterWalkMode(this);
+      if (after !== before || (!route.legacy && route.mode === "a")) this.scheduleFreshnessStatusBar();
+    } catch (error) {
+      // The next tick retries.
+    }
+  }
+
+  // Re-stat the config. Returns the same object while the file is unchanged.
+  agentWalkRefreshConfig() {
+    const next = agentWalkConfigLive();
+    const current = this.agentWalkConfig || null;
+    if (!next || (current && current.key === next.key)) return current;
+    if (!current || current.folder !== next.folder) this.agentWalkFactsByPath = new Map();
+    this.agentWalkConfig = Object.freeze({ ...next, machines: this.agentMachines() });
+    return this.agentWalkConfig;
+  }
+
+  // The validated agents folder without a disk read once it is known. An
+  // invalid config has no folder, so callers outside the walk get the default.
+  agentWalkFolder() {
+    const config = this.agentWalkConfig || this.agentWalkRefreshConfig();
+    return config && config.ok ? config.folder : AGENT_WALK_DEFAULT_FOLDER;
+  }
+
+  // Facts for the exact note at `<linkPath>.md`; never a same-name note
+  // elsewhere. While Obsidian reindexes that same file its cache entry can be
+  // briefly gone, and only then do the last readable facts stand in.
+  agentWalkFacts(linkPath, machines) {
+    const path = `${linkPath}.md`;
+    const known = this.agentWalkFactsByPath;
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file || file.path !== path || Array.isArray(file.children)) {
+      known.delete(path);
+      return null;
+    }
+    const cache = this.app.metadataCache.getFileCache(file);
+    let facts = null;
+    if (cache) {
+      facts = agentNoteFactsFromFrontmatter(cache.frontmatter);
+      if (!facts || facts.damaged) {
+        known.delete(path);
+        return null;
+      }
+      known.set(path, { file, facts });
+    } else {
+      const last = known.get(path);
+      if (!last || last.file !== file) return AGENT_WALK_UNINDEXED;
+      facts = last.facts;
+    }
+    return agentFactsWithMachine(facts, machines);
+  }
+
+  // The queue: `{ available: true, entries, counts, tier, label, indexing }`,
+  // or `{ available: false, reason }` with reason `tasks` (still loading),
+  // `config` (plus Bob's `message`), or `error`. Always frozen; never throws.
+  apiAgentWalkQueue() {
+    const unavailable = (reason, extra) => {
+      this.agentWalkMemo = null;
+      this.agentWalkLast = Object.freeze({ available: false, reason, ...extra });
+      return this.agentWalkLast;
+    };
+    try {
+      const config = this.agentWalkConfig || this.agentWalkRefreshConfig();
+      if (!config) return unavailable("error");
+      if (!config.ok) return unavailable("config", { message: config.message });
+      const tasks = planBlockTasks(this.app);
+      const state = this.tasksCacheState();
+      if (!Array.isArray(tasks) || (typeof state === "string" && state !== "Warm")) return unavailable("tasks");
+      const generation = this.agentWalkGeneration || 0;
+      const memo = this.agentWalkMemo;
+      if (memo && memo.tasks === tasks && memo.config === config && memo.generation === generation) {
+        return memo.result;
+      }
+      const facts = new Map();
+      const vault = this.app.vault;
+      const queue = agentWalkQueueFromTasks(tasks, (linkPath) => {
+        if (!facts.has(linkPath)) facts.set(linkPath, this.agentWalkFacts(linkPath, config.machines));
+        return facts.get(linkPath);
+      }, {
+        folder: config.folder,
+        hasRootNote: (stem) => Boolean(vault.getAbstractFileByPath(`${stem}.md`)),
+      });
+      const result = Object.freeze({ available: true, ...queue });
+      this.agentWalkMemo = { tasks, config, generation, result };
+      this.agentWalkLast = result;
+      return result;
+    } catch (error) {
+      return unavailable("error");
+    }
+  }
+
+  // The snapshot for one footer paint. A data paint re-checks the config; a
+  // cursor move only reads what the last paint left.
+  agentWalkSnapshotForPaint(contextOnly) {
+    try {
+      if (contextOnly && this.agentWalkLast) return this.agentWalkLast;
+      this.agentWalkRefreshConfig();
+    } catch (error) {
+      // The queue reports what it can with the config it has.
+    }
+    return this.apiAgentWalkQueue();
+  }
+
+  agentWalkApi() {
+    return Object.freeze({
+      version: 1,
+      queue: () => this.apiAgentWalkQueue(),
+    });
+  }
+
+  resetAgentWalk() {
+    this.agentWalkGeneration = 0;
+    this.agentWalkConfig = null;
+    this.agentWalkMemo = null;
+    this.agentWalkLast = null;
+    this.agentWalkFactsByPath = new Map();
   }
 }
 // ---- src/181-plugin-plan-budget-off-clock.js ----
@@ -87820,6 +88458,10 @@ class BobLedgerToolsFreshnessStatusMixin {
               if (Number(walkMode.version) >= 9) {
                 walkMode.setAttention("t", null);
               }
+              if (Number(walkMode.version) >= AGENT_WALKER_FOOTER_NAV_VERSION) {
+                walkMode.setAttention("a", null);
+              }
+              selfClear.agentWalkAttentionSent = null;
             } catch (error) {
               // Unload clearing never throws.
             }
@@ -88088,6 +88730,8 @@ class BobLedgerToolsFreshnessStatusMixin {
       // Reads only the cached budget, so push before any early return or
       // Tasks-dependent work.
       walkerFooterPushTodayAttention(this, route);
+      const agentQueue = this.agentWalkSnapshotForPaint(contextOnly);
+      walkerFooterPushAgentAttention(this, route, agentQueue);
       let attentionMemo = this.freshnessMemo;
       if (!contextOnly || !attentionMemo) {
         try {
@@ -88288,6 +88932,10 @@ class BobLedgerToolsFreshnessStatusMixin {
         todayWalkerFooterRequest(this);
         return;
       }
+      if (!route.legacy && route.mode === "a") {
+        agentWalkerFooterRequest(this, agentQueue);
+        return;
+      }
       if (!route.legacy && route.mode !== "s") {
         const key = "walker:" + String(route.mode) + ":hidden";
         if (key === this.freshnessFooterPaintKey && this.freshnessFooterParts) {
@@ -88438,7 +89086,7 @@ class BobLedgerToolsFreshnessStatusMixin {
     try {
       const commands = this.app && this.app.commands;
       const route = walkerFooterWalkMode(this);
-      if (!route.legacy && (route.mode === "n" || route.mode === "t" || route.mode === "w" || route.mode === "b")) {
+      if (!route.legacy && (route.mode === "n" || route.mode === "t" || route.mode === "w" || route.mode === "b" || route.mode === "a")) {
         const repeatId = "bob-navigation-hotkeys:repeat-next-bracket-walk";
         const repeatExists = Boolean(
           commands &&
@@ -234010,7 +234658,10 @@ class BobLedgerToolsAgentCardMixin {
       if (!editor || typeof editor.getCursor !== "function" || typeof editor.getLine !== "function") return false;
       const cursor = editor.getCursor();
       const lineText = String(editor.getLine(cursor && cursor.line) || "");
-      const tokens = agentLinkTokens(lineText);
+      // The configured agents folder first, as on the `]a` walk; the default
+      // folder's links keep the cards their chips open.
+      const configured = agentLinkTokens(lineText, this.agentWalkFolder());
+      const tokens = configured.length ? configured : agentLinkTokens(lineText);
       const file = view && view.file;
       const sourcePath = file && typeof file.path === "string" ? file.path : "";
       if (tokens.length) {
@@ -300336,6 +300987,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsSnoozeWakerMixin,
   BobLedgerToolsPlanAndReadyMixin,
   BobLedgerToolsTodayWalkMixin,
+  BobLedgerToolsAgentWalkMixin,
   BobLedgerToolsPlanBudgetOffClockMixin,
   BobLedgerToolsNoteReadyMixin,
   BobLedgerToolsDashboardMixin,
@@ -308228,6 +308880,25 @@ try {
       todayWalkTaskKey,
       walkerFooterPushTodayAttention,
       walkerFooterTodayAttentionLabel,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/398a-agent-walk-exports.js ----
+// Agent Walk test helpers (`073`, `123b`, `180b`). Never throws.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      AGENT_WALK_GROUPS,
+      agentWalkConfigFromParsed,
+      agentWalkConfigLive,
+      agentWalkIsLivePath,
+      agentWalkLinks,
+      agentWalkQueueFromTasks,
+      agentWalkerFooterView,
+      freshnessFooterPaintAgentAttributes,
+      walkerFooterPushAgentAttention,
     });
   }
 } catch (error) {

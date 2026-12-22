@@ -143,6 +143,10 @@ class BobLedgerToolsFreshnessStatusMixin {
               if (Number(walkMode.version) >= 9) {
                 walkMode.setAttention("t", null);
               }
+              if (Number(walkMode.version) >= AGENT_WALKER_FOOTER_NAV_VERSION) {
+                walkMode.setAttention("a", null);
+              }
+              selfClear.agentWalkAttentionSent = null;
             } catch (error) {
               // Unload clearing never throws.
             }
@@ -411,6 +415,8 @@ class BobLedgerToolsFreshnessStatusMixin {
       // Reads only the cached budget, so push before any early return or
       // Tasks-dependent work.
       walkerFooterPushTodayAttention(this, route);
+      const agentQueue = this.agentWalkSnapshotForPaint(contextOnly);
+      walkerFooterPushAgentAttention(this, route, agentQueue);
       let attentionMemo = this.freshnessMemo;
       if (!contextOnly || !attentionMemo) {
         try {
@@ -611,6 +617,10 @@ class BobLedgerToolsFreshnessStatusMixin {
         todayWalkerFooterRequest(this);
         return;
       }
+      if (!route.legacy && route.mode === "a") {
+        agentWalkerFooterRequest(this, agentQueue);
+        return;
+      }
       if (!route.legacy && route.mode !== "s") {
         const key = "walker:" + String(route.mode) + ":hidden";
         if (key === this.freshnessFooterPaintKey && this.freshnessFooterParts) {
@@ -761,7 +771,7 @@ class BobLedgerToolsFreshnessStatusMixin {
     try {
       const commands = this.app && this.app.commands;
       const route = walkerFooterWalkMode(this);
-      if (!route.legacy && (route.mode === "n" || route.mode === "t" || route.mode === "w" || route.mode === "b")) {
+      if (!route.legacy && (route.mode === "n" || route.mode === "t" || route.mode === "w" || route.mode === "b" || route.mode === "a")) {
         const repeatId = "bob-navigation-hotkeys:repeat-next-bracket-walk";
         const repeatExists = Boolean(
           commands &&

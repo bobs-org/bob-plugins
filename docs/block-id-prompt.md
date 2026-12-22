@@ -127,9 +127,13 @@ tasks only. Press `⌘X` on macOS or `Ctrl+X` elsewhere to switch to Closed
 history, ordered newest close first; the pill reads `✓ Closed`. Closed rows
 show `Done` or `Cancelled` with a close date when available, and archived
 `done/` rows also show `Archived`. Press the same key to return to Open.
+Typing never changes the scope: a miss reads
+`No open tasks match “q” · ⌘X shows 2 closed`, or `No tasks match “q”` when
+neither scope matches.
 Highlighted filter text keeps the native Cut action. The scope stays selected
 when **Add ID & link** returns to the picker. The Pomodoro `((` picker remains
-open-only.
+open-only. The [Task picker scope](https://bobs-org.github.io/capture/#task-picker-scope)
+contract covers every Bob picker.
 `^^` stays the per-note picker that completes a `[[note#` marker. Until a
 task has a block ID, Enter opens **Name this task to link it**. The prompt
 prefills and selects a suggested ID, shows the resulting block link, and checks
@@ -169,7 +173,7 @@ filter undoes `((`.
 
 Typing `((` in any Bob prose prompt that already completes `[[` opens the same
 LINK band's **tasks mode**: `🔗 LINK · tasks` with grouped rows (this note, in
-progress, next, open, history), the pill, title, group capsule, and locator the
+progress, next, open), the pill, title, group capsule, and locator the
 editor picker uses. `[[` wins when both could apply. The band fails open: with no
 (or an old) block-id-prompt it stays literal text, a thrown ranker shows no band,
 and the host still submits normally while the band is closed.

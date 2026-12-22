@@ -48,7 +48,7 @@ with `Number(api?.blockIdNaming?.version) >= 1`.
 
 | Namespace | Version | Contract |
 | --- | ---: | --- |
-| `taskLinks` | 1 | `fieldAt()` returns UTF-16 prose-field ranges; `open()` returns an indexed session with `rank`, `linkFor`, `suggestions`, `validate`, `name`, `onChange`, and `close`. Subject tasks are guarded. `name()` rechecks identity and IDs, writes open editors after a preimage check or closed notes through `vault.process`, and returns `{ ok, link, notePath, id }` on success. |
+| `taskLinks` | 2 | `fieldAt()` returns UTF-16 prose-field ranges; `open()` returns an indexed session with `rank(query, { scope })` ([Open or Closed](https://bobs-org.github.io/reference/plugins/block-id-prompt/#task-links-in-prompts); no options keeps v1's mixed list), `linkFor`, `suggestions`, `validate`, `name`, `onChange`, and `close`. Subject tasks are guarded. `name()` rechecks identity and IDs, writes open editors after a preimage check or closed notes through `vault.process`, and returns `{ ok, link, notePath, id }` on success. |
 | `blockIdNaming` | 1 | `nameLine({ editor, file, line, expectedText })` names a line's block ID through the Block ID prompt; it never rejects and resolves `{ state: "named", id }`, `{ state: "cancelled" }`, or `{ state: "refused", reason }`. |
 
 ## Bob Prose

@@ -137,7 +137,7 @@ charge (older output said `charged <row date>`); a focus ring appears, and
 plugin-off still shows 🔁.
 
 Live Preview (off the cursor line), Reading view, and Queue Cards also paint
-state-aware flag chips for `[[<home>#^<id>|⚑]]`: amber `⚑ <title>` for open
+flag chips for `[[<home>#^<id>|⚑]]`: amber `⚑ <title>` for open
 inquiries, muted `⚑ ✓` / `⚑ ✕` when closed, dashed `⚑ missing?` when
 unresolved, and bare `⚑` tooltips for manual marks. Click opens the task
 (`⌘`-click in a new tab; mobile uses `metadataCache`); while bank marks are
@@ -220,8 +220,7 @@ use local calendar days: `d[-]<N>` expands to the bare ISO date, while `D[-]<N>`
 expands to the emphasized local date, an em dash, and trailing space, cursor
 after it. One isolated `-` before the cursor expands to an em dash plus
 trailing space; suffix whitespace is left alone, and `--`, `---`, and longer
-runs are untouched so thematic breaks, frontmatter delimiters, and other
-multi-hyphen text keep normal Tab behavior.
+runs keep normal Tab behavior.
 
 ### Calendar-aware starts
 
@@ -235,9 +234,9 @@ touching or overlapping follower on its clock. The occupied span adds
 range, early start, and far-run warning. `+15` after Standup 1000-1030 bridges
 to a 1045 1:1; `se` at 11:25 for lunch with `-30 +15` writes `(**1130-1315**)`.
 A run never bridges clocks; a late join starts where the latest closed session
-ended. A run starting more than 25 minutes away still writes its future start
-with a `pomodoro_event_run_later` Notice naming the `se5` escape hatch, with
-the buffer label on a buffered first event.
+ended. A run starting more than 25 minutes away still writes its future start;
+a `pomodoro_event_run_later` Notice names the `se5` escape hatch and any
+first-event buffer.
 In `<X>`, `+` starts later like `-` starts earlier (bare sign: one unit); `se+0` and two signs never expand, counted spans stay explicit, and fit drafts keep the sign.
 
 #### Which clock a session is on
@@ -264,7 +263,7 @@ other-note links read the linked task line from the home-chip source cache, so
 an unread note is unresolved. A MEET with a nonempty event run uses the run's
 clock (future lineup events are queue, not participation); MEET without a run
 and every other session use their lineup. If an off-clock link remains worked,
-a `pomodoro_clock_mixed` Notice explains it.
+a `pomodoro_clock_mixed` Notice says so.
 
 Starting, extending, or shifting a non-MEET session warns if its span newly
 overlaps an open Event Task outside its lineup; e.g. `⚠ BOB 1150-1215 runs 15m
@@ -276,8 +275,8 @@ start. Starting mid-meeting stays quiet. Warnings cover `se<X>` + Tab,
 `[off::]` stays `[off::]`, bare spans become `[off::]`, both keys resolve to
 `[t::]`); `N\o` / `N\O` shift time and preserve keys byte-for-byte.
 `Ctrl+Enter` restamps a closed row from retained links (see Task Status Cycler).
-Timed close classifies Event Task links by meeting span, so lunch still closes
-when its MEET session ends even if the `+15` buffer continues.
+Timed close classifies Event Task links by meeting span, so lunch closes with
+its MEET session even if the `+15` buffer continues.
 
 The live `bob-plan` block shows on-clock `TODAY 7/10` links (off-clock links
 uncapped; tooltip lists per-type counts and omitted off-clock count),
@@ -602,14 +601,13 @@ Every `Toggle …` command above is session-only (default on), restoring
 unmarked rendering. The jump and open commands (`Jump to
 current Pomodoro line` on `Ctrl+9`, `Go to today's Task Link`, `Open today's
 daily note`, `Open Stats`, `Open Reading Board`) are the only ones with
-lasting effects; `Ctrl+9` is the only registered default hotkey.
+lasting effects.
 
-`Toggle Day stats` hides or restores the automatic Day strip above the
-`bob-plan` badges for the session, never removing an explicit
+`Toggle Day stats` hides or restores the automatic Day strip, never an explicit
 `bob-day-stats` fence.
 
-`Toggle Day ribbon` hides or restores the shared day ribbon for the session,
-leaving GAPS available. See `stats.day_ribbon` in bob-cli
+`Toggle Day ribbon` hides or restores the shared day ribbon, leaving GAPS
+available. See `stats.day_ribbon` in bob-cli
 `docs/reference/configuration.md` (default on).
 
 `Toggle Task Link frees marks` and `Toggle Task Link keep-moving marks` hide
@@ -622,7 +620,7 @@ event painting; it marks closed rows and past daily notes too.
 `Toggle Task Link event times` hides or restores the Event time pill beside
 ledger Task Links pointing at one of the note's Event Tasks, in Live
 Preview and Reading view. The pill reuses calendar Event painting, so that
-toggle must also be on; no vault text is written.
+toggle must also be on.
 
 `Toggle blocked-reason marks` controls the display-only marks on canonical
 Blocked `#task` rows. Live Preview reads the editor's current text, keeps

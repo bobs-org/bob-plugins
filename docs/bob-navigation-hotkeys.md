@@ -137,9 +137,9 @@ including `type` and `status`. A notice warns if cached `type` lacks `[[project]
 Blocks, Links, and Linked from. A Task Link targets its linked task; dependency,
 relation, and requirement lines target their owner. Palette still opens Schema
 and Record Cards; `Space` leaves those to `=`. Links and Linked from start Open;
-`⌘X` on macOS or `Ctrl+X` elsewhere toggles Closed, with scope preserved
-through `~` / `=` flips and the relation-label and Add Block ID stages. The four stages use `⌃B` / `⌃⇧B` / `⌃L` /
-`⌃⇧L` to set the pair's tie. `g` opens Tags.
+`⌘X` (`Ctrl+X` off macOS) toggles Closed; see
+[scope](task-relations.md#linking-from-the-task-card). The four stages use
+`⌃B` / `⌃⇧B` / `⌃L` / `⌃⇧L` to set the pair's tie. `g` opens Tags.
 
 ## Mail Close Card
 
@@ -177,8 +177,8 @@ pane bottom when the pane is narrow or short. The map never takes focus, keys,
 or clicks: any key, edit, foreign cursor move, click, pane switch, or file
 change dismisses it, while wheel scrolling never does. A jump made with Ctrl
 held keeps the same card until Ctrl release (or a 6 s cap), then it lingers
-2 s and fades; the `Show section map` command peeks the map with no cursor
-move and no timer until activity dismisses it. A `role="status"` live region
+2 s and fades; the `Show section map` command peeks the map, without moving the
+cursor, until activity dismisses it. A `role="status"` live region
 announces one coalesced sentence once presses settle (`Section 5 of 12, Live
 preview; next Completion; previous Capture grammar`, plus `wrapped to the top`
 on wraps). Out of scope: headings hidden by decorations or folding, counted
@@ -258,8 +258,8 @@ merged source Pomodoro, its name sheds that type and keeps the base type.
 the selected open merged Pomodoro by type in one undoable edit. Each
 top-level Task Link subtree whose task's effective type is split moves into a
 new planned `- [ ] () — T` entry directly below the source, in name order,
-and the source keeps the remaining types; a split entry is still created when
-a type has no links. Two types split the right one immediately (`Split FIX
+even when a type has no links; the source keeps the remaining types. Two types
+split the right one immediately (`Split FIX
 out of BUILD + FIX · 2 tasks → FIX below`); three or more open a picker
 titled `Split BUILD + FIX + READ` with a `BUILD stays` header, a preselected
 `All · FIX, READ` row, one row per merged-in type with its hue swatch and
@@ -269,11 +269,10 @@ applies the marked or highlighted row, and `Esc` cancels. Closed
 entries, MEET entries, single-type entries (`BUILD has one type — nothing to
 split`), and containers (`LATER holds any type — nothing to split`) are
 refused with a notice and no edit. The **Bob: Split Pomodoro by type**
-(`split-pomodoro-by-type`) palette command does the same with no default
-hotkey.
+palette command does the same.
 
-The **Bob: Task types** command (no default hotkey) opens the type manager,
-with Active, Hidden, Possible duplicates, and All views on `Tab`.
+The **Bob: Task types** command opens the type manager, with Active, Hidden,
+Possible duplicates, and All views on `Tab`.
 Collision hints sit on top; rows carry today, hidden, pinned, exempt, hue, and
 reappeared badges. `Ctrl+D` hides or restores the selected type, `Enter`
 offers rename, color, hide, and occurrences, and single keys (`r`/`c`/`h`/`o`
@@ -474,9 +473,8 @@ stage to the choices; a second Esc writes nothing. If the card is
 unavailable, the single keep uses the reason prompt and combined log write.
 Counted `N<Alt+F>` and Task Link sessions show one Keep reason prompt when
 counted keeps are present; one Enter submits it, writing one rung-qualified
-entry per counted target. Ready at-limit targets still skip unstamped and
-unlogged with `N needs a decision`; duplicate Task Links to the same source
-are handled once.
+entry per counted target. Ready at-limit targets skip unstamped and unlogged
+with `N needs a decision`; duplicate Task Links count once.
 
 Desktop `Ctrl+Enter` on a planned task or link may offer
 [Took](task-status-cycler.md#recording-time-with-the-took-card) after Mail
@@ -495,7 +493,7 @@ once. Only `Alt+N` also advances from any due row, excluding PRE/POST and
 RECURRING.
 
 An unprioritized row previews `Alt+P set P1 · 2–7d`. `↑`/`↓` and
-`Ctrl+N`/`Ctrl+P` move the successor picker's highlight without marking. In the successor picker,
+`Ctrl+N`/`Ctrl+P` move the successor picker's highlight without marking. There,
 `Tab` toggles and advances; empty-filter `Space` toggles in place; filtered
 `Space` types. `Ctrl+Shift+Enter` retargets via Block ID Prompt in order;
 cancel or unavailable/changed sources preserve overrides, marks, and

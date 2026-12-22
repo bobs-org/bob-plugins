@@ -133,10 +133,13 @@ also covers Event Tasks from daily notes:
 each one is named `HHMM-HHMM Title`, equal-score meetings list newest day
 first, and typing `events` narrows the list to meetings. An empty Closed
 filter uses the same close order; closed Event Tasks outside the owner's note
-are not listed. When an active scope has no match, a nonselectable message
-offers the matching count in the other scope, for example
+are not listed. Linked from Closed lists only editable closed tasks in living
+notes, never `done/` archives or daily notes. When an active scope has no
+match, a nonselectable message offers the matching count in the other scope, for example
 `No open tasks match “q” · ⌘X shows 2 closed`. If neither scope matches, it
-says `No tasks match “q”`. The stages never merge history on a miss. `↵` links (or
+says `No tasks match “q”`. The stages never merge history on a miss. See the
+[Task picker scope](https://bobs-org.github.io/capture/#task-picker-scope)
+contract. `↵` links (or
 unlinks on CURRENT), `⌃↵` opens the relation field (or relabels on CURRENT),
 `⇥` marks several, and id-less targets run the block-ID prompt once on apply.
 An Event Task in the previous daily note links with no mirror, plus the suffix

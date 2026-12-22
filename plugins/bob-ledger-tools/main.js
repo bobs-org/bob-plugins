@@ -10601,6 +10601,14 @@ function todayBadgeTone(budget) {
   }
 }
 
+// The TODAY meter as one comparable key: empty while the badge has no tone.
+// Two budgets with one key paint the same badge, footer meter, and `t` mark.
+function todayBudgetMeterKey(budget) {
+  return todayBadgeTone(budget) === null
+    ? ""
+    : `${budget.links.count}/${budget.links.cap}`;
+}
+
 function workToneClass(tone) {
   if (typeof tone !== "string" || !tone) {
     return "";
@@ -18006,6 +18014,44 @@ const TODAY_WALKER_FOOTER_HUES = new Set([
   "aqua", "blue", "green", "magenta", "orange", "red", "violet", "yellow",
 ]);
 
+// Label shared byte-for-byte with `bob walks` (`docs/walks.md` in bob-cli).
+// Empty unless the TODAY badge is red.
+function walkerFooterTodayAttentionLabel(budget) {
+  if (todayBadgeTone(budget) !== "red") return "";
+  const { count, cap } = budget.links;
+  return `Today: ${count}/${cap} links · ${count - cap} over limit`;
+}
+
+// Push the red TODAY badge through nav `api.walkMode` v9. It reads the cached
+// budget for the current day and path only: no queue build, Tasks read, or
+// disk access. Never throws; older nav gets no call.
+function walkerFooterPushTodayAttention(plugin, route, now = new Date()) {
+  try {
+    const api = plugin && typeof plugin.dependencyNavApi === "function"
+      ? plugin.dependencyNavApi()
+      : null;
+    const walkMode = api && api.walkMode;
+    if (
+      !walkMode ||
+      !(Number(walkMode.version) >= 9) ||
+      typeof walkMode.setAttention !== "function"
+    ) {
+      return;
+    }
+    const ready = Boolean(route) && !route.legacy &&
+      typeof plugin.isTodayCacheReady === "function" &&
+      plugin.isTodayCacheReady(now) === true;
+    const label = ready
+      ? walkerFooterTodayAttentionLabel(plugin.todayCache.budgetSummary)
+      : "";
+    walkMode.setAttention("t", label
+      ? { tier: "over", label: route.mode === "t" ? label : `${label} — click to show` }
+      : null);
+  } catch (_error) {
+    // A stale or throwing nav listener never blocks footer painting.
+  }
+}
+
 function todayWalkerFooterNextWake(value) {
   const text = String(value || "");
   const match = /T(\d{2}):(\d{2})/.exec(text) || /^(\d{2}):(\d{2})$/.exec(text);
@@ -18204,23 +18250,28 @@ function todayWalkerFooterView(snapshot, options = {}) {
       footerGroups = todayWalkerFooterOccupiedGroups(groups);
     } else {
       mode = "clear";
-      footerMeter = "";
-      footerMeterTone = "";
-      meterOver = false;
-      if (counts.hasSection !== true) {
-        dueText = "No plan yet";
+      const unresolved = Number.isInteger(counts.unresolved) && counts.unresolved > 0
+        ? counts.unresolved
+        : 0;
+      const unresolvedHint = unresolved === 0
+        ? ""
+        : unresolved === 1 ? "1 link unresolved" : `${unresolved} links unresolved`;
+      if (counts.hasSection === true && over) {
+        // Unresolved and prose links count toward the limit but are not walk
+        // stops, so keep the red meter and offer no landing.
+        dueText = "No walkable tasks";
+        contextText = snoozed > 0 ? `⏰ ${snoozed} snoozed` : "";
+        hintText = unresolvedHint || (snoozed > 0 ? nextWake : "");
       } else {
-        dueText = "Today clear";
-        if (snoozed > 0) {
-          contextText = `⏰ ${snoozed} snoozed`;
-          hintText = nextWake;
+        footerMeter = "";
+        footerMeterTone = "";
+        meterOver = false;
+        if (counts.hasSection !== true) {
+          dueText = "No plan yet";
         } else {
-          const unresolved = Number.isInteger(counts.unresolved) && counts.unresolved > 0
-            ? counts.unresolved
-            : 0;
-          hintText = unresolved > 0
-            ? (unresolved === 1 ? "1 link unresolved" : `${unresolved} links unresolved`)
-            : "]w pulls from lanes";
+          dueText = "Today clear";
+          contextText = snoozed > 0 ? `⏰ ${snoozed} snoozed` : "";
+          hintText = snoozed > 0 ? nextWake : unresolvedHint || "]w pulls from lanes";
         }
       }
     }
@@ -61882,6 +61933,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         this.readyLastDay = day;
         this.refreshReadyBadges(now);
         this.refreshDashboardLaneBadges(now);
+        this.todayBudgetStale = true;
         this.schedulePlanBlockRerender();
         try {
           if (typeof this.scheduleFreshnessStatusBar === "function") {
@@ -62218,6 +62270,23 @@ class BobLedgerToolsTodayWalkMixin {
 }
 // ---- src/181-plugin-plan-budget-off-clock.js ----
 class BobLedgerToolsPlanBudgetOffClockMixin {
+  // Caps, exemptions, and late-loading task clocks move the TODAY meter while
+  // the daily note stays put. Those paths set `todayBudgetStale` and schedule
+  // the plan-block repaint; it rereads the cached budget here, so the footer
+  // and the `t` mark settle on the count the badge shows.
+  refreshStaleTodayBudget() {
+    if (this.todayBudgetStale !== true) {
+      return false;
+    }
+    this.todayBudgetStale = false;
+    try {
+      void this.refreshTodayCacheFromDaily();
+    } catch (error) {
+      // The next daily-note or metadata event refreshes the budget.
+    }
+    return true;
+  }
+
   planBudgetOffClockPredicate(dailyPath, content, planCaps) {
     try {
       const sourcePath = String(dailyPath || "");
@@ -87748,6 +87817,9 @@ class BobLedgerToolsFreshnessStatusMixin {
               if (Number(walkMode.version) >= 5) {
                 walkMode.setAttention("w", null);
               }
+              if (Number(walkMode.version) >= 9) {
+                walkMode.setAttention("t", null);
+              }
             } catch (error) {
               // Unload clearing never throws.
             }
@@ -88013,6 +88085,9 @@ class BobLedgerToolsFreshnessStatusMixin {
     try {
       const route = walkerFooterWalkMode(this);
       const contextOnly = options && options.contextOnly === true;
+      // Reads only the cached budget, so push before any early return or
+      // Tasks-dependent work.
+      walkerFooterPushTodayAttention(this, route);
       let attentionMemo = this.freshnessMemo;
       if (!contextOnly || !attentionMemo) {
         try {
@@ -246684,6 +246759,7 @@ class BobLedgerToolsTaskThemeApiMixin {
             // Keep-moving marks may be disabled or unavailable.
           }
           try {
+            self.todayBudgetStale = true; // A late task clock can move the meter.
             if (typeof self.schedulePlanBlockRerender === "function") {
               self.schedulePlanBlockRerender();
             }
@@ -265046,7 +265122,8 @@ class BobLedgerToolsTodayLocationMixin {
   // re-read via TODAY_RELOAD_EVENT and bob-plan blocks re-render (debounced).
   // Becoming ready for today (even with no TODAY items) schedules that refresh,
   // so daily section badges can leave `–`. Details-only changes refresh Today
-  // marks without a Tasks reload. Returns true when membership keys changed.
+  // marks, and meter-only changes repaint the footer, without a Tasks reload.
+  // Returns true when membership keys changed.
   rebuildTodayCache(content, dailyPath, now = new Date()) {
     if (!this.todayCache || !(this.todayCache.rank instanceof Map)) {
       this.todayCache = emptyTodayCache();
@@ -265066,6 +265143,7 @@ class BobLedgerToolsTodayLocationMixin {
       typeof this.todayCache.detailsSignature === "string"
         ? this.todayCache.detailsSignature
         : "";
+    const previousMeter = todayBudgetMeterKey(this.todayCache.budgetSummary);
     const previousReadySame =
       wasReady &&
       previousDate === this.todayLocalDate(clock) &&
@@ -265139,6 +265217,8 @@ class BobLedgerToolsTodayLocationMixin {
           // Marks refresh is best-effort; the cache is still correct.
         }
       }
+    } else if (todayBudgetMeterKey(fields.budgetSummary) !== previousMeter) {
+      this.scheduleFreshnessStatusBar();
     }
     return changed;
   }
@@ -265291,6 +265371,7 @@ class BobLedgerToolsTodayLocationMixin {
   }
 
   rerenderPlanBlocks() {
+    this.refreshStaleTodayBudget();
     if (!this.planBlockViews) {
       try {
         this.refreshReadyBadges(new Date());
@@ -308142,8 +308223,11 @@ try {
       todayHasPomodorosSection,
       todayBuildCacheMeta,
       todayCacheFields,
+      todayBudgetMeterKey,
       todayWalkQueueFromTasks,
       todayWalkTaskKey,
+      walkerFooterPushTodayAttention,
+      walkerFooterTodayAttentionLabel,
     });
   }
 } catch (error) {

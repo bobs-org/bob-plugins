@@ -140,6 +140,9 @@ class BobLedgerToolsFreshnessStatusMixin {
               if (Number(walkMode.version) >= 5) {
                 walkMode.setAttention("w", null);
               }
+              if (Number(walkMode.version) >= 9) {
+                walkMode.setAttention("t", null);
+              }
             } catch (error) {
               // Unload clearing never throws.
             }
@@ -405,6 +408,9 @@ class BobLedgerToolsFreshnessStatusMixin {
     try {
       const route = walkerFooterWalkMode(this);
       const contextOnly = options && options.contextOnly === true;
+      // Reads only the cached budget, so push before any early return or
+      // Tasks-dependent work.
+      walkerFooterPushTodayAttention(this, route);
       let attentionMemo = this.freshnessMemo;
       if (!contextOnly || !attentionMemo) {
         try {

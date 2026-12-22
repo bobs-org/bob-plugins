@@ -820,6 +820,7 @@ class BobLedgerToolsTaskThemeApiMixin {
             // Keep-moving marks may be disabled or unavailable.
           }
           try {
+            self.todayBudgetStale = true; // A late task clock can move the meter.
             if (typeof self.schedulePlanBlockRerender === "function") {
               self.schedulePlanBlockRerender();
             }

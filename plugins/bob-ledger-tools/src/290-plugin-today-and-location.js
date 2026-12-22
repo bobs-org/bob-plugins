@@ -54,7 +54,8 @@ class BobLedgerToolsTodayLocationMixin {
   // re-read via TODAY_RELOAD_EVENT and bob-plan blocks re-render (debounced).
   // Becoming ready for today (even with no TODAY items) schedules that refresh,
   // so daily section badges can leave `–`. Details-only changes refresh Today
-  // marks without a Tasks reload. Returns true when membership keys changed.
+  // marks, and meter-only changes repaint the footer, without a Tasks reload.
+  // Returns true when membership keys changed.
   rebuildTodayCache(content, dailyPath, now = new Date()) {
     if (!this.todayCache || !(this.todayCache.rank instanceof Map)) {
       this.todayCache = emptyTodayCache();
@@ -74,6 +75,7 @@ class BobLedgerToolsTodayLocationMixin {
       typeof this.todayCache.detailsSignature === "string"
         ? this.todayCache.detailsSignature
         : "";
+    const previousMeter = todayBudgetMeterKey(this.todayCache.budgetSummary);
     const previousReadySame =
       wasReady &&
       previousDate === this.todayLocalDate(clock) &&
@@ -147,6 +149,8 @@ class BobLedgerToolsTodayLocationMixin {
           // Marks refresh is best-effort; the cache is still correct.
         }
       }
+    } else if (todayBudgetMeterKey(fields.budgetSummary) !== previousMeter) {
+      this.scheduleFreshnessStatusBar();
     }
     return changed;
   }
@@ -299,6 +303,7 @@ class BobLedgerToolsTodayLocationMixin {
   }
 
   rerenderPlanBlocks() {
+    this.refreshStaleTodayBudget();
     if (!this.planBlockViews) {
       try {
         this.refreshReadyBadges(new Date());

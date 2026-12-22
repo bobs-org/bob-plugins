@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.189.0 |
+| Version | 1.190.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), and ledger navigation. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -299,12 +299,10 @@ A synchronous cache rebuilds on layout ready, daily-note change, create,
 delete, rename, and local midnight; changed Today keys reload open Tasks queries
 through `reload-open-search-results`. Caps come from shared `plan:` settings
 (`max_next`, `max_pending`, `max_ready`, `max_ready_per_note`; legacy
-`max_now` remains accepted), with built-in defaults for missing/invalid values.
-The block rerenders on daily-note/Tasks-cache changes; missing note, Pomodoros,
-or Tasks shows `–`, never an error.
+`max_now` remains accepted), with built-in defaults.
+The block rerenders on daily-note/Tasks-cache changes; missing data shows `–`.
 
-The walker footer follows `s/t/w/n/b` through nav `api.walkMode` v1 (`t` requires
-`walkMode` v8). Review `s`
+The walker footer follows `s/t/w/n/b` through nav `api.walkMode` v1. Review `s`
 attention means `]s` has rows (including ROTTEN/POST); its hue is the first due
 group (PRE/POST cyan, ROTTEN orange). Its label gives walk/commitment counts
 or `commitments done`; the gated panel lists remaining groups (TICK splits
@@ -314,29 +312,30 @@ final. TICK rows show tinted `Alt+P` (red on cancel). Today `t` uses
 `api.todayWalk` v1 / `walkMode` v8. Task rows show `Today r/N`,
 Pomodoro name/rank, wrap-ordered groups, priority detail, and blocked/done hints.
 Daily `## Pomodoros` links and headers show `]] open task` / `]] enter`; off-task
-shows `]] next` plus the `Alt+P` preview. `data-theme-hue` gives context and
-group tokens contrast-normalized color across all eight hues; exempt/unnamed
-stay neutral. Meter: over-cap links, snoozed count, or `1 session` /
-`M sessions`. Empty states show `No plan yet` / `Today clear` with
-wake/unresolved details. It hides while unready; detail/theme changes repaint
+shows `]] next` plus the `Alt+P` preview. `data-theme-hue` colors context and
+group tokens in eight contrast-normalized hues; exempt/unnamed stay neutral.
+Meter: over-cap links, snoozed count, or `1 session` / `M sessions`. Empty
+states show `No plan yet` / `Today clear` with wake/unresolved details; a red
+TODAY keeps its meter and says `No walkable tasks`. It hides while unready; budget/detail/theme changes repaint
 without Tasks reload. Groups shed end-first; clicks run
-`repeat-next-bracket-walk`. It stays attention-free. Lane `w` uses `api.laneWalk` v2 counts,
-position, `Lanes clear` / `REVIEW n` / `No Pending…`, and red `n/cap` over
-tokens while keeping over-limit lanes visible. `Lanes` acts like `]]`; counts
-never filter. Nav `api.walkMode` v5 receives red attention for any over-limit
-lane. Ledger sends [`s`/`w`/`b` attention](https://bobs-org.github.io/walks/),
-also mirrored by Mac Capture. The `n` compass (`walkMode.links()` v7) paints
-skip-mark arms, context, and `]}`/`]n` hints, shedding end-first; on tree notes
-the arms name parents. The matching rail docks as the card's floor. The `b` panel shows `api.bankWalk` v1 snapshot scope
+`repeat-next-bracket-walk`. `t` attention (`walkMode` v9) shows exactly while
+the TODAY badge is red, labeled `Today: 12/10 links · 2 over limit`.
+
+Lane `w` uses `api.laneWalk` v2 counts, position, `Lanes clear` / `REVIEW n` /
+`No Pending…`, and red `n/cap` tokens that stay visible. `Lanes` acts like `]]`;
+counts never filter. Any over-limit lane sends red attention (v5). The `n`
+compass (`walkMode.links()` v7) paints skip-mark arms, context, and `]}`/`]n`
+hints, shedding end-first; on tree notes the arms name parents. The rail docks
+as the card's floor. The `b` panel shows `api.bankWalk` v1 snapshot scope
 (`WAITING` amber while any row waits, otherwise calm `ALL`), planner day arms
 (`[B` / `]B`), money only for the cursor row, and an account meter: `✓ balanced`
-only when cached `bob bank list` says every account is balanced, otherwise the
-worst account's own status. It hides when unset, indexing, loading, or mobile.
-Review uses `setAttention` v3, off-`s` dots and selected-`s` ink in v6; bank
-uses per-family v4, off-`b` amber dots, and selected-`b` ink in v6. When
-`stagedFlagSummary().count > 0`, the `b` Walker Footer displays
-`⚑ N marked · Alt+F flag` in its hint slot while keeping the `[[ s t w n b ]]`
-`b` dot strictly driven by `bob walks` (`waiting > 0`).
+only when cached `bob bank list` balances every account, otherwise the worst
+account's status. It hides when unset, indexing, loading, or mobile. When
+`stagedFlagSummary().count > 0`, its hint slot shows `⚑ N marked · Alt+F flag`;
+the `b` dot still follows `waiting > 0` alone.
+
+[Attention](https://bobs-org.github.io/walks/) is a dot off its family and
+letter ink on it (v6); Mac Capture mirrors it.
 
 ## Vim `gg` reveals the note header
 
@@ -356,9 +355,9 @@ Marks are display-only; session toggles restore source rendering:
 
 - The freshness mark renders each canonical `[fresh:: YYYY-MM-DD]` stamp as a
   compact mark (`✓ today`, a draining lease ring with its age, `⟳ Nd` when due)
-  in Live Preview and rendered views. Resolution is exact or neutral: an exact
-  memo match or unanimous consensus drives the tone, otherwise the mark shows
-  only the neutral lease and never a guessed due. In source-note Live Preview
+  in Live Preview and rendered views. An exact
+  memo match or unanimous consensus drives the tone; otherwise the mark shows
+  only the neutral lease, never a guessed due. In source-note Live Preview
   and Reading view, the freshness mark tooltip adds a per-rung tally line
   (`🥀 WIP 2 · Next 1 · last Nov 28 14:32 — <reason>`) from the task's Rotten
   Log; entries written before stamps show the date alone (`last Oct 16`).

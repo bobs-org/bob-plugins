@@ -6,7 +6,8 @@
 // walkerFooterPushBankAttention — against a stub walkMode (version 6)
 // that records setAttention calls. Asserts presence, tier, and the label
 // with the plugin-only click hint stripped, so the assertion equals
-// bob's contract label byte-for-byte.
+// bob's contract label byte-for-byte. The T vectors run in
+// `test-ledger-tools-today-attention.cjs`, through the live Today cache.
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");

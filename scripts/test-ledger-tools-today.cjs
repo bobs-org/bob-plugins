@@ -880,6 +880,36 @@ test("details-only change refreshes marks without a Tasks reload", () => {
   });
 });
 
+test("a meter-only change repaints the footer without a Tasks reload", () => {
+  withMissingConfig(() => {
+    const now = new Date(2026, 9, 1, 8, 0, 0);
+    const dailyPath = todayDailyPath(now, {});
+    const triggers = [];
+    const app = makeTodayApp({ files: {}, targets: { a: "a.md" }, triggers });
+    const plugin = new LedgerToolsPlugin(app, {});
+    plugin.onload();
+    try {
+      const calls = [];
+      plugin.scheduleTodayMarksRefresh = () => calls.push("marks");
+      plugin.schedulePlanBlockRerender = () => calls.push("plan");
+      plugin.scheduleFreshnessStatusBar = () => calls.push("footer");
+      const ledger = (ghosts) => `## Pomodoros\n\n- [ ] () — BLOG\n    - [[a#^x]]\n${
+        Array.from({ length: ghosts }, (_, index) => `    - [[ghost#^g${index}]]\n`).join("")}`;
+      plugin.rebuildTodayCache(ledger(0), dailyPath, now);
+      for (const [ghosts, expected] of [[1, ["footer"]], [1, []], [14, ["footer"]], [0, ["footer"]]]) {
+        triggers.length = 0;
+        calls.length = 0;
+        assert.equal(plugin.rebuildTodayCache(ledger(ghosts), dailyPath, now), false);
+        assert.equal(plugin.todayCache.budgetSummary.links.count, ghosts + 1);
+        assert.deepEqual(triggers, [], `${ghosts} unresolved links never reload Tasks`);
+        assert.deepEqual(calls, expected, `${ghosts} unresolved links`);
+      }
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
 test("entered stamps only when the cache was already ready, then prune", () => {
   withMissingConfig(() => {
     const now = new Date(2026, 9, 1, 8, 0, 0);

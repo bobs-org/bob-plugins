@@ -724,11 +724,14 @@ selected-family attention as letter ink and other attention as a dot. v7
 `nextGroup`, `group`, `groupNone`, and `groupConflict`, plus `source`,
 `state`, and `ghostReason` on step stops, and additively returns `route`,
 `kind`, `lane`, `parent` (the provider's `step.parent`), and `stepNone`,
-each null when absent. v8 adds the attention-free `t` today-walk family:
-`current()` returns `"s" | "t" | "w" | "n" | "b" | null`, `select("t")`
-switches to `t`, and `setAttention` keeps strictly `"s" | "w" | "b"` (rejecting
-`"t"` with `{ ok: false, reason: "invalid-type" }`). Feature-detect the
-required `walkMode.version` before using each family.
+each null when absent. v8 adds the `t` today-walk family: `current()` returns
+`"s" | "t" | "w" | "n" | "b" | null`, and `select("t")` switches to `t`. v9
+lets `setAttention` mark `t`. `setAttention(type, { tier, label } | null)` sets
+or clears one of `"s" | "t" | "w" | "b"` and leaves the others, the selected
+family, and the walk-mode doorbell alone; `"n"` returns
+`{ ok: false, reason: "invalid-type" }`, and so does `"t"` before v9.
+Ledger Tools sends `t` `{ tier: "over" }` only while the TODAY badge is red.
+Feature-detect the required `walkMode.version` before using each family.
 
 ## Task Status Cycler
 

@@ -64,6 +64,14 @@ function todayBadgeTone(budget) {
   }
 }
 
+// The TODAY meter as one comparable key: empty while the badge has no tone.
+// Two budgets with one key paint the same badge, footer meter, and `t` mark.
+function todayBudgetMeterKey(budget) {
+  return todayBadgeTone(budget) === null
+    ? ""
+    : `${budget.links.count}/${budget.links.cap}`;
+}
+
 function workToneClass(tone) {
   if (typeof tone !== "string" || !tone) {
     return "";

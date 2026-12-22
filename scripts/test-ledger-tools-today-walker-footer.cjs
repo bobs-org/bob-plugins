@@ -150,6 +150,43 @@ test("off-task, one-session, snoozed, over-cap, and calm empty states are explic
   assert.equal(todayWalkerFooterNextWake("14:35"), "next 14:35");
 });
 
+test("a red budget with no walkable task keeps its meter and invents no landing", () => {
+  const empty = (counts) => todayWalkerFooterView(
+    { available: true, entries: [], groups: [], counts: { hasSection: true, linksCount: 3, linksCap: 2, linksOver: true, ...counts } },
+    { navVersion: 9 },
+  );
+  const unresolved = empty({ unresolved: 3 });
+  assert.equal(unresolved.dueText, "No walkable tasks");
+  assert.equal(unresolved.contextText, "");
+  assert.equal(unresolved.hintText, "3 links unresolved");
+  assert.equal(unresolved.meterText, "3/2 links");
+  assert.equal(unresolved.meterTone, "warn");
+  assert.equal(unresolved.meterOver, true);
+  assert.equal(unresolved.current, null);
+  assert.equal(unresolved.walk, 0);
+  assert.equal(unresolved.ariaLabel, "No walkable tasks · 3/2 links · 3 links unresolved");
+  assert.equal(empty({ unresolved: 1 }).hintText, "1 link unresolved");
+  assert.equal(empty({}).hintText, "", "prose links alone get no landing hint");
+  const snoozed = empty({ snoozed: 2, nextWakeAt: "2026-12-19T14:35:00Z" });
+  assert.equal(snoozed.contextText, "⏰ 2 snoozed");
+  assert.equal(snoozed.hintText, "next 14:35");
+  assert.equal(empty({ snoozed: 2, unresolved: 1, nextWakeAt: "2026-12-19T14:35:00Z" }).hintText, "1 link unresolved");
+
+  const host = new Node();
+  const parts = freshnessFooterPaint(host, unresolved);
+  assert.ok(parts.meter.classes.has("bob-freshness-meter-over"));
+
+  // At the cap, or with no section, the ordinary empty states stay.
+  const full = empty({ linksCount: 2, linksOver: false, unresolved: 2 });
+  assert.equal(full.dueText, "Today clear");
+  assert.equal(full.meterText, "");
+  assert.equal(full.meterOver, false);
+  const noPlan = empty({ hasSection: false });
+  assert.equal(noPlan.dueText, "No plan yet");
+  assert.equal(noPlan.meterText, "");
+  assert.equal(noPlan.meterOver, false);
+});
+
 test("loading stays hidden; paint applies context/group hues and red over-meter", () => {
   assert.deepEqual(todayWalkerFooterView({ available: false }, { navVersion: 8 }), freshnessFooterHiddenView());
   const snapshot = queue();

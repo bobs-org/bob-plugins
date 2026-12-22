@@ -217,10 +217,12 @@ function buildCases(helpers) {
   }
   const allDots = {
     s: { tier: "pre", label: "Review: 9 due · 5 commitments — PRE first; click to show" },
+    t: { tier: "over", label: "Today: 12/10 links · 2 over limit — click to show" },
     w: { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" },
     b: { tier: "waiting", label: "Bank: 3 waiting · oldest Nov 14 — click to show" },
   };
-  cases.push({ id: "all-dots-n", title: "all three dots on mode n", html: renderIndicator(helpers, "n", allDots).html });
+  cases.push({ id: "all-dots-n", title: "all four dots on mode n", html: renderIndicator(helpers, "n", allDots).html });
+  cases.push({ id: "t-dot-s", title: "t dot alone on mode s", html: renderIndicator(helpers, "s", { t: allDots.t }).html });
   cases.push({ id: "w-dot-s", title: "w dot alone on mode s", html: renderIndicator(helpers, "s", { w: allDots.w }).html });
   cases.push({ id: "sb-on-w", title: "mode w with s and b dots", html: renderIndicator(helpers, "w", { s: allDots.s, b: allDots.b }).html });
   for (const tier of ["pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"]) {
@@ -241,6 +243,16 @@ function buildCases(helpers) {
     });
   }
   cases.push({
+    id: "ink-t-over",
+    title: "mode t with over ink",
+    html: renderIndicator(helpers, "t", { t: { tier: "over", label: "Today: 12/10 links · 2 over limit" } }).html,
+  });
+  cases.push({
+    id: "ink-t-all-attention",
+    title: "mode t with all four attentions",
+    html: renderIndicator(helpers, "t", { ...allDots, t: { tier: "over", label: "Today: 12/10 links · 2 over limit" } }).html,
+  });
+  cases.push({
     id: "ink-w-over",
     title: "mode w with over ink",
     html: renderIndicator(helpers, "w", { w: { tier: "over", label: "Lanes over limit: WIP 12/10" } }).html,
@@ -252,9 +264,10 @@ function buildCases(helpers) {
   });
   cases.push({
     id: "ink-s-all-attention",
-    title: "mode s with all three attentions",
+    title: "mode s with all four attentions",
     html: renderIndicator(helpers, "s", {
       s: { tier: "new", label: "Review: 9 due · 5 commitments — NEW first" },
+      t: allDots.t,
       w: allDots.w,
       b: allDots.b,
     }).html,
@@ -493,7 +506,7 @@ async function main() {
         }
       }
       const requiredInkCases = ["pre", "new", "projects", "pending", "next", "recurring", "tickler"].map((tier) => `ink-s-${tier}`)
-        .concat(["ink-w-over", "ink-b-waiting", "ink-s-all-attention"]);
+        .concat(["ink-t-over", "ink-t-all-attention", "ink-w-over", "ink-b-waiting", "ink-s-all-attention"]);
       for (const id of requiredInkCases) {
         const item = measurements.find((measurement) => measurement.id === id);
         if (!item || item.inkContrast.length === 0) failures.push(`${theme}/${id}: expected an ink contrast measurement`);

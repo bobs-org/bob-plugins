@@ -636,11 +636,11 @@ function createDoorbellPlugin({ storage = new Map(), trigger = null } = {}) {
   return { plugin, commands, storage, events };
 }
 
-test("walkMode v8 api is versioned and the top-level api version is unchanged", () => {
+test("walkMode v9 api is versioned and the top-level api version is unchanged", () => {
   const { plugin } = createDoorbellPlugin();
   assert.equal(plugin.api.version, 3);
   assert.ok(plugin.api.walkMode);
-  assert.equal(plugin.api.walkMode.version, 8);
+  assert.equal(plugin.api.walkMode.version, 9);
   assert.equal(
     WALK_MODE_DOORBELL_EVENT,
     "bob-navigation-hotkeys:walk-mode",
@@ -747,9 +747,9 @@ test("a throwing workspace trigger never breaks recording or selection", () => {
   assert.equal(plugin.api.walkMode.current(), "w");
 });
 
-test("walkMode v8 degrades with a null plugin", () => {
+test("walkMode v9 degrades with a null plugin", () => {
   const api = createWalkModeApi(null);
-  assert.equal(api.version, 8);
+  assert.equal(api.version, 9);
   assert.ok(Object.isFrozen(api));
   assert.equal(api.current(), null);
   assert.deepEqual(api.select("s"), { ok: false, reason: "unavailable" });
@@ -767,7 +767,10 @@ test("walkMode.setAttention validates type and value", () => {
   const { plugin } = createDoorbellPlugin();
   const api = plugin.api.walkMode;
   assert.deepEqual(api.setAttention("w", { tier: "over", label: "x" }), { ok: true });
-  assert.deepEqual(api.setAttention("n", null), { ok: false, reason: "invalid-type" });
+  assert.deepEqual(api.setAttention("t", { tier: "over", label: "x" }), { ok: true });
+  for (const value of [null, { tier: "over", label: "x" }]) {
+    assert.deepEqual(api.setAttention("n", value), { ok: false, reason: "invalid-type" });
+  }
   assert.deepEqual(api.setAttention("b", { tier: "waiting", label: "x" }), { ok: true });
   for (const bad of ["x", "", null, undefined, 1, "ss"]) {
     assert.deepEqual(api.setAttention(bad, { tier: "next", label: "x" }), {
@@ -776,8 +779,43 @@ test("walkMode.setAttention validates type and value", () => {
     }, `type ${String(bad)}`);
   }
   for (const bad of [42, "tier", [], { tier: "", label: "x" }, { tier: "next", label: "" }, { tier: "  ", label: "x" }, { tier: "next", label: "  " }, { tier: null, label: "x" }]) {
-    assert.deepEqual(api.setAttention("s", bad), { ok: false, reason: "invalid-value" }, `value ${JSON.stringify(bad)}`);
+    for (const type of ["s", "t"]) {
+      assert.deepEqual(api.setAttention(type, bad), { ok: false, reason: "invalid-value" }, `${type} value ${JSON.stringify(bad)}`);
+    }
   }
+  assert.deepEqual(plugin.bracketModeAttention.t, { tier: "over", label: "x" }, "a refused value keeps the last t mark");
+});
+
+test("setting, updating, and clearing t leaves the other marks, selection, walks, and doorbell alone", () => {
+  const { plugin, commands, storage, events } = createDoorbellPlugin();
+  const api = plugin.api.walkMode;
+  const walks = [];
+  for (const walk of ["jumpToDueTask", "jumpToTodayTask", "jumpToLaneTask", "openLabeledBodyLink", "jumpToBankRow"]) {
+    plugin[walk] = () => {
+      walks.push(walk);
+      return true;
+    };
+  }
+  const others = {
+    s: { tier: "next", label: "Review: 9 due" },
+    w: { tier: "over", label: "Lanes over limit: WIP 12/10" },
+    b: { tier: "waiting", label: "Bank: 3 waiting" },
+  };
+  for (const [type, value] of Object.entries(others)) assert.deepEqual(api.setAttention(type, value), { ok: true });
+  for (const selected of ["w", "t"]) {
+    assert.deepEqual(api.select(selected), { ok: true });
+    const before = events.length;
+    for (const label of ["Today: 11/10 links · 1 over limit", "Today: 12/10 links · 2 over limit", null, null]) {
+      assert.deepEqual(api.setAttention("t", label && { tier: "over", label }), { ok: true });
+      assert.deepEqual(plugin.bracketModeAttention, label ? { ...others, t: { tier: "over", label } } : others);
+      assert.equal(api.current(), selected);
+      assert.equal(storage.get(BRACKET_REPEAT_STORAGE_KEY), selected);
+    }
+    assert.equal(events.length, before, "attention never rings the walk-mode doorbell");
+  }
+  assert.deepEqual(walks, []);
+  command(commands, "repeat-next-bracket-walk").callback();
+  assert.equal(walks.length, 1, "repeat still walks the selected family once");
 });
 
 test("walkMode.setAttention clears, normalizes, freezes, and never throws", () => {

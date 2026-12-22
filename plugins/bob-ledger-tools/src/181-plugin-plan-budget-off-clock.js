@@ -1,4 +1,21 @@
 class BobLedgerToolsPlanBudgetOffClockMixin {
+  // Caps, exemptions, and late-loading task clocks move the TODAY meter while
+  // the daily note stays put. Those paths set `todayBudgetStale` and schedule
+  // the plan-block repaint; it rereads the cached budget here, so the footer
+  // and the `t` mark settle on the count the badge shows.
+  refreshStaleTodayBudget() {
+    if (this.todayBudgetStale !== true) {
+      return false;
+    }
+    this.todayBudgetStale = false;
+    try {
+      void this.refreshTodayCacheFromDaily();
+    } catch (error) {
+      // The next daily-note or metadata event refreshes the budget.
+    }
+    return true;
+  }
+
   planBudgetOffClockPredicate(dailyPath, content, planCaps) {
     try {
       const sourcePath = String(dailyPath || "");

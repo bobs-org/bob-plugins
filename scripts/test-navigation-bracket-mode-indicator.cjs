@@ -792,12 +792,16 @@ test("attention ink styles carry no motion and forced-colors uses HighlightText"
   assert.ok(forced.includes("HighlightText"));
 });
 
-test("walkMode v8 accepts t and w, still refuses n, and reports the version", () => {
+test("walkMode v9 accepts t and w attention, still refuses n, and reports the version", () => {
   const { createWalkModeApi } = helpers;
   assert.equal(typeof createWalkModeApi, "function");
   const plugin = { bracketModeAttention: null, refreshBracketModeIndicator: () => {} };
   const api = createWalkModeApi(plugin);
-  assert.equal(api.version, 8);
+  assert.equal(api.version, 9);
+  assert.deepEqual(api.setAttention("t", { tier: "over", label: "Today: 12/10 links · 2 over limit — click to show" }), { ok: true });
+  assert.deepEqual(plugin.bracketModeAttention.t, { tier: "over", label: "Today: 12/10 links · 2 over limit — click to show" });
+  assert.deepEqual(api.setAttention("t", null), { ok: true });
+  assert.equal(plugin.bracketModeAttention.t, undefined);
   assert.deepEqual(api.setAttention("w", { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" }), { ok: true });
   assert.deepEqual(plugin.bracketModeAttention.w, { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" });
   assert.deepEqual(api.setAttention("w", null), { ok: true });
@@ -831,15 +835,49 @@ test("the w attention dots off-family and inks on w with over tier, title, and a
   assert.equal(wButton.attrs.title, "Lanes over limit: WIP 12/10");
 });
 
-test("s, w, and b dots coexist on mode n and on unset mode", () => {
+test("the t attention dots off-family and inks on t with over tier, title, and aria", () => {
+  const label = "Today: 12/10 links · 2 over limit";
+  const el = makeStatusBarEl();
+  let parts = ensureBracketModeDom(el);
+  const tButton = findSegment(parts, "t");
+  const calm = { title: tButton.attrs.title, aria: tButton.attrs["aria-label"] };
+  let previous;
+  for (const mode of ["s", "t", "w", "t", "n", "b", null, "t"]) {
+    const off = mode !== "t";
+    const view = buildBracketModeView(mode, { t: { tier: "over", label: off ? `${label} — click to show` : label } });
+    parts = paintBracketModeIndicator(el, parts, view, previous) || parts;
+    previous = mode;
+    assert.equal(findSegment(parts, "t"), tButton, "the selector keeps its DOM node");
+    assert.equal(tButton.classes.includes("has-attention"), off, `dot in mode ${mode}`);
+    assert.equal(tButton.classes.includes("has-attention-ink"), !off, `ink in mode ${mode}`);
+    assert.equal(tButton.attrs["data-attention-tier"], "over");
+    assert.equal(tButton.attrs.title, off ? `${label} — click to show` : label);
+    assert.ok(tButton.attrs["aria-label"].includes(label), tButton.attrs["aria-label"]);
+    assert.equal(tButton.attrs["aria-label"].includes("click to show"), off);
+  }
+  // Only the numbers change: the view key and the title follow.
+  const next = buildBracketModeView("t", { t: { tier: "over", label: "Today: 13/10 links · 3 over limit" } });
+  assert.notEqual(bracketModeViewKey(next), bracketModeViewKey(buildBracketModeView("t", { t: { tier: "over", label } })));
+  paintBracketModeIndicator(el, parts, next, "t");
+  assert.equal(tButton.attrs.title, "Today: 13/10 links · 3 over limit");
+  // Clearing leaves no stale mark, title, or label behind.
+  paintBracketModeIndicator(el, parts, buildBracketModeView("t", {}), "t");
+  assert.ok(!tButton.classes.includes("has-attention") && !tButton.classes.includes("has-attention-ink"));
+  assert.equal(tButton.attrs["data-attention-tier"], undefined);
+  assert.equal(tButton.attrs.title, calm.title);
+  assert.ok(!/over limit/.test(tButton.attrs["aria-label"] || ""));
+});
+
+test("s, t, w, and b dots coexist on mode n and on unset mode", () => {
   const attention = {
     s: { tier: "next", label: "Review: 9 due" },
+    t: { tier: "over", label: "Today: 12/10 links · 2 over limit — click to show" },
     w: { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" },
     b: { tier: "waiting", label: "Bank: 4 waiting" },
   };
   for (const mode of ["n", null]) {
     const view = buildBracketModeView(mode, attention);
-    for (const type of ["s", "w", "b"]) {
+    for (const type of ["s", "t", "w", "b"]) {
       const seg = view.segments.find((segment) => segment.type === type);
       assert.equal(seg.attention, true, `mode ${mode} seg ${type}`);
     }
@@ -849,13 +887,21 @@ test("s, w, and b dots coexist on mode n and on unset mode", () => {
   const el = makeStatusBarEl();
   const parts = ensureBracketModeDom(el);
   paintBracketModeIndicator(el, parts, buildBracketModeView("n", attention), undefined);
-  for (const type of ["s", "w", "b"]) {
+  for (const type of ["s", "t", "w", "b"]) {
     assert.ok(findSegment(parts, type).classes.includes("has-attention"), `paints ${type}`);
   }
   assert.ok(!findSegment(parts, "n").classes.includes("has-attention"));
+  const { t: _today, ...rest } = attention;
+  paintBracketModeIndicator(el, parts, buildBracketModeView("n", rest), "n");
+  assert.ok(!findSegment(parts, "t").classes.includes("has-attention"));
+  for (const type of ["s", "w", "b"]) {
+    assert.ok(findSegment(parts, type).classes.includes("has-attention"), `clearing t keeps ${type}`);
+  }
 });
 
-test("per-family default labels cover w without overriding explicit labels", () => {
+test("per-family default labels cover t and w without overriding explicit labels", () => {
+  const tDefault = buildBracketModeView("n", { t: { tier: "over", label: "" } });
+  assert.equal(tDefault.segments.find((segment) => segment.type === "t").attentionLabel, "Today is over its link limit");
   const view = buildBracketModeView("n", { w: { tier: "over", label: "" } });
   const w = view.segments.find((segment) => segment.type === "w");
   assert.equal(w.attentionLabel, "Lanes are over limit");

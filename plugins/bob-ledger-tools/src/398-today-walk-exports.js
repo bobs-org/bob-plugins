@@ -6,8 +6,11 @@ try {
       todayHasPomodorosSection,
       todayBuildCacheMeta,
       todayCacheFields,
+      todayBudgetMeterKey,
       todayWalkQueueFromTasks,
       todayWalkTaskKey,
+      walkerFooterPushTodayAttention,
+      walkerFooterTodayAttentionLabel,
     });
   }
 } catch (error) {

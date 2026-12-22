@@ -230,22 +230,23 @@
       };
     }
     const todayFixtures = [
-      { id: "t-running", title: "t · running Pomodoro (blue)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot(), { navVersion: 8, cursor: { path: "areas/dev.md", line0: 4 } }) },
-      { id: "t-queued-snoozed", title: "t · queued + snoozed meter (green)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ snoozed: 2, nextWakeAt: "2026-12-19T14:35:00.000Z" }), { navVersion: 8, cursor: { path: "areas/build.md", line0: 12 } }) },
-      { id: "t-overcap", title: "t · over-cap red meter (orange)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ linksCount: 12, linksCap: 10, linksOver: true }), { navVersion: 8, cursor: { path: "areas/fix.md", line0: 16 } }) },
-      { id: "t-daily-link", title: "t · daily-note Task Link cursor (magenta)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot(), { navVersion: 8, cursor: { path: "Daily/2026-12-19.md", line0: 10 } }) },
-      { id: "t-offtask", title: "t · off-task with Alt+P quick roll", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 8, cursor: { path: "notes/other.md", line0: 0 }, quickRoll: { compact: "Alt+P · 25m" } }) },
-      { id: "t-hue-aqua", title: "t · hue aqua", make: () => ledger.todayWalkerFooterView(todayHueFixture("aqua"), { navVersion: 8, cursor: { path: "areas/aqua.md", line0: 2 } }) },
-      { id: "t-hue-blue", title: "t · hue blue", make: () => ledger.todayWalkerFooterView(todayHueFixture("blue"), { navVersion: 8, cursor: { path: "areas/blue.md", line0: 2 } }) },
-      { id: "t-hue-green", title: "t · hue green", make: () => ledger.todayWalkerFooterView(todayHueFixture("green"), { navVersion: 8, cursor: { path: "areas/green.md", line0: 2 } }) },
-      { id: "t-hue-magenta", title: "t · hue magenta", make: () => ledger.todayWalkerFooterView(todayHueFixture("magenta"), { navVersion: 8, cursor: { path: "areas/magenta.md", line0: 2 } }) },
-      { id: "t-hue-orange", title: "t · hue orange", make: () => ledger.todayWalkerFooterView(todayHueFixture("orange"), { navVersion: 8, cursor: { path: "areas/orange.md", line0: 2 } }) },
-      { id: "t-hue-red", title: "t · hue red", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 8, cursor: { path: "areas/red.md", line0: 2 } }) },
-      { id: "t-hue-violet", title: "t · hue violet", make: () => ledger.todayWalkerFooterView(todayHueFixture("violet"), { navVersion: 8, cursor: { path: "areas/violet.md", line0: 2 } }) },
-      { id: "t-hue-yellow", title: "t · hue yellow", make: () => ledger.todayWalkerFooterView(todayHueFixture("yellow"), { navVersion: 8, cursor: { path: "areas/yellow.md", line0: 2 } }) },
-      { id: "t-clear", title: "t · Today clear (no snoozed)", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: true, snoozed: 0, nextWakeAt: null } }, { navVersion: 8 }) },
-      { id: "t-clear-snoozed", title: "t · Today clear with snoozed", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: true, snoozed: 3, nextWakeAt: "2026-12-19T15:10:00.000Z" } }, { navVersion: 8 }) },
-      { id: "t-no-plan", title: "t · no ## Pomodoros plan yet", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: false, snoozed: 0, nextWakeAt: null } }, { navVersion: 8 }) },
+      { id: "t-running", title: "t · running Pomodoro (blue)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot(), { navVersion: 9, cursor: { path: "areas/dev.md", line0: 4 } }) },
+      { id: "t-queued-snoozed", title: "t · queued + snoozed meter (green)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ snoozed: 2, nextWakeAt: "2026-12-19T14:35:00.000Z" }), { navVersion: 9, cursor: { path: "areas/build.md", line0: 12 } }) },
+      { id: "t-overcap", title: "t · over-cap red meter (orange)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot({ linksCount: 12, linksCap: 10, linksOver: true }), { navVersion: 9, cursor: { path: "areas/fix.md", line0: 16 } }) },
+      { id: "t-daily-link", title: "t · daily-note Task Link cursor (magenta)", make: () => ledger.todayWalkerFooterView(todayPreviewSnapshot(), { navVersion: 9, cursor: { path: "Daily/2026-12-19.md", line0: 10 } }) },
+      { id: "t-offtask", title: "t · off-task with Alt+P quick roll", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 9, cursor: { path: "notes/other.md", line0: 0 }, quickRoll: { compact: "Alt+P · 25m" } }) },
+      { id: "t-hue-aqua", title: "t · hue aqua", make: () => ledger.todayWalkerFooterView(todayHueFixture("aqua"), { navVersion: 9, cursor: { path: "areas/aqua.md", line0: 2 } }) },
+      { id: "t-hue-blue", title: "t · hue blue", make: () => ledger.todayWalkerFooterView(todayHueFixture("blue"), { navVersion: 9, cursor: { path: "areas/blue.md", line0: 2 } }) },
+      { id: "t-hue-green", title: "t · hue green", make: () => ledger.todayWalkerFooterView(todayHueFixture("green"), { navVersion: 9, cursor: { path: "areas/green.md", line0: 2 } }) },
+      { id: "t-hue-magenta", title: "t · hue magenta", make: () => ledger.todayWalkerFooterView(todayHueFixture("magenta"), { navVersion: 9, cursor: { path: "areas/magenta.md", line0: 2 } }) },
+      { id: "t-hue-orange", title: "t · hue orange", make: () => ledger.todayWalkerFooterView(todayHueFixture("orange"), { navVersion: 9, cursor: { path: "areas/orange.md", line0: 2 } }) },
+      { id: "t-hue-red", title: "t · hue red", make: () => ledger.todayWalkerFooterView(todayHueFixture("red"), { navVersion: 9, cursor: { path: "areas/red.md", line0: 2 } }) },
+      { id: "t-hue-violet", title: "t · hue violet", make: () => ledger.todayWalkerFooterView(todayHueFixture("violet"), { navVersion: 9, cursor: { path: "areas/violet.md", line0: 2 } }) },
+      { id: "t-hue-yellow", title: "t · hue yellow", make: () => ledger.todayWalkerFooterView(todayHueFixture("yellow"), { navVersion: 9, cursor: { path: "areas/yellow.md", line0: 2 } }) },
+      { id: "t-clear", title: "t · Today clear (no snoozed)", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: true, snoozed: 0, nextWakeAt: null } }, { navVersion: 9 }) },
+      { id: "t-clear-snoozed", title: "t · Today clear with snoozed", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: true, snoozed: 3, nextWakeAt: "2026-12-19T15:10:00.000Z" } }, { navVersion: 9 }) },
+      { id: "t-red-empty", title: "t · red budget, no walkable task", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 12, linksCap: 10, linksOver: true, hasSection: true, unresolved: 11, snoozed: 0, nextWakeAt: null } }, { navVersion: 9 }) },
+      { id: "t-no-plan", title: "t · no ## Pomodoros plan yet", make: () => ledger.todayWalkerFooterView({ available: true, dailyPath: "Daily/2026-12-19.md", entries: [], groups: [], ledgerMap: { linksByLine: {}, entrySpanByLine: {} }, counts: { total: 0, groups: 0, runningGroupIndex: -1, linksCount: 0, linksCap: 10, linksOver: false, hasSection: false, snoozed: 0, nextWakeAt: null } }, { navVersion: 9 }) },
     ];
     // Panel w fixtures: every row of the lanes state table, plus stress
     // cases (huge counts, over-cap everywhere).
@@ -653,11 +654,47 @@
       const selectorParts = nav.ensureBracketModeDom(selector);
       return { bar, footer, keep, selector, selectorParts };
     }
-    function paintIntegratedMode(integrated, mode, views, previousMode) {
+    // `t` follows the TODAY badge: full at 10/10 is calm, 12/10 is red.
+    const todayBudgets = {
+      calm: { hasSection: true, links: { count: 10, cap: 10, over: false } },
+      red: { hasSection: true, links: { count: 12, cap: 10, over: true } },
+    };
+    function todayAttention(tone, mode) {
+      const label = ledger.walkerFooterTodayAttentionLabel(todayBudgets[tone]);
+      return label
+        ? { t: { tier: "over", label: mode === "t" ? label : `${label} — click to show` } }
+        : {};
+    }
+    function readTodaySegment(selector) {
+      const seg = selector.querySelector('[data-bracket-type="t"]');
+      selector.scrollIntoView({ block: "center" });
+      const rect = seg.getBoundingClientRect();
+      const host = selector.getBoundingClientRect();
+      const dot = getComputedStyle(seg, "::after");
+      const size = parseFloat(dot.width) || 0;
+      const right = rect.right - (parseFloat(dot.right) || 0);
+      const top = rect.top + (parseFloat(dot.top) || 0);
+      const barBackground = getComputedStyle(selector.parentElement).backgroundColor;
+      const read = {
+        rect: { width: rect.width, height: rect.height, left: rect.left - host.left },
+        tier: seg.getAttribute("data-attention-tier"),
+        title: seg.getAttribute("title"),
+        ariaLabel: seg.getAttribute("aria-label"),
+        dotColor: dot.backgroundColor,
+        dotContrast: resolvedContrast(dot.backgroundColor, barBackground),
+        dotInside: right <= host.right + 0.5 && top >= host.top - 0.5 && right - size >= rect.left,
+        dotOnTop: document.elementFromPoint(right - size / 2, top + size / 2) === seg,
+        ink: getComputedStyle(seg).color,
+      };
+      window.scrollTo(0, 0);
+      return read;
+    }
+    function paintIntegratedMode(integrated, mode, views, previousMode, tone) {
       const started = performance.now();
       ledger.freshnessFooterPaint(integrated.footer, views[mode]);
       const attention = {
         s: { tier: "post", label: "Review: 1 due · commitments done — POST first" },
+        ...todayAttention(tone, mode),
         ...(mode === "b" ? {} : { b: { tier: "waiting", label: "Bank: 9 waiting · oldest Mon Nov 10 — click to show" } }),
       };
       const painted = nav.paintBracketModeIndicator(
@@ -671,6 +708,7 @@
       const tSeg = integrated.selector.querySelector('[data-bracket-type="t"]');
       return {
         mode,
+        tone,
         panel: integrated.footer.getAttribute("data-walker-panel"),
         footerWidth: integrated.footer.getBoundingClientRect().width,
         contentWidth: main ? main.getBoundingClientRect().width : 0,
@@ -724,24 +762,58 @@
       root.appendChild(integratedRoot);
       const views = {
         s: reviewFixtures[1].make(),
-        t: todayFixtures[0].make(),
         w: laneFixtures[0].make(),
         n: linksFixtures[0].make(),
         b: bankFixtures[0].make(),
       };
+      const todayView = (id) => todayFixtures.find((fixture) => fixture.id === id).make();
+      const viewsFor = {
+        calm: { ...views, t: todayView("t-running") },
+        red: { ...views, t: todayView("t-overcap") },
+      };
+      // One host repaints every mode with calm, red, then calm Today data, so
+      // the rect check also covers `t` lighting and clearing.
       const modes = [];
       let previousMode;
-      for (const mode of ["s", "t", "w", "n", "b"]) {
-        const painted = paintIntegratedMode(integrated, mode, views, previousMode);
-        previousMode = mode;
-        await nextFrame();
-        const rect = integrated.selector.getBoundingClientRect();
-        modes.push({
-          ...painted,
-          settledPanel: integrated.footer.getAttribute("data-walker-panel"),
-          settledSelectorRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-        });
+      for (const tone of ["calm", "red", "calm"]) {
+        for (const mode of ["s", "t", "w", "n", "b"]) {
+          const painted = paintIntegratedMode(integrated, mode, viewsFor[tone], previousMode, tone);
+          previousMode = mode;
+          await nextFrame();
+          const rect = integrated.selector.getBoundingClientRect();
+          modes.push({
+            ...painted,
+            settledPanel: integrated.footer.getAttribute("data-walker-panel"),
+            settledSelectorRect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+            today: readTodaySegment(integrated.selector),
+          });
+        }
       }
+      // Still bars for the screenshots: `t` beside every other mark.
+      for (const [title, tone, mode, viewId] of [
+        ["Today red · off t, all four marks", "red", "n", ""],
+        ["Today red · t selected", "red", "t", "t-overcap"],
+        ["Today red · t selected, no walkable task", "red", "t", "t-red-empty"],
+        ["Today at its cap · off t", "calm", "n", ""],
+        ["Today at its cap · t selected", "calm", "t", "t-running"],
+      ]) {
+        const section = document.createElement("section");
+        section.className = "preview-case";
+        const heading = document.createElement("h2");
+        heading.className = "preview-title";
+        heading.textContent = title;
+        section.appendChild(heading);
+        root.appendChild(section);
+        const still = buildIntegratedBar(section);
+        ledger.freshnessFooterPaint(still.footer, viewId ? todayView(viewId) : views[mode]);
+        nav.paintBracketModeIndicator(still.selector, still.selectorParts, nav.buildBracketModeView(mode, {
+          s: { tier: "post", label: "Review: 1 due · commitments done — POST first" },
+          w: { tier: "over", label: "Lanes over limit: WIP 12/10 — click to show" },
+          b: { tier: "waiting", label: "Bank: 9 waiting · oldest Mon Nov 10 — click to show" },
+          ...todayAttention(tone, mode),
+        }), undefined);
+      }
+      await nextFrame();
       const paintCabinet = (title, widthPx, payload) => {
         const section = document.createElement("section");
         section.className = "preview-case";

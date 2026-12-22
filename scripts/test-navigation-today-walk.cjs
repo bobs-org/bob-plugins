@@ -1041,9 +1041,14 @@ test("selector: t sits between s and w with calm active ink", () => {
   const selected = withAttention.segments.find((segment) => segment.type === "t");
   assert.equal(selected.attention, false);
   assert.equal(selected.attentionInk, false);
+  const red = buildBracketModeView("t", { t: { tier: "over", label: "Today: 12/10 links · 2 over limit" } })
+    .segments.find((segment) => segment.type === "t");
+  assert.equal(red.attention, false);
+  assert.equal(red.attentionInk, true);
+  assert.equal(red.attentionTier, "over");
 });
 
-test("selector: walkMode v8 accepts t and still refuses t attention", () => {
+test("selector: walkMode v9 selects t and accepts t attention without changing the family", () => {
   const plugin = Object.create(NavigationHotkeysPlugin.prototype);
   const storage = new Map();
   plugin.bracketRepeatType = undefined;
@@ -1053,10 +1058,16 @@ test("selector: walkMode v8 accepts t and still refuses t attention", () => {
   };
   plugin.refreshBracketModeIndicator = () => {};
   const api = createWalkModeApi(plugin);
-  assert.equal(api.version, 8);
+  assert.equal(api.version, 9);
   assert.deepEqual(api.select("t"), { ok: true });
   assert.equal(api.current(), "t");
-  assert.deepEqual(api.setAttention("t", { tier: "waiting", label: "x" }), { ok: false, reason: "invalid-type" });
+  const mark = { tier: "over", label: "Today: 12/10 links · 2 over limit" };
+  assert.deepEqual(api.setAttention("t", mark), { ok: true });
+  assert.deepEqual(plugin.bracketModeAttention, { t: mark });
+  assert.equal(api.current(), "t");
+  assert.deepEqual(api.setAttention("t", null), { ok: true });
+  assert.deepEqual(plugin.bracketModeAttention, {});
+  assert.equal(api.current(), "t");
 });
 
 test("commands: four today-walk commands are registered with no hotkeys", () => {

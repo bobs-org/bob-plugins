@@ -877,6 +877,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         this.readyLastDay = day;
         this.refreshReadyBadges(now);
         this.refreshDashboardLaneBadges(now);
+        this.todayBudgetStale = true;
         this.schedulePlanBlockRerender();
         try {
           if (typeof this.scheduleFreshnessStatusBar === "function") {

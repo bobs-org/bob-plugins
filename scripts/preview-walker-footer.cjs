@@ -5,7 +5,7 @@
 // bank_walk_family_b plans plus an integrated bar that repaints
 // s → t → w → n → b in one host to prove the selector rect never moves
 // (invariant 7) and the panel swaps synchronously with the five-letter
-// selector and the s/b attention dots.
+// selector and the s/t/b attention marks, with Today calm and over its limit.
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -169,6 +169,29 @@ function contrastFailures(fixture) {
   return failures;
 }
 
+// Red Today data marks `t` with a dot off-family and with ink when selected;
+// at-cap data leaves no mark, title, or label behind.
+function todayMarkFailures(mode) {
+  const failures = [];
+  const { today } = mode;
+  const red = mode.tone === "red";
+  const selected = mode.mode === "t";
+  if (mode.tAttentionDot !== (red && !selected)) failures.push(`t dot is ${mode.tAttentionDot}`);
+  if (mode.tAttentionInk !== (red && selected)) failures.push(`t ink is ${mode.tAttentionInk}`);
+  if (today.tier !== (red ? "over" : null)) failures.push(`t tier is ${today.tier}`);
+  const label = "Today: 12/10 links · 2 over limit";
+  const title = red ? (selected ? label : `${label} — click to show`) : null;
+  if (today.title !== title) failures.push(`t title is ${JSON.stringify(today.title)}`);
+  if (red ? !String(today.ariaLabel).includes(title) : /over limit/.test(String(today.ariaLabel))) {
+    failures.push(`t aria-label is ${JSON.stringify(today.ariaLabel)}`);
+  }
+  if (red && !selected) {
+    if (!today.dotInside || !today.dotOnTop) failures.push(`t dot is clipped or covered: ${JSON.stringify(today)}`);
+    if (!(today.dotContrast >= 3)) failures.push(`t dot contrast is ${today.dotContrast}:1`);
+  }
+  return failures;
+}
+
 function validateMatrix(entry) {
   const failures = [];
   if (entry.cabinetOverlay420?.width < 400 || entry.cabinetOverlay420?.cancelHidden !== true
@@ -261,6 +284,9 @@ function validateMatrix(entry) {
   if (!byId["t-clear-snoozed"] || byId["t-clear-snoozed"].dueText !== "Today clear" || byId["t-clear-snoozed"].contextText !== "⏰ 3 snoozed" || byId["t-clear-snoozed"].hintText !== "next 15:10" || byId["t-clear-snoozed"].meterText !== "") {
     failures.push(`t-clear-snoozed mismatch: ${JSON.stringify(byId["t-clear-snoozed"])}`);
   }
+  if (!byId["t-red-empty"] || byId["t-red-empty"].dueText !== "No walkable tasks" || byId["t-red-empty"].meterText !== "12/10 links" || byId["t-red-empty"].meterOver !== true || byId["t-red-empty"].hintText !== "11 links unresolved") {
+    failures.push(`t-red-empty mismatch: ${JSON.stringify(byId["t-red-empty"])}`);
+  }
   if (!byId["t-no-plan"] || byId["t-no-plan"].dueText !== "No plan yet") {
     failures.push(`t-no-plan mismatch: ${JSON.stringify(byId["t-no-plan"])}`);
   }
@@ -295,17 +321,16 @@ function validateMatrix(entry) {
   if (heights.length && Math.max(...heights) - Math.min(...heights) > 2) {
     failures.push(`fixture host heights vary ${Math.min(...heights)}–${Math.max(...heights)}px`);
   }
-  // Invariant 7: the integrated selector rect is identical across s → t → w → n → b,
-  // immediately and after two frames, while footer widths change.
+  // Invariant 7: the integrated selector rect is identical across s → t → w → n → b
+  // and across calm → red → calm Today data, immediately and after two frames,
+  // while footer widths change.
   const modes = entry.integrated;
   const expectedPanel = { s: "s", t: "t", w: "w", n: "n", b: "b" };
   for (const mode of modes) {
     if (mode.panel !== expectedPanel[mode.mode] || mode.settledPanel !== expectedPanel[mode.mode]) {
       failures.push(`integrated ${mode.mode} paints panel ${mode.panel}/${mode.settledPanel}`);
     }
-    if (mode.tAttentionDot || mode.tAttentionInk) {
-      failures.push(`integrated ${mode.mode} shows unexpected t attention`);
-    }
+    failures.push(...todayMarkFailures(mode).map((failure) => `integrated ${mode.tone} ${mode.mode}: ${failure}`));
     if (mode.sTier !== "post") failures.push(`integrated ${mode.mode} s tier is ${mode.sTier}, not post`);
     if (mode.mode === "s" && !mode.sAttentionInk) failures.push("integrated selected s has no attention ink");
     if (mode.mode !== "s" && !mode.sAttentionDot) failures.push(`integrated off-s has no attention dot in mode ${mode.mode}`);
@@ -314,6 +339,10 @@ function validateMatrix(entry) {
   const rects = modes.map((mode) => mode.selectorRect);
   const settled = modes.map((mode) => mode.settledSelectorRect);
   const same = (a, b) => ["x", "y", "width", "height"].every((key) => Math.abs(a[key] - b[key]) <= 0.5);
+  const segments = modes.map((mode) => mode.today.rect);
+  if (segments.some((rect) => ["width", "height", "left"].some((key) => Math.abs(rect[key] - segments[0][key]) > 0.5))) {
+    failures.push(`the t segment moved: ${JSON.stringify(segments)}`);
+  }
   for (let index = 1; index < rects.length; index += 1) {
     if (!same(rects[0], rects[index])) {
       failures.push(`selector rect moved across modes: ${JSON.stringify(rects[0])} vs ${JSON.stringify(rects[index])}`);
@@ -404,9 +433,9 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap), plus an integrated s/t/w/n/b bar with a POST-first s ink and off-s dot.",
+      "- Fixtures: every walker panel state (including ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap), plus an integrated s/t/w/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data.",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
-      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/n/b immediately and after frames while footer widths change; b attention dot off-b; t attention-free; fixed host height.",
+      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/n/b immediately and after frames while footer widths change; b attention dot off-b; t dot/ink, title, and aria-label only while Today is red; fixed host height.",
       "",
       "| Width | Theme | Fixtures | Worst contrast | Overflow | Selector stable | Result | Screenshot |",
       "| ---: | --- | --- | ---: | ---: | --- | --- | --- |",

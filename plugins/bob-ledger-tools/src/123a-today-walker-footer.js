@@ -4,6 +4,44 @@ const TODAY_WALKER_FOOTER_HUES = new Set([
   "aqua", "blue", "green", "magenta", "orange", "red", "violet", "yellow",
 ]);
 
+// Label shared byte-for-byte with `bob walks` (`docs/walks.md` in bob-cli).
+// Empty unless the TODAY badge is red.
+function walkerFooterTodayAttentionLabel(budget) {
+  if (todayBadgeTone(budget) !== "red") return "";
+  const { count, cap } = budget.links;
+  return `Today: ${count}/${cap} links · ${count - cap} over limit`;
+}
+
+// Push the red TODAY badge through nav `api.walkMode` v9. It reads the cached
+// budget for the current day and path only: no queue build, Tasks read, or
+// disk access. Never throws; older nav gets no call.
+function walkerFooterPushTodayAttention(plugin, route, now = new Date()) {
+  try {
+    const api = plugin && typeof plugin.dependencyNavApi === "function"
+      ? plugin.dependencyNavApi()
+      : null;
+    const walkMode = api && api.walkMode;
+    if (
+      !walkMode ||
+      !(Number(walkMode.version) >= 9) ||
+      typeof walkMode.setAttention !== "function"
+    ) {
+      return;
+    }
+    const ready = Boolean(route) && !route.legacy &&
+      typeof plugin.isTodayCacheReady === "function" &&
+      plugin.isTodayCacheReady(now) === true;
+    const label = ready
+      ? walkerFooterTodayAttentionLabel(plugin.todayCache.budgetSummary)
+      : "";
+    walkMode.setAttention("t", label
+      ? { tier: "over", label: route.mode === "t" ? label : `${label} — click to show` }
+      : null);
+  } catch (_error) {
+    // A stale or throwing nav listener never blocks footer painting.
+  }
+}
+
 function todayWalkerFooterNextWake(value) {
   const text = String(value || "");
   const match = /T(\d{2}):(\d{2})/.exec(text) || /^(\d{2}):(\d{2})$/.exec(text);
@@ -202,23 +240,28 @@ function todayWalkerFooterView(snapshot, options = {}) {
       footerGroups = todayWalkerFooterOccupiedGroups(groups);
     } else {
       mode = "clear";
-      footerMeter = "";
-      footerMeterTone = "";
-      meterOver = false;
-      if (counts.hasSection !== true) {
-        dueText = "No plan yet";
+      const unresolved = Number.isInteger(counts.unresolved) && counts.unresolved > 0
+        ? counts.unresolved
+        : 0;
+      const unresolvedHint = unresolved === 0
+        ? ""
+        : unresolved === 1 ? "1 link unresolved" : `${unresolved} links unresolved`;
+      if (counts.hasSection === true && over) {
+        // Unresolved and prose links count toward the limit but are not walk
+        // stops, so keep the red meter and offer no landing.
+        dueText = "No walkable tasks";
+        contextText = snoozed > 0 ? `⏰ ${snoozed} snoozed` : "";
+        hintText = unresolvedHint || (snoozed > 0 ? nextWake : "");
       } else {
-        dueText = "Today clear";
-        if (snoozed > 0) {
-          contextText = `⏰ ${snoozed} snoozed`;
-          hintText = nextWake;
+        footerMeter = "";
+        footerMeterTone = "";
+        meterOver = false;
+        if (counts.hasSection !== true) {
+          dueText = "No plan yet";
         } else {
-          const unresolved = Number.isInteger(counts.unresolved) && counts.unresolved > 0
-            ? counts.unresolved
-            : 0;
-          hintText = unresolved > 0
-            ? (unresolved === 1 ? "1 link unresolved" : `${unresolved} links unresolved`)
-            : "]w pulls from lanes";
+          dueText = "Today clear";
+          contextText = snoozed > 0 ? `⏰ ${snoozed} snoozed` : "";
+          hintText = snoozed > 0 ? nextWake : unresolvedHint || "]w pulls from lanes";
         }
       }
     }

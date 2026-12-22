@@ -1,4 +1,4 @@
-// Additive nav `api.walkMode` v8: the persisted bracket-walk family plus a
+// Additive nav `api.walkMode` v9: the persisted bracket-walk family plus a
 // workspace doorbell. `current()` returns the persisted family ("s", "t",
 // "w", "n", "b", or null for unset) via `readBracketRepeatType()`; invalid
 // stored values normalize to null and it never throws. `select(type)`
@@ -14,8 +14,9 @@
 // attention as letter ink instead of hiding it; ledger keeps pushing attention
 // for the selected family.
 // v7 adds group stops and the provider fallback through resolveNavLinks.
-// v8 adds the attention-free `t` today-walk family; `setAttention` still
-// refuses `t` because Today never carries an attention dot.
+// v8 adds the `t` today-walk family.
+// v9 adds `t` attention for a TODAY link meter over its cap. `n` never carries
+// attention, so `setAttention` still refuses it.
 // Ledger feature-detects each member version.
 // The doorbell fires from `rememberBracketRepeatType` only on an actual
 // change and once at plugin setup after the stored value is first read. It
@@ -37,7 +38,7 @@ function fireWalkModeDoorbell(plugin) {
 
 function createWalkModeApi(plugin) {
   return Object.freeze({
-    version: 8,
+    version: 9,
     current() {
       try {
         if (!plugin || typeof plugin.readBracketRepeatType !== "function") {
@@ -76,7 +77,7 @@ function createWalkModeApi(plugin) {
     },
     setAttention(type, value) {
       try {
-        if (type !== "s" && type !== "w" && type !== "b") {
+        if (type !== "s" && type !== "t" && type !== "w" && type !== "b") {
           return Object.freeze({ ok: false, reason: "invalid-type" });
         }
         let attention = null;

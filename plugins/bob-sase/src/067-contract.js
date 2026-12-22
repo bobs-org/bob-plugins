@@ -42,6 +42,11 @@ function saseTemplate(item) {
   return item.textEdit?.newText ?? item.insertText ?? item.label;
 }
 
+// Rows that arrive complete skip resolve, for their edit and their docs.
+function saseDeferred(item) {
+  return !item.textEdit || item.data != null;
+}
+
 // Offsets move with every edit, so they can't identify a row.
 function saseSameRow({ item: a }, { item: b }) {
   return a === b || (a.label === b.label && a.kind === b.kind && a.detail === b.detail &&

@@ -2,87 +2,16 @@
 // Drives the real popup field and completion controller through CM6
 // transactions against a fake server. Replies are held and released by hand.
 const assert = require("node:assert/strict");
-const { spawn } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 const test = require("node:test");
 const { EditorState } = require("@codemirror/state");
 const Plugin = require("../plugins/bob-sase/main.js");
-const { loadPlugin, openEditor, fake, note } = require("./bob-sase-harness.cjs");
+const { loadPlugin, openEditor, open, recipe, until, note } = require("./bob-sase-harness.cjs");
 const contract = require("./fixtures/sase-completion-contract.json");
 const {
   SaseDocuments, saseFences, saseOffset, saseRequestFor, saseKeyChoice, saseReplyApplies, saseToken,
   saseRows, saseQueries, saseNarrow, saseChoose, saseCompletionEdits, saseUri,
 } = Plugin.helpers;
-
-const recipe = (payload, indent = "\t") => ["- [ ] #task Sketch", indent + "~~~sase",
-  ...payload.split("\n").map(line => indent + line), indent + "~~~"].join("\n");
-
-async function until(condition, label = String(condition), timeout = 8000) {
-  const end = Date.now() + timeout;
-  while (!condition()) {
-    if (Date.now() >= end) assert.fail("Expected: " + label);
-    await delay(5);
-  }
-}
-
-// A warm server with the given mode and an editor at the | in the payload.
-async function open(t, payload, config = {}, { ready = true, ...options } = {}) {
-  const { instance } = await loadPlugin(t, options);
-  instance.cancelScans();
-  clearTimeout(instance.warmTimer);
-  let launches = 0;
-  const env = { ...process.env, FAKE_SASE: JSON.stringify({ immediate: true, ...config }) };
-  const runtime = {
-    spawn() { launches++; return spawn(process.execPath, [fake, "lsp"], { env, stdio: ["pipe", "pipe", "inherit"] }); },
-    preview: async () => null,
-  };
-  const resume = () => instance.resumeCompletions();
-  const docs = new SaseDocuments(runtime, {
-    onAnalysis() {}, onSync: resume, onReady: resume, onLost: resume, previewDelay: 30000,
-  });
-  docs.client.retryMs = 5;
-  const view = openEditor(t, instance, recipe(payload));
-  const connect = () => {
-    instance.documents = docs;
-    docs.update(note, instance.fences(view.state.doc));
-  };
-  const { client } = docs;
-  // Hold a reply in this process, so releasing it after a key press never
-  // races the accept deadline. A parked reply also outlives its cancellation.
-  const parked = [];
-  let parking = false;
-  const canned = {};
-  client.request = (method, ...rest) => {
-    if (canned[method]) return canned[method]();
-    const sent = Object.getPrototypeOf(client).request.call(client, method, ...rest);
-    return parking && method === "textDocument/completion"
-      ? sent.then(result => new Promise(resolve => parked.push(() => resolve(result)))) : sent;
-  };
-  const log = async method => {
-    const all = await client.request("test/messages", {});
-    return method ? all.filter(message => message.method === "textDocument/" + method) : all;
-  };
-  if (ready) {
-    connect();
-    await until(() => client.ready, "server ready");
-  }
-  return {
-    instance, docs, client, view, connect, log, scopes: instance.app.keymap.scopes,
-    get launches() { return launches; },
-    canned,
-    park() { parking = true; },
-    parked: count => until(() => parked.length === count, "parked replies"),
-    unpark() {
-      parking = false;
-      for (const send of parked.splice(0)) send();
-    },
-    contexts: async () => (await log("completion")).map(message => message.params.context),
-    // Works before the server is ready too.
-    release: (next = {}) => client.rpc.request("test/release", next),
-    // One round trip: every reply sent before it has been handled.
-    settle: () => client.request("test/messages", {}),
-  };
-}
 
 test("every shared contract case passes through the production decisions", () => {
   for (const { request, shows, ...input } of contract.cases) {
@@ -321,7 +250,7 @@ test("a click waits like Tab, and applies the row under the pointer", async t =>
   s.park();
   s.view.type("a");
   await s.parked(1);
-  const [, patch] = s.view.shown.menu.dom.children;
+  const [, patch] = s.view.options;
   assert.equal(patch.children[0].textContent, "#patch");
   patch.dispatchEvent(Object.assign(new Event("mousedown", { cancelable: true }), { button: 0 }));
   assert.equal(s.view.payload, "#pa");
@@ -597,7 +526,9 @@ test("quick fixes still accept on Enter and stay out of completion state", async
   assert.ok(s.view.controller.fix(pos));
   await until(() => s.view.open);
   assert.deepEqual(s.view.labels, ["Replace with #plan"]);
-  assert.equal(s.view.shown.menu.dom.attributes["aria-label"], "SASE quick fixes");
+  assert.equal(s.view.shown.menu.dom.children[0].attributes["aria-label"], "SASE quick fixes");
+  assert.equal(s.view.count, "1 / 1");
+  assert.ok(s.view.docs.hidden);
   assert.ok(s.view.press("Enter"));
   assert.equal(s.view.payload, "#plan");
   assert.equal(s.view.controller.silenced ?? null, null);

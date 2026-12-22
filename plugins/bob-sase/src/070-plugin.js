@@ -274,6 +274,7 @@ module.exports.helpers = {
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseToken, saseRequestFor, saseKeyChoice, saseReplyApplies, saseRows, saseQueries, saseNarrow, saseChoose,
+  saseWindow, saseLabelParts, saseDocLines, saseKind,
   saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
   taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,

@@ -1,10 +1,26 @@
 // MarkupContent is what sase lsp sends. Older peers may return MarkedString
-// arrays with a separate code signature.
+// arrays with a separate code signature. The caller unloads the component.
+function saseMarkdown(plugin, path, contents, parent) {
+  const component = new Component();
+  component.load();
+  for (const part of Array.isArray(contents) ? contents : [contents]) {
+    const value = typeof part === "string" ? part : part?.value;
+    if (!value) continue;
+    if (part.language || part.kind === "plaintext") {
+      parent.createEl(part.language ? "code" : "div", { text: value });
+    } else {
+      const body = parent.createDiv({ cls: "markdown-rendered" });
+      MarkdownRenderer.render(plugin.app, value, body, path, component).catch(() => {
+        body.textContent = value;
+      });
+    }
+  }
+  return component;
+}
+
 function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
   const dom = view.dom.ownerDocument.createElement("div");
   dom.className = "bob-sase-hover";
-  const component = new Component();
-  component.load();
   for (const diagnostic of diagnostics) {
     const row = dom.createEl("div", { cls: diagnostic.severity === 1 ? "bob-sase-error" : "bob-sase-warning" });
     row.textContent = diagnostic.message;
@@ -14,18 +30,7 @@ function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
     button.addEventListener("mousedown", event => event.preventDefault());
     button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.fix(pos));
   }
-  for (const part of Array.isArray(contents) ? contents : [contents]) {
-    const value = typeof part === "string" ? part : part?.value;
-    if (!value) continue;
-    if (part.language || part.kind === "plaintext") {
-      dom.createEl(part.language ? "code" : "div", { text: value });
-    } else {
-      const body = dom.createDiv({ cls: "markdown-rendered" });
-      MarkdownRenderer.render(plugin.app, value, body, path, component).catch(() => {
-        body.textContent = value;
-      });
-    }
-  }
+  const component = saseMarkdown(plugin, path, contents, dom);
   return { dom, destroy: () => component.unload() };
 }
 

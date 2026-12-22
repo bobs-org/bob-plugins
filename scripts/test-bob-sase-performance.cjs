@@ -101,7 +101,8 @@ test("Bob SASE narrows and repaints a held 1,700-row list inside the editor CPU 
   };
   assert.ok(view.press(" ", true));
   await new Promise(setImmediate);
-  assert.equal(view.labels.length, 1700);
+  assert.equal(view.list.rows.length, 1700);
+  assert.equal(view.labels.length, 100, "the rest stay out of the DOM");
   reply = new Promise(() => {}); // Rows stay held while each refresh runs.
 
   const type = () => {

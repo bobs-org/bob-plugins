@@ -30,6 +30,8 @@ if (args[0] !== "lsp") process.exit(2);
 //   holdInit   keep the initialize reply until test/release
 //   hold       keep completion and resolve replies until test/release
 //   projects   names a URI project may use, everything else is rejected
+//   wide       offer one macro whatever comes before the caret
+//   many       offer this many made-up macros instead of the usual three
 const config = JSON.parse(process.env.FAKE_SASE || "{}");
 const held = [];
 const messages = [];
@@ -54,7 +56,7 @@ function frame(message) {
 }
 // Shapes copied from sase-macro-lsp 0.46.14, with made-up names.
 const macros = [
-  ["#print", "#print:${1:name}$0", "(name: word)"],
+  ["#print", "#print:${1:name}$0", "(name: word)", "**Print** the sketch.\n\n- `name` picks the paper\n- one copy per page\n- margins stay as they are\n- color follows `#paint`\n- the last page may be short\n- a proof comes first\n- nothing is saved"],
   ["#paint", "#paint $0", undefined, "Pick a palette for this sketch."],
   ["#patch", "#patch($1)$0", "(target: word)"],
 ];
@@ -63,6 +65,10 @@ function rows(text, { line, character }, automatic) {
   const before = source.slice(0, character);
   const suffix = /^[\w@-]*/.exec(source.slice(character))[0];
   const at = (from, to = character + suffix.length) => ({ start: { line, character: from }, end: { line, character: to } });
+  if (config.wide) {
+    const from = before.search(/\S*$/);
+    return [{ label: "#paint", filterText: before.slice(from), kind: 15, textEdit: { range: at(from), newText: "#paint " } }];
+  }
   const value = /%(m|model|effort):([\w@-]*)$/.exec(before);
   if (value) {
     const names = value[1] === "effort" ? ["low", "high"] : ["opal", "onyx", "@xlarge"];
@@ -77,7 +83,11 @@ function rows(text, { line, character }, automatic) {
   }));
   const from = character - name[2].length - 1;
   if (name[1] === "#") {
-    return macros.filter(([label]) => label.startsWith("#" + name[2])).map(([label, newText, detail, docs]) => ({
+    const known = !config.many ? macros : Array.from({ length: config.many }, (_, i) => {
+      const label = "#tint" + String(i).padStart(4, "0");
+      return [label, label + " ", "(shade: word)", i % 2 ? "Mix shade " + i + "." : undefined];
+    });
+    return known.filter(([label]) => label.startsWith("#" + name[2])).map(([label, newText, detail, docs]) => ({
       label, kind: 15, detail, insertTextFormat: 2, textEdit: { range: at(from), newText },
       documentation: docs && { kind: "markdown", value: docs },
       command: detail ? undefined : { command: "sase.macroLsp.acceptCompletion", title: "Accept", arguments: [{ uri: "" }] },

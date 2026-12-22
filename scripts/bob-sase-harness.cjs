@@ -3,6 +3,8 @@ require("./hermetic-bob-env.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { setTimeout: delay } = require("node:timers/promises");
 const { ChangeSet, EditorState, StateField } = require("@codemirror/state");
 const fake = path.join(__dirname, "fake-sase.cjs");
 const note = "A #1/é.md";
@@ -17,12 +19,26 @@ async function loadPlugin(t, { mobile = false, missing = false, live = false, en
   const compiled = fs.readFileSync(require.resolve("../plugins/bob-sase/main.js"), "utf8");
   const pluginModule = { exports: {} };
   const scopes = [];
+  const renders = [];
+  class Component {
+    load() { this.loaded = true; }
+    unload() { this.loaded = false; }
+  }
+  // Like the real one, this fills the element some time after the call.
+  const MarkdownRenderer = {
+    async render(_app, markdown, el, path, component) {
+      const entry = { markdown, el, path, component };
+      renders.push(entry);
+      await null;
+      el.textContent = markdown;
+    },
+  };
   class Scope {
     constructor() { this.keys = {}; }
     register(modifiers, key, run) { this.keys[[...modifiers, key].join("+")] = run; }
   }
   const load = name => {
-    if (name === "obsidian") return { Platform: { isMobile: mobile }, Scope, editorInfoField, editorLivePreviewField };
+    if (name === "obsidian") return { Platform: { isMobile: mobile }, Scope, Component, MarkdownRenderer, editorInfoField, editorLivePreviewField };
     if (name.startsWith("@codemirror/")) return require(name);
     loads.push(name);
     if (missing) throw Error("Unavailable");
@@ -47,15 +63,28 @@ async function loadPlugin(t, { mobile = false, missing = false, live = false, en
   });
   await instance.onload();
   t.after(() => instance.onunload());
-  return { instance, events, views, loads };
+  return { instance, events, views, loads, renders };
 }
 
 // Just enough DOM for the completion menu.
 class FakeElement extends EventTarget {
   constructor(tag = "div") {
     super();
-    Object.assign(this, { tag, children: [], attributes: {}, className: "", textContent: "", parent: null });
-    this.ownerDocument = { createElement: name => new FakeElement(name) };
+    Object.assign(this, {
+      tag, children: [], attributes: {}, className: "", own: "", parent: null, style: {}, hidden: false,
+      scrollTop: 0, clientHeight: 160, offsetHeight: 20,
+    });
+    this.ownerDocument = { createElement: name => new FakeElement(name), documentElement: { clientHeight: 800 } };
+  }
+  get textContent() { return this.own + this.children.map(child => child.textContent).join(""); }
+  set textContent(text) {
+    this.children = [];
+    this.own = text;
+  }
+  get offsetTop() { return this.parent.children.indexOf(this) * this.offsetHeight; }
+  replaceChildren() { this.textContent = ""; }
+  find(name) {
+    return this.children.flatMap(child => [...(child.className.split(" ").includes(name) ? [child] : []), ...child.find(name)]);
   }
   createEl(tag, { cls = "", text = "" } = {}) {
     const el = new FakeElement(tag);
@@ -67,7 +96,6 @@ class FakeElement extends EventTarget {
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
   remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
-  scrollIntoView() {}
 }
 
 // An editor that follows CM6's update cycle: the state first, then the view
@@ -76,7 +104,7 @@ class FakeElement extends EventTarget {
 function openEditor(t, instance, doc, caret) {
   const anchor = caret ?? doc.indexOf("|");
   const view = {
-    dom: new FakeElement(), contentDOM: { contains: () => true }, hasFocus: true, composing: false, destroyed: false,
+    dom: new FakeElement(), requestMeasure() {}, contentDOM: { contains: () => true }, hasFocus: true, composing: false, destroyed: false,
     state: EditorState.create({ doc: doc.replace("|", ""), selection: { anchor }, extensions: instance.extension }),
     edits: [], shown: null, opened: 0,
     dispatch(spec) {
@@ -144,10 +172,13 @@ function openEditor(t, instance, doc, caret) {
     },
     get open() { return instance.api.isCompletionOpen(view); },
     get list() { return view.state.field(instance.editor.popup); },
-    get labels() { return view.open ? view.shown.menu.dom.children.map(row => row.children[0].textContent) : []; },
+    get options() { return view.open ? view.shown.menu.dom.find("bob-sase-option") : []; },
+    get labels() { return view.options.map(row => row.children[0].textContent); },
     get selected() {
-      return view.shown?.menu.dom.children.filter(row => row.attributes["aria-selected"]).map(row => row.children[0].textContent).join();
+      return view.options.filter(row => row.attributes["aria-selected"]).map(row => row.children[0].textContent).join();
     },
+    get docs() { return view.shown.menu.dom.find("bob-sase-docs")[0]; },
+    get count() { return view.shown.menu.dom.find("bob-sase-count")[0].textContent; },
     get message() { return view.shown && !view.open ? view.shown.menu.dom.textContent : null; },
     get payload() {
       const [fence] = instance.fences(view.state.doc);
@@ -156,4 +187,75 @@ function openEditor(t, instance, doc, caret) {
   }));
 }
 
-module.exports = { loadPlugin, openEditor, fake, note };
+const recipe = (payload, indent = "\t") => ["- [ ] #task Sketch", indent + "~~~sase",
+  ...payload.split("\n").map(line => indent + line), indent + "~~~"].join("\n");
+
+async function until(condition, label = String(condition), timeout = 8000) {
+  const end = Date.now() + timeout;
+  while (!condition()) {
+    if (Date.now() >= end) assert.fail("Expected: " + label);
+    await delay(5);
+  }
+}
+
+// A warm server with the given mode and an editor at the | in the payload.
+async function open(t, payload, config = {}, { ready = true, ...options } = {}) {
+  const { SaseDocuments } = require("../plugins/bob-sase/main.js").helpers;
+  const { instance, renders } = await loadPlugin(t, options);
+  instance.cancelScans();
+  clearTimeout(instance.warmTimer);
+  let launches = 0;
+  const env = { ...process.env, FAKE_SASE: JSON.stringify({ immediate: true, ...config }) };
+  const runtime = {
+    spawn() { launches++; return spawn(process.execPath, [fake, "lsp"], { env, stdio: ["pipe", "pipe", "inherit"] }); },
+    preview: async () => null,
+  };
+  const resume = () => instance.resumeCompletions();
+  const docs = new SaseDocuments(runtime, {
+    onAnalysis() {}, onSync: resume, onReady: resume, onLost: resume, previewDelay: 30000,
+  });
+  docs.client.retryMs = 5;
+  const view = openEditor(t, instance, recipe(payload));
+  const connect = () => {
+    instance.documents = docs;
+    docs.update(note, instance.fences(view.state.doc));
+  };
+  const { client } = docs;
+  // Hold a reply in this process, so releasing it after a key press never
+  // races the accept deadline. A parked reply also outlives its cancellation.
+  const parked = [];
+  let parking = false;
+  const canned = {};
+  client.request = (method, ...rest) => {
+    if (canned[method]) return canned[method]();
+    const sent = Object.getPrototypeOf(client).request.call(client, method, ...rest);
+    return parking && method === "textDocument/completion"
+      ? sent.then(result => new Promise(resolve => parked.push(() => resolve(result)))) : sent;
+  };
+  const log = async method => {
+    const all = await client.request("test/messages", {});
+    return method ? all.filter(message => message.method === "textDocument/" + method) : all;
+  };
+  if (ready) {
+    connect();
+    await until(() => client.ready, "server ready");
+  }
+  return {
+    instance, docs, client, view, connect, log, renders, scopes: instance.app.keymap.scopes,
+    get launches() { return launches; },
+    canned,
+    park() { parking = true; },
+    parked: count => until(() => parked.length === count, "parked replies"),
+    unpark() {
+      parking = false;
+      for (const send of parked.splice(0)) send();
+    },
+    contexts: async () => (await log("completion")).map(message => message.params.context),
+    // Works before the server is ready too.
+    release: (next = {}) => client.rpc.request("test/release", next),
+    // One round trip: every reply sent before it has been handled.
+    settle: () => client.request("test/messages", {}),
+  };
+}
+
+module.exports = { loadPlugin, openEditor, open, recipe, until, fake, note };

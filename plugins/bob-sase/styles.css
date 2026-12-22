@@ -82,51 +82,146 @@
   font-size: var(--font-ui-smaller);
 }
 
-.cm-tooltip.bob-sase-completion {
-  max-width: min(38rem, 85vw);
-  max-height: min(18rem, 45vh);
-  overflow: auto;
-  overscroll-behavior: contain;
+/* The menu and the startup message share one surface. */
+.cm-tooltip:is(.bob-sase-completion, .bob-sase-startup) {
+  overflow: hidden;
   background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
+  border: 1px solid var(--background-modifier-border-hover, var(--background-modifier-border));
   border-radius: var(--radius-m);
   box-shadow: var(--shadow-s);
   color: var(--text-normal);
-  font: var(--font-ui-small)/1.5 var(--font-monospace);
-  padding: 4px;
+  font: var(--font-ui-small)/1.5 var(--font-interface);
 }
-.cm-tooltip.bob-sase-startup {
-  padding: 2px 8px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-m);
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
+/* A fixed width, so a longer label further down can't resize the list. */
+.cm-tooltip.bob-sase-completion {
+  display: flex;
+  flex-direction: column;
+  width: min(34rem, 85vw);
+}
+.bob-sase-options {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: calc(8 * 1.75em);
+  margin-block: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .bob-sase-option {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: 1.25em;
-  padding: 3px 8px;
+  height: 1.75em;
+  padding-inline: 10px;
   cursor: pointer;
-  border-radius: var(--radius-s);
 }
 .bob-sase-option > * {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.bob-sase-option > small {
+/* The signature gives up its width first, then the label. */
+.bob-sase-label {
+  flex: 0 1 auto;
+  color: var(--code-normal);
+  font-family: var(--font-monospace);
+}
+.bob-sase-label .bob-sase-token {
+  color: var(--bob-sase-ink);
+  font-weight: inherit;
+}
+.bob-sase-label .bob-sase-typed {
+  font-weight: 700;
+}
+.bob-sase-detail {
+  flex: 1 1 0;
+  min-width: 0;
   color: var(--text-muted);
-  font-family: var(--font-interface);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+.bob-sase-kind {
+  flex: none;
+  max-width: 10em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
 }
 .bob-sase-option:hover {
   background-color: var(--background-modifier-hover);
 }
 .bob-sase-option[aria-selected="true"] {
-  background-color: var(--background-modifier-active-hover);
-  box-shadow: inset 2px 0 var(--interactive-accent);
+  background-color: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
+  box-shadow: inset 3px 0 var(--interactive-accent);
+}
+/* In a tight spot the documentation gives way before the list does. */
+.bob-sase-docs {
+  --bob-sase-doc-line: 1.5em;
+  flex: 0 1000 auto;
+  box-sizing: content-box;
+  height: calc(var(--bob-sase-doc-lines) * var(--bob-sase-doc-line));
+  min-height: 0;
+  padding: 6px 10px;
+  overflow: hidden;
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  line-height: var(--bob-sase-doc-line);
+  overflow-wrap: anywhere;
+}
+.bob-sase-docs[hidden] {
+  display: none;
+}
+.bob-sase-docs > div {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+/* Whole lines only, so the clamp never cuts through one. */
+.bob-sase-docs .markdown-rendered :is(p, ul, ol, li, pre, blockquote, h1, h2, h3, h4, h5, h6) {
+  margin-block: 0;
+  padding-block: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.bob-sase-docs .markdown-rendered {
+  font-size: inherit;
+  line-height: inherit;
+}
+.bob-sase-docs .markdown-rendered code {
+  padding-block: 0;
+  font-size: inherit;
+}
+.bob-sase-docs .markdown-rendered pre {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.bob-sase-docs .copy-code-button {
+  display: none;
+}
+.bob-sase-foot {
+  display: flex;
+  flex: none;
+  gap: 1.25em;
+  padding: 3px 10px;
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+.bob-sase-startup > .bob-sase-foot {
+  border-top: 0;
+}
+.bob-sase-foot kbd {
+  margin-inline-end: 0.4em;
+  color: var(--text-normal);
+  font: inherit;
+}
+.bob-sase-count {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 /* The presentation list keeps a bare recipe attached when Tasks redraws

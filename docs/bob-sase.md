@@ -98,28 +98,58 @@ command a hotkey in Obsidian. Move the cursor or press Escape or
 
 ## Complete a recipe
 
-With the desktop server ready, press `Ctrl+Space` inside the recipe or
-type a trigger such as `#`, `%`, `+`, or `{`. Keep typing to narrow the
-suggestions. The server chooses the triggers and supplies the matches.
+Type inside a task recipe and suggestions open under the word you are
+typing. The server chooses the characters that start one, such as `#`,
+`%`, `+`, `:` or `{`, and supplies the matches.
+
+- `%` lists directives at once. A bare `#` stays quiet until you type a
+  letter, then `#p` lists the matching macros.
+- Keep typing or delete to narrow the list. A space closes it.
+- Press `Ctrl+Space` to ask anywhere in a recipe, even after a bare `#`
+  or on an empty line.
+- Pasting, undoing and moving the cursor never open the list.
+
+Each row shows the name in its recipe color with the letters you typed in
+bold, then its signature and its kind. Below the list you see up to six
+lines of documentation for the selected row, the main keys, and your
+position, such as `3 / 95`. The list shows eight rows at a time and loads
+100 around the selection. The arrow keys reach every row and wrap at
+either end. Near the bottom of the window the menu opens above the line.
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+N` or `↓` | Select the next suggestion |
+| `Ctrl+P` or `↑` | Select the previous suggestion |
+| `Tab` | Accept the selected suggestion |
+| `Enter` | Accept it, or start a new line if the text is already complete |
+| `Escape` or `Ctrl+[` | Dismiss the list and stay in Vim insert mode |
+
+You can also click a suggestion. With no list on screen, these keys keep
+their usual meaning in the editor. After you dismiss a list it stays away
+from that word until you leave it or press `Ctrl+Space`.
+
+The list stays in place while new matches load. If you accept during that
+moment, Bob SASE waits up to a quarter of a second for the current reply.
+When your row is no longer there, the text stays as you typed it.
+
+Multiline completions keep the fence indentation. Type over a selected
+placeholder and press `Tab` to advance through the remaining fields to the
+final cursor position. When a macro completion adds a space for optional
+arguments, type `(` immediately after it. The server removes the space it
+added.
 
 Inside a task recipe, Bob SASE keeps Obsidian's editor suggestions closed
 so a vault tag can't take over the completion keys. This also applies on
 mobile and when the server is disabled or unavailable. Tag suggestions
 still work in prose, on fence markers, and in ordinary code blocks.
 
-| Key | Action |
-| --- | --- |
-| `Ctrl+N` or `↓` | Select the next suggestion |
-| `Ctrl+P` or `↑` | Select the previous suggestion |
-| `Tab` or `Enter` | Accept the selected suggestion |
-| `Escape` or `Ctrl+[` | Dismiss the list and stay in Vim insert mode |
+### Limits of older servers
 
-You can also click a suggestion. Multiline completions keep the fence
-indentation. Type over a selected placeholder and press `Tab` to advance
-through the remaining fields to the final cursor position.
-
-When a macro completion adds a space for optional arguments, type `(`
-immediately after it. The server removes the space it added.
+Some suggestions depend on the installed `sase`. An older server offers
+nothing after a finished directive on the same line, as in `%m:opal #p`.
+It can also list recent files after ordinary text such as `note:`, and
+directives after `50%`. Update SASE, then turn **Enable language server**
+off and on to start the new version.
 
 ## Apply a quick fix
 
@@ -128,7 +158,7 @@ cursor**, or click **Quick fixes…** in its hover card. Use the same list
 keys to choose a fix. The server may have no fix for a diagnostic.
 
 Each accepted suggestion, formatting change, or fix is one undoable edit.
-Moving the cursor or changing the recipe discards pending suggestions.
+Moving the cursor or editing the recipe closes the list of fixes.
 Fixes apply only to the current block.
 
 ## Desktop connection
@@ -140,8 +170,10 @@ Set **SASE executable** to an absolute path if Obsidian cannot find
 on `PATH`. Mobile and hosts without the executable keep the local fence
 lookup available without starting a subprocess.
 
-The first eligible open note starts one local `sase lsp` process. Each
-block has its own virtual document containing just the dedented recipe.
+Bob SASE starts one local `sase lsp` process five seconds after Obsidian
+finishes loading, or sooner if you open a note with a task recipe. If you
+ask for suggestions before the server is ready, **Starting SASE…** appears
+and the list follows for the text you have typed. Each block has its own virtual document containing just the dedented recipe.
 Two panes showing the same note share that document. Ordinary edits sync
 after 80 ms of idle time. Interactive requests first sync the latest text.
 Removing the block or closing the last pane closes its document. The
@@ -167,5 +199,5 @@ are synchronous. Line indexes and CodeMirror UTF-16 offsets start at zero.
 | `fenceAt(view, pos)` | Fence span with `ownerIndex`, `openIndex`, `closeIndex`, `payloadStarts`, `payloadLines`, and dedented `text` for a CM6 payload position. Returns `null` on markers, stripped indentation, or outside a recipe. |
 | `isRecipeOpener(view, line)` | Whether Bob SASE handles the opening marker on this line of a CM6 view. Ledger Tools uses this to leave the marker editable. |
 | `effectiveProject(path, line)` | Cached display label for a vault-relative path and task or block line, or `null` while unresolved. |
-| `isCompletionOpen(view)` | Whether the CM6 view has an open Bob SASE completion popup. |
+| `isCompletionOpen(view)` | Whether the CM6 view shows Bob SASE suggestions or quick fixes. `false` during a hidden request and the startup message. |
 

@@ -121,7 +121,7 @@ still involved and is a migration target unless the row calls out a structural r
 | `plugins/bob-sase/src/065-highlights.js` | D/E | A StateField uses the cached fence scan for each immutable document. A marker check skips the structural scan on ordinary notes. Marks map through edits inside payloads until the next semantic response. Selection and scrolling reuse the decoration set. | Bob SASE owns the fence scan, local highlights, semantic tokens and diagnostic underlines. |
 | `plugins/bob-sase/src/066-hover.js` | E/S | A CM6 hover tooltip waits 400 ms over the editor. The command opens a keyboard tooltip at the cursor. Both query only a synchronized payload and offer fixes on diagnostics. Edits and cursor movement dismiss the card. | Bob SASE renders Markdown on demand and unloads the renderer with the tooltip. |
 | `plugins/bob-sase/src/068-completion.js` | D/S/E | A view plugin follows typing and deletion in one payload token and owns the request in flight. The tooltip field maps held rows through each edit, narrows them, and closes on anything else. The editor captures keys before Vim. | Only payload requests flush the cached fence projection early. Held rows are for display. An accept needs the current reply within 250 ms, and moves, blur and rebinds cancel it. |
-| `plugins/bob-sase/src/068-menu.js` | S/E | The completion and quick-fix list keeps one DOM and one key scope while rows show, and repaints changed rows in place. Ctrl+N and Ctrl+P stay scoped until it closes. | Bob SASE shares the list between completion and quick fixes. The startup message has its own class and owns no keys. |
+| `plugins/bob-sase/src/068-menu.js` | S/E | The completion and quick-fix list keeps one DOM and one key scope while rows show, and repaints changed rows in place. It mounts at most 100 rows around the selection. Ctrl+N and Ctrl+P stay scoped until it closes. | Bob SASE shares the list between completion and quick fixes. The documentation pane has a fixed height, so a selection change never resizes the menu, and its Markdown renderer unloads with the row. The startup message has its own class and owns no keys. |
 | `plugins/bob-sase/src/068-suggest-guard.js` | D/S | The EditorSuggest trigger closes vault suggestions inside a task recipe and delegates everywhere else. | The cursor lookup reuses the cached CM6 Text snapshot and its marker check, even offline. |
 | `plugins/bob-sase/src/069-card.js` | D/S/E | The shared renderer paints visible payload rows with the editor token styles. A disclosure expands blocks longer than six rows. Only a click measures the text under the pointer. | Bob SASE reuses semantic tokens, diagnostics and the task preview. |
 | `plugins/bob-sase/src/069-surfaces.js` | D/S/E | A direct CM6 field replaces unselected Live Preview fences. Selection changes rebuild only on fence crossings. The Reading View code processor matches list rows to a shared source index and releases each card on unload. | Both paths reuse the task fence scanner. Preview replies are checked against the payload digest outside the editor update. |
@@ -165,12 +165,19 @@ reports the time with and without them and leaves layout to real Obsidian. It ch
 highlight field, that cards react to fence crossings and that semantic
 marks survive a burst of edits. Run `npm run test:e2e:sase` for Source,
 Live Preview and Reading View checks in both themes with a fake server and
-an isolated Obsidian vault. Set `BOB_SASE_LOOK_DIR` to save the four card
-screenshots. The checks cover folding, badges, ordinary code blocks and
+an isolated Obsidian vault. Set `BOB_SASE_LOOK_DIR` to save screenshots of
+the cards and the completion menu. The script names the stage that failed,
+bounds each one, and stops every process it started. It keeps the scratch
+app off the desktop bus, where a stuck keyring can freeze Obsidian before
+plugins load. The checks cover folding, badges, ordinary code blocks and
 exact click positions after an emoji and inside a bullet fence. Live Preview also
 exercises Vim insert mode, completion keys after `#`, vault tag suggestions
 in prose, snippet tabstops, spacer collapse, and quick fixes through both
-the command and the hover card.
+the command and the hover card. The menu checks run in both editor modes
+and cover its colors, fixed size, placement near an edge and under a
+wrapped token, movement past row 100, and typing before the server is
+ready. The script also reports the time per edit for 1,700 held rows with
+real layout.
 
 `scripts/test-editor-update-cpu-performance.cjs` builds its historical timing
 composition after bob-chips settles, preserving `chips:livePreview` in typing, cursor,

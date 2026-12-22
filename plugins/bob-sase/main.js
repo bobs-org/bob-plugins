@@ -1069,12 +1069,28 @@ function saseEditorExtensions(plugin) {
 }
 // ---- src/066-hover.js ----
 // MarkupContent is what sase lsp sends. Older peers may return MarkedString
-// arrays with a separate code signature.
+// arrays with a separate code signature. The caller unloads the component.
+function saseMarkdown(plugin, path, contents, parent) {
+  const component = new Component();
+  component.load();
+  for (const part of Array.isArray(contents) ? contents : [contents]) {
+    const value = typeof part === "string" ? part : part?.value;
+    if (!value) continue;
+    if (part.language || part.kind === "plaintext") {
+      parent.createEl(part.language ? "code" : "div", { text: value });
+    } else {
+      const body = parent.createDiv({ cls: "markdown-rendered" });
+      MarkdownRenderer.render(plugin.app, value, body, path, component).catch(() => {
+        body.textContent = value;
+      });
+    }
+  }
+  return component;
+}
+
 function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
   const dom = view.dom.ownerDocument.createElement("div");
   dom.className = "bob-sase-hover";
-  const component = new Component();
-  component.load();
   for (const diagnostic of diagnostics) {
     const row = dom.createEl("div", { cls: diagnostic.severity === 1 ? "bob-sase-error" : "bob-sase-warning" });
     row.textContent = diagnostic.message;
@@ -1084,18 +1100,7 @@ function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
     button.addEventListener("mousedown", event => event.preventDefault());
     button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.fix(pos));
   }
-  for (const part of Array.isArray(contents) ? contents : [contents]) {
-    const value = typeof part === "string" ? part : part?.value;
-    if (!value) continue;
-    if (part.language || part.kind === "plaintext") {
-      dom.createEl(part.language ? "code" : "div", { text: value });
-    } else {
-      const body = dom.createDiv({ cls: "markdown-rendered" });
-      MarkdownRenderer.render(plugin.app, value, body, path, component).catch(() => {
-        body.textContent = value;
-      });
-    }
-  }
+  const component = saseMarkdown(plugin, path, contents, dom);
   return { dom, destroy: () => component.unload() };
 }
 
@@ -1173,6 +1178,11 @@ function saseName(text) {
 
 function saseTemplate(item) {
   return item.textEdit?.newText ?? item.insertText ?? item.label;
+}
+
+// Rows that arrive complete skip resolve, for their edit and their docs.
+function saseDeferred(item) {
+  return !item.textEdit || item.data != null;
 }
 
 // Offsets move with every edit, so they can't identify a row.
@@ -1406,7 +1416,7 @@ function saseHold(plugin, list, tr) {
   const rows = saseNarrow(list.all, queries);
   return {
     ...moved, ...saseChoose(rows, queries, list.selected, list.chosen),
-    rows, spans, open: shows && rows.length > 0,
+    rows, spans, queries, open: shows && rows.length > 0,
   };
 }
 
@@ -1414,7 +1424,7 @@ function saseHold(plugin, list, tr) {
 // handles the keys, before Vim and the ordinary Tab/Enter bindings.
 function saseCompletionExtension(plugin, refresh, hideHover) {
   const { StateEffect, StateField } = require("@codemirror/state");
-  const { showTooltip, ViewPlugin } = require("@codemirror/view");
+  const { EditorView, showTooltip, ViewPlugin } = require("@codemirror/view");
   const display = StateEffect.define();
   const popup = StateField.define({
     create: () => null,
@@ -1429,8 +1439,18 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
     provide: field => showTooltip.from(field, list => list?.open || list?.status ? list : null),
   });
   const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover));
-  return { popup, assist, extension: [popup, assist] };
+  // Focus never leaves the editor, so it has to name the selected row.
+  const attributes = EditorView.contentAttributes.compute([popup], state => {
+    const list = state.field(popup);
+    return list?.open ? {
+      "aria-autocomplete": "list", "aria-haspopup": "listbox", "aria-controls": list.id,
+      "aria-activedescendant": list.id + "-" + list.rows.indexOf(list.selected),
+    } : {};
+  });
+  return { popup, assist, extension: [popup, attributes, assist] };
 }
+
+let saseMenus = 0;
 
 class SaseCompletion {
   constructor(plugin, view, popup, display, hideHover) {
@@ -1439,8 +1459,9 @@ class SaseCompletion {
     this.popup = popup;
     this.display = display;
     this.hideHover = hideHover;
+    this.id = "bob-sase-menu-" + ++saseMenus;
     this.menu = () => saseMenu(this);
-    this.notice = () => saseStartupNotice(view);
+    this.notice = () => saseStartupNotice(this);
     // Resolve has its own key, so it never cancels a completion request.
     this.resolveKey = {};
     this.onKey = event => {
@@ -1670,6 +1691,8 @@ class SaseCompletion {
     } else if (!plugin.starting) return this.dismiss();
     clearTimeout(this.noticeTimer);
     this.release();
+    // These rows belong to the old binding, but the user's choice still counts.
+    if (this.list?.rows) session.held = this.list;
     this.show(null);
     if (ready) this.ask();
   }
@@ -1735,11 +1758,12 @@ class SaseCompletion {
       this.show(null);
       return;
     }
-    const held = this.list;
+    const held = this.list ?? job.session.held;
+    const queries = saseQueries(doc, spans, pos);
     const effects = [this.display.of({
-      path: caret.path, token: caret.token, from: caret.from, pos: caret.from,
-      triggers: job.client.triggerCharacters, reply: job, all: rows, rows, spans, open: shows, create: this.menu,
-      ...saseChoose(rows, saseQueries(doc, spans, pos), held?.selected, held?.chosen),
+      id: this.id, path: caret.path, token: caret.token, from: caret.from, pos: caret.from,
+      triggers: job.client.triggerCharacters, reply: job, all: rows, rows, spans, queries, open: shows, create: this.menu,
+      ...saseChoose(rows, queries, held?.selected, held?.chosen),
     })];
     if (shows) effects.push(this.hideHover.of(null));
     this.view.dispatch({ effects });
@@ -1771,7 +1795,7 @@ class SaseCompletion {
   async finish(accepting, reply, { item }) {
     const { client, document, fence, path, position } = reply;
     let resolved = item;
-    if (client.resolveCompletion && (!item.textEdit || item.data != null)) {
+    if (client.resolveCompletion && saseDeferred(item)) {
       const timeout = Math.max(1, accepting.started + SASE_ACCEPT_MS - Date.now());
       const details = await client.request("completionItem/resolve", item, { key: this.resolveKey, timeout }).catch(() => null);
       if (this.accepting !== accepting) return;
@@ -1822,7 +1846,7 @@ class SaseCompletion {
       return this.dismiss();
     }
     this.view.dispatch({ effects: [this.hideHover.of(null), this.display.of({
-      fixes: true, path, from: pos, pos, reply: job, all: rows, rows, open: true, create: this.menu,
+      id: this.id, fixes: true, path, from: pos, pos, reply: job, all: rows, rows, open: true, create: this.menu,
       selected: rows.find(row => row.item.preselect) ?? rows[0],
     })] });
   }
@@ -1844,45 +1868,201 @@ class SaseCompletion {
   }
 }
 // ---- src/068-menu.js ----
+// Rows past this stay out of the DOM. The arrow keys still reach them all.
+const SASE_MENU_ROWS = 100;
+const SASE_DOC_LINES = 6;
+// LSP completion kinds worth a word. Plain text (1) says nothing about a row.
+const SASE_KINDS = {
+  2: "method", 3: "function", 4: "constructor", 5: "field", 6: "variable", 7: "class", 8: "interface",
+  9: "module", 10: "property", 11: "unit", 12: "value", 13: "enum", 14: "keyword", 15: "snippet", 16: "color",
+  17: "file", 18: "reference", 19: "folder", 20: "enum member", 21: "constant", 22: "struct", 23: "event",
+  24: "operator", 25: "type",
+};
+
+function saseKind({ kind, labelDetails }) {
+  return labelDetails?.description || SASE_KINDS[kind] || "";
+}
+
+// The first mounted row. Hold the window still until the selection gets near
+// an edge, so most arrow keys repaint two rows.
+function saseWindow(total, index, start = 0) {
+  if (index < start + 8 || index >= start + SASE_MENU_ROWS - 8) start = index - SASE_MENU_ROWS / 2;
+  return Math.max(0, Math.min(start, total - SASE_MENU_ROWS));
+}
+
+// Split a label where its recipe ink or the typed letters begin and end.
+function saseLabelParts(label, query = "") {
+  let from = /^[#%+@!/]/.test(label) ? 1 : 0;
+  let to = from + query.length;
+  if (!query || label.slice(from, to).toLowerCase() !== query) from = to = 0;
+  const tokens = saseLexicalTokens([label]);
+  const cuts = [0, from, to, label.length, ...tokens.flatMap(token => [token.from, token.to])].sort((a, b) => a - b);
+  const parts = [];
+  for (let i = 1; i < cuts.length; i++) {
+    const [start, end] = [cuts[i - 1], cuts[i]];
+    if (start === end) continue;
+    const token = tokens.find(token => token.from <= start && end <= token.to);
+    const cls = [token && "bob-sase-token bob-sase-" + token.style, from <= start && end <= to && "bob-sase-typed"];
+    parts.push({ text: label.slice(start, end), cls: cls.filter(Boolean).join(" ") });
+  }
+  return parts;
+}
+
+// A plain string is plain text in a completion, unlike in a hover reply.
+function saseDocs(row) {
+  const docs = row.docs ?? row.item.documentation;
+  return typeof docs === "string" ? docs && { kind: "plaintext", value: docs } : docs?.value ? docs : null;
+}
+
+// How many lines to set aside, from the longest documentation in the reply.
+// The pane keeps that height for every row, so moving can't resize the menu.
+function saseDocLines(rows) {
+  let lines = 0;
+  for (const row of rows) {
+    const docs = saseDocs(row);
+    if (!docs && saseDeferred(row.item)) return SASE_DOC_LINES;
+    let own = 0;
+    for (const line of docs?.value.split("\n", 4 * SASE_DOC_LINES) ?? []) if (line.trim()) own += Math.ceil(line.length / 70);
+    lines = Math.max(lines, own);
+    if (lines >= SASE_DOC_LINES) return SASE_DOC_LINES;
+  }
+  return lines;
+}
+
+// Start under the token's first character. A token can wrap, so clear every
+// row from there to the caret, whichever side the menu ends up on.
+function saseAnchor({ view, popup }) {
+  return pos => {
+    const start = view.coordsAtPos(pos);
+    const caret = view.state.field(popup)?.fixes ? null : view.coordsAtPos(view.state.selection.main.head, -1);
+    return start && caret ? {
+      left: start.left, right: start.right,
+      top: Math.min(start.top, caret.top), bottom: Math.max(start.bottom, caret.bottom),
+    } : start;
+  };
+}
+
 // One menu stays mounted from the first visible row until the list closes.
 // CM6 keeps this DOM while the tooltip's `create` stays the same function.
 function saseMenu(controller) {
-  const { view, popup, plugin: { app } } = controller;
+  const { id, view, popup, plugin } = controller;
+  const { app } = plugin;
   const dom = view.dom.ownerDocument.createElement("div");
   dom.className = "bob-sase-completion";
-  dom.setAttribute("role", "listbox");
+  // Focus stays in the editor wherever the press lands.
+  dom.addEventListener("mousedown", event => event.preventDefault());
+  const box = dom.createDiv({ cls: "bob-sase-options" });
+  box.id = id;
+  box.setAttribute("role", "listbox");
+  const docs = dom.createDiv({ cls: "bob-sase-docs" });
+  const foot = dom.createDiv({ cls: "bob-sase-foot" });
+  foot.setAttribute("aria-hidden", "true");
+  const ctrl = Platform?.isMacOS ? "⌃" : "Ctrl+";
+  for (const [keys, does] of [[["Tab"], "accept"], [[ctrl + "N", ctrl + "P"], "move"], [["Esc"], "close"]]) {
+    const hint = foot.createEl("span");
+    for (const key of keys) hint.createEl("kbd", { text: key });
+    hint.createEl("span", { text: does });
+  }
+  const count = foot.createEl("span", { cls: "bob-sase-count" });
+
+  const anchor = saseAnchor(controller);
   const options = [];
-  let painted;
-  let active;
+  const resolving = {};
+  let painted, active, start, described, component, timer, room;
+  let lines = 0;
 
   const option = () => {
-    const el = dom.createDiv({ cls: "bob-sase-option" });
-    const entry = { el, label: el.createEl("span"), detail: el.createEl("small"), row: null };
+    const el = box.createDiv({ cls: "bob-sase-option" });
+    const [label, detail, kind] = ["label", "detail", "kind"].map(name => el.createEl("span", { cls: "bob-sase-" + name }));
+    const entry = { el, label, detail, kind, row: null, query: null };
     el.setAttribute("role", "option");
     el.addEventListener("mousedown", event => {
-      event.preventDefault();
       if (event.button === 0) controller.accept(entry.row);
     });
     return entry;
   };
-  const reveal = () => active?.el.scrollIntoView({ block: "nearest" });
-  const paint = list => {
-    if (list === painted) return;
-    if (list.rows !== painted?.rows) {
-      list.rows.forEach((row, i) => {
-        const entry = options[i] ??= option();
-        if (entry.row === row) return;
-        entry.row = row;
-        entry.label.textContent = row.label;
-        entry.detail.textContent = row.item.detail || row.item.labelDetails?.description || "";
-      });
-      for (const { el } of options.splice(list.rows.length)) el.remove();
+  const fill = (rows, queries) => {
+    rows.slice(start, start + SASE_MENU_ROWS).forEach((row, i) => {
+      const entry = options[i] ??= option();
+      const { el, label } = entry;
+      el.id = id + "-" + (start + i);
+      el.setAttribute("aria-posinset", String(start + i + 1));
+      el.setAttribute("aria-setsize", String(rows.length));
+      const query = queries?.[row.span] ?? "";
+      if (entry.row === row && entry.query === query) return;
+      label.replaceChildren();
+      for (const part of saseLabelParts(row.label, query)) label.createEl("span", part);
+      if (entry.row !== row) {
+        entry.detail.textContent = row.item.detail || row.item.labelDetails?.detail || "";
+        entry.kind.textContent = saseKind(row.item);
+      }
+      Object.assign(entry, { row, query });
+    });
+    for (const { el } of options.splice(Math.min(rows.length, SASE_MENU_ROWS))) el.remove();
+  };
+  // Scroll only the list. scrollIntoView could move the note as well.
+  const reveal = () => {
+    if (!active) return;
+    const { offsetTop: top, offsetHeight: tall } = active.el;
+    if (top < box.scrollTop) box.scrollTop = top;
+    else if (top + tall > box.scrollTop + box.clientHeight) box.scrollTop = top + tall - box.clientHeight;
+  };
+
+  // A late render lands in a body that already left the pane.
+  const render = (row, path) => {
+    component?.unload();
+    component = null;
+    docs.replaceChildren();
+    const value = saseDocs(row);
+    if (value) component = saseMarkdown(plugin, path, value, docs.createDiv());
+  };
+  const describe = ({ selected: row, reply: { client }, path, fixes }) => {
+    if (row === described) return;
+    const last = described;
+    described = row;
+    clearTimeout(timer);
+    // A fresh reply repeats the same row. Leave its text alone.
+    if (last && saseSameRow(last, row)) {
+      row.docs ??= last.docs;
+      if (saseDocs(last)?.value === saseDocs(row)?.value) return;
     }
-    painted = list;
+    render(row, path);
+    if (fixes || saseDocs(row) || !saseDeferred(row.item) || !client.resolveCompletion) return;
+    // Wait out a held arrow key. This reply only ever fills the pane.
+    timer = setTimeout(async () => {
+      const details = await client.request("completionItem/resolve", row.item, { key: resolving, timeout: 3000 }).catch(() => null);
+      if (!details?.documentation) return;
+      row.docs = details.documentation;
+      if (described && saseSameRow(described, row)) {
+        described.docs = row.docs;
+        render(described, path);
+      }
+    }, 60);
+  };
+
+  const paint = list => {
+    const { rows, all, queries, selected } = list;
+    const index = rows.indexOf(selected);
+    const first = saseWindow(rows.length, index, start);
+    const moved = rows === painted?.rows && first !== start ? start - first : 0;
+    if (rows !== painted?.rows || queries !== painted.queries || moved) {
+      start = first;
+      fill(rows, queries);
+      // The same rows sit at new offsets. Keep them where they are on screen.
+      if (moved) box.scrollTop += moved * options[0].el.offsetHeight;
+    }
+    if (all !== painted?.all) {
+      if (!list.fixes) lines = Math.max(lines, saseDocLines(all));
+      docs.hidden = !lines;
+      docs.setAttribute("style", "--bob-sase-doc-lines: " + lines);
+    }
     active?.el.removeAttribute("aria-selected");
-    active = options[list.rows.indexOf(list.selected)];
+    active = options[index - start];
     active?.el.setAttribute("aria-selected", "true");
-    dom.setAttribute("aria-label", list.fixes ? "SASE quick fixes" : "SASE completions");
+    count.textContent = index + 1 + " / " + rows.length;
+    box.setAttribute("aria-label", list.fixes ? "SASE quick fixes" : "SASE completions");
+    describe(list);
+    painted = list;
   };
   paint(view.state.field(popup));
 
@@ -1895,6 +2075,15 @@ function saseMenu(controller) {
   }
   return {
     dom,
+    // CM6 never forgets a height it shrank a tooltip to, which would leave a
+    // gap once the list narrows. Cap the height at the roomier side instead.
+    resize: false,
+    getCoords(pos) {
+      const rect = anchor(pos);
+      const next = rect && Math.floor(Math.max(rect.top, dom.ownerDocument.documentElement.clientHeight - rect.bottom)) + "px";
+      if (next && next !== dom.style.maxHeight) dom.style.maxHeight = next;
+      return rect;
+    },
     mount() {
       app.keymap.pushScope(scope);
       reveal();
@@ -1905,18 +2094,29 @@ function saseMenu(controller) {
       paint(list);
       reveal();
     },
-    destroy: () => app.keymap.popScope(scope),
+    positioned() {
+      if (dom.style.maxHeight === room) return;
+      room = dom.style.maxHeight;
+      reveal();
+    },
+    destroy() {
+      clearTimeout(timer);
+      painted.reply.client.rpc?.cancel(resolving);
+      described = null;
+      component?.unload();
+      app.keymap.popScope(scope);
+    },
   };
 }
 
 // Bob Snippets leaves Tab alone while it can see .bob-sase-completion. This
 // message owns no keys, so it must not use that class.
-function saseStartupNotice(view) {
-  const dom = view.dom.ownerDocument.createElement("div");
+function saseStartupNotice(controller) {
+  const dom = controller.view.dom.ownerDocument.createElement("div");
   dom.className = "bob-sase-startup";
   dom.setAttribute("role", "status");
-  dom.textContent = "Starting SASE…";
-  return { dom };
+  dom.createDiv({ cls: "bob-sase-foot", text: "Starting SASE…" });
+  return { dom, getCoords: saseAnchor(controller) };
 }
 // ---- src/068-suggest-guard.js ----
 // Obsidian's tag suggest can claim the keymap scope after our popup opens.
@@ -2773,6 +2973,7 @@ module.exports.helpers = {
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseToken, saseRequestFor, saseKeyChoice, saseReplyApplies, saseRows, saseQueries, saseNarrow, saseChoose,
+  saseWindow, saseLabelParts, saseDocLines, saseKind,
   saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
   taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,

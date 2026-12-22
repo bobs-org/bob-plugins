@@ -52,7 +52,7 @@ function saseHold(plugin, list, tr) {
   const rows = saseNarrow(list.all, queries);
   return {
     ...moved, ...saseChoose(rows, queries, list.selected, list.chosen),
-    rows, spans, open: shows && rows.length > 0,
+    rows, spans, queries, open: shows && rows.length > 0,
   };
 }
 
@@ -60,7 +60,7 @@ function saseHold(plugin, list, tr) {
 // handles the keys, before Vim and the ordinary Tab/Enter bindings.
 function saseCompletionExtension(plugin, refresh, hideHover) {
   const { StateEffect, StateField } = require("@codemirror/state");
-  const { showTooltip, ViewPlugin } = require("@codemirror/view");
+  const { EditorView, showTooltip, ViewPlugin } = require("@codemirror/view");
   const display = StateEffect.define();
   const popup = StateField.define({
     create: () => null,
@@ -75,8 +75,18 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
     provide: field => showTooltip.from(field, list => list?.open || list?.status ? list : null),
   });
   const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover));
-  return { popup, assist, extension: [popup, assist] };
+  // Focus never leaves the editor, so it has to name the selected row.
+  const attributes = EditorView.contentAttributes.compute([popup], state => {
+    const list = state.field(popup);
+    return list?.open ? {
+      "aria-autocomplete": "list", "aria-haspopup": "listbox", "aria-controls": list.id,
+      "aria-activedescendant": list.id + "-" + list.rows.indexOf(list.selected),
+    } : {};
+  });
+  return { popup, assist, extension: [popup, attributes, assist] };
 }
+
+let saseMenus = 0;
 
 class SaseCompletion {
   constructor(plugin, view, popup, display, hideHover) {
@@ -85,8 +95,9 @@ class SaseCompletion {
     this.popup = popup;
     this.display = display;
     this.hideHover = hideHover;
+    this.id = "bob-sase-menu-" + ++saseMenus;
     this.menu = () => saseMenu(this);
-    this.notice = () => saseStartupNotice(view);
+    this.notice = () => saseStartupNotice(this);
     // Resolve has its own key, so it never cancels a completion request.
     this.resolveKey = {};
     this.onKey = event => {
@@ -316,6 +327,8 @@ class SaseCompletion {
     } else if (!plugin.starting) return this.dismiss();
     clearTimeout(this.noticeTimer);
     this.release();
+    // These rows belong to the old binding, but the user's choice still counts.
+    if (this.list?.rows) session.held = this.list;
     this.show(null);
     if (ready) this.ask();
   }
@@ -381,11 +394,12 @@ class SaseCompletion {
       this.show(null);
       return;
     }
-    const held = this.list;
+    const held = this.list ?? job.session.held;
+    const queries = saseQueries(doc, spans, pos);
     const effects = [this.display.of({
-      path: caret.path, token: caret.token, from: caret.from, pos: caret.from,
-      triggers: job.client.triggerCharacters, reply: job, all: rows, rows, spans, open: shows, create: this.menu,
-      ...saseChoose(rows, saseQueries(doc, spans, pos), held?.selected, held?.chosen),
+      id: this.id, path: caret.path, token: caret.token, from: caret.from, pos: caret.from,
+      triggers: job.client.triggerCharacters, reply: job, all: rows, rows, spans, queries, open: shows, create: this.menu,
+      ...saseChoose(rows, queries, held?.selected, held?.chosen),
     })];
     if (shows) effects.push(this.hideHover.of(null));
     this.view.dispatch({ effects });
@@ -417,7 +431,7 @@ class SaseCompletion {
   async finish(accepting, reply, { item }) {
     const { client, document, fence, path, position } = reply;
     let resolved = item;
-    if (client.resolveCompletion && (!item.textEdit || item.data != null)) {
+    if (client.resolveCompletion && saseDeferred(item)) {
       const timeout = Math.max(1, accepting.started + SASE_ACCEPT_MS - Date.now());
       const details = await client.request("completionItem/resolve", item, { key: this.resolveKey, timeout }).catch(() => null);
       if (this.accepting !== accepting) return;
@@ -468,7 +482,7 @@ class SaseCompletion {
       return this.dismiss();
     }
     this.view.dispatch({ effects: [this.hideHover.of(null), this.display.of({
-      fixes: true, path, from: pos, pos, reply: job, all: rows, rows, open: true, create: this.menu,
+      id: this.id, fixes: true, path, from: pos, pos, reply: job, all: rows, rows, open: true, create: this.menu,
       selected: rows.find(row => row.item.preselect) ?? rows[0],
     })] });
   }

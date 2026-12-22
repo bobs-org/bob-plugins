@@ -1,19 +1,22 @@
 // One resident process per plugin instance. Rehydrate from current documents
 // after initialize, including edits that arrived while starting or backing off.
 class SaseClient {
-  constructor(runtime, { onNotification, onSync, onAnalysis, giveUp, retryMs = 500 } = {}) {
+  constructor(runtime, { onNotification, onSync, onAnalysis, onReady, onLost, giveUp, retryMs = 500 } = {}) {
     this.runtime = runtime;
     this.onNotification = onNotification;
     this.onSync = onSync;
     this.onAnalysis = onAnalysis;
+    this.onReady = onReady;
+    this.onLost = onLost;
     this.giveUp = giveUp;
     this.retryMs = retryMs;
     this.failures = 0;
     this.documents = new Map();
   }
 
-  async start() {
-    if (this.stopped || this.rpc || this.retry || !this.documents.size) return;
+  // Only the idle warm start runs without a document.
+  async start(idle = false) {
+    if (this.stopped || this.rpc || this.retry || !(idle || this.documents.size)) return;
     let rpc;
     try {
       rpc = new SaseRpc(this.runtime.spawn(), error => this.lost(error), (method, params) => {
@@ -50,6 +53,7 @@ class SaseClient {
       // A server that initializes but immediately dies still spends a retry.
       this.stable = setTimeout(() => { this.failures = 0; }, 60000);
       for (const document of this.documents.values()) this.open(document);
+      this.onReady?.();
     } catch (error) {
       if (!rpc) this.lost(error);
       else if (!this.stopped) rpc.close(error);
@@ -68,17 +72,16 @@ class SaseClient {
     this.onAnalysis?.();
     if (error.code === "ENOENT" || error.code === "EACCES") {
       this.stopped = true;
-      return;
-    }
-    if (++this.failures > 4) {
+    } else if (++this.failures > 4) {
       this.stopped = true;
       this.giveUp?.();
-      return;
+    } else {
+      this.retry = setTimeout(() => {
+        this.retry = null;
+        this.start();
+      }, this.retryMs * 2 ** (this.failures - 1));
     }
-    this.retry = setTimeout(() => {
-      this.retry = null;
-      this.start();
-    }, this.retryMs * 2 ** (this.failures - 1));
+    this.onLost?.();
   }
 
   open(document) {

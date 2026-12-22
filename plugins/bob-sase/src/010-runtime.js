@@ -34,7 +34,8 @@ function resolveSase(override, fs, path, home, searchPath) {
   return null;
 }
 
-// Only called after the first eligible fence. Mobile never touches a Node API.
+// Called for the first eligible fence or the idle warm start, whichever comes
+// first. Mobile never touches a Node API.
 function saseRuntime(settings, vaultRoot) {
   if (!settings.enabled || Platform?.isMobile || typeof process === "undefined") return null;
   const binary = resolveSase(settings.sasePath, requireOptionalNodeModule("fs"),

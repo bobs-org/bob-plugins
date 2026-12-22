@@ -12,7 +12,7 @@ function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
   if (diagnostics.length && !view.state.readOnly) {
     const button = dom.createEl("button", { text: "Quick fixes…", cls: "bob-sase-fixes" });
     button.addEventListener("mousedown", event => event.preventDefault());
-    button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.start(null, false, pos));
+    button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.fix(pos));
   }
   for (const part of Array.isArray(contents) ? contents : [contents]) {
     const value = typeof part === "string" ? part : part?.value;
@@ -47,7 +47,7 @@ async function saseHover(plugin, view, pos) {
   }
   if (plugin.unloaded || view.destroyed || view.state.doc !== state.doc ||
       path !== saseEditorPath(view.state) || document.version !== version ||
-      view.state.field(plugin.editor.popup, false) || document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
+      view.state.field(plugin.editor.popup, false)?.open || document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
   const { start, end } = result?.range || {};
   const from = start && saseOffset(fence, start);
   const to = end && saseOffset(fence, end);

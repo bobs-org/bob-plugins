@@ -143,6 +143,9 @@ async function editing(client) {
     await client.evaluate(editor + ".setValue(" + JSON.stringify(empty) + ")");
     await client.evaluate(editor + ".setCursor({line:4,ch:1})");
     await enter("#");
+    await shared.sleep(300);
+    assert.equal(await client.evaluate(open), false, "A bare # waits");
+    await enter("p");
     await selected("#plan");
     await shared.sleep(300);
     assert.deepEqual(await client.evaluate(tagMenu), [], "No vault tags inside a recipe");
@@ -150,7 +153,7 @@ async function editing(client) {
     await press(client, key);
     await closed();
     assert.ok(await client.evaluate(inserting));
-    const result = key === "Escape" ? "#" : "#plan(scope)\n\t🙂 !";
+    const result = key === "Escape" ? "#p" : "#plan(scope)\n\t🙂 !";
     await wait(value, doc => doc === text.replace("#bad #warn", result), key + " in a recipe");
   }
   await client.evaluate(editor + ".setCursor({line:0,ch:6})");
@@ -164,6 +167,7 @@ async function editing(client) {
 
   await client.evaluate(editor + ".setCursor({line:4,ch:1})");
   await enter("#");
+  await press(client, " ", true);
   await selected("#plan");
   for (const [key, ctrl, label] of [
     ["n", true, "#taskdemo"], ["p", true, "#plan"], ["ArrowUp", false, "#taskdemo"], ["ArrowDown", false, "#plan"],
@@ -195,7 +199,6 @@ async function editing(client) {
 
   await client.evaluate(editor + ".setCursor({line:4,ch:1})");
   await enter("#");
-  await selected("#plan");
   await enter("t");
   await selected("#taskdemo");
   await press(client, "Enter");
@@ -212,6 +215,35 @@ async function editing(client) {
   assert.ok(messages.some(m => m.method === "textDocument/onTypeFormatting"));
   await client.evaluate(editor + ".setValue(" + JSON.stringify(text) + ")");
   console.log("PASS continued typing, Enter, spacer command and on-type formatting");
+
+  // Complete edits from here on. One menu element survives typing, a Tab
+  // during a refresh waits, and Return on finished text is a new line.
+  const release = config => client.evaluate(plugin + '.documents.client.request("test/release", ' + JSON.stringify(config) + ")");
+  const labels = "Array.from(" + menu + '?.querySelectorAll(".bob-sase-option > span") ?? [], el => el.textContent)';
+  await release({ immediate: true });
+  await client.evaluate(editor + ".setValue(" + JSON.stringify(empty) + ")");
+  await client.evaluate(editor + ".setCursor({line:4,ch:1})");
+  for (const key of "%m:opal #p") await enter(key);
+  await wait(labels, rows => rows.join() === "#paint,#patch,#print", "macros after a directive");
+  await client.evaluate("void (window.saseMenu = " + menu + ")");
+  await release({ hold: true });
+  await enter("a");
+  await wait(labels, rows => rows.join() === "#paint,#patch", "held rows");
+  assert.ok(await client.evaluate("window.saseMenu === " + menu), "the menu element survives an edit");
+  await press(client, "Tab");
+  assert.equal(await client.evaluate(value), text.replace("#bad #warn", "%m:opal #pa"));
+  await release({ hold: false });
+  await wait(value, doc => doc === text.replace("#bad #warn", "%m:opal #paint "), "Tab after the current reply");
+  await closed();
+  for (const key of "#paint") await enter(key);
+  await selected("#paint");
+  await press(client, "Enter");
+  await closed();
+  assert.match(await client.evaluate(value), /%m:opal #paint #paint\n/);
+  assert.ok(await client.evaluate(inserting));
+  await release({ immediate: false });
+  await client.evaluate(editor + ".setValue(" + JSON.stringify(text) + ")");
+  console.log("PASS stable menu, Tab during a refresh and Return on finished text");
 }
 
 async function recipeCards(client, mode) {

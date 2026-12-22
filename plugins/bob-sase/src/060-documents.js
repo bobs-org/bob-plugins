@@ -3,8 +3,21 @@
 class SaseDocuments {
   constructor(runtime, options = {}) {
     this.runtime = runtime;
-    this.client = new SaseClient(runtime, options);
+    this.client = new SaseClient(runtime, {
+      ...options,
+      onNotification: (method, params) => {
+        if (method === "textDocument/publishDiagnostics") this.checkProject(params);
+        options.onNotification?.(method, params);
+      },
+      onLost: () => {
+        // Another server may know these projects.
+        this.rejected.clear();
+        this.reroute();
+        options.onLost?.();
+      },
+    });
     this.notes = new Map();
+    this.rejected = new Set();
     this.queued = new Set();
     this.running = 0;
     this.previewDelay = options.previewDelay ?? 350;
@@ -85,12 +98,38 @@ class SaseDocuments {
     const digest = preview?.sase_block?.digest;
     entry.preview = digest && saseMatchesDigest(entry.fence.text, digest) ? preview : null;
     this.client.onAnalysis?.();
-    const project = saseProject(preview);
-    if (project === entry.project) return;
+    entry.project = saseProject(preview);
+    this.route(entry);
+  }
+
+  // Bob can name a project this server has not registered. An unknown one
+  // turns the whole catalog off, so ask without it instead. This only
+  // touches the URI, never a +project in the recipe.
+  route(entry) {
+    const project = this.rejected.has(entry.project) ? null : entry.project;
+    const uri = saseUri(entry.path, entry.fence.openIndex, project);
+    if (uri === entry.uri) return;
     this.client.close(entry.uri);
-    entry.project = project;
-    entry.uri = saseUri(entry.path, entry.fence.openIndex, project);
-    this.client.sync(entry.uri, entry.fence.text);
+    entry.uri = uri;
+    this.client.sync(uri, entry.fence.text);
+  }
+
+  reroute() {
+    for (const entries of this.notes.values()) {
+      for (const entry of entries.values()) this.route(entry);
+    }
+  }
+
+  checkProject({ uri, diagnostics } = {}) {
+    // The client keeps only diagnostics for the version it last sent.
+    if (!diagnostics || this.client.documents.get(uri)?.diagnostics !== diagnostics ||
+        !diagnostics.some(issue => issue?.code === "invalid_virtual_project")) return;
+    for (const entries of this.notes.values()) {
+      for (const { uri: current, path, fence, project } of entries.values()) {
+        if (current === uri && uri !== saseUri(path, fence.openIndex)) this.rejected.add(project);
+      }
+    }
+    this.reroute();
   }
 
   // Keep just the current digest per (path, task line). Lookup uses the

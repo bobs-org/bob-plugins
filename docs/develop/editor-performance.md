@@ -120,7 +120,8 @@ still involved and is a migration target unless the row calls out a structural r
 | `plugins/bob-navigation-hotkeys/src/677f-highlights-open-cue.js` | D/S/E | StateField open cue driven by its effect and gated to the cursor line; document edits map the anchor. | Separate navigation behavior; cursor-line gating is the only selection read, registered by 490. |
 | `plugins/bob-sase/src/065-highlights.js` | D/E | A StateField uses the cached fence scan for each immutable document. A marker check skips the structural scan on ordinary notes. Marks map through edits inside payloads until the next semantic response. Selection and scrolling reuse the decoration set. | Bob SASE owns the fence scan, local highlights, semantic tokens and diagnostic underlines. |
 | `plugins/bob-sase/src/066-hover.js` | E/S | A CM6 hover tooltip waits 400 ms over the editor. The command opens a keyboard tooltip at the cursor. Both query only a synchronized payload and offer fixes on diagnostics. Edits and cursor movement dismiss the card. | Bob SASE renders Markdown on demand and unloads the renderer with the tooltip. |
-| `plugins/bob-sase/src/068-completion.js` | D/S/E | A view plugin checks typed triggers and active tabstops. A tooltip field displays the completion or quick-fix list. The editor captures keys before Vim and the list scopes Ctrl+N and Ctrl+P until dismissal. | Only payload requests flush the cached fence projection early. Selection, edits and blur cancel stale work. |
+| `plugins/bob-sase/src/068-completion.js` | D/S/E | A view plugin follows typing and deletion in one payload token and owns the request in flight. The tooltip field maps held rows through each edit, narrows them, and closes on anything else. The editor captures keys before Vim. | Only payload requests flush the cached fence projection early. Held rows are for display. An accept needs the current reply within 250 ms, and moves, blur and rebinds cancel it. |
+| `plugins/bob-sase/src/068-menu.js` | S/E | The completion and quick-fix list keeps one DOM and one key scope while rows show, and repaints changed rows in place. Ctrl+N and Ctrl+P stay scoped until it closes. | Bob SASE shares the list between completion and quick fixes. The startup message has its own class and owns no keys. |
 | `plugins/bob-sase/src/068-suggest-guard.js` | D/S | The EditorSuggest trigger closes vault suggestions inside a task recipe and delegates everywhere else. | The cursor lookup reuses the cached CM6 Text snapshot and its marker check, even offline. |
 | `plugins/bob-sase/src/069-card.js` | D/S/E | The shared renderer paints visible payload rows with the editor token styles. A disclosure expands blocks longer than six rows. Only a click measures the text under the pointer. | Bob SASE reuses semantic tokens, diagnostics and the task preview. |
 | `plugins/bob-sase/src/069-surfaces.js` | D/S/E | A direct CM6 field replaces unselected Live Preview fences. Selection changes rebuild only on fence crossings. The Reading View code processor matches list rows to a shared source index and releases each card on unload. | Both paths reuse the task fence scanner. Preview replies are checked against the payload digest outside the editor update. |
@@ -157,8 +158,10 @@ still involved and is a migration target unless the row calls out a structural r
 
 `scripts/test-bob-sase-performance.cjs` times the registered Bob SASE
 extension and suggestion guard on 2,020 task lines with and without a
-task-owned fence. The test applies the 12.5 ms typing ceiling to the best of seven 20-edit
-batches after three warmups. It checks that selection changes reuse the
+task-owned fence, then narrows and repaints a held 1,700-row completion list.
+The test applies the 12.5 ms typing ceiling to the best of seven 20-edit
+batches after three warmups. The list uses stand-in menu elements, so it
+reports the time with and without them and leaves layout to real Obsidian. It checks that selection changes reuse the
 highlight field, that cards react to fence crossings and that semantic
 marks survive a burst of edits. Run `npm run test:e2e:sase` for Source,
 Live Preview and Reading View checks in both themes with a fake server and

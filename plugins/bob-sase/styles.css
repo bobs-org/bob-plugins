@@ -95,6 +95,14 @@
   font: var(--font-ui-small)/1.5 var(--font-monospace);
   padding: 4px;
 }
+.cm-tooltip.bob-sase-startup {
+  padding: 2px 8px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
 .bob-sase-option {
   display: flex;
   align-items: baseline;

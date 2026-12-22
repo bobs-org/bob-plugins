@@ -25,6 +25,13 @@ if (args[0] === "bob" && args[1] === "preview") {
   process.exit(0);
 }
 if (args[0] !== "lsp") process.exit(2);
+// Tests choose a mode through FAKE_SASE or the parameters of test/release.
+//   immediate  complete rows with real edit ranges, not the resolve-only pair
+//   holdInit   keep the initialize reply until test/release
+//   hold       keep completion and resolve replies until test/release
+//   projects   names a URI project may use, everything else is rejected
+const config = JSON.parse(process.env.FAKE_SASE || "{}");
+const held = [];
 const messages = [];
 let accepted;
 const documents = new Map();
@@ -36,7 +43,7 @@ const palette = [
   "#0982BE", "#4379D3", "#6E70D4", "#8E67CA", "#A65EB7", "#B9589C",
 ];
 const capabilities = {
-  completionProvider: { triggerCharacters: ["#", "%", "("], resolveProvider: true },
+  completionProvider: { triggerCharacters: [...'#!/%.@:(,+<={|'], resolveProvider: true },
   documentOnTypeFormattingProvider: { firstTriggerCharacter: "(" },
   semanticTokensProvider: { legend: { tokenTypes, tokenModifiers } },
   experimental: { sase: { projectTagPalette: palette } },
@@ -44,6 +51,56 @@ const capabilities = {
 function frame(message) {
   const body = JSON.stringify({ jsonrpc: "2.0", ...message });
   return Buffer.from("Content-Length: " + Buffer.byteLength(body) + "\r\n\r\n" + body);
+}
+// Shapes copied from sase-macro-lsp 0.46.14, with made-up names.
+const macros = [
+  ["#print", "#print:${1:name}$0", "(name: word)"],
+  ["#paint", "#paint $0", undefined, "Pick a palette for this sketch."],
+  ["#patch", "#patch($1)$0", "(target: word)"],
+];
+function rows(text, { line, character }, automatic) {
+  const source = text.split("\n")[line];
+  const before = source.slice(0, character);
+  const suffix = /^[\w@-]*/.exec(source.slice(character))[0];
+  const at = (from, to = character + suffix.length) => ({ start: { line, character: from }, end: { line, character: to } });
+  const value = /%(m|model|effort):([\w@-]*)$/.exec(before);
+  if (value) {
+    const names = value[1] === "effort" ? ["low", "high"] : ["opal", "onyx", "@xlarge"];
+    return names.filter(name => name.startsWith(value[2])).map((name, i) => ({
+      label: name, kind: 12, filterText: name, sortText: "0:" + String(i).padStart(4, "0"),
+      labelDetails: { description: "model" }, textEdit: { range: at(character - value[2].length), newText: name },
+    }));
+  }
+  const name = /(?:^|\s|[(,])([#%+])(\w*)$/.exec(before);
+  if (!name) return automatic ? [] : ["sketch.md", "palette.md"].map(label => ({
+    label, kind: 1, filterText: label, textEdit: { range: at(character, character), newText: label },
+  }));
+  const from = character - name[2].length - 1;
+  if (name[1] === "#") {
+    return macros.filter(([label]) => label.startsWith("#" + name[2])).map(([label, newText, detail, docs]) => ({
+      label, kind: 15, detail, insertTextFormat: 2, textEdit: { range: at(from), newText },
+      documentation: docs && { kind: "markdown", value: docs },
+      command: detail ? undefined : { command: "sase.macroLsp.acceptCompletion", title: "Accept", arguments: [{ uri: "" }] },
+    }));
+  }
+  if (name[1] === "%") {
+    return ["model", "effort"].filter(label => label.startsWith(name[2])).map(label => ({
+      label: "%" + label, kind: 1, filterText: label, textEdit: { range: at(from), newText: "%" + label + ":" },
+    }));
+  }
+  // A project tag belongs at the start. Elsewhere the primary edit only
+  // removes the trigger and a second edit puts the tag where it goes.
+  const move = before.slice(0, from).trim();
+  return ["demo", "delta"].filter(label => label.startsWith(name[2])).map((label, i) => ({
+    label, kind: 9, filterText: "+" + label, sortText: String(i).padStart(4, "0"),
+    textEdit: { range: at(from), newText: move ? "" : "+" + label + " " },
+    additionalTextEdits: move ? [{ range: at(0, 0), newText: "+" + label + " " }] : undefined,
+  }));
+}
+function reply(id, result, hold = config.hold) {
+  const send = () => process.stdout.write(frame({ id, result }));
+  if (hold) held.push(send);
+  else send();
 }
 function analyze(text) {
   const diagnostics = [];
@@ -81,15 +138,27 @@ function dispatch(message) {
     process.stdout.write(frame({ id, result: messages }));
     return;
   }
+  if (method === "test/release") {
+    Object.assign(config, params);
+    const count = held.length;
+    for (const send of held.splice(0)) send();
+    process.stdout.write(frame({ id, result: count }));
+    return;
+  }
   messages.push(message);
   if (method === "initialize") {
     if (args.includes("--crash")) process.exit(1);
-    process.stdout.write(frame({ id, result: { capabilities } }));
+    reply(id, { capabilities }, !!config.holdInit);
   } else if (method === "textDocument/didOpen" || method === "textDocument/didChange") {
     const { uri, version } = params.textDocument;
     const text = params.textDocument.text ?? params.contentChanges[0].text;
     documents.set(uri, text);
     const { diagnostics } = analyze(text);
+    const project = /[?&]project=([^&]*)/.exec(uri)?.[1];
+    if (config.projects && project && !config.projects.includes(decodeURIComponent(project))) diagnostics.push({
+      severity: 1, code: "invalid_virtual_project", source: "sase-macro-lsp", message: "Not a known project.",
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+    });
     process.stdout.write(frame({ method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics } }));
   } else if (method === "textDocument/didClose") {
     documents.delete(params.textDocument.uri);
@@ -109,12 +178,17 @@ function dispatch(message) {
     const { uri } = params.textDocument;
     const { line, character } = params.position;
     const prefix = documents.get(uri).split("\n")[line].slice(0, character);
-    const fragment = prefix.match(/[#%]\w*$/)?.[0] ?? "";
-    const range = { start: { line, character: character - fragment.length }, end: params.position };
-    const items = prefix.endsWith("(") ? [] : ["#plan", "#taskdemo"].map(label => ({
+    if (config.immediate) {
+      const items = rows(documents.get(uri), params.position, params.context?.triggerKind === 2);
+      for (const { command } of items) if (command) command.arguments[0].uri = uri;
+      return reply(id, { items: items.slice(0, config.limit) });
+    }
+    const fragment = prefix.match(/[#%]\w*$/)?.[0] ?? (/\S$/.test(prefix) ? null : "");
+    const range = { start: { line, character: character - (fragment?.length ?? 0) }, end: params.position };
+    const items = fragment == null ? [] : ["#plan", "#taskdemo"].map(label => ({
       label, detail: "macro", data: { range, uri },
     })).filter(item => item.label.startsWith(fragment));
-    process.stdout.write(frame({ id, result: { items, isIncomplete: true } }));
+    reply(id, { items, isIncomplete: true });
   } else if (method === "completionItem/resolve") {
     const { range, uri } = params.data;
     const result = { ...params, insertTextFormat: 2 };
@@ -124,7 +198,7 @@ function dispatch(message) {
       result.textEdit = { range, newText: "#taskdemo " };
       result.command = { command: "sase.macroLsp.acceptCompletion", title: "Accept", arguments: [{ uri }] };
     }
-    process.stdout.write(frame({ id, result }));
+    reply(id, result);
   } else if (method === "workspace/executeCommand") {
     const { uri } = params.arguments[0];
     if (params.command === "sase.macroLsp.acceptCompletion" && documents.get(uri)?.includes("#taskdemo ")) {

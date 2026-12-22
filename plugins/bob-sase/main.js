@@ -36,7 +36,8 @@ function resolveSase(override, fs, path, home, searchPath) {
   return null;
 }
 
-// Only called after the first eligible fence. Mobile never touches a Node API.
+// Called for the first eligible fence or the idle warm start, whichever comes
+// first. Mobile never touches a Node API.
 function saseRuntime(settings, vaultRoot) {
   if (!settings.enabled || Platform?.isMobile || typeof process === "undefined") return null;
   const binary = resolveSase(settings.sasePath, requireOptionalNodeModule("fs"),
@@ -608,19 +609,22 @@ class SaseRpc {
 // One resident process per plugin instance. Rehydrate from current documents
 // after initialize, including edits that arrived while starting or backing off.
 class SaseClient {
-  constructor(runtime, { onNotification, onSync, onAnalysis, giveUp, retryMs = 500 } = {}) {
+  constructor(runtime, { onNotification, onSync, onAnalysis, onReady, onLost, giveUp, retryMs = 500 } = {}) {
     this.runtime = runtime;
     this.onNotification = onNotification;
     this.onSync = onSync;
     this.onAnalysis = onAnalysis;
+    this.onReady = onReady;
+    this.onLost = onLost;
     this.giveUp = giveUp;
     this.retryMs = retryMs;
     this.failures = 0;
     this.documents = new Map();
   }
 
-  async start() {
-    if (this.stopped || this.rpc || this.retry || !this.documents.size) return;
+  // Only the idle warm start runs without a document.
+  async start(idle = false) {
+    if (this.stopped || this.rpc || this.retry || !(idle || this.documents.size)) return;
     let rpc;
     try {
       rpc = new SaseRpc(this.runtime.spawn(), error => this.lost(error), (method, params) => {
@@ -657,6 +661,7 @@ class SaseClient {
       // A server that initializes but immediately dies still spends a retry.
       this.stable = setTimeout(() => { this.failures = 0; }, 60000);
       for (const document of this.documents.values()) this.open(document);
+      this.onReady?.();
     } catch (error) {
       if (!rpc) this.lost(error);
       else if (!this.stopped) rpc.close(error);
@@ -675,17 +680,16 @@ class SaseClient {
     this.onAnalysis?.();
     if (error.code === "ENOENT" || error.code === "EACCES") {
       this.stopped = true;
-      return;
-    }
-    if (++this.failures > 4) {
+    } else if (++this.failures > 4) {
       this.stopped = true;
       this.giveUp?.();
-      return;
+    } else {
+      this.retry = setTimeout(() => {
+        this.retry = null;
+        this.start();
+      }, this.retryMs * 2 ** (this.failures - 1));
     }
-    this.retry = setTimeout(() => {
-      this.retry = null;
-      this.start();
-    }, this.retryMs * 2 ** (this.failures - 1));
+    this.onLost?.();
   }
 
   open(document) {
@@ -770,8 +774,21 @@ class SaseClient {
 class SaseDocuments {
   constructor(runtime, options = {}) {
     this.runtime = runtime;
-    this.client = new SaseClient(runtime, options);
+    this.client = new SaseClient(runtime, {
+      ...options,
+      onNotification: (method, params) => {
+        if (method === "textDocument/publishDiagnostics") this.checkProject(params);
+        options.onNotification?.(method, params);
+      },
+      onLost: () => {
+        // Another server may know these projects.
+        this.rejected.clear();
+        this.reroute();
+        options.onLost?.();
+      },
+    });
     this.notes = new Map();
+    this.rejected = new Set();
     this.queued = new Set();
     this.running = 0;
     this.previewDelay = options.previewDelay ?? 350;
@@ -852,12 +869,38 @@ class SaseDocuments {
     const digest = preview?.sase_block?.digest;
     entry.preview = digest && saseMatchesDigest(entry.fence.text, digest) ? preview : null;
     this.client.onAnalysis?.();
-    const project = saseProject(preview);
-    if (project === entry.project) return;
+    entry.project = saseProject(preview);
+    this.route(entry);
+  }
+
+  // Bob can name a project this server has not registered. An unknown one
+  // turns the whole catalog off, so ask without it instead. This only
+  // touches the URI, never a +project in the recipe.
+  route(entry) {
+    const project = this.rejected.has(entry.project) ? null : entry.project;
+    const uri = saseUri(entry.path, entry.fence.openIndex, project);
+    if (uri === entry.uri) return;
     this.client.close(entry.uri);
-    entry.project = project;
-    entry.uri = saseUri(entry.path, entry.fence.openIndex, project);
-    this.client.sync(entry.uri, entry.fence.text);
+    entry.uri = uri;
+    this.client.sync(uri, entry.fence.text);
+  }
+
+  reroute() {
+    for (const entries of this.notes.values()) {
+      for (const entry of entries.values()) this.route(entry);
+    }
+  }
+
+  checkProject({ uri, diagnostics } = {}) {
+    // The client keeps only diagnostics for the version it last sent.
+    if (!diagnostics || this.client.documents.get(uri)?.diagnostics !== diagnostics ||
+        !diagnostics.some(issue => issue?.code === "invalid_virtual_project")) return;
+    for (const entries of this.notes.values()) {
+      for (const { uri: current, path, fence, project } of entries.values()) {
+        if (current === uri && uri !== saseUri(path, fence.openIndex)) this.rejected.add(project);
+      }
+    }
+    this.reroute();
   }
 
   // Keep just the current digest per (path, task line). Lookup uses the
@@ -1010,7 +1053,7 @@ function saseEditorExtensions(plugin) {
   };
   const completion = saseCompletionExtension(plugin, refresh, show);
   const mouseHover = hoverTooltip((view, pos, side) => {
-    if (view.state.field(card) || view.state.field(completion.popup)) return null;
+    if (view.state.field(card) || view.state.field(completion.popup)?.open) return null;
     return saseHover(plugin, view, side < 0 && pos ? pos - 1 : pos);
   }, {
     hoverTime: 400,
@@ -1039,7 +1082,7 @@ function saseHoverCard(plugin, path, contents, diagnostics, view, pos) {
   if (diagnostics.length && !view.state.readOnly) {
     const button = dom.createEl("button", { text: "Quick fixes…", cls: "bob-sase-fixes" });
     button.addEventListener("mousedown", event => event.preventDefault());
-    button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.start(null, false, pos));
+    button.addEventListener("click", () => view.plugin(plugin.editor.assist)?.fix(pos));
   }
   for (const part of Array.isArray(contents) ? contents : [contents]) {
     const value = typeof part === "string" ? part : part?.value;
@@ -1074,7 +1117,7 @@ async function saseHover(plugin, view, pos) {
   }
   if (plugin.unloaded || view.destroyed || view.state.doc !== state.doc ||
       path !== saseEditorPath(view.state) || document.version !== version ||
-      view.state.field(plugin.editor.popup, false) || document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
+      view.state.field(plugin.editor.popup, false)?.open || document !== saseDocument(plugin, path, fence) || (!result?.contents && !diagnostics.length)) return null;
   const { start, end } = result?.range || {};
   const from = start && saseOffset(fence, start);
   const to = end && saseOffset(fence, end);
@@ -1085,6 +1128,106 @@ async function saseHover(plugin, view, pos) {
     end: contains ? to : pos,
     above: true,
     create: cm => saseHoverCard(plugin, path, result?.contents, diagnostics, cm, pos),
+  };
+}
+// ---- src/067-contract.js ----
+// The completion rules Bob Mac Capture follows too. Both clients run
+// sase-completion-contract.json through their own copy of these decisions.
+const SASE_ACCEPT_MS = 250;
+
+// The token is the run of non-whitespace before the caret on its payload line.
+function saseToken(before) {
+  let from = before.length;
+  while (from && !/\s/.test(before[from - 1])) from--;
+  return before.slice(from);
+}
+
+// `active` includes a request still running or a hidden reply in this token.
+function saseRequestFor({ before, cause, active = false, silenced = false }, triggers) {
+  if (cause === "explicit") return { request: "explicit", shows: true };
+  const token = saseToken(before);
+  let request = null;
+  if (!silenced && (cause === "typed" || (cause === "deleted" && active))) {
+    for (const character of token) if (triggers.includes(character)) request = character;
+  }
+  // A bare # starts most macros. Prefetch, but wait for a letter to show rows.
+  return { request, shows: request != null && token !== "#" };
+}
+
+// A null span means there are no visible rows. Return goes to the editor
+// when the selected row would leave the live text as it is.
+function saseKeyChoice({ span, insert, pending, snippet = true, extra = false }) {
+  if (span == null) return { return: "host", tab: "host" };
+  const tab = pending ? "wait" : "accept";
+  const { text } = saseSnippet(insert, "", snippet);
+  return { return: !extra && (text === span || text === span + " ") ? "host" : tab, tab };
+}
+
+function saseReplyApplies({ current, matches, elapsedMs }) {
+  return current && matches === 1 && elapsedMs <= SASE_ACCEPT_MS;
+}
+
+function saseName(text) {
+  return text.replace(/^[#%+@!/]/, "").toLowerCase();
+}
+
+function saseTemplate(item) {
+  return item.textEdit?.newText ?? item.insertText ?? item.label;
+}
+
+// Offsets move with every edit, so they can't identify a row.
+function saseSameRow({ item: a }, { item: b }) {
+  return a === b || (a.label === b.label && a.kind === b.kind && a.detail === b.detail &&
+    saseTemplate(a) === saseTemplate(b));
+}
+
+// Drop rows whose edits leave the payload or miss the caret. Most rows share
+// one replacement range, so map each distinct range just once per edit.
+function saseRows(fence, position, from, items) {
+  const pos = saseOffset(fence, position);
+  // Rows without an edit wait for resolve. Until then they match the token.
+  const spans = [{ from, to: pos }];
+  const known = new Map();
+  const rows = [];
+  for (const item of items) {
+    if (typeof item?.label !== "string") continue;
+    let span = 0;
+    if (item.textEdit) {
+      const { start, end } = item.textEdit.range ?? item.textEdit.replace ?? {};
+      if (!start || !end || typeof item.textEdit.newText !== "string") continue;
+      const range = { from: saseOffset(fence, start), to: saseOffset(fence, end) };
+      if (range.from == null || range.to == null || range.from > pos || range.to < pos) continue;
+      const key = range.from + ":" + range.to;
+      span = known.get(key);
+      if (span == null) known.set(key, span = spans.push(range) - 1);
+    }
+    const extra = item.additionalTextEdits ?? [];
+    if (!Array.isArray(extra) || (extra.length && !saseEdits(fence, extra))) continue;
+    const names = [saseName(item.label)];
+    if (typeof item.filterText === "string" && item.filterText !== item.label) names.push(saseName(item.filterText));
+    rows.push({ item, label: item.label, span, names, order: item.sortText ?? item.label });
+  }
+  rows.sort((a, b) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0);
+  return { rows, spans };
+}
+
+// What the user has typed over each range so far.
+function saseQueries(doc, spans, pos) {
+  return spans.map(({ from }) => from <= pos ? saseName(doc.sliceString(from, pos)) : null);
+}
+
+function saseNarrow(rows, queries) {
+  return rows.filter(({ span, names }) => queries[span] != null &&
+    names.some(name => name.startsWith(queries[span])));
+}
+
+function saseChoose(rows, queries, previous, chosen) {
+  const survivor = previous && rows.find(row => saseSameRow(row, previous));
+  if (chosen && survivor) return { selected: survivor, chosen: true };
+  const exact = rows.find(({ span, names }) => queries[span] && names.includes(queries[span]));
+  return {
+    selected: exact ?? survivor ?? rows.find(row => row.item.preselect) ?? rows[0] ?? null,
+    chosen: false,
   };
 }
 // ---- src/067-edits.js ----
@@ -1209,6 +1352,64 @@ function saseCompletionKey(event, open, snippet) {
   return null;
 }
 // ---- src/068-completion.js ----
+// Completion has three separate parts. The session is the token the user is
+// typing in. A job is the one request in flight for it. The popup field holds
+// the rows, and maps them through an edit before anything can read a key.
+
+// Null when nothing moved, like a selection echo after typing.
+function saseCause(tr) {
+  if (!tr.docChanged) return tr.newSelection.eq(tr.startState.selection) ? null : "other";
+  if (tr.isUserEvent("input.type") && !tr.isUserEvent("input.type.compose")) return "typed";
+  return tr.isUserEvent("delete") && !tr.isUserEvent("delete.cut") ? "deleted" : "other";
+}
+
+function saseCaret(plugin, state) {
+  const { main, ranges } = state.selection;
+  if (ranges.length !== 1 || !main.empty || state.readOnly) return null;
+  const path = saseEditorPath(state);
+  const fence = path && plugin.fenceAt({ state }, main.head);
+  if (!fence) return null;
+  const { line, character } = sasePosition(fence, main.head);
+  const before = fence.payloadLines[line].slice(0, character);
+  const token = saseToken(before);
+  return { path, fence, pos: main.head, before, token, from: main.head - token.length };
+}
+
+// A paired insertion leaves the caret between the two characters.
+function saseTypedOpener(changes, head) {
+  let found = false;
+  changes.iterChanges((_from, _to, start, end, insert) => {
+    if (start + 1 === head && (end === head || end === head + 1) && insert.sliceString(0, 1) === "(") found = true;
+  });
+  return found;
+}
+
+function saseAwaited(token) {
+  return /%|#\p{L}/u.test(token);
+}
+
+// Carry rows through typing and deleting in one token. Everything else
+// closes the list. These rows are for display and never supply an edit.
+function saseHold(plugin, list, tr) {
+  const cause = saseCause(tr);
+  if (!cause) return list;
+  if (cause === "other" || list.fixes || !list.token) return null;
+  const caret = saseCaret(plugin, tr.state);
+  const from = tr.changes.mapPos(list.from, -1);
+  if (!caret?.token || caret.from !== from || caret.path !== list.path) return null;
+  const moved = { ...list, from, pos: from, token: caret.token };
+  if (list.status) return saseAwaited(caret.token) ? moved : null;
+  const { request, shows } = saseRequestFor({ before: caret.before, cause, active: true }, list.triggers);
+  if (!request) return null;
+  const spans = list.spans.map(span => ({ from: tr.changes.mapPos(span.from, -1), to: tr.changes.mapPos(span.to, 1) }));
+  const queries = saseQueries(tr.newDoc, spans, caret.pos);
+  const rows = saseNarrow(list.all, queries);
+  return {
+    ...moved, ...saseChoose(rows, queries, list.selected, list.chosen),
+    rows, spans, open: shows && rows.length > 0,
+  };
+}
+
 // A CM6 tooltip keeps input focus in the editor. Only the owning view
 // handles the keys, before Vim and the ordinary Tab/Enter bindings.
 function saseCompletionExtension(plugin, refresh, hideHover) {
@@ -1217,60 +1418,18 @@ function saseCompletionExtension(plugin, refresh, hideHover) {
   const display = StateEffect.define();
   const popup = StateField.define({
     create: () => null,
-    update(value, tr) {
+    update(list, tr) {
       for (const effect of tr.effects) {
         if (effect.is(display)) return effect.value;
-        if (value && effect.is(refresh) && !value.job.current()) return null;
+        if (effect.is(refresh) && list?.reply && !list.reply.bound()) return null;
       }
-      return tr.docChanged || tr.selection ? null : value;
+      return list && saseHold(plugin, list, tr);
     },
-    provide: field => showTooltip.from(field),
+    // A hidden list, such as the prefetch for a bare #, has no tooltip.
+    provide: field => showTooltip.from(field, list => list?.open || list?.status ? list : null),
   });
   const assist = ViewPlugin.define(view => new SaseCompletion(plugin, view, popup, display, hideHover));
   return { popup, assist, extension: [popup, assist] };
-}
-
-function saseMenu(controller, items) {
-  const dom = controller.view.dom.ownerDocument.createElement("div");
-  dom.className = "bob-sase-completion";
-  dom.setAttribute("role", "listbox");
-  dom.setAttribute("aria-label", controller.job.fixes ? "SASE quick fixes" : "SASE completions");
-  const rows = items.map((item, index) => {
-    const row = dom.createDiv({ cls: "bob-sase-option" });
-    row.setAttribute("role", "option");
-    row.createEl("span", { text: item.label });
-    const detail = item.detail || item.labelDetails?.description;
-    if (detail) row.createEl("small", { text: detail });
-    row.addEventListener("mousedown", event => {
-      event.preventDefault();
-      if (event.button === 0) controller.accept(index);
-    });
-    return row;
-  });
-  const select = index => {
-    rows[controller.index]?.removeAttribute("aria-selected");
-    controller.index = (index + rows.length) % rows.length;
-    const row = rows[controller.index];
-    row.setAttribute("aria-selected", "true");
-    row.scrollIntoView({ block: "nearest" });
-  };
-  controller.select = select;
-  // Obsidian handles New note and Command palette before editor keydown.
-  // Shadow only those shortcuts, and only for this tooltip's lifetime.
-  const { app } = controller.plugin;
-  const scope = new Scope(app.scope);
-  for (const key of ["n", "p"]) {
-    scope.register(["Ctrl"], key, event =>
-      !controller.view.contentDOM.contains(event.target) || !controller.key(event));
-  }
-  return {
-    dom,
-    mount() {
-      app.keymap.pushScope(scope);
-      select(Math.max(0, items.findIndex(item => item.preselect)));
-    },
-    destroy: () => app.keymap.popScope(scope),
-  };
 }
 
 class SaseCompletion {
@@ -1280,44 +1439,76 @@ class SaseCompletion {
     this.popup = popup;
     this.display = display;
     this.hideHover = hideHover;
+    this.menu = () => saseMenu(this);
+    this.notice = () => saseStartupNotice(view);
+    // Resolve has its own key, so it never cancels a completion request.
+    this.resolveKey = {};
     this.onKey = event => {
       if (event.defaultPrevented || view.composing || !this.key(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     view.dom.addEventListener("keydown", this.onKey, true);
+    plugin.completions.add(this);
   }
 
   destroy() {
     this.view.dom.removeEventListener("keydown", this.onKey, true);
-    this.cancel();
+    this.plugin.completions.delete(this);
+    this.retire();
   }
 
-  cancel() {
+  get list() {
+    return this.view.state.field(this.popup, false) ?? null;
+  }
+
+  show(list) {
+    if (list || this.list) this.view.dispatch({ effects: this.display.of(list) });
+  }
+
+  // Drop a waiting accept. The rows stay.
+  release() {
+    if (!this.accepting) return;
+    clearTimeout(this.accepting.timer);
+    this.accepting.client.rpc?.cancel(this.resolveKey);
+    this.accepting = null;
+  }
+
+  // End the session without dispatching, so this is safe in a CM6 update.
+  retire() {
+    clearTimeout(this.noticeTimer);
+    this.release();
     this.job?.client.rpc?.cancel(this);
     this.job = null;
-    this.select = null;
+    this.session = null;
   }
 
   dismiss() {
-    this.cancel();
-    if (this.view.state.field(this.popup, false)) {
-      this.view.dispatch({ effects: this.display.of(null) });
-    }
+    this.retire();
+    this.show(null);
+  }
+
+  // The field closes itself on edits. Blur and a lost session leave it open,
+  // and CM6 allows no dispatch until its current update is done.
+  sweep() {
+    if (!this.list) return;
+    queueMicrotask(() => {
+      if (!this.view.destroyed && !this.session && !this.job) this.show(null);
+    });
   }
 
   key(event) {
-    const open = this.view.state.field(this.popup);
-    // Escape can arrive before the first server response. Never let a
-    // canceled request reopen a popup after returning to Vim normal mode.
+    const { list } = this;
+    const open = !!list?.open;
+    // With no rows on screen, Escape still belongs to the editor and Vim.
+    // Cancel the request, so a late reply cannot open a menu afterwards.
     if (!open && saseCompletionKey(event, true) === "dismiss") {
       this.stops = null;
-      if (!this.job) return false;
       this.dismiss();
-      return true;
+      return false;
     }
     switch (saseCompletionKey(event, open, this.stops)) {
-      case "complete": return this.start();
+      case "complete": return this.complete();
       case "advance": {
         this.stops.shift();
         const selection = this.stops[0];
@@ -1325,167 +1516,323 @@ class SaseCompletion {
         this.view.dispatch({ selection, scrollIntoView: true });
         return true;
       }
-      case "accept": this.accept(this.index); return true;
-      case "next": this.select(this.index + 1); return true;
-      case "previous": this.select(this.index - 1); return true;
-      case "dismiss": this.dismiss(); return true;
+      case "accept":
+        if (event.key === "Enter" && !list.fixes && this.finished(list)) {
+          this.dismiss();
+          return false;
+        }
+        this.accept(list.selected);
+        return true;
+      case "next": this.move(1); return true;
+      case "previous": this.move(-1); return true;
+      case "dismiss":
+        if (!list.fixes && list.token) this.silenced = { path: list.path, from: list.from };
+        this.dismiss();
+        return true;
     }
     return false;
+  }
+
+  finished({ selected: { item, span }, spans }) {
+    const { from, to } = spans[span];
+    return saseKeyChoice({
+      // Without an edit yet, nothing is known to match the live text.
+      span: item.textEdit ? this.view.state.sliceDoc(from, to) : "",
+      insert: saseTemplate(item),
+      pending: !!this.job,
+      snippet: item.insertTextFormat === 2,
+      extra: !!item.additionalTextEdits?.length,
+    }).return === "host";
+  }
+
+  move(step) {
+    this.release();
+    const { list } = this;
+    const { rows, selected } = list;
+    const index = (rows.indexOf(selected) + step + rows.length) % rows.length;
+    this.show({ ...list, selected: rows[index], chosen: true });
   }
 
   update(update) {
     if (update.focusChanged && !this.view.hasFocus) {
       this.stops = null;
-      this.cancel();
-      // Dispatch only after CM6 finishes its current update.
-      if (update.state.field(this.popup)) queueMicrotask(() => {
-        if (!this.view.destroyed && !this.view.hasFocus) this.dismiss();
-      });
+      this.retire();
+      this.sweep();
       return;
     }
-    if (!update.docChanged && !update.selectionSet) {
-      if (this.job && !this.job.current()) this.cancel();
-      return;
-    }
-    const continuing = this.job && !this.job.fixes;
-    this.cancel();
+    let cause = null;
+    for (const tr of update.transactions) if (cause !== "other") cause = saseCause(tr) ?? cause;
+    if (!cause) return;
+    this.release();
+    const { state, changes } = update;
+    const { main } = state.selection;
     if (this.stops) {
-      const { main } = update.state.selection;
       this.stops = this.stops.map((stop, i) => ({
-        anchor: update.changes.mapPos(stop.anchor, i ? 1 : -1),
-        head: update.changes.mapPos(stop.head, 1),
+        anchor: changes.mapPos(stop.anchor, i ? 1 : -1),
+        head: changes.mapPos(stop.head, 1),
       }));
       const active = this.stops[0];
       if (main.from < active.anchor || main.to > active.head || !this.plugin.fenceAt(this.view, main.head) ||
           update.transactions.some(tr => tr.isUserEvent("undo") || tr.isUserEvent("redo"))) this.stops = null;
     }
-    const client = this.plugin.documents?.client;
-    if (!client?.ready || !update.docChanged || !this.view.hasFocus || this.view.composing ||
-        !update.transactions.some(tr => tr.isUserEvent("input.type") || (continuing && tr.isUserEvent("delete")))) return;
-    const { main, ranges } = update.state.selection;
-    if (ranges.length !== 1 || !main.empty) return;
-    // A paired bracket insertion leaves the caret between the two characters.
-    let typed;
-    update.changes.iterChanges((_from, _to, start, end, insert) => {
-      if (start + 1 === main.head && (end === main.head || end === main.head + 1)) {
-        typed = insert.sliceString(0, 1);
-      } else if (continuing && start === end && end === main.head) typed = "";
-    });
-    if (typed == null) return;
-    const trigger = client.triggerCharacters.includes(typed) ? typed : null;
-    if (trigger || typed === "(" || (continuing && !/\s/.test(typed))) {
-      this.start(trigger, typed === "(");
+
+    const last = this.session;
+    const caret = last || this.silenced || cause !== "other" ? saseCaret(this.plugin, state) : null;
+    const inside = (old, side) => !!caret?.token && caret.path === old?.path && caret.from === changes.mapPos(old.from, side);
+    if (this.silenced) this.silenced = inside(this.silenced, 1) ? { path: caret.path, from: caret.from } : null;
+    const active = !!last?.caret.token && inside(last.caret, -1);
+    const opener = cause === "typed" && saseTypedOpener(changes, main.head);
+    if (!caret?.token || cause === "other" || (cause === "deleted" && !active) || (this.silenced && !opener) ||
+        !this.view.hasFocus || this.view.composing) {
+      this.retire();
+      this.sweep();
+      return;
+    }
+    this.begin(caret, cause, active ? last.started : Date.now());
+    this.ask(opener);
+  }
+
+  // Remember the latest input with its exact snapshot. The server may not be
+  // ready for it, or may reopen the document before it answers.
+  begin(caret, cause, started = Date.now()) {
+    const { doc, selection } = this.view.state;
+    this.session = { caret, cause, started, doc, main: selection.main, reply: null };
+  }
+
+  complete() {
+    const caret = saseCaret(this.plugin, this.view.state);
+    if (!caret) return false;
+    if (this.list?.fixes) this.dismiss();
+    this.release();
+    this.silenced = null;
+    this.begin(caret, "explicit");
+    return this.ask();
+  }
+
+  // Apply the shared rules to the session. False means nothing was sent.
+  ask(opener = false) {
+    const { plugin, session: { caret, cause } } = this;
+    const client = plugin.documents?.client;
+    if (!client?.ready) {
+      if (plugin.starting && !this.silenced) {
+        this.announce();
+        return true;
+      }
+    } else {
+      const { request, shows } = saseRequestFor({
+        before: caret.before, cause, active: true, silenced: !!this.silenced,
+      }, client.triggerCharacters);
+      const format = opener && client.formatOnParen;
+      const reply = (request || format) && this.snapshot(caret);
+      if (reply) {
+        const job = this.job = { ...reply, session: this.session, request, shows, format };
+        this.load(job).catch(() => this.fail(job));
+        return true;
+      }
+    }
+    this.retire();
+    this.sweep();
+    return false;
+  }
+
+  // Capture the immutable CM6 doc and the mutable LSP document's version.
+  // Flush text the 80 ms sync has not sent yet.
+  snapshot({ path, fence }, pos = this.view.state.selection.main.head) {
+    const { plugin, view } = this;
+    const { doc, selection: { main } } = view.state;
+    const { documents } = plugin;
+    if (!saseDocument(plugin, path, fence)) documents.update(path, plugin.fences(doc));
+    const document = saseDocument(plugin, path, fence);
+    if (!document) return null;
+    const { client } = documents;
+    const { rpc } = client;
+    const { version } = document;
+    const bound = () => plugin.documents === documents && client.ready && client.rpc === rpc &&
+      client.documents.get(document.uri) === document;
+    return {
+      client, rpc, document, path, fence, pos, position: sasePosition(fence, pos), bound,
+      current: () => bound() && !plugin.unloaded && !view.destroyed && !view.state.readOnly &&
+        view.state.doc === doc && view.state.selection.main.eq(main) && path === saseEditorPath(view.state) &&
+        document.version === version && document === saseDocument(plugin, path, fence),
+    };
+  }
+
+  // Readiness, a restart or a new project binding. Ask again for the same
+  // input, once, and only if the user has not moved on or dismissed it.
+  resume() {
+    const { session, plugin, view } = this;
+    if (!session) return;
+    const ready = plugin.documents?.client.ready;
+    if (ready) {
+      const { doc, selection } = view.state;
+      if (doc !== session.doc || !selection.main.eq(session.main) || !view.hasFocus) return this.dismiss();
+      if ((this.job ?? session.reply)?.bound()) return;
+    } else if (!plugin.starting) return this.dismiss();
+    clearTimeout(this.noticeTimer);
+    this.release();
+    this.show(null);
+    if (ready) this.ask();
+  }
+
+  announce() {
+    clearTimeout(this.noticeTimer);
+    const { session } = this;
+    const { caret: { path, token, from }, cause, started } = session;
+    if (this.list?.status || (cause !== "explicit" && !saseAwaited(token))) return;
+    this.noticeTimer = setTimeout(() => {
+      if (this.session !== session || !this.plugin.starting || this.view.destroyed) return;
+      this.show({ status: true, path, token, from, pos: from, create: this.notice });
+    }, Math.max(0, started + 150 - Date.now()));
+  }
+
+  async load(job) {
+    const { client, document, position, fence, request } = job;
+    const textDocument = { uri: document.uri };
+    if (job.format) {
+      const edits = await client.request("textDocument/onTypeFormatting", {
+        textDocument, position, ch: "(",
+        options: { tabSize: this.view.state.tabSize, insertSpaces: !fence.contentPrefix.includes("\t") },
+      }, { key: this, timeout: 3000 }).catch(() => null);
+      if (this.job !== job) return;
+      const mapped = job.current() && saseEdits(fence, edits);
+      if (mapped) {
+        this.apply(mapped, "input.format");
+        // The collapse moved the caret and the token. Ask from there.
+        const caret = request && saseCaret(this.plugin, this.view.state);
+        if (!caret) return;
+        this.begin(caret, "typed");
+        this.ask();
+        return;
+      }
+      if (!request) return this.dismiss();
+    }
+    const result = await client.request("textDocument/completion", {
+      textDocument, position,
+      context: request === "explicit" ? { triggerKind: 1 } : { triggerKind: 2, triggerCharacter: request },
+    }, { key: this, timeout: 10000 });
+    if (this.job !== job) return;
+    if (!job.current()) return this.fail(job);
+    this.job = null;
+    job.session.reply = job;
+    this.receive(job, result?.items ?? result ?? []);
+  }
+
+  // A failed request can't confirm the held rows, so they go. The session
+  // stays, and the next edit asks again.
+  fail(job) {
+    if (this.job !== job) return;
+    this.job = null;
+    if (job.session && job.bound()) job.session.reply = job;
+    this.release();
+    this.show(null);
+  }
+
+  receive(job, items) {
+    const { session: { caret, doc }, fence, position, pos, shows } = job;
+    const { rows, spans } = saseRows(fence, position, caret.from, items);
+    if (!rows.length) {
+      this.release();
+      this.show(null);
+      return;
+    }
+    const held = this.list;
+    const effects = [this.display.of({
+      path: caret.path, token: caret.token, from: caret.from, pos: caret.from,
+      triggers: job.client.triggerCharacters, reply: job, all: rows, rows, spans, open: shows, create: this.menu,
+      ...saseChoose(rows, saseQueries(doc, spans, pos), held?.selected, held?.chosen),
+    })];
+    if (shows) effects.push(this.hideHover.of(null));
+    this.view.dispatch({ effects });
+
+    const { accepting } = this;
+    if (!accepting) return;
+    const matches = rows.filter(row => saseSameRow(row, accepting.row));
+    if (saseReplyApplies({
+      current: job.current(), matches: matches.length, elapsedMs: Date.now() - accepting.started,
+    })) this.finish(accepting, job, matches[0]);
+    else this.release();
+  }
+
+  // Take one row for one key or click. Rows held through an edit wait for the
+  // reply in flight. Fresh rows apply at once.
+  accept(row) {
+    const { list } = this;
+    if (!list?.open || !row || this.accepting) return;
+    const { reply } = list;
+    if (!this.job && !reply.current()) return this.dismiss();
+    if (list.fixes) return this.apply(row.mapped, "input.fix");
+    const accepting = this.accepting = { row, client: reply.client, started: Date.now() };
+    accepting.timer = setTimeout(() => {
+      if (this.accepting === accepting) this.release();
+    }, SASE_ACCEPT_MS);
+    if (!this.job) this.finish(accepting, reply, row);
+  }
+
+  async finish(accepting, reply, { item }) {
+    const { client, document, fence, path, position } = reply;
+    let resolved = item;
+    if (client.resolveCompletion && (!item.textEdit || item.data != null)) {
+      const timeout = Math.max(1, accepting.started + SASE_ACCEPT_MS - Date.now());
+      const details = await client.request("completionItem/resolve", item, { key: this.resolveKey, timeout }).catch(() => null);
+      if (this.accepting !== accepting) return;
+      resolved = { ...item, ...details };
+      if (!resolved.textEdit) return this.release();
+    }
+    const mapped = reply.current() && saseCompletionEdits(fence, position, resolved);
+    if (!mapped) return this.dismiss();
+    const { plugin, view } = this;
+    const before = view.state.doc;
+    this.apply(mapped, "input.complete");
+    const { command, arguments: args } = resolved.command ?? {};
+    if (command !== "sase.macroLsp.acceptCompletion" || view.state.doc === before) return;
+    plugin.documents.update(path, plugin.fences(view.state.doc));
+    if (client.documents.get(document.uri) === document) {
+      client.request("workspace/executeCommand", { command, arguments: args }).catch(() => {});
     }
   }
 
-  // Flush only when the user needs a reply before the normal 80 ms debounce.
-  // Capture both the immutable CM6 doc and the mutable LSP document's version.
-  start(trigger = null, format = false, issuePos = null) {
+  fix(pos) {
     const { plugin, view } = this;
     const { state } = view;
-    const { main, ranges } = state.selection;
-    const client = plugin.documents?.client;
-    if (!client?.ready || state.readOnly || ranges.length !== 1 || !main.empty) return false;
-    const pos = issuePos ?? main.head;
     const fence = plugin.fenceAt(view, pos);
     const path = saseEditorPath(state);
-    if (!path || !fence) return false;
-    if (!saseDocument(plugin, path, fence)) plugin.documents.update(path, plugin.fences(state.doc));
-    const document = saseDocument(plugin, path, fence);
-    if (!document) return false;
-    const { uri, version } = document;
-    const position = sasePosition(fence, pos);
+    if (!plugin.documents?.client.ready || !path || !fence || state.readOnly ||
+        state.selection.ranges.length !== 1 || !state.selection.main.empty) return false;
     this.dismiss();
-    const job = this.job = {
-      client, document, fence, pos, position, fixes: issuePos != null,
-      current: () => this.job === job && !plugin.unloaded && !view.destroyed && !view.state.readOnly &&
-        state.doc === view.state.doc && main.eq(view.state.selection.main) &&
-        path === saseEditorPath(view.state) && document.version === version &&
-        document === saseDocument(plugin, path, fence),
-      request: (method, params) => client.request(method, params, { key: this, timeout: 3000 }),
-    };
-    this.load(job, trigger, format).catch(() => {
-      if (this.job === job) this.dismiss();
-    });
+    const reply = this.snapshot({ path, fence }, pos);
+    if (!reply) return false;
+    const job = this.job = reply;
+    this.loadFixes(job).catch(() => this.fail(job));
     return true;
   }
 
-  async load(job, trigger, format) {
-    const { client, document, position, fence, pos, fixes } = job;
-    const textDocument = { uri: document.uri };
-    if (format && client.formatOnParen) {
-      const edits = await job.request("textDocument/onTypeFormatting", {
-        textDocument, position, ch: "(",
-        options: { tabSize: this.view.state.tabSize, insertSpaces: !fence.contentPrefix.includes("\t") },
-      }).catch(() => null);
-      if (!job.current()) return;
-      const mapped = saseEdits(fence, edits);
-      if (mapped) {
-        this.apply(mapped, "input.format");
-        // Collapse moves the caret and invalidates the original request range.
-        if (trigger) this.start(trigger);
-        return;
-      }
+  async loadFixes(job) {
+    const { client, document, fence, path, pos } = job;
+    const diagnostics = saseIssuesAt(fence, document.diagnostics, pos);
+    if (!diagnostics.length) return this.dismiss();
+    const actions = await client.request("textDocument/codeAction", {
+      textDocument: { uri: document.uri }, range: diagnostics[0].range, context: { diagnostics, only: ["quickfix"] },
+    }, { key: this, timeout: 3000 });
+    if (this.job !== job) return;
+    if (!job.current()) return this.dismiss();
+    this.job = null;
+    const rows = saseQuickFixes(fence, document, actions).map(fix => ({ item: fix, label: fix.label, mapped: fix.mapped }));
+    if (!rows.length) {
+      new Notice("No SASE quick fixes for this diagnostic.");
+      return this.dismiss();
     }
-    let items;
-    if (fixes) {
-      const diagnostics = saseIssuesAt(fence, document.diagnostics, pos);
-      if (!diagnostics.length) return this.dismiss();
-      const actions = await job.request("textDocument/codeAction", {
-        textDocument, range: diagnostics[0].range, context: { diagnostics, only: ["quickfix"] },
-      });
-      if (!job.current()) return;
-      items = saseQuickFixes(fence, document, actions);
-      if (!items.length) new Notice("No SASE quick fixes for this diagnostic.");
-    } else {
-      const result = await job.request("textDocument/completion", {
-        textDocument, position,
-        context: trigger ? { triggerKind: 2, triggerCharacter: trigger } : { triggerKind: 1 },
-      });
-      if (!job.current()) return;
-      items = (result?.items || result || []).filter(item => typeof item?.label === "string");
-    }
-    if (!items.length) return this.dismiss();
-    job.items = items;
-    this.view.dispatch({ effects: [
-      this.hideHover.of(null),
-      this.display.of({ pos, job, create: () => saseMenu(this, items) }),
-    ] });
-  }
-
-  async accept(index) {
-    const job = this.job;
-    if (!job?.current() || job.accepting) return;
-    job.accepting = true;
-    const item = job.items[index];
-    if (job.fixes) return this.apply(item.mapped, "input.fix");
-    let resolved = item;
-    if (job.client.resolveCompletion) {
-      const details = await job.request("completionItem/resolve", item).catch(() => null);
-      if (!job.current()) return;
-      resolved = { ...item, ...details };
-    }
-    const mapped = saseCompletionEdits(job.fence, job.position, resolved);
-    if (!mapped) return this.dismiss();
-    this.apply(mapped, "input.complete");
-    const command = resolved.command;
-    if (command?.command === "sase.macroLsp.acceptCompletion") {
-      const { plugin, view } = this;
-      const path = saseEditorPath(view.state);
-      plugin.documents.update(path, plugin.fences(view.state.doc));
-      if (job.client.documents.get(job.document.uri) === job.document) {
-        job.client.request("workspace/executeCommand", {
-          command: command.command, arguments: command.arguments,
-        }).catch(() => {});
-      }
-    }
+    this.view.dispatch({ effects: [this.hideHover.of(null), this.display.of({
+      fixes: true, path, from: pos, pos, reply: job, all: rows, rows, open: true, create: this.menu,
+      selected: rows.find(row => row.item.preselect) ?? rows[0],
+    })] });
   }
 
   apply(mapped, userEvent) {
     const completing = userEvent === "input.complete";
     const isolate = requireOptionalNodeModule("@codemirror/commands")?.isolateHistory;
-    this.stops = null;
-    this.cancel();
+    // A plain completion inside a snippet field leaves the fields after it.
+    if (!completing || mapped.stops.length > 1) this.stops = null;
+    this.retire();
     this.view.dispatch({
       changes: mapped.changes,
       selection: completing ? mapped.stops[0] : undefined,
@@ -1495,6 +1842,81 @@ class SaseCompletion {
     });
     if (completing && mapped.stops.length > 1) this.stops = mapped.stops;
   }
+}
+// ---- src/068-menu.js ----
+// One menu stays mounted from the first visible row until the list closes.
+// CM6 keeps this DOM while the tooltip's `create` stays the same function.
+function saseMenu(controller) {
+  const { view, popup, plugin: { app } } = controller;
+  const dom = view.dom.ownerDocument.createElement("div");
+  dom.className = "bob-sase-completion";
+  dom.setAttribute("role", "listbox");
+  const options = [];
+  let painted;
+  let active;
+
+  const option = () => {
+    const el = dom.createDiv({ cls: "bob-sase-option" });
+    const entry = { el, label: el.createEl("span"), detail: el.createEl("small"), row: null };
+    el.setAttribute("role", "option");
+    el.addEventListener("mousedown", event => {
+      event.preventDefault();
+      if (event.button === 0) controller.accept(entry.row);
+    });
+    return entry;
+  };
+  const reveal = () => active?.el.scrollIntoView({ block: "nearest" });
+  const paint = list => {
+    if (list === painted) return;
+    if (list.rows !== painted?.rows) {
+      list.rows.forEach((row, i) => {
+        const entry = options[i] ??= option();
+        if (entry.row === row) return;
+        entry.row = row;
+        entry.label.textContent = row.label;
+        entry.detail.textContent = row.item.detail || row.item.labelDetails?.description || "";
+      });
+      for (const { el } of options.splice(list.rows.length)) el.remove();
+    }
+    painted = list;
+    active?.el.removeAttribute("aria-selected");
+    active = options[list.rows.indexOf(list.selected)];
+    active?.el.setAttribute("aria-selected", "true");
+    dom.setAttribute("aria-label", list.fixes ? "SASE quick fixes" : "SASE completions");
+  };
+  paint(view.state.field(popup));
+
+  // Obsidian handles New note and Command palette before editor keydown.
+  // Shadow only those shortcuts, and only for this tooltip's lifetime.
+  const scope = new Scope(app.scope);
+  for (const key of ["n", "p"]) {
+    scope.register(["Ctrl"], key, event =>
+      !view.contentDOM.contains(event.target) || !controller.key(event));
+  }
+  return {
+    dom,
+    mount() {
+      app.keymap.pushScope(scope);
+      reveal();
+    },
+    update({ state }) {
+      const list = state.field(popup);
+      if (!list?.open || list === painted) return;
+      paint(list);
+      reveal();
+    },
+    destroy: () => app.keymap.popScope(scope),
+  };
+}
+
+// Bob Snippets leaves Tab alone while it can see .bob-sase-completion. This
+// message owns no keys, so it must not use that class.
+function saseStartupNotice(view) {
+  const dom = view.dom.ownerDocument.createElement("div");
+  dom.className = "bob-sase-startup";
+  dom.setAttribute("role", "status");
+  dom.textContent = "Starting SASE…";
+  return { dom };
 }
 // ---- src/068-suggest-guard.js ----
 // Obsidian's tag suggest can claim the keymap scope after our popup opens.
@@ -2087,7 +2509,7 @@ class BobSaseSettings extends PluginSettingTab {
     containerEl.addClass("bob-sase-settings");
     new Setting(containerEl)
       .setName("Enable language server")
-      .setDesc("Connect to SASE when an open note has a task-owned SASE block. Desktop only.")
+      .setDesc("Start SASE shortly after Obsidian opens, for help in task-owned SASE blocks. Desktop only.")
       .addToggle(toggle => toggle.setValue(plugin.settings.enabled)
         .onChange(enabled => plugin.configure({ enabled })));
     new Setting(containerEl)
@@ -2112,6 +2534,7 @@ class BobSasePlugin extends Plugin {
     this.restoreSuggestions = saseGuardSuggestions(this);
     this.pending = new Map();
     this.readingCards = new Set();
+    this.completions = new Set();
     this.registerMarkdownCodeBlockProcessor("sase", (source, el, ctx) =>
       saseReadingCard(this, source, el, ctx));
     this.api = Object.freeze({
@@ -2119,7 +2542,7 @@ class BobSasePlugin extends Plugin {
       fenceAt: (view, pos) => this.fenceAt(view, pos),
       isRecipeOpener: (view, line) => !!view?.state?.doc && this.snapshot(view.state.doc).openers.has(line),
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
-      isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false),
+      isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false)?.open,
     });
     this.editor = saseEditorExtensions(this);
     this.registerEditorExtension(this.editor.extension);
@@ -2150,12 +2573,15 @@ class BobSasePlugin extends Plugin {
         const fence = this.fenceAt(view, pos);
         const document = saseDocument(this, saseEditorPath(view.state), fence);
         if (!document || !saseIssuesAt(fence, document.diagnostics, pos).length) return false;
-        return checking || !!view.plugin(this.editor.assist)?.start(null, false, pos);
+        return checking || !!view.plugin(this.editor.assist)?.fix(pos);
       },
     });
     this.addSettingTab(new BobSaseSettings(this.app, this));
     const { workspace, vault } = this.app;
-    workspace.onLayoutReady(() => this.refresh());
+    workspace.onLayoutReady(() => {
+      this.refresh();
+      this.warm();
+    });
     for (const event of ["layout-change", "file-open", "active-leaf-change"]) {
       this.registerEvent(workspace.on(event, () => this.refresh()));
     }
@@ -2171,8 +2597,10 @@ class BobSasePlugin extends Plugin {
   async configure(patch) {
     Object.assign(this.settings, patch);
     this.cancelScans();
+    clearTimeout(this.warmTimer);
     this.documents?.shutdown();
     this.documents = undefined;
+    this.resumeCompletions();
     this.schedulePaint(true);
     this.refresh();
     await this.saveData(this.settings);
@@ -2255,14 +2683,55 @@ class BobSasePlugin extends Plugin {
         this.saseMachines = null;
       }
     }
-    if (fences.length && this.documents === undefined) {
+    if (fences.length) this.connect();
+    this.documents?.update(path, fences, refresh);
+  }
+
+  // The first recipe and the warm start share one server. `undefined` means
+  // nothing has asked for it yet, `null` that this host can't run it.
+  connect() {
+    if (this.documents === undefined) {
       const runtime = saseRuntime(this.settings, this.app.vault.adapter.getBasePath?.());
+      const resume = () => this.resumeCompletions();
       this.documents = runtime ? new SaseDocuments(runtime, {
         onAnalysis: () => this.schedulePaint(),
+        onSync: resume, onReady: resume, onLost: resume,
         giveUp: () => new Notice("Bob SASE stopped after repeated language server failures. Toggle it in settings to retry."),
       }) : null;
+      if (!runtime) resume();
     }
-    this.documents?.update(path, fences, refresh);
+    return this.documents;
+  }
+
+  // Take the cold start of a few seconds while nobody waits for it.
+  warm(delay = 5000) {
+    if (this.unloaded || !this.settings.enabled || Platform?.isMobile) return;
+    clearTimeout(this.warmTimer);
+    this.warmTimer = setTimeout(() => {
+      // A recipe came first. It started the server or found none to start.
+      if (this.documents !== undefined) return;
+      if (this.connect()) this.documents.client.start(true);
+      // Let the first recipe look again, in case sase is installed by then.
+      else this.documents = undefined;
+    }, delay);
+  }
+
+  get starting() {
+    const client = this.documents?.client;
+    return this.settings.enabled && !Platform?.isMobile && !this.unloaded &&
+      this.documents !== null && !client?.ready && !client?.stopped;
+  }
+
+  // The server became ready, went away, or reopened a document. This can run
+  // inside an editor update, so look at the open sessions once it finishes.
+  resumeCompletions() {
+    if (this.resuming) return;
+    this.resuming = true;
+    queueMicrotask(() => {
+      this.resuming = false;
+      if (this.unloaded) return;
+      for (const completion of this.completions) completion.resume();
+    });
   }
 
   // Coalesce replies for all the blocks in a note. Repaint split panes
@@ -2293,6 +2762,7 @@ class BobSasePlugin extends Plugin {
     this.restoreSuggestions?.();
     this.readingCards.clear();
     this.cancelScans();
+    clearTimeout(this.warmTimer);
     this.documents?.shutdown();
   }
 }
@@ -2302,6 +2772,7 @@ module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
+  saseToken, saseRequestFor, saseKeyChoice, saseReplyApplies, saseRows, saseQueries, saseNarrow, saseChoose,
   saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
   taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,

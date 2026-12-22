@@ -121,7 +121,7 @@ function saseEditorExtensions(plugin) {
   };
   const completion = saseCompletionExtension(plugin, refresh, show);
   const mouseHover = hoverTooltip((view, pos, side) => {
-    if (view.state.field(card) || view.state.field(completion.popup)) return null;
+    if (view.state.field(card) || view.state.field(completion.popup)?.open) return null;
     return saseHover(plugin, view, side < 0 && pos ? pos - 1 : pos);
   }, {
     hoverTime: 400,

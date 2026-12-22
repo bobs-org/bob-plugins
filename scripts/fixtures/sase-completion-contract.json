@@ -1,0 +1,216 @@
+{
+  "triggers": ["#", "!", "/", "%", ".", "@", ":", "(", ",", "+", "<", "=", "{", "|"],
+  "cases": [
+    {
+      "before": "#",
+      "cause": "typed",
+      "active": false,
+      "request": "#",
+      "shows": false
+    },
+    {
+      "before": "#p",
+      "cause": "typed",
+      "active": false,
+      "request": "#",
+      "shows": true
+    },
+    {
+      "before": "+demo %m:@xlarge #",
+      "cause": "typed",
+      "active": false,
+      "request": "#",
+      "shows": false
+    },
+    {
+      "before": "+demo %m:@xlarge #p",
+      "cause": "typed",
+      "active": true,
+      "request": "#",
+      "shows": true
+    },
+    { "before": "%", "cause": "typed", "active": false, "request": "%", "shows": true },
+    {
+      "before": "%m:",
+      "cause": "typed",
+      "active": true,
+      "request": ":",
+      "shows": true
+    },
+    {
+      "before": "%m:o",
+      "cause": "typed",
+      "active": false,
+      "request": ":",
+      "shows": true
+    },
+    {
+      "before": "%m:@x",
+      "cause": "typed",
+      "active": true,
+      "request": "@",
+      "shows": true
+    },
+    {
+      "before": "#repo:d",
+      "cause": "typed",
+      "active": true,
+      "request": ":",
+      "shows": true
+    },
+    { "before": "+", "cause": "typed", "active": false, "request": "+", "shows": true },
+    {
+      "before": "note:",
+      "cause": "typed",
+      "active": false,
+      "request": ":",
+      "shows": true
+    },
+    {
+      "before": "50%",
+      "cause": "typed",
+      "active": false,
+      "request": "%",
+      "shows": true
+    },
+    {
+      "before": "paint",
+      "cause": "typed",
+      "active": false,
+      "request": null,
+      "shows": false
+    },
+    {
+      "before": "#paint ",
+      "cause": "typed",
+      "active": true,
+      "request": null,
+      "shows": false
+    },
+    {
+      "before": "#p",
+      "cause": "deleted",
+      "active": true,
+      "request": "#",
+      "shows": true
+    },
+    {
+      "before": "#",
+      "cause": "deleted",
+      "active": true,
+      "request": "#",
+      "shows": false
+    },
+    {
+      "before": "",
+      "cause": "deleted",
+      "active": true,
+      "request": null,
+      "shows": false
+    },
+    {
+      "before": "#p",
+      "cause": "deleted",
+      "active": false,
+      "request": null,
+      "shows": false
+    },
+    {
+      "before": "#paint",
+      "cause": "other",
+      "active": false,
+      "request": null,
+      "shows": false
+    },
+    {
+      "before": "#paint",
+      "cause": "other",
+      "active": true,
+      "request": null,
+      "shows": false
+    },
+    {
+      "before": "#pa",
+      "cause": "typed",
+      "active": false,
+      "silenced": true,
+      "request": null,
+      "shows": false
+    },
+    {
+      "before": "#pa",
+      "cause": "explicit",
+      "active": false,
+      "silenced": true,
+      "request": "explicit",
+      "shows": true
+    },
+    {
+      "before": "#",
+      "cause": "explicit",
+      "active": false,
+      "request": "explicit",
+      "shows": true
+    },
+    {
+      "before": "",
+      "cause": "explicit",
+      "active": false,
+      "request": "explicit",
+      "shows": true
+    }
+  ],
+  "keys": [
+    { "span": null, "insert": null, "pending": true, "return": "host", "tab": "host" },
+    { "span": null, "insert": null, "pending": false, "return": "host", "tab": "host" },
+    {
+      "span": "#pa",
+      "insert": "#paint ",
+      "pending": false,
+      "return": "accept",
+      "tab": "accept"
+    },
+    {
+      "span": "#pa",
+      "insert": "#paint ",
+      "pending": true,
+      "return": "wait",
+      "tab": "wait"
+    },
+    {
+      "span": "#paint",
+      "insert": "#paint $0",
+      "pending": true,
+      "return": "host",
+      "tab": "wait"
+    },
+    {
+      "span": "opal",
+      "insert": "opal",
+      "pending": false,
+      "return": "host",
+      "tab": "accept"
+    },
+    {
+      "span": "#paint",
+      "insert": "#paint($0)",
+      "pending": false,
+      "return": "accept",
+      "tab": "accept"
+    },
+    {
+      "span": "%m",
+      "insert": "%m:",
+      "pending": false,
+      "return": "accept",
+      "tab": "accept"
+    }
+  ],
+  "replies": [
+    { "current": true, "matches": 1, "elapsedMs": 80, "apply": true },
+    { "current": true, "matches": 0, "elapsedMs": 80, "apply": false },
+    { "current": true, "matches": 2, "elapsedMs": 80, "apply": false },
+    { "current": false, "matches": 1, "elapsedMs": 80, "apply": false },
+    { "current": true, "matches": 1, "elapsedMs": 251, "apply": false }
+  ]
+}

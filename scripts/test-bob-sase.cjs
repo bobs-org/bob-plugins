@@ -15,7 +15,8 @@ const {
   taskSaseMachinePillFor, taskSaseMachinesRead, taskSaseMachinePill,
 } = Plugin.helpers;
 
-const { loadPlugin, fake, note } = require("./bob-sase-harness.cjs");
+const { loadPlugin, openEditor, fake, note } = require("./bob-sase-harness.cjs");
+const contract = require("./fixtures/sase-completion-contract.json");
 const recipe = (payload = "#plan") =>
   ["- [ ] #task Fix me", "\t~~~sase", "\t" + payload, "\t~~~"].join("\n");
 const uri = "sase-block://A%20%231%2F%C3%A9.md#2?bob_block=1";
@@ -103,7 +104,7 @@ test("fake server negotiates, publishes, cancels superseded and timed-out reques
   client.sync(uri, "🙂#plan");
   await until(() => events.length);
   assert.equal(events[0][0], "textDocument/publishDiagnostics");
-  assert.deepEqual(client.triggerCharacters, ["#", "%", "("]);
+  assert.deepEqual(client.triggerCharacters, contract.triggers);
   assert.deepEqual(client.legend.tokenTypes.slice(0, 3), ["function", "macro", "saseProjectTag"]);
   assert.equal(client.projectTagPalette.length, 18);
   const obsolete = assert.rejects(client.request("test/hang", {}, { key: "hover" }), /superseded/);
@@ -363,6 +364,97 @@ test("real sase lsp returns tokens, resolves a macro and collapses its optional 
   assert.equal(state.doc.toString(), recipe(text.trimEnd() + "()"));
 });
 
+// The acceptance matrix, typed into the real controller against the real
+// server. Set BOB_SASE_FIXED_SERVER=1 once `sase lsp` ends a directive at its
+// value and keeps prose quiet. Until then those rows only report.
+test("real sase lsp passes the completion matrix through the editor's own decisions", async t => {
+  if (process.env.BOB_SASE_INTEGRATION !== "1") return t.skip("Set BOB_SASE_INTEGRATION=1 to exercise sase lsp");
+  const runtime = saseRuntime({ enabled: true }, __dirname);
+  if (!runtime) return t.skip("sase executable not found on this host");
+  const fixed = process.env.BOB_SASE_FIXED_SERVER === "1";
+  const { instance } = await loadPlugin(t);
+  instance.cancelScans();
+  clearTimeout(instance.warmTimer);
+  const resume = () => instance.resumeCompletions();
+  const docs = instance.documents = new SaseDocuments({ ...runtime, preview: async () => null },
+    { onAnalysis() {}, onSync: resume, onReady: resume, onLost: resume, previewDelay: 30000 });
+  const { client } = docs;
+  const contexts = [];
+  const times = [];
+  const { request } = client;
+  client.request = async (method, params, options) => {
+    if (method !== "textDocument/completion") return request.call(client, method, params, options);
+    contexts.push(params.context);
+    const start = performance.now();
+    const result = await request.call(client, method, params, options);
+    times.push(performance.now() - start);
+    return result;
+  };
+  const enter = (before, after = "") => {
+    contexts.length = 0;
+    const view = openEditor(t, instance, recipe(before + "|" + after));
+    docs.update(note, saseFences(view.state.doc));
+    return view;
+  };
+  const answered = view => until(() => !view.controller.job, 12000);
+  const names = view => view.list?.rows.map(row => row.label) ?? [];
+
+  const first = enter("");
+  await until(() => client.ready || client.failures || client.stopped, 22000);
+  assert.ok(client.ready, "sase lsp did not initialize");
+  assert.deepEqual([...client.triggerCharacters].sort(), [...contract.triggers].sort());
+  first.type("#p");
+  await answered(first);
+  const macros = names(first);
+  t.diagnostic(macros.length + " macros match #p on this host");
+  if (macros.length) assert.ok(first.open);
+
+  const after = enter("%m:@xlarge ");
+  after.type("#");
+  await answered(after);
+  assert.equal(after.open, false, "a bare # stays silent");
+  after.type("p");
+  await answered(after);
+  if (fixed) {
+    assert.ok(macros.length, "the baseline needs a macro that starts with p");
+    assert.deepEqual(names(after), macros);
+  } else t.diagnostic("after %m:@xlarge, " + names(after).length + " of " + macros.length + " macros");
+
+  const values = enter("");
+  values.type("%");
+  await answered(values);
+  assert.ok(values.open && names(values).length, "directives");
+  values.type("m:");
+  await answered(values);
+  const models = names(values);
+  assert.ok(values.open && models.length, "models");
+  assert.deepEqual(contexts.at(-1), { triggerKind: 2, triggerCharacter: ":" });
+  values.type(models.find(name => /^[a-z]/.test(name))[0]);
+  assert.ok(values.open, "held rows match without %m:");
+  await answered(values);
+  assert.ok(values.open && names(values).length, "fresh rows match without %m:");
+  const count = contexts.length;
+  values.type(" ");
+  assert.equal(values.open, false);
+  assert.equal(contexts.length, count, "whitespace sends nothing");
+
+  for (const prose of ["note:", "a,", "fix (a", "50%"]) {
+    const view = enter("");
+    view.type(prose);
+    await answered(view);
+    if (fixed) assert.deepEqual(names(view), [], prose);
+    else t.diagnostic(JSON.stringify(prose) + " returns " + names(view).length + " automatic rows");
+  }
+  const blank = enter("");
+  assert.ok(blank.press(" ", true));
+  await answered(blank);
+  assert.deepEqual(contexts, [{ triggerKind: 1 }]);
+  t.diagnostic("Ctrl+Space on an empty line returns " + names(blank).length + " rows");
+  times.sort((a, b) => a - b);
+  t.diagnostic(times.length + " completions, median " + times[times.length >> 1].toFixed(1) +
+    " ms, slowest " + times.at(-1).toFixed(1) + " ms");
+});
+
 function marks(state, plugin) {
   const result = [];
   const { decorations } = state.field(plugin.editor.highlights);
@@ -585,37 +677,32 @@ test("completion keys leave inactive editors, modified keys and composition alon
 test("completion rejects markers, late resolution after moving the cursor and replies for replaced documents", async t => {
   const { instance } = await loadPlugin(t);
   instance.cancelScans();
-  const source = recipe("🙂 #");
   const docs = instance.documents = new SaseDocuments(fixture(), { previewDelay: 30000 });
+  const view = openEditor(t, instance, recipe("🙂 #"), 0);
+  const source = view.state.doc.toString();
   docs.update(note, saseFences(source));
   await until(() => docs.client.ready);
-  const view = {
-    dom: new EventTarget(),
-    state: EditorState.create({ doc: source, extensions: instance.extension }),
-    dispatch(spec) { this.state = this.state.update(spec).state; },
-  };
-  const controller = instance.editor.assist.create(view);
-  t.after(() => controller.destroy());
-  assert.equal(controller.start(), false);
+  assert.equal(view.press(" ", true), false, "outside the payload");
   const anchor = source.indexOf("🙂 #") + 4;
   view.dispatch({ selection: { anchor } });
-  assert.ok(controller.start());
-  await until(() => instance.api.isCompletionOpen(view));
+  assert.ok(view.press(" ", true));
+  await until(() => view.open);
   assert.equal((await messages(docs.client)).at(-1).params.position.character, 4);
-  const resolving = controller.accept(0);
-  view.dispatch({ selection: { anchor: anchor - 1 } });
-  await resolving;
+  assert.ok(view.press("Tab"), "resolving");
+  view.move(-1);
+  await messages(docs.client);
   assert.equal(view.state.doc.toString(), source);
-  assert.equal(instance.api.isCompletionOpen(view), false);
-  assert.ok(controller.start());
+  assert.equal(view.open, false);
+  view.move(1);
+  assert.ok(view.press(" ", true));
   docs.update(note, []);
   docs.update(note, saseFences(source));
   await messages(docs.client);
-  assert.equal(instance.api.isCompletionOpen(view), false);
-  assert.ok(controller.start());
-  assert.ok(controller.key({ key: "Escape" }));
+  assert.equal(view.open, false);
+  assert.ok(view.press(" ", true));
+  assert.equal(view.press("Escape"), false, "Vim keeps Escape while nothing shows");
   await messages(docs.client);
-  assert.equal(instance.api.isCompletionOpen(view), false);
+  assert.equal(view.open, false);
 });
 
 test("cards show one through six lines and fold longer recipes including empty rows", () => {

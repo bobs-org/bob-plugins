@@ -10,7 +10,7 @@ class BobSaseSettings extends PluginSettingTab {
     containerEl.addClass("bob-sase-settings");
     new Setting(containerEl)
       .setName("Enable language server")
-      .setDesc("Connect to SASE when an open note has a task-owned SASE block. Desktop only.")
+      .setDesc("Start SASE shortly after Obsidian opens, for help in task-owned SASE blocks. Desktop only.")
       .addToggle(toggle => toggle.setValue(plugin.settings.enabled)
         .onChange(enabled => plugin.configure({ enabled })));
     new Setting(containerEl)
@@ -35,6 +35,7 @@ class BobSasePlugin extends Plugin {
     this.restoreSuggestions = saseGuardSuggestions(this);
     this.pending = new Map();
     this.readingCards = new Set();
+    this.completions = new Set();
     this.registerMarkdownCodeBlockProcessor("sase", (source, el, ctx) =>
       saseReadingCard(this, source, el, ctx));
     this.api = Object.freeze({
@@ -42,7 +43,7 @@ class BobSasePlugin extends Plugin {
       fenceAt: (view, pos) => this.fenceAt(view, pos),
       isRecipeOpener: (view, line) => !!view?.state?.doc && this.snapshot(view.state.doc).openers.has(line),
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
-      isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false),
+      isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false)?.open,
     });
     this.editor = saseEditorExtensions(this);
     this.registerEditorExtension(this.editor.extension);
@@ -73,12 +74,15 @@ class BobSasePlugin extends Plugin {
         const fence = this.fenceAt(view, pos);
         const document = saseDocument(this, saseEditorPath(view.state), fence);
         if (!document || !saseIssuesAt(fence, document.diagnostics, pos).length) return false;
-        return checking || !!view.plugin(this.editor.assist)?.start(null, false, pos);
+        return checking || !!view.plugin(this.editor.assist)?.fix(pos);
       },
     });
     this.addSettingTab(new BobSaseSettings(this.app, this));
     const { workspace, vault } = this.app;
-    workspace.onLayoutReady(() => this.refresh());
+    workspace.onLayoutReady(() => {
+      this.refresh();
+      this.warm();
+    });
     for (const event of ["layout-change", "file-open", "active-leaf-change"]) {
       this.registerEvent(workspace.on(event, () => this.refresh()));
     }
@@ -94,8 +98,10 @@ class BobSasePlugin extends Plugin {
   async configure(patch) {
     Object.assign(this.settings, patch);
     this.cancelScans();
+    clearTimeout(this.warmTimer);
     this.documents?.shutdown();
     this.documents = undefined;
+    this.resumeCompletions();
     this.schedulePaint(true);
     this.refresh();
     await this.saveData(this.settings);
@@ -178,14 +184,55 @@ class BobSasePlugin extends Plugin {
         this.saseMachines = null;
       }
     }
-    if (fences.length && this.documents === undefined) {
+    if (fences.length) this.connect();
+    this.documents?.update(path, fences, refresh);
+  }
+
+  // The first recipe and the warm start share one server. `undefined` means
+  // nothing has asked for it yet, `null` that this host can't run it.
+  connect() {
+    if (this.documents === undefined) {
       const runtime = saseRuntime(this.settings, this.app.vault.adapter.getBasePath?.());
+      const resume = () => this.resumeCompletions();
       this.documents = runtime ? new SaseDocuments(runtime, {
         onAnalysis: () => this.schedulePaint(),
+        onSync: resume, onReady: resume, onLost: resume,
         giveUp: () => new Notice("Bob SASE stopped after repeated language server failures. Toggle it in settings to retry."),
       }) : null;
+      if (!runtime) resume();
     }
-    this.documents?.update(path, fences, refresh);
+    return this.documents;
+  }
+
+  // Take the cold start of a few seconds while nobody waits for it.
+  warm(delay = 5000) {
+    if (this.unloaded || !this.settings.enabled || Platform?.isMobile) return;
+    clearTimeout(this.warmTimer);
+    this.warmTimer = setTimeout(() => {
+      // A recipe came first. It started the server or found none to start.
+      if (this.documents !== undefined) return;
+      if (this.connect()) this.documents.client.start(true);
+      // Let the first recipe look again, in case sase is installed by then.
+      else this.documents = undefined;
+    }, delay);
+  }
+
+  get starting() {
+    const client = this.documents?.client;
+    return this.settings.enabled && !Platform?.isMobile && !this.unloaded &&
+      this.documents !== null && !client?.ready && !client?.stopped;
+  }
+
+  // The server became ready, went away, or reopened a document. This can run
+  // inside an editor update, so look at the open sessions once it finishes.
+  resumeCompletions() {
+    if (this.resuming) return;
+    this.resuming = true;
+    queueMicrotask(() => {
+      this.resuming = false;
+      if (this.unloaded) return;
+      for (const completion of this.completions) completion.resume();
+    });
   }
 
   // Coalesce replies for all the blocks in a note. Repaint split panes
@@ -216,6 +263,7 @@ class BobSasePlugin extends Plugin {
     this.restoreSuggestions?.();
     this.readingCards.clear();
     this.cancelScans();
+    clearTimeout(this.warmTimer);
     this.documents?.shutdown();
   }
 }
@@ -225,6 +273,7 @@ module.exports.helpers = {
   resolveSase, saseRuntime, taskSaseFences, saseFences, saseOffset, sasePosition,
   saseDecodeTokens, saseLexicalTokens, saseDiagnosticSpans, saseHighlights, saseHover,
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
+  saseToken, saseRequestFor, saseKeyChoice, saseReplyApplies, saseRows, saseQueries, saseNarrow, saseChoose,
   saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
   taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,

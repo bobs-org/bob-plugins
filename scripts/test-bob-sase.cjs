@@ -627,6 +627,14 @@ test("cards show one through six lines and fold longer recipes including empty r
   }
 });
 
+test("the card header draws the same SASE mark as the task anatomy row", () => {
+  const read = (...parts) => fs.readFileSync(path.join(__dirname, "..", "plugins", ...parts), "utf8");
+  const card = [...read("bob-sase", "main.js").matchAll(/createSvg\("path", (.*)\);/g)];
+  const anatomy = read("bob-ledger-tools", "styles.css").match(/--bob-anatomy-glyph-sase-block: url\(.*%3Cpath d='([^']+)'\/%3E/);
+  assert.ok(anatomy, "Ledger Tools declares the mark");
+  assert.deepEqual(card.map(match => match[1]), [`{ attr: { d: "${anatomy[1]}" } }`]);
+});
+
 test("card badges distinguish a note route, a block override, and a lexical-only leading project", () => {
   const { saseCardBadges } = Plugin.helpers;
   const [fence] = saseFences(recipe("  +demo-work #plan"));

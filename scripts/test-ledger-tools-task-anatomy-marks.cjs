@@ -211,6 +211,26 @@ test("the mark model is cached per document version and keeps only marked roles"
   assert.equal(helpers.taskAnatomyMarkModelForDoc(null), null);
 });
 
+// The x range of each subpath, for paths drawn with M, L and l only.
+function strokeSpans(d) {
+  return d.split("M").slice(1).map((subpath) => {
+    const xs = [];
+    let x = 0;
+    for (const [, command, points] of ("L" + subpath).matchAll(/([Ll])([^Ll]*)/g)) {
+      const numbers = points.trim().split(/\s+/).map(Number);
+      assert.ok(numbers.length % 2 === 0 && numbers.every(Number.isFinite), "readable path: " + d);
+      for (let i = 0; i < numbers.length; i += 2) xs.push(x = command === "l" ? x + numbers[i] : numbers[i]);
+    }
+    return { left: Math.min(...xs), right: Math.max(...xs) };
+  });
+}
+
+function bracketsStandApart(d, strokeWidth) {
+  const [open, close, ...rest] = strokeSpans(d);
+  assert.equal(rest.length, 0, "one stroke per bracket");
+  return open.right + strokeWidth < close.left;
+}
+
 test("every link, wire and SASE glyph is in the 16×16 stroke family", () => {
   for (const kind of ["depends-on", "links", "linked-from", "blocks", "moved", "subprojects", "wire", "sase-block"]) {
     const match = STYLES.match(new RegExp("--bob-anatomy-glyph-" + kind + ": url\\(\"([^\"]+)\"\\);"));
@@ -222,7 +242,10 @@ test("every link, wire and SASE glyph is in the 16×16 stroke family", () => {
     assert.match(svg, /stroke-linecap='round'/, kind + " caps");
     assert.match(svg, /stroke-linejoin='round'/, kind + " joins");
     if (kind === "sase-block") {
-      assert.ok(svg.includes("d='M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5'"));
+      const d = svg.match(/ d='([^']+)'/)[1];
+      assert.equal(d, "M6 3.5 1.5 8l4.5 4.5 M10 3.5l4.5 4.5L10 12.5");
+      assert.ok(bracketsStandApart(d, 1.75), "the brackets read as < >");
+      assert.ok(!bracketsStandApart("M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5", 1.75), "crossed strokes fail");
       assert.ok(STYLES.includes("--bob-anatomy-ink-sase-block: var(--text-muted);"));
       assert.ok(STYLES.includes("--bob-anatomy-opacity-sase-block: 0.95;"));
     }

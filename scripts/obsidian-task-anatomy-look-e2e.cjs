@@ -455,7 +455,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       const row = byKey.get("sase-block//" + owner);
       assert.ok(row, owner + " owner has a recipe");
       assertSlotGlyph(row, state.diamond, owner + " recipe");
-      assert.ok(row.mask.includes("M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5"), "code brackets mask");
+      assert.ok(row.mask.includes("M6 3.5 1.5 8l4.5 4.5 M10 3.5l4.5 4.5L10 12.5"), "code brackets mask");
       const expectedOpacity = 0.95 * (owner === "open" ? 1 : 0.58);
       assert.ok(Math.abs(row.opacity - expectedOpacity) < 0.001, "recipe inherits closed-owner fade");
       if (state.live) {

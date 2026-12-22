@@ -116,9 +116,7 @@ function saseRenderCard(root, data, view) {
     viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", "stroke-width": "1.75",
     "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
   } });
-  // Space the two anatomy strokes apart at this smaller header size.
-  mark.createSvg("path", { attr: { d: "M10 3.5 5.5 8l4.5 4.5", transform: "translate(-4 0)" } });
-  mark.createSvg("path", { attr: { d: "M6 3.5l4.5 4.5L6 12.5", transform: "translate(4 0)" } });
+  mark.createSvg("path", { attr: { d: "M6 3.5 1.5 8l4.5 4.5 M10 3.5l4.5 4.5L10 12.5" } });
   if (badges.project) {
     header.createSpan({
       cls: badges.override ? "bob-sase-route is-override" : "bob-sase-route",

@@ -7,7 +7,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { EditorSelection } = require("@codemirror/state");
 const {
-  helpers, notices, unfoldEffect, setFolds, makePlugin, makeView, decorationsOf,
+  helpers, notices, unfoldEffect, setFolds, makePlugin, makeView, mountExtension, decorationsOf,
 } = require("./task-todos-harness.cjs");
 
 const STYLES = fs.readFileSync(
@@ -103,35 +103,9 @@ test("the pill carries the word, the armed warning, and three excerpts", () => {
   assert.equal(many.tooltip, "5 TODOs\nTODO: a\nTODO: b:c\nTODO: d\n+2 more");
 });
 
-// Drives the registered ViewPlugin class the way CodeMirror does.
 function mount(text, plugin = makePlugin()) {
   plugin.setupTaskTodoMarks();
-  const [extension] = plugin.extensions;
-  const view = makeView(text);
-  // Prec.highest(ViewPlugin) → the plugin spec's constructor.
-  const spec = extension.inner || extension;
-  const instance = spec.create(view);
-  return {
-    plugin,
-    view,
-    instance,
-    painted: () => decorationsOf(instance.decorations, view.state.doc.toString()),
-    dispatch(change) {
-      const transaction = view.state.update(change);
-      const startState = view.state;
-      view.state = transaction.state;
-      instance.update({
-        view,
-        startState,
-        state: view.state,
-        transactions: [transaction],
-        changes: transaction.changes,
-        docChanged: transaction.docChanged,
-        selectionSet: Boolean(transaction.selection),
-        viewportChanged: false,
-      });
-    },
-  };
+  return { plugin, ...mountExtension(plugin.extensions[0], makeView(text)) };
 }
 
 test("edits, selection moves and refreshes keep the painted set equal to a fresh build", () => {

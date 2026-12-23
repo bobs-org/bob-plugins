@@ -1,6 +1,6 @@
 ---
 title: "Task TODO marks"
-description: "How Bob Ledger Tools highlights the unfinished TODOs of a task and counts them on its task line, in Live Preview, Reading view, and SASE recipes."
+description: "How Bob Ledger Tools highlights the unfinished TODOs of a task and counts them on its task line, on links to it, and in Tasks query results."
 ---
 
 A task often holds something you still have to settle: a name to pick, a
@@ -20,6 +20,7 @@ draws it.
 | The end of the task's title, before its agent chip, tags, and dates | A pill with the count: `TODO 2` |
 | The same pill on an open task tagged `#agent` | `⚠ TODO 2`, with a ring in the warning color |
 | A TODO in a closed task | The same marks, faded, with no pill |
+| After a [link to the task](#links) | A smaller pill with the same count |
 
 The marks style the text and never replace it. The cursor, Vim motions, search,
 and copy work on the line as you typed it. A mark adds no space and doesn't
@@ -37,6 +38,39 @@ marker instead.
 Hover over the pill to read the first three TODOs. A longer list ends with
 `+N more`.
 
+## On links and query rows {#links}
+
+A link to a task with TODOs shows the count, so you see it from any note:
+
+```text
+Waiting on [[dev#^fix]] TODO 2 before the release.
+```
+
+| Where | Pill |
+| --- | --- |
+| A link in your text that can carry a [status ring](https://bobs-org.github.io/task-link-marks/) | After the link |
+| A task's row under a Pomodoro in a daily note | After the link. The row still has no ring |
+| Depends On, BLOCKS, MOVED, LINKS, and LINKED FROM rows | Inside each chip, before its `×` |
+| A row in the results of a Tasks query | At the end of the title, as on the task line, `⚠` included |
+
+A link's pill comes after the agent robot and before the off-clock chip. It has
+no `⚠`, because the warning belongs on the task itself. An embedded task gets no
+link pill: its own task line is there with its marks.
+
+The count follows what you type in an open editor, before you save. For any
+other note it comes from the saved file. A link shows no pill when:
+
+- its task is closed or has no TODO
+- it leads nowhere, or its block ID appears twice in the note
+- Bob hasn't read the note yet
+
+A query row without a block ID gets a pill only when exactly one task in the
+note has that row's text.
+
+Hover over a link's pill to read the first TODOs. Screen readers announce only
+the count. In Live Preview, a click puts the cursor next to the link, and
+`Mod`+click follows it. The pill on a query row opens the note at the first TODO.
+
 ## In a SASE recipe
 
 A TODO in the task's `sase` recipe counts too. [Bob SASE](bob-sase.md) paints
@@ -46,14 +80,15 @@ Tools for this: without that plugin, the recipe shows no TODO marks.
 ## Where the marks appear
 
 Live Preview and Reading view show the marks, including on rows that the Tasks
-plugin draws itself. Source mode shows plain Markdown. Results of a Tasks
-query show none, because a query row doesn't carry the task's notes and
-requirements.
+plugin draws itself. Source mode shows plain Markdown. A row in the results of a
+Tasks query shows the pill only, because the task's notes and requirements
+aren't part of the row. Dataview task lists show pills on links only.
 
 ## Turn them off
 
 **Toggle task TODO marks** hides or shows the markers and pills everywhere,
-including in recipes. It is on by default, and Obsidian remembers your choice.
+including on links and in recipes. The toggles for link rings and agent chips
+don't affect it. It is on by default, and Obsidian remembers your choice.
 The command has no default hotkey. It changes only what is drawn: TODOs are
 still counted for other features.
 

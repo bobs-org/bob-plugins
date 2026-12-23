@@ -138,7 +138,7 @@ now Notice, with the destination-name segment omitted.
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
 | `snapshots` | 1 | Serve the cached `bob snapshots list` history of every note, keep and print versions through `bob snapshots keep`, and run Bob Prose's `bob prose snapshot` writes: [`snapshots` v1](#snapshots-v1). |
 | `taskTags` | 1 | Serve the cached `bob tags` catalog and the effective-clock resolver: [`taskTags` v1](#tasktags-v1). |
-| `taskTodos` | 1 | Find the unfinished TODOs of every task in a note's text: [`taskTodos` v1](#tasktodos-v1). |
+| `taskTodos` | 1 | Find the unfinished TODOs of every task in a note's text, or read the count of one task in any note: [`taskTodos` v1](#tasktodos-v1). |
 
 `api.gapNotes` (namespace version 2) never throws. `open({ offer } |
 { date, pin })` resolves `{ ok }`; `offerForLine(line)` resolves
@@ -663,6 +663,43 @@ Keep these results apart:
 Records, items, and spans are frozen. Every task has a record, including the
 ones with a count of `0`. The last text scanned is remembered, so repeated
 calls with the same string are cheap.
+
+`countFor(path, target)` returns the count of one task in the note at `path`. It
+is synchronous and never throws. It answers from the text of an open editor,
+saved or not, and otherwise from the saved note. `target` names the task by one
+of these, in this order:
+
+| `target` field | Finds |
+| --- | --- |
+| `blockId` | The task with this block ID, without `^`. A missing or repeated ID finds nothing, even when you also pass `line` |
+| `text` | The one task without a block ID whose source line is exactly this text, wherever it moved. Two such tasks find nothing |
+| `line` | The task on this one-based line of the note's current text |
+
+| Result | Meaning |
+| --- | --- |
+| A number | The count now. `0` is a verified zero, and the result for a closed task |
+| `null` | Unknown: the note isn't read yet, or `target` finds no single task. Show nothing |
+
+The first call for a closed note returns `null` and starts one read of the file.
+Subscribe before you ask, and ask again when the listener runs:
+
+```js
+const { taskTodos } = app.plugins.plugins["bob-ledger-tools"].api;
+const paint = () => show(taskTodos.countFor("dev.md", { blockId: "fix" }));
+const unsubscribe = taskTodos.onChange(({ paths }) => {
+  if (paths.includes("dev.md")) paint();
+});
+paint();
+```
+
+`onChange(listener)` returns an unsubscribe function. It calls the listener with
+`{ paths }`, the notes whose counts may have changed, shortly after an edit, a
+save, a rename, a deletion, or a finished read. Only notes that someone asked
+about are followed. A task without TODOs that moves or gets an ID doesn't call
+the listener.
+
+Both came after `scan` in v1, so check that they exist if your plugin can run
+with an older Ledger Tools.
 
 Turning Ledger Tools on or off while Obsidian is running triggers the workspace
 event `bob-ledger-tools:task-todos-api`, so another plugin can repaint. It

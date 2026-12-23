@@ -278,6 +278,7 @@ class BobLedgerToolsBlocksRenderMixin {
       }
       while (anchor.firstChild) anchor.removeChild(anchor.firstChild);
       this.blocksAppendAnchorContent(anchor, chip, doc);
+      this.taskTodoTrackChip(anchor, chip, "");
     } catch (error) {
       // Leave the existing internal link navigable.
     }

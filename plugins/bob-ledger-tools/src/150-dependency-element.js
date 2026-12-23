@@ -289,6 +289,7 @@ function buildDependencyChipElement(doc, model, options) {
         } catch (error) {
           // Listener-free chip still renders.
         }
+        taskTodoPaintChip(el, chip.todo);
         row.appendChild(doc.createTextNode(" "));
         row.appendChild(el);
       } catch (error) {

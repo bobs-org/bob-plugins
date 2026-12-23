@@ -745,6 +745,9 @@ class BobLedgerToolsUnblockedGlyphMixin {
                 taskLinkAgentMarkReadingIsHost(insertAt)) {
                 insertAt = insertAt.nextSibling || null;
               }
+              if (taskTodoHasClass(insertAt, TASK_TODO_PILL_CLASS)) {
+                insertAt = insertAt.nextSibling || null;
+              }
             } catch (error) {
               insertAt = context.anchor.nextSibling || null;
             }

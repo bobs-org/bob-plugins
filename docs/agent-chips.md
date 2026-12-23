@@ -212,7 +212,8 @@ the JavaScript enabled check remains the source of truth.
   widgets. It covers no text and stays put when the caret reveals the raw link.
 - **Reading view:** the host is the immediate next sibling of the internal link, or of
   its `del`/`s`/`strike` wrapper when that wrapper contains only the anchor. Other
-  after-link hosts skip the mark so it stays first.
+  after-link hosts skip the mark so it stays first. The
+  [TODO pill](task-todo-marks.md#links) comes next, then the off-clock chip.
 
 ### Tooltip
 

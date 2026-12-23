@@ -269,6 +269,12 @@ function taskTodoCollect(note, records) {
 function taskTodosScan(contents, options) {
   try {
     if (typeof contents !== "string") return null;
+    if (!contents.includes(TASK_TODO_WORD)) {
+      // Nothing to count: only the tasks themselves are wanted.
+      const texts = contents.split(/\r\n?|\n/);
+      const { globalFilter } = taskAnatomyOptions(options);
+      return taskTodosFromModel({ texts, markdown: taskMarkdownIndex(texts, globalFilter) });
+    }
     return taskTodosFromModel(taskAnatomyNoteModel(contents, options));
   } catch (error) {
     return null;
@@ -293,6 +299,28 @@ function taskTodosForText(text) {
 
 const TASK_TODOS_NONE = Object.freeze([]);
 const TASK_TODOS_DOC_MODELS = new WeakMap();
+const TASK_TODOS_DOC_RECORDS = new WeakMap();
+
+function taskTodoDocText(doc) {
+  if (typeof doc !== "object") return doc;
+  return editorDocumentIndex(doc, "text", (facts) => (facts ? facts.text() : doc.toString()));
+}
+
+// Every task's record for one CodeMirror document, or null when the scan
+// failed. Shares the anatomy marks' note model.
+function taskTodoRecordsForDoc(doc) {
+  if (TASK_TODOS_DOC_RECORDS.has(doc)) return TASK_TODOS_DOC_RECORDS.get(doc);
+  let records = null;
+  try {
+    const text = taskTodoDocText(doc);
+    const note = text.includes(TASK_TODO_WORD) ? taskAnatomyNoteModelForDoc(doc) : null;
+    records = note ? taskTodosFromModel(note) : taskTodosScan(text);
+  } catch (error) {
+    records = null;
+  }
+  TASK_TODOS_DOC_RECORDS.set(doc, records);
+  return records;
+}
 
 // What the marks draw: only tasks with a marker, or an empty list. A note
 // without the word costs one text check per document version and never
@@ -303,16 +331,11 @@ function taskTodosForDoc(doc) {
     if (doc === null || doc === undefined) return TASK_TODOS_NONE;
     const canCache = typeof doc === "object";
     if (canCache && TASK_TODOS_DOC_MODELS.has(doc)) return TASK_TODOS_DOC_MODELS.get(doc);
-    const text = canCache
-      ? editorDocumentIndex(doc, "text", (facts) => (facts ? facts.text() : doc.toString()))
-      : doc;
     let found = TASK_TODOS_NONE;
-    if (text.includes(TASK_TODO_WORD)) {
-      const note = canCache ? taskAnatomyNoteModelForDoc(doc) : taskAnatomyNoteModel(doc);
-      if (note) {
-        found = taskTodosFromModel(note).filter(
-          (record) => record.items.length || record.faded.length,
-        );
+    if (taskTodoDocText(doc).includes(TASK_TODO_WORD)) {
+      const records = canCache ? taskTodoRecordsForDoc(doc) : taskTodosScan(doc);
+      if (records) {
+        found = records.filter((record) => record.items.length || record.faded.length);
       }
     }
     if (canCache) TASK_TODOS_DOC_MODELS.set(doc, found);

@@ -35987,6 +35987,7 @@ function buildBlocksChipElement(doc, model, options) {
       if (interactive && chip.live) {
         blocksAttachChipRemove(el, chip, doc, opts.onRemove);
       }
+      taskTodoPaintChip(el, chip.todo);
       if (typeof el.addEventListener === "function") {
         const open = (event) => {
           try {
@@ -50564,6 +50565,7 @@ function buildRelationChipElement(doc, model, options) {
       if (interactive && chip.kind !== "mention" && chip.live && !chip.broken) {
         relationAttachChipRemove(el, chip, doc, opts.onRemove);
       }
+      taskTodoPaintChip(el, chip.todo);
       if (typeof el.addEventListener === "function") {
         const open = (event) => {
           try {
@@ -52984,6 +52986,7 @@ function buildDependencyChipElement(doc, model, options) {
         } catch (error) {
           // Listener-free chip still renders.
         }
+        taskTodoPaintChip(el, chip.todo);
         row.appendChild(doc.createTextNode(" "));
         row.appendChild(el);
       } catch (error) {
@@ -220896,6 +220899,12 @@ function taskTodoCollect(note, records) {
 function taskTodosScan(contents, options) {
   try {
     if (typeof contents !== "string") return null;
+    if (!contents.includes(TASK_TODO_WORD)) {
+      // Nothing to count: only the tasks themselves are wanted.
+      const texts = contents.split(/\r\n?|\n/);
+      const { globalFilter } = taskAnatomyOptions(options);
+      return taskTodosFromModel({ texts, markdown: taskMarkdownIndex(texts, globalFilter) });
+    }
     return taskTodosFromModel(taskAnatomyNoteModel(contents, options));
   } catch (error) {
     return null;
@@ -220920,6 +220929,28 @@ function taskTodosForText(text) {
 
 const TASK_TODOS_NONE = Object.freeze([]);
 const TASK_TODOS_DOC_MODELS = new WeakMap();
+const TASK_TODOS_DOC_RECORDS = new WeakMap();
+
+function taskTodoDocText(doc) {
+  if (typeof doc !== "object") return doc;
+  return editorDocumentIndex(doc, "text", (facts) => (facts ? facts.text() : doc.toString()));
+}
+
+// Every task's record for one CodeMirror document, or null when the scan
+// failed. Shares the anatomy marks' note model.
+function taskTodoRecordsForDoc(doc) {
+  if (TASK_TODOS_DOC_RECORDS.has(doc)) return TASK_TODOS_DOC_RECORDS.get(doc);
+  let records = null;
+  try {
+    const text = taskTodoDocText(doc);
+    const note = text.includes(TASK_TODO_WORD) ? taskAnatomyNoteModelForDoc(doc) : null;
+    records = note ? taskTodosFromModel(note) : taskTodosScan(text);
+  } catch (error) {
+    records = null;
+  }
+  TASK_TODOS_DOC_RECORDS.set(doc, records);
+  return records;
+}
 
 // What the marks draw: only tasks with a marker, or an empty list. A note
 // without the word costs one text check per document version and never
@@ -220930,16 +220961,11 @@ function taskTodosForDoc(doc) {
     if (doc === null || doc === undefined) return TASK_TODOS_NONE;
     const canCache = typeof doc === "object";
     if (canCache && TASK_TODOS_DOC_MODELS.has(doc)) return TASK_TODOS_DOC_MODELS.get(doc);
-    const text = canCache
-      ? editorDocumentIndex(doc, "text", (facts) => (facts ? facts.text() : doc.toString()))
-      : doc;
     let found = TASK_TODOS_NONE;
-    if (text.includes(TASK_TODO_WORD)) {
-      const note = canCache ? taskAnatomyNoteModelForDoc(doc) : taskAnatomyNoteModel(doc);
-      if (note) {
-        found = taskTodosFromModel(note).filter(
-          (record) => record.items.length || record.faded.length,
-        );
+    if (taskTodoDocText(doc).includes(TASK_TODO_WORD)) {
+      const records = canCache ? taskTodoRecordsForDoc(doc) : taskTodosScan(doc);
+      if (records) {
+        found = records.filter((record) => record.items.length || record.faded.length);
       }
     }
     if (canCache) TASK_TODOS_DOC_MODELS.set(doc, found);
@@ -220947,6 +220973,394 @@ function taskTodosForDoc(doc) {
   } catch (error) {
     return TASK_TODOS_NONE;
   }
+}
+// ---- src/264a-plugin-task-todos-store.js ----
+// --- Task TODO counts for other notes ---------------------------------------
+// `BobLedgerToolsTaskTodoStoreMixin`, installed in `310-install-methods.js`.
+// A link, a chip or a query row shows the count of a task in another note.
+// The answer for a note is, in order: the text of its open editor, the scan
+// cached for the file's current revision, or unknown. Unknown shows nothing,
+// because a stale count is worse than none. A miss queues one `cachedRead`
+// per note, outside rendering; when an answer changes, the views that draw
+// counts repaint and `api.taskTodos.onChange` listeners hear about it.
+//
+// A scan uses the contract's fixed `#task` filter and Gmail folder, so no
+// setting can change a cached answer; the marks toggle only hides it.
+
+const TASK_TODO_STORE_NOTES = 1000;
+// A note asked for this recently is never evicted: a page that shows more
+// notes than the cache holds would otherwise reread them for ever.
+const TASK_TODO_STORE_KEEP_MS = 60 * 1000;
+const TASK_TODO_STORE_READS = 8;
+const TASK_TODO_STORE_EDIT_MS = 120;
+const TASK_TODO_STORE_READ_MS = 16;
+
+// The answers one version of a note gives. Entries are `{ record, text }`,
+// where `text` is the task's raw source line. An ID or a line that more than
+// one place carries maps to null: it names no task. `signature` covers
+// everything a count shows, so equal signatures need no repaint. `blocks` and
+// `lines` come from the task-link marks' note model, which makes an ID
+// ambiguous here exactly when it is for a status ring.
+function taskTodoNoteIndex(records, { blocks, lines }) {
+  const byId = new Map();
+  const byLine = new Map();
+  const byText = new Map();
+  const shown = [];
+  for (const record of records) {
+    const entry = Object.freeze({ record, text: lines[record.line - 1] });
+    const { blockId } = record;
+    byLine.set(record.line, entry);
+    let named = true;
+    if (blockId) {
+      const at = blocks.get(blockId);
+      named = Boolean(at) && at.length === 1 && at[0] === record.line - 1;
+      byId.set(blockId, named ? entry : null);
+    }
+    const key = entry.text.trimEnd();
+    byText.set(key, byText.has(key) ? null : entry);
+    if (record.count && named) {
+      const excerpts = record.items.map((item) => `${item.header} ${item.excerpt}`);
+      shown.push([blockId || key, record.count, record.armed, ...excerpts].join("\n"));
+    }
+  }
+  return Object.freeze({ byId, byLine, byText, signature: shown.join("\u0000") });
+}
+
+// Null when the scan failed: no answer, rather than a wrong one.
+function taskTodoNoteForText(text, path) {
+  try {
+    const contents = text.replace(/\r\n?/g, "\n");
+    return taskTodoNoteIndex(taskTodosScan(contents), taskLinkMarkLiveDocModel(contents, path));
+  } catch (error) {
+    return null;
+  }
+}
+
+function taskTodoRevision(file) {
+  if (!file) return null;
+  const { mtime, size } = file.stat || {};
+  return `${mtime}:${size}`;
+}
+
+class BobLedgerToolsTaskTodoStoreMixin {
+  setupTaskTodoStore() {
+    // Path → entry, least recently asked for first.
+    this.taskTodoEntries = new Map();
+    // Editor → the path its text belongs to, last edited last.
+    this.taskTodoViews = new Map();
+    this.taskTodoDocNotes = new WeakMap();
+    this.taskTodoListeners ||= new Set();
+    this.taskTodoReadQueue = [];
+    this.taskTodoReadsActive = 0;
+    this.taskTodoReadTimer = null;
+    this.taskTodoChanged = new Set();
+    this.taskTodoFlushTimer = null;
+    this.taskTodoFlushAt = 0;
+    if (typeof this.registerEvent !== "function") return;
+    const { metadataCache, vault } = this.app;
+    if (metadataCache && typeof metadataCache.on === "function") {
+      this.registerEvent(metadataCache.on("changed", (file, data) => this.taskTodoFileChanged(file, data)));
+    }
+    if (vault && typeof vault.on === "function") {
+      this.registerEvent(vault.on("rename", (file, oldPath) => this.taskTodoFileRenamed(file, oldPath)));
+      this.registerEvent(vault.on("delete", (file) => this.invalidateTaskTodoNote(file && file.path)));
+    }
+  }
+
+  teardownTaskTodoStore() {
+    const timers = this.taskTodoTimerHost();
+    timers.clear(this.taskTodoReadTimer);
+    timers.clear(this.taskTodoFlushTimer);
+    this.taskTodoEntries = null;
+    this.taskTodoViews = null;
+    this.taskTodoListeners = null;
+  }
+
+  taskTodoTimerHost() {
+    return this.taskTodoTimers || {
+      now: () => Date.now(),
+      set: (run, ms) => setTimeout(run, ms),
+      clear: (handle) => clearTimeout(handle),
+    };
+  }
+
+  // --- Lookups ---------------------------------------------------------------
+
+  // The task a link or a query row names, as `{ record, text }`. Null when
+  // the note is unknown, and when nothing in it, or more than one thing,
+  // answers to the name. A block ID never falls back to a line. A row without
+  // one is found by its source text, which moves with the task; a bare line
+  // number is only as good as the caller's copy of the note.
+  taskTodoFind(path, target) {
+    const { blockId, line, text } = target || {};
+    const note = this.taskTodoNote(path);
+    if (!note) return null;
+    if (blockId) return note.byId.get(blockId) || null;
+    if (typeof text === "string") return note.byText.get(text.trimEnd()) || null;
+    return note.byLine.get(line) || null;
+  }
+
+  // The current index of a note, or null while it is unknown. Asking is what
+  // makes the store follow the note from here on.
+  taskTodoNote(path) {
+    const entries = this.taskTodoEntries;
+    if (!entries || typeof path !== "string" || !/\.md$/i.test(path)) return null;
+    const now = this.taskTodoTimerHost().now();
+    let entry = entries.get(path);
+    if (entry) {
+      entries.delete(path);
+    } else {
+      entry = { note: null, revision: null, failed: null, generation: 0, reading: false, told: undefined };
+    }
+    entry.askedAt = now;
+    entries.set(path, entry);
+    for (const [oldest, { askedAt }] of entries) {
+      if (entries.size <= TASK_TODO_STORE_NOTES || now - askedAt < TASK_TODO_STORE_KEEP_MS) break;
+      entries.delete(oldest);
+    }
+    const note = this.taskTodoCurrentNote(path, entry) || null;
+    // `told` is what the views were last told, so a later answer that differs
+    // repaints them. Whoever asks now learns that the note is unknown.
+    if (!note) entry.told = null;
+    else if (entry.told === undefined) entry.told = note.signature;
+    return note;
+  }
+
+  // The index, null when there is none to have, or undefined while a read is
+  // on its way.
+  taskTodoCurrentNote(path, entry) {
+    const doc = this.taskTodoLiveDoc(path);
+    if (doc) return this.taskTodoNoteForDoc(doc, path);
+    const revision = taskTodoRevision(this.taskTodoFile(path));
+    if (revision === null || entry.failed === revision) return null;
+    if (entry.note && entry.revision === revision) return entry.note;
+    this.queueTaskTodoRead(path, entry);
+    return undefined;
+  }
+
+  taskTodoFile(path) {
+    const { vault } = this.app;
+    const file = vault && typeof vault.getAbstractFileByPath === "function"
+      ? vault.getAbstractFileByPath(path)
+      : null;
+    return file && typeof vault.cachedRead === "function" ? file : null;
+  }
+
+  // The note's text in the editor that last changed it.
+  taskTodoLiveDoc(path) {
+    let found = null;
+    for (const [view, known] of this.taskTodoViews) {
+      if (known === path && taskTodoViewIsLive(view, path)) found = view.state.doc;
+    }
+    return found;
+  }
+
+  taskTodoNoteForDoc(doc, path) {
+    const known = this.taskTodoDocNotes.get(doc);
+    if (known !== undefined) return known;
+    let note = null;
+    try {
+      note = taskTodoNoteIndex(taskTodoRecordsForDoc(doc), this.taskLinkMarkDocModelFor(doc, path));
+    } catch (error) {
+      note = null;
+    }
+    this.taskTodoDocNotes.set(doc, note);
+    return note;
+  }
+
+  // --- Reads -----------------------------------------------------------------
+
+  queueTaskTodoRead(path, entry) {
+    if (entry.reading) return;
+    entry.reading = true;
+    this.taskTodoReadQueue.push(path);
+    if (this.taskTodoReadTimer !== null) return;
+    this.taskTodoReadTimer = this.taskTodoTimerHost().set(() => {
+      this.taskTodoReadTimer = null;
+      this.startTaskTodoReads();
+    }, 0);
+  }
+
+  startTaskTodoReads() {
+    while (this.taskTodoReadsActive < TASK_TODO_STORE_READS && this.taskTodoReadQueue.length) {
+      const path = this.taskTodoReadQueue.shift();
+      this.taskTodoReadsActive += 1;
+      void this.readTaskTodoNote(path).finally(() => {
+        this.taskTodoReadsActive -= 1;
+        this.startTaskTodoReads();
+      });
+    }
+  }
+
+  async readTaskTodoNote(path) {
+    const entry = this.taskTodoEntries && this.taskTodoEntries.get(path);
+    if (!entry) return;
+    const file = this.taskTodoFile(path);
+    const revision = taskTodoRevision(file);
+    const { generation } = entry;
+    let note = null;
+    try {
+      if (file) note = taskTodoNoteForText(await this.app.vault.cachedRead(file), path);
+    } catch (error) {
+      note = null;
+    }
+    entry.reading = false;
+    if (!this.taskTodoEntries || this.taskTodoEntries.get(path) !== entry) return;
+    // An edit, a save or a move since the read began makes its text old. The
+    // flush asks again and starts a new read.
+    if (entry.generation === generation && taskTodoRevision(file) === revision) {
+      entry.note = note;
+      entry.revision = revision;
+      entry.failed = note ? null : revision;
+    }
+    this.scheduleTaskTodoFlush(path, TASK_TODO_STORE_READ_MS);
+  }
+
+  // --- Changes ---------------------------------------------------------------
+
+  // Obsidian's index hands over the text it just read. An open editor may
+  // hold newer, unsaved text, and stays the answer.
+  taskTodoFileChanged(file, data) {
+    const path = file && file.path;
+    const entry = this.taskTodoEntries && this.taskTodoEntries.get(path);
+    if (!entry) return;
+    this.invalidateTaskTodoNote(path);
+    if (typeof data !== "string" || this.taskTodoLiveDoc(path)) return;
+    entry.note = taskTodoNoteForText(data, path);
+    entry.revision = taskTodoRevision(file);
+  }
+
+  taskTodoFileRenamed(file, oldPath) {
+    if (!this.taskTodoViews) return;
+    const path = file && file.path;
+    for (const [view, known] of this.taskTodoViews) {
+      if (known === oldPath && taskTodoViewPath(view) === path) this.taskTodoViews.set(view, path);
+    }
+    this.invalidateTaskTodoNote(oldPath);
+    this.invalidateTaskTodoNote(path);
+  }
+
+  // Forget the cached scan, and any read that has already started.
+  invalidateTaskTodoNote(path, delay = TASK_TODO_STORE_READ_MS) {
+    const entry = this.taskTodoEntries && this.taskTodoEntries.get(path);
+    if (!entry) return;
+    entry.note = null;
+    entry.failed = null;
+    entry.generation += 1;
+    this.scheduleTaskTodoFlush(path, delay);
+  }
+
+  trackTaskTodoView(view) {
+    if (!this.taskTodoViews) return;
+    this.taskTodoViews.delete(view);
+    this.taskTodoViews.set(view, taskTodoViewPath(view));
+  }
+
+  taskTodoViewEdited(view) {
+    this.trackTaskTodoView(view);
+    this.invalidateTaskTodoNote(taskTodoViewPath(view), TASK_TODO_STORE_EDIT_MS);
+  }
+
+  untrackTaskTodoView(view) {
+    if (!this.taskTodoViews) return;
+    const path = this.taskTodoViews.get(view);
+    this.taskTodoViews.delete(view);
+    this.invalidateTaskTodoNote(path);
+  }
+
+  // One timer for every reason to look again. A read may bring it forward.
+  scheduleTaskTodoFlush(path, delay) {
+    this.taskTodoChanged.add(path);
+    const timers = this.taskTodoTimerHost();
+    const at = timers.now() + delay;
+    if (this.taskTodoFlushTimer !== null) {
+      if (this.taskTodoFlushAt <= at) return;
+      timers.clear(this.taskTodoFlushTimer);
+    }
+    this.taskTodoFlushAt = at;
+    this.taskTodoFlushTimer = timers.set(() => {
+      this.taskTodoFlushTimer = null;
+      this.flushTaskTodoChanges();
+    }, delay);
+  }
+
+  // Tell the views and the listeners about notes whose answer is not the one
+  // they were told. A note that is being read is looked at when it is in.
+  flushTaskTodoChanges() {
+    const entries = this.taskTodoEntries;
+    if (!entries) return;
+    const paths = [];
+    let repaint = false;
+    for (const path of this.taskTodoChanged) {
+      const entry = entries.get(path);
+      const note = entry && this.taskTodoCurrentNote(path, entry);
+      if (!entry || note === undefined) continue;
+      const signature = note ? note.signature : null;
+      const told = entry.told;
+      if (signature === told) continue;
+      entry.told = signature;
+      paths.push(path);
+      // Unknown and "no TODO anywhere" both draw nothing.
+      if ((signature || "") !== (told || "")) repaint = true;
+    }
+    this.taskTodoChanged.clear();
+    if (repaint) this.scheduleTaskTodoLinksRefresh();
+    if (!paths.length) return;
+    for (const listener of Array.from(this.taskTodoListeners)) {
+      try {
+        listener({ paths: paths.slice() });
+      } catch (error) {
+        // One listener never silences the others.
+      }
+    }
+  }
+
+  // --- `api.taskTodos` -------------------------------------------------------
+
+  taskTodoCountFor(path, target) {
+    try {
+      const found = this.taskTodoFind(path, target);
+      return found ? found.record.count : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  onTaskTodoChange(listener) {
+    // Null once the plugin is unloaded.
+    if (this.taskTodoListeners === undefined) this.taskTodoListeners = new Set();
+    const listeners = this.taskTodoListeners;
+    if (!listeners || typeof listener !== "function") return () => {};
+    // Its own wrapper, so subscribing one function twice counts twice.
+    const entry = (change) => listener(change);
+    listeners.add(entry);
+    return () => {
+      listeners.delete(entry);
+    };
+  }
+}
+
+function taskTodoViewInfo(view) {
+  return (editorInfoField && view.state.field(editorInfoField, false)) || null;
+}
+
+function taskTodoViewPath(view) {
+  const info = taskTodoViewInfo(view);
+  return (info && info.file && info.file.path) || null;
+}
+
+// Whether an editor's text is its note's newest text. A pane that opens
+// another file changes its file before its text, so the caller also compares
+// the path seen with the text. The editor of a table cell names the note but
+// holds one cell. A pane in Reading view keeps its editor, whose text is only
+// current while it equals the pane's own.
+function taskTodoViewIsLive(view, path) {
+  if (taskTodoViewPath(view) !== path) return false;
+  const outer = view.dom && view.dom.parentElement;
+  if (outer && outer.closest(".cm-editor")) return false;
+  const info = taskTodoViewInfo(view);
+  if (typeof info.getMode !== "function" || info.getMode() !== "preview") return true;
+  return typeof info.getViewData === "function" && info.getViewData() === taskTodoDocText(view.state.doc);
 }
 // ---- src/264a-plugin-task-todos-marks.js ----
 // --- Task TODO marks: Live Preview, the task-line pill, and the API ---------
@@ -221049,7 +221463,7 @@ function paintTaskTodoPill(host, model) {
   if (host.textContent !== model.text) host.textContent = model.text;
 }
 
-// `jump()` moves to the task's first marker. The pill never takes the caret
+// `jump(host, event)` moves to the task's first marker. The pill never takes the caret
 // or the focus on its own.
 function buildTaskTodoPill(doc, model, jump) {
   const host = doc.createElement("span");
@@ -221061,7 +221475,7 @@ function buildTaskTodoPill(doc, model, jump) {
   const activate = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    jump(host);
+    jump(host, event);
   };
   host.addEventListener("mousedown", (event) => event.preventDefault());
   host.addEventListener("click", activate);
@@ -221146,6 +221560,8 @@ class BobLedgerToolsTaskTodosMixin {
         this.registerEditorExtension(extension);
       }
       this.setupTaskTodoReading();
+      this.setupTaskTodoStore();
+      this.setupTaskTodoLinks();
       if (typeof this.register === "function") this.register(() => this.teardownTaskTodoMarks());
       void this.loadTaskTodoMarksSetting();
       this.announceTaskTodosApi();
@@ -221158,6 +221574,7 @@ class BobLedgerToolsTaskTodosMixin {
     this.taskTodoMarksActive = false;
     this.applyTaskTodoMarks(false);
     this.teardownTaskTodoReading();
+    this.teardownTaskTodoStore();
     this.announceTaskTodosApi();
   }
 
@@ -221166,6 +221583,7 @@ class BobLedgerToolsTaskTodosMixin {
     this.taskTodoMarksEpoch = (this.taskTodoMarksEpoch || 0) + 1;
     this.applyMarkGateClass(TASK_TODO_GATE_CLASS, enabled);
     this.refreshTaskTagMarkEditors();
+    this.refreshTaskTodoLinks();
   }
 
   async loadTaskTodoMarksSetting() {
@@ -221197,11 +221615,14 @@ class BobLedgerToolsTaskTodosMixin {
   }
 
   // `api.taskTodos` v1 (docs/develop/plugin-apis.md). A scan reads only the
-  // text it is given and does not depend on the marks toggle.
+  // text it is given; a count comes from the store. Neither depends on the
+  // marks toggle.
   taskTodosApi() {
     return Object.freeze({
       version: 1,
       scan: (text) => taskTodosForText(text),
+      countFor: (path, target) => this.taskTodoCountFor(path, target),
+      onChange: (listener) => this.onTaskTodoChange(listener),
     });
   }
 
@@ -230102,6 +230523,7 @@ class BobLedgerToolsProgressMarksReadingMixin {
               [
                 "bob-task-link-mark",
                 "bob-task-link-agent",
+                "bob-todo-pill",
                 "bob-progress-mark",
                 "bob-unblocked-glyph",
                 "bob-frees-mark",
@@ -230622,11 +231044,12 @@ class BobLedgerToolsDependencyModelMixin {
           return null;
         }
       };
-      return dependencyChipModel(String(text || ""), sourcePath, lookup, (task, taskPath) => {
+      const model = dependencyChipModel(String(text || ""), sourcePath, lookup, (task, taskPath) => {
         const rawLine = task && (task.originalMarkdown || task.rawLine || task.lineText);
         if (typeof rawLine !== "string" || !rawLine) return null;
         return this.blockMarkModelForLine(taskPath || sourcePath, rawLine);
       });
+      return this.taskTodoMarkChips(model, sourcePath);
     } catch (error) {
       return null;
     }
@@ -231026,11 +231449,12 @@ class BobLedgerToolsBlocksModelMixin {
           return null;
         }
       };
-      return blocksChipModel(String(text || ""), sourcePath, ownerTask, memo, lookup, memo && memo.dateText, (task, taskPath) => {
+      const model = blocksChipModel(String(text || ""), sourcePath, ownerTask, memo, lookup, memo && memo.dateText, (task, taskPath) => {
         const rawLine = task && (task.originalMarkdown || task.rawLine || task.lineText);
         if (typeof rawLine !== "string" || !rawLine) return null;
         return this.blockMarkModelForLine(taskPath || sourcePath, rawLine);
       });
+      return this.taskTodoMarkChips(model, sourcePath);
     } catch (error) {
       return null;
     }
@@ -232550,6 +232974,9 @@ class BobLedgerToolsUnblockedGlyphMixin {
                 taskLinkAgentMarkReadingIsHost(insertAt)) {
                 insertAt = insertAt.nextSibling || null;
               }
+              if (taskTodoHasClass(insertAt, TASK_TODO_PILL_CLASS)) {
+                insertAt = insertAt.nextSibling || null;
+              }
             } catch (error) {
               insertAt = context.anchor.nextSibling || null;
             }
@@ -233417,6 +233844,7 @@ class BobLedgerToolsFreesMarksMixin {
           taskLinkAgentMarkReadingIsHost(base.nextSibling)) {
           base = base.nextSibling;
         }
+        if (taskTodoHasClass(base.nextSibling, TASK_TODO_PILL_CLASS)) base = base.nextSibling;
       } catch (error) {
         // Agent-mark skip is best-effort.
       }
@@ -234044,6 +234472,7 @@ class BobLedgerToolsOffClockLinkChipsReadingMixin {
       if (["DEL", "S", "STRIKE"].includes(wrapperTag) && children.length === 1 && children[0] === anchor) after = wrapper;
       const markClasses = new Set([
         "bob-task-link-agent",
+        "bob-todo-pill",
         "bob-unblocked-glyph",
         "bob-frees-mark",
         "bob-keep-moving-mark",
@@ -235040,6 +235469,9 @@ class BobLedgerToolsMailLinkMarksReadingMixin {
                 : null;
               if (after && typeof taskLinkAgentMarkReadingIsHost === "function" &&
                   taskLinkAgentMarkReadingIsHost(after.nextSibling)) {
+                after = after.nextSibling;
+              }
+              if (after && taskTodoHasClass(after.nextSibling, TASK_TODO_PILL_CLASS)) {
                 after = after.nextSibling;
               }
               if (!after) {
@@ -239107,6 +239539,7 @@ class BobLedgerToolsKeepMovingMarksReadingMixin {
       }
       const beforeClasses = new Set([
         "bob-task-link-agent",
+        "bob-todo-pill",
         "bob-unblocked-glyph",
         "bob-mail-reply-badge",
         "bob-frees-mark",
@@ -260958,7 +261391,8 @@ class BobLedgerToolsRelationModelMixin {
           continue;
         }
       }
-      return relationChipModelForRow({ direction, lineText: text, sourcePath, live, lookup, resolve });
+      const model = relationChipModelForRow({ direction, lineText: text, sourcePath, live, lookup, resolve });
+      return this.taskTodoMarkChips(model, sourcePath);
     } catch (error) {
       return null;
     }
@@ -261445,6 +261879,7 @@ class BobLedgerToolsDependencyRenderMixin {
               if (chip && chip.blockId) {
                 readingActions.push({ anchor, chip });
               }
+              this.taskTodoTrackChip(anchor, chip, path);
             } catch (error) {
               continue;
             }
@@ -261783,6 +262218,7 @@ class BobLedgerToolsDependencyRenderMixin {
       if (chips.length === 0) {
         return null;
       }
+      this.taskTodoMarkChips({ chips }, source);
       let waiting = 0;
       for (const chip of chips) {
         if (chip.state === "todo" || chip.state === "next" || chip.state === "in-progress" || chip.state === "blocked") {
@@ -262402,6 +262838,7 @@ class BobLedgerToolsBlocksRenderMixin {
       }
       while (anchor.firstChild) anchor.removeChild(anchor.firstChild);
       this.blocksAppendAnchorContent(anchor, chip, doc);
+      this.taskTodoTrackChip(anchor, chip, "");
     } catch (error) {
       // Leave the existing internal link navigable.
     }
@@ -263176,6 +263613,7 @@ class BobLedgerToolsRelationRenderMixin {
       }
       while (anchor.firstChild) anchor.removeChild(anchor.firstChild);
       this.relationAppendAnchorContent(anchor, chip, doc);
+      this.taskTodoTrackChip(anchor, chip, sourcePath);
       if (chip.kind === "mention" && chip.live && Array.isArray(chip.occurrences) && chip.occurrences.length > 0 && anchor.getAttribute("data-bob-mention-jump") !== "1") {
         const self = this;
         anchor.setAttribute("data-bob-mention-jump", "1");
@@ -266059,6 +266497,357 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
     }
   }
 }
+// ---- src/284d-plugin-task-todo-links.js ----
+// --- Task TODO pills on links: Live Preview, chips, and refresh -------------
+// `BobLedgerToolsTaskTodoLinksMixin`, installed in `310-install-methods.js`.
+// A link to a task shows that task's TODO count after the link, by the rules
+// that decide a status ring (bob-cli `docs/task-link-marks.md`), but whether
+// or not rings or agent marks are on. Pomodoro ledger rows get a pill and no
+// ring. Rows drawn as chips carry it inside each chip, from
+// `taskTodoPaintChip`. Counts come from `264a-plugin-task-todos-store.js`;
+// Reading view and Tasks query rows are in
+// `285b-plugin-task-todo-links-reading.js`.
+
+// After the agent robot (-1), and before a ring that opens the next link (0).
+const TASK_TODO_LINK_SIDE = -0.5;
+const TASK_TODO_LINK_CLASS = "is-link";
+const TASK_TODO_LINK_PREFILTER = /#(?:\^|%5e)/i;
+const TASK_TODO_TIP_ATTR = "data-bob-todo-tip";
+const TASK_TODO_CHIP_REMOVE_CLASS = "bob-dep-chip-remove";
+const TASK_TODO_CHIP_TITLE_RE = / · \d+ TODOs?$/;
+const TASK_TODO_CHIP_LABEL_RE = /; \d+ TODOs?$/;
+
+let taskTodoLinksRefresh = null;
+function ensureTaskTodoLinksRefresh() {
+  if (!taskTodoLinksRefresh && StateEffect && typeof StateEffect.define === "function") {
+    taskTodoLinksRefresh = StateEffect.define();
+  }
+  return taskTodoLinksRefresh;
+}
+
+function taskTodoCountLabel(count) {
+  return `${count} ${count === 1 ? "TODO" : "TODOs"}`;
+}
+
+// What a pill after a link says, or null. It is about another task, so it
+// carries no ⚠, and the excerpts are only in the pointer tooltip.
+function taskTodoLinkModel(record) {
+  const model = taskTodoPillModel(record);
+  return model && { text: `TODO ${record.count}`, tooltip: model.tooltip };
+}
+
+// The pill has no `aria-label`: its text is its accessible name, so a screen
+// reader hears the count and not the other note's words.
+function buildTaskTodoLinkPill(doc, model) {
+  const host = doc.createElement("span");
+  host.setAttribute("class", `${TASK_TODO_PILL_CLASS} ${TASK_TODO_LINK_CLASS}`);
+  host.setAttribute("contenteditable", "false");
+  paintTaskTodoLinkPill(host, model);
+  return host;
+}
+
+function paintTaskTodoLinkPill(host, model) {
+  if (host.getAttribute(TASK_TODO_TIP_ATTR) !== model.tooltip) {
+    host.setAttribute(TASK_TODO_TIP_ATTR, model.tooltip);
+  }
+  if (host.textContent !== model.text) host.textContent = model.text;
+}
+
+let TaskTodoLinkWidget = null;
+if (typeof WidgetType === "function") {
+  TaskTodoLinkWidget = class extends WidgetType {
+    // `open()` follows the link the pill belongs to; `linkKey` names it.
+    constructor(model, linkKey, open) {
+      super();
+      this.model = model;
+      this.linkKey = linkKey;
+      this.open = open;
+    }
+
+    eq(other) {
+      return (
+        other instanceof TaskTodoLinkWidget &&
+        other.linkKey === this.linkKey &&
+        other.model.text === this.model.text &&
+        other.model.tooltip === this.model.tooltip
+      );
+    }
+
+    // A click puts the caret beside the pill, and a Mod+click follows the
+    // link, like the ring and the off-clock chip.
+    toDOM(view) {
+      const doc = (view && view.dom && view.dom.ownerDocument) || document;
+      const host = buildTaskTodoLinkPill(doc, this.model);
+      host.addEventListener("mousedown", (event) => {
+        if (event.button) return;
+        event.preventDefault();
+        if (event.metaKey || event.ctrlKey) {
+          this.open();
+          return;
+        }
+        view.dispatch({ selection: { anchor: view.posAtDOM(host) } });
+        view.focus();
+      });
+      return host;
+    }
+
+    ignoreEvent() {
+      return true;
+    }
+  };
+}
+
+// Show `count` on a chip, in its tooltip and in its accessible label, or take
+// it off again. Safe to repeat: Reading view draws a chip once and only the
+// count changes later.
+function taskTodoPaintChip(chip, count) {
+  const nodes = Array.from(chip.childNodes || []);
+  const find = (name) =>
+    nodes.find((node) => node.nodeType === 1 && taskTodoHasClass(node, name)) || null;
+  let pill = find(TASK_TODO_PILL_CLASS);
+  if (count) {
+    if (!pill) {
+      pill = chip.ownerDocument.createElement("span");
+      pill.setAttribute("class", `${TASK_TODO_PILL_CLASS} ${TASK_TODO_LINK_CLASS}`);
+      pill.setAttribute("aria-hidden", "true");
+      chip.insertBefore(pill, find(TASK_TODO_CHIP_REMOVE_CLASS));
+    }
+    if (pill.textContent !== `TODO ${count}`) pill.textContent = `TODO ${count}`;
+  } else if (pill) {
+    chip.removeChild(pill);
+  }
+  const suffix = (name, pattern, separator) => {
+    const value = chip.getAttribute(name);
+    if (!value) return;
+    const next = value.replace(pattern, "") + (count ? separator + taskTodoCountLabel(count) : "");
+    if (next !== value) chip.setAttribute(name, next);
+  };
+  suffix("title", TASK_TODO_CHIP_TITLE_RE, " · ");
+  suffix("aria-label", TASK_TODO_CHIP_LABEL_RE, "; ");
+}
+
+function taskTodoHasClass(node, name) {
+  return ` ${(node && node.nodeType === 1 && node.getAttribute("class")) || ""} `.includes(` ${name} `);
+}
+
+class BobLedgerToolsTaskTodoLinksMixin {
+  setupTaskTodoLinks() {
+    this.taskTodoLinksTimer = null;
+    this.taskTodoLinksUnresolved = false;
+    const extension = this.createTaskTodoLinkExtension();
+    if (extension && typeof this.registerEditorExtension === "function") {
+      this.registerEditorExtension(extension);
+    }
+    this.setupTaskTodoLinksReading();
+    this.setupTaskTodoTips();
+    if (typeof this.registerEvent !== "function") return;
+    const { metadataCache, vault } = this.app;
+    const refresh = () => this.scheduleTaskTodoLinksRefresh();
+    // Counts announce themselves. These events change where a link leads.
+    if (metadataCache && typeof metadataCache.on === "function") {
+      this.registerEvent(metadataCache.on("resolved", () => {
+        if (this.taskTodoLinksUnresolved) refresh();
+      }));
+    }
+    if (vault && typeof vault.on === "function") {
+      this.registerEvent(vault.on("rename", refresh));
+      this.registerEvent(vault.on("delete", refresh));
+    }
+  }
+
+  // --- The count of a link ----------------------------------------------------
+
+  // The pill of a link from `sourcePath`, or null. `resolved` holds the
+  // answers of one pass, so a link that repeats is looked up once.
+  taskTodoLinkPill({ linkpath, blockId }, sourcePath, resolved) {
+    if (!this.taskTodoMarksEnabled) return null;
+    const key = `${sourcePath}\u0000${linkpath}\u0000${blockId}`;
+    if (resolved.has(key)) return resolved.get(key);
+    const path = this.taskLinkMarkResolvePath(linkpath, sourcePath);
+    if (!path) this.taskTodoLinksUnresolved = true;
+    const found = path ? this.taskTodoFind(path, { blockId }) : null;
+    const model = found ? taskTodoLinkModel(found.record) : null;
+    resolved.set(key, model);
+    return model;
+  }
+
+  // Which lines carry pills after their links: those whose links qualify for
+  // a ring, a ledger's Task Link rows, and the legacy Sub-projects rows, which
+  // no chip renderer owns.
+  taskTodoLinkLineQualifies(context, index, text) {
+    return (
+      context.eligible(index) ||
+      context.ledger(index) ||
+      (!context.inert(index) && taskTodoIsSubprojectsRow(text))
+    );
+  }
+
+  // Mark each chip of a row's model with its task's count, for
+  // `taskTodoPaintChip`. A chip knows its note, or only its link text.
+  taskTodoMarkChips(model, sourcePath) {
+    if (!model || !this.taskTodoMarksEnabled) return model;
+    try {
+      for (const chip of model.chips) {
+        const target = this.taskTodoChipTarget(chip, sourcePath);
+        const found = target ? this.taskTodoFind(target.path, target) : null;
+        if (found && found.record.count) chip.todo = found.record.count;
+      }
+    } catch (error) {
+      // A chip without its count is still a chip.
+    }
+    return model;
+  }
+
+  taskTodoChipTarget(chip, sourcePath) {
+    if (!chip || !chip.blockId || !chip.linktext) return null;
+    const linkpath = String(chip.linktext).split("#")[0];
+    const path = chip.path || chip.resolvedPath || this.taskLinkMarkResolvePath(linkpath, sourcePath);
+    return path ? { path, blockId: chip.blockId } : null;
+  }
+
+  // --- Live Preview -----------------------------------------------------------
+
+  // Also the store's eyes: every editor is tracked here, on every toggle
+  // setting, because its unsaved text answers for its note.
+  createTaskTodoLinkExtension() {
+    if (
+      !ViewPlugin || !Decoration || !TaskTodoLinkWidget || !ensureTaskTodoLinksRefresh() ||
+      !editorInfoField || !editorLivePreviewField || typeof Prec.highest !== "function"
+    ) {
+      return null;
+    }
+    const plugin = this;
+    const build = (view, options) => plugin.buildTaskTodoLinkDecorations(view, options);
+    const TaskTodoLinks = class {
+      constructor(view) {
+        this.view = view;
+        plugin.trackTaskTodoView(view);
+        this.decorations = build(view);
+        this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+        this.syntaxTree = editorSyntaxTree(view, view.state);
+      }
+
+      update(update) {
+        if (update.docChanged) plugin.taskTodoViewEdited(update.view);
+        const refreshEffect = ensureTaskTodoLinksRefresh();
+        if (
+          !update.docChanged && !update.viewportChanged &&
+          !editorUpdateNeedsFullRender(update, refreshEffect)
+        ) {
+          return;
+        }
+        this.decorations = updateIncrementalEditorDecorations(plugin, this.decorations, update, this, {
+          build,
+          selectionSensitive: false,
+          // A fence or a heading far above can change which lines qualify.
+          rebuildVisibleOnDocChange: true,
+          refreshEffect,
+        });
+      }
+
+      destroy() {
+        plugin.untrackTaskTodoView(this.view);
+      }
+    };
+    return Prec.highest(
+      ViewPlugin.fromClass(TaskTodoLinks, { decorations: (value) => value.decorations }),
+    );
+  }
+
+  buildTaskTodoLinkDecorations(view, options = {}) {
+    try {
+      const { state } = view;
+      const path = taskTodoViewPath(view);
+      if (!this.taskTodoMarksEnabled || !path || !state.field(editorLivePreviewField)) {
+        return Decoration.none;
+      }
+      const ranges = [];
+      const resolved = new Map();
+      let model = null;
+      for (const line of editorLinesForDecorations(view, options.updateToken, options.lineNumbers)) {
+        if (!TASK_TODO_LINK_PREFILTER.test(line.text)) continue;
+        model = model || this.taskLinkMarkDocModelFor(state.doc, path);
+        const index = line.number - 1;
+        if (!this.taskTodoLinkLineQualifies(model.ctx, index, line.text)) continue;
+        for (const span of taskLinkMarkSpans(line.text, model.ctx.excluded(index))) {
+          if (this.taskLinkMarkShouldSkipBankFlag(path, span, line.text)) continue;
+          const pill = this.taskTodoLinkPill(span, path, resolved);
+          if (!pill) continue;
+          const linktext = `${span.linkpath}#^${span.blockId}`;
+          const widget = new TaskTodoLinkWidget(pill, `${path}\u0000${linktext}`, () =>
+            this.taskLinkMarkOpenLink(linktext, path),
+          );
+          ranges.push(
+            Decoration.widget({ widget, side: TASK_TODO_LINK_SIDE }).range(line.from + span.end),
+          );
+        }
+      }
+      if (Array.isArray(options.additions)) options.additions.push(...ranges);
+      return Decoration.set(ranges, true);
+    } catch (error) {
+      return Decoration.none;
+    }
+  }
+
+  // --- Refresh ----------------------------------------------------------------
+
+  refreshTaskTodoLinks() {
+    if (!this.taskTodoViews) return;
+    this.taskTodoLinksUnresolved = false;
+    const effect = ensureTaskTodoLinksRefresh();
+    for (const view of Array.from(this.taskTodoViews.keys())) {
+      try {
+        view.dispatch({ effects: effect.of(null) });
+      } catch (error) {
+        // A closing editor repaints when it opens again.
+      }
+    }
+    this.sweepTaskTodoLinksReading();
+    this.scheduleDependencyChipsRefresh();
+  }
+
+  scheduleTaskTodoLinksRefresh() {
+    const lane = "task-todo-links";
+    const refresh = () => this.refreshTaskTodoLinks();
+    if (this.burstRefreshScheduleLane(lane, "taskTodoLinksTimer", refresh)) return;
+    if (this.taskTodoLinksTimer !== null) return;
+    this.taskTodoLinksTimer = this.taskTodoTimerHost().set(() => {
+      this.taskTodoLinksTimer = null;
+      this.burstRefreshRunLane(lane, refresh);
+    }, 16);
+  }
+
+  // --- Pointer tooltip ----------------------------------------------------------
+
+  setupTaskTodoTips() {
+    if (typeof this.registerDomEvent !== "function") return;
+    const watch = (doc) => {
+      if (doc) this.registerDomEvent(doc, "mouseover", (event) => this.showTaskTodoTip(event));
+    };
+    if (typeof document !== "undefined") watch(document);
+    const { workspace } = this.app;
+    if (workspace && typeof workspace.on === "function" && typeof this.registerEvent === "function") {
+      this.registerEvent(
+        workspace.on("window-open", (win, opened) => watch(this.markGatePopoutDocument(win, opened))),
+      );
+    }
+  }
+
+  showTaskTodoTip(event) {
+    try {
+      const pill = event.target.closest(`[${TASK_TODO_TIP_ATTR}]`);
+      const { display } = dateMarkTooltipFunctions();
+      if (pill && display) display(pill, pill.getAttribute(TASK_TODO_TIP_ATTR), { placement: "top" });
+    } catch (error) {
+      // The pill still says how many there are.
+    }
+  }
+}
+
+// A legacy `**Sub-projects:**` row: managed, but drawn as plain links.
+function taskTodoIsSubprojectsRow(text) {
+  return /\*\*[ \t]*Sub-projects/.test(text) && taskLinkMarkIsManagedRowText(text);
+}
 // ---- src/285-plugin-task-link-marks-reading.js ----
 // --- Task link marks: Reading view, embeds, popovers, and query rows ---
 // Owned by bob-cli docs/task-link-marks.md (bob-cli-f5 phase reading).
@@ -267968,6 +268757,318 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       this.taskLinkAgentMarkReadingPainting = false;
     }
   }
+}
+// ---- src/285b-plugin-task-todo-links-reading.js ----
+// --- Task TODO pills on links: Reading view and Tasks query rows ------------
+// `BobLedgerToolsTaskTodoLinksReadingMixin`, installed in
+// `310-install-methods.js`. Rendered views, popovers and embeds draw a section
+// once, often before a target note has been read, so each link, chip and
+// query row is stamped with what it shows and is repainted in place when a
+// count changes. Obsidian keeps sections it scrolled away in memory; those
+// are remembered weakly and repainted too.
+//
+// A Tasks query row stands for a task whose children are elsewhere, so it
+// gets the task-line pill, ⚠ and all. The row names its task by the block ID
+// Tasks prints in it. Without one, its text must still be the title of exactly
+// one task in the note, or nothing is shown.
+
+const TASK_TODO_LINK_SOURCE_ATTR = "data-bob-task-todo-src";
+const TASK_TODO_CHIP_ATTR = "data-bob-task-todo-chip";
+const TASK_TODO_ROW_ATTR = "data-bob-task-todo-row";
+const TASK_TODO_READING_TRACK_MAX = 4000;
+const TASK_TODO_ROW_JOIN_FRAMES = 3;
+const TASK_TODO_ROW_READY_FRAMES = 60;
+
+class BobLedgerToolsTaskTodoLinksReadingMixin {
+  setupTaskTodoLinksReading() {
+    this.taskTodoTracked = [];
+    this.taskTodoTrackedSet = new WeakSet();
+    this.taskTodoRowQueue = [];
+    this.taskTodoRowFrame = false;
+    if (typeof this.registerMarkdownPostProcessor === "function") {
+      // After the agent robot (56), which stays next to the link.
+      this.registerMarkdownPostProcessor((el, ctx) => this.renderTaskTodoLinksIn(el, ctx), 57);
+    }
+  }
+
+  renderTaskTodoLinksIn(el, ctx) {
+    try {
+      if (!el || !ctx || !this.taskTodoViews) return;
+      this.stampTaskTodoLinks(el, ctx, null);
+      this.queueTaskTodoRow(el, ctx);
+    } catch (error) {
+      // A pill never breaks Reading view.
+    }
+  }
+
+  // `row` is set when a finished query row is looked at again: only then is it
+  // known whether a link sits in a managed or a ledger row.
+  stampTaskTodoLinks(el, ctx, row) {
+    const resolved = new Map();
+    for (const anchor of this.taskLinkMarkReadingAnchors(el)) {
+      if (!this.taskLinkMarkReadingIsCandidate(anchor)) continue;
+      if (row && this.taskLinkAgentMarkReadingSkipNestedQueryRow(anchor, row)) continue;
+      const sourcePath = this.taskLinkMarkReadingSourcePathFor(anchor, ctx, el);
+      if (!sourcePath) continue;
+      anchor.setAttribute(TASK_TODO_LINK_SOURCE_ATTR, sourcePath);
+      this.trackTaskTodoNode(anchor);
+      this.paintTaskTodoReadingLink(anchor, resolved, null);
+    }
+  }
+
+  // Put the link's pill after the link and its robots, or take it away.
+  paintTaskTodoReadingLink(anchor, resolved, seen) {
+    const sourcePath = anchor.getAttribute(TASK_TODO_LINK_SOURCE_ATTR);
+    const spec = this.taskLinkMarkReadingLinkSpec(anchor);
+    let model = spec ? this.taskTodoLinkPill(spec, sourcePath, resolved) : null;
+    if (model && this.taskTodoReadingLinkIsExcluded(anchor, sourcePath)) model = null;
+    let after = this.taskLinkMarkReadingPlacement(anchor);
+    while (taskLinkAgentMarkReadingIsHost(after.nextSibling)) after = after.nextSibling;
+    let pill = taskTodoReadingLinkPill(after);
+    if (!model) {
+      if (pill) pill.remove();
+      return;
+    }
+    if (pill) paintTaskTodoLinkPill(pill, model);
+    else pill = buildTaskTodoLinkPill(anchor.ownerDocument, model);
+    if (after.nextSibling !== pill) after.parentNode.insertBefore(pill, after.nextSibling);
+    if (seen) seen.add(pill);
+  }
+
+  // The ring's rules, except that ledger rows qualify, as they do for agent
+  // marks, and so does a legacy Sub-projects row.
+  taskTodoReadingLinkIsExcluded(anchor, sourcePath) {
+    const li = this.taskLinkMarkReadingClosestListItem(anchor);
+    const lead = li && this.taskLinkMarkReadingLeadNode(li);
+    return lead && lead.nodeType === 1 && /^Sub-projects\s*:?$/.test(lead.textContent.trim())
+      ? this.taskLinkAgentMarkReadingContainerExcluded(anchor)
+      : this.taskLinkAgentMarkReadingIsExcluded(anchor, sourcePath);
+  }
+
+  // --- Chips ------------------------------------------------------------------
+
+  // Called by the chip renderers for each rendered chip.
+  taskTodoTrackChip(el, chip, sourcePath) {
+    try {
+      const target = this.taskTodoChipTarget(chip, sourcePath);
+      if (!target) return;
+      el.setAttribute(TASK_TODO_CHIP_ATTR, `${target.path}#^${target.blockId}`);
+      this.trackTaskTodoNode(el);
+      taskTodoPaintChip(el, chip.todo || 0);
+    } catch (error) {
+      // A chip without its count is still a chip.
+    }
+  }
+
+  repaintTaskTodoChip(el) {
+    const [path, blockId] = String(el.getAttribute(TASK_TODO_CHIP_ATTR)).split("#^");
+    const found = this.taskTodoMarksEnabled ? this.taskTodoFind(path, { blockId }) : null;
+    taskTodoPaintChip(el, found ? found.record.count : 0);
+  }
+
+  // --- Tasks query rows ---------------------------------------------------------
+
+  // Tasks renders a description before it joins its row, and marks the row
+  // when it is finished, so look again on later frames.
+  queueTaskTodoRow(el, ctx) {
+    const row = taskThemeClosestRow(el);
+    if (row ? !this.taskLinkMarkReadingIsQueryRow(row, el) : el.isConnected !== false) return;
+    this.taskTodoRowQueue.push({ el, ctx, frames: 0 });
+    this.requestTaskTodoRowFrame();
+  }
+
+  requestTaskTodoRowFrame() {
+    if (this.taskTodoRowFrame) return;
+    this.taskTodoRowFrame = true;
+    this.taskLinkMarkReadingRequestFrame(() => {
+      this.taskTodoRowFrame = false;
+      this.runTaskTodoRowQueue();
+    });
+  }
+
+  runTaskTodoRowQueue() {
+    const queue = this.taskTodoRowQueue;
+    this.taskTodoRowQueue = [];
+    if (!this.taskTodoViews) return;
+    const done = new Set();
+    for (const entry of queue) {
+      try {
+        const row = taskThemeClosestRow(entry.el);
+        if (!row || row.getAttribute("data-task") === null) {
+          entry.frames += 1;
+          if (entry.frames <= (row ? TASK_TODO_ROW_READY_FRAMES : TASK_TODO_ROW_JOIN_FRAMES)) {
+            this.taskTodoRowQueue.push(entry);
+          }
+          continue;
+        }
+        if (done.has(row) || !this.taskLinkMarkReadingIsQueryRow(row, entry.el)) continue;
+        done.add(row);
+        this.stampTaskTodoLinks(row, entry.ctx, row);
+        // Tasks also draws the rows of ordinary notes, whose children show.
+        if (!row.closest(".plugin-tasks-query-result")) continue;
+        const path = this.taskLinkMarkReadingSourcePathFor(row, entry.ctx, entry.el);
+        if (!path) continue;
+        row.setAttribute(TASK_TODO_ROW_ATTR, path);
+        this.trackTaskTodoNode(row);
+        this.paintTaskTodoQueryRow(row);
+      } catch (error) {
+        continue;
+      }
+    }
+    if (this.taskTodoRowQueue.length) this.requestTaskTodoRowFrame();
+  }
+
+  paintTaskTodoQueryRow(row) {
+    const home = row.querySelector(".task-description") || row;
+    let pill = Array.from(home.querySelectorAll(`.${TASK_TODO_PILL_CLASS}`)).find(
+      (node) => !taskTodoHasClass(node, TASK_TODO_LINK_CLASS),
+    );
+    const found = this.taskTodoMarksEnabled ? this.taskTodoForQueryRow(row) : null;
+    const model = found ? taskTodoPillModel(found.record) : null;
+    if (!model) {
+      if (pill) pill.remove();
+      return;
+    }
+    if (pill) {
+      paintTaskTodoPill(pill, model);
+      return;
+    }
+    pill = buildTaskTodoPill(row.ownerDocument, model, (_host, event) =>
+      this.openTaskTodoFromQueryRow(row, event),
+    );
+    const { source, titleEnd } = taskTodoQueryRowSource(found.text);
+    const aligned = taskTodoReadingAlign(source, taskTodoReadingTextNodes(home));
+    if (aligned.some((entry) => entry.map[0] < titleEnd)) {
+      taskTodoReadingPlacePill(home, aligned, titleEnd, pill);
+    } else {
+      home.appendChild(pill);
+    }
+  }
+
+  // The row's task in the current text of its note, as `{ record, text }`.
+  taskTodoForQueryRow(row) {
+    const path = row.getAttribute(TASK_TODO_ROW_ATTR);
+    // A row can hold the rows of its children; this span is its own.
+    const own = row.querySelector(".tasks-list-text") || row;
+    const link = own.querySelector(".task-block-link");
+    if (link) {
+      const id = /^\s*\^([A-Za-z0-9-]+)\s*$/.exec(link.textContent || "");
+      return id ? this.taskTodoFind(path, { blockId: id[1] }) : null;
+    }
+    const note = this.taskTodoNote(path);
+    if (!note || !note.signature) return null;
+    const home = row.querySelector(".task-description") || row;
+    const nodes = taskTodoReadingTextNodes(home);
+    let match = null;
+    for (const entry of note.byLine.values()) {
+      if (entry.record.blockId || !taskTodoQueryRowShows(home, nodes, entry.text)) continue;
+      if (match) return null;
+      match = entry;
+    }
+    return match;
+  }
+
+  // Open the note at the first marker. A modifier opens a new tab.
+  openTaskTodoFromQueryRow(row, event) {
+    try {
+      const found = this.taskTodoForQueryRow(row);
+      const item = found && found.record.items[0];
+      if (!item) return;
+      const path = row.getAttribute(TASK_TODO_ROW_ATTR);
+      const newTab = Boolean(event && (event.ctrlKey || event.metaKey));
+      void this.app.workspace.openLinkText(path, "", newTab, { eState: { line: item.line - 1 } });
+    } catch (error) {
+      // The row's own link still opens the note.
+    }
+  }
+
+  // --- Repainting -----------------------------------------------------------------
+
+  trackTaskTodoNode(node) {
+    if (this.taskTodoTrackedSet.has(node)) return;
+    this.taskTodoTrackedSet.add(node);
+    this.taskTodoTracked.push(new WeakRef(node));
+    if (this.taskTodoTracked.length <= TASK_TODO_READING_TRACK_MAX * 1.25) return;
+    this.taskTodoTracked = this.taskTodoTracked
+      .filter((ref) => ref.deref())
+      .slice(-TASK_TODO_READING_TRACK_MAX);
+  }
+
+  // Repaint everything that shows a count: what is on a page, then what
+  // Obsidian took off it.
+  sweepTaskTodoLinksReading() {
+    if (!this.taskTodoTracked) return;
+    const resolved = new Map();
+    const seen = new Set();
+    const repaint = (node) => {
+      try {
+        if (node.getAttribute(TASK_TODO_LINK_SOURCE_ATTR)) {
+          this.paintTaskTodoReadingLink(node, resolved, seen);
+        }
+        if (node.getAttribute(TASK_TODO_CHIP_ATTR)) this.repaintTaskTodoChip(node);
+        if (node.getAttribute(TASK_TODO_ROW_ATTR)) this.paintTaskTodoQueryRow(node);
+      } catch (error) {
+        // One node never stops the sweep.
+      }
+    };
+    const stamps = [TASK_TODO_LINK_SOURCE_ATTR, TASK_TODO_CHIP_ATTR, TASK_TODO_ROW_ATTR];
+    for (const doc of this.markGateDocuments()) {
+      for (const node of Array.from(doc.querySelectorAll(stamps.map((name) => `[${name}]`).join()))) {
+        repaint(node);
+      }
+      // A pill whose link was rendered again without it.
+      for (const pill of Array.from(doc.querySelectorAll(`.${TASK_TODO_PILL_CLASS}.${TASK_TODO_LINK_CLASS}`))) {
+        if (!seen.has(pill) && !pill.closest(".cm-editor, .bob-dep-chip")) pill.remove();
+      }
+    }
+    for (const ref of this.taskTodoTracked) {
+      const node = ref.deref();
+      if (node && node.isConnected === false) repaint(node);
+    }
+  }
+}
+
+// The pill already standing among the marks after a link, or null.
+function taskTodoReadingLinkPill(after) {
+  let node = after.nextSibling;
+  while (node && node.nodeType === 1 && /(?:^|\s)bob-/.test(node.getAttribute("class") || "")) {
+    if (taskTodoHasClass(node, TASK_TODO_PILL_CLASS) && taskTodoHasClass(node, TASK_TODO_LINK_CLASS)) {
+      return node;
+    }
+    node = node.nextSibling;
+  }
+  return null;
+}
+
+// A task line as its row renders it, and where the title ends in that text.
+function taskTodoQueryRowSource(line) {
+  const source = taskTodoReadingSource([line], 0);
+  const { at, offset } = source.starts.get(1);
+  return { source, titleEnd: at + taskTodoTitleEnd(line) - offset };
+}
+
+// Whether a row's text is this line's title: every word of the title is in
+// the row, and every word of the row is in the line, except inside the chips
+// that Bob and Dataview draw.
+function taskTodoQueryRowShows(home, nodes, line) {
+  const { source, titleEnd } = taskTodoQueryRowSource(line);
+  const covered = new Uint8Array(source.text.length);
+  const aligned = new Set();
+  for (const { node, map } of taskTodoReadingAlign(source, nodes)) {
+    aligned.add(node);
+    for (const at of map) covered[at] = 1;
+  }
+  if (!aligned.size) return false;
+  for (let at = 0; at < titleEnd; at += 1) {
+    if (!covered[at] && !source.skip[at]) return false;
+  }
+  return nodes.every((node) => {
+    if (aligned.has(node) || !node.nodeValue.trim()) return true;
+    for (let up = node.parentNode; up && up !== home; up = up.parentNode) {
+      if (/(?:^|\s)(?:bob-|dataview)/.test(up.getAttribute("class") || "")) return true;
+    }
+    return false;
+  });
 }
 // ---- src/290-plugin-today-and-location.js ----
 class BobLedgerToolsTodayLocationMixin {
@@ -304201,6 +305302,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskAnatomyMarksMixin,
   BobLedgerToolsTaskTodosMixin,
   BobLedgerToolsTaskTodosReadingMixin,
+  BobLedgerToolsTaskTodoStoreMixin,
   BobLedgerToolsNoReplyPillsMixin,
   BobLedgerToolsTaskTagStageLabelsMixin,
   BobLedgerToolsTaskTagTypeMixin,
@@ -304294,6 +305396,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskLinkAgentMarksLivenessMixin,
   BobLedgerToolsTaskLinkMarksReadingMixin,
   BobLedgerToolsTaskLinkAgentMarksReadingMixin,
+  BobLedgerToolsTaskTodoLinksMixin,
+  BobLedgerToolsTaskTodoLinksReadingMixin,
   BobLedgerToolsGcalEventsMixin,
   BobLedgerToolsGmailSyncMixin,
   BobLedgerToolsPeriodNotesMixin,
@@ -307863,8 +308967,16 @@ try {
       taskTodoPillModel,
       taskTodoSplitSelected,
       taskTodoJumpInEditor,
+      TASK_TODO_STORE_NOTES,
+      taskTodoNoteForText,
+      taskTodoLinkModel,
+      taskTodoPaintChip,
+      ensureTaskTodoLinksRefresh,
       BobLedgerToolsTaskTodosMixin,
       BobLedgerToolsTaskTodosReadingMixin,
+      BobLedgerToolsTaskTodoStoreMixin,
+      BobLedgerToolsTaskTodoLinksMixin,
+      BobLedgerToolsTaskTodoLinksReadingMixin,
     });
   }
 } catch (error) {

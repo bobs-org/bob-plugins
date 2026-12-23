@@ -98,7 +98,7 @@ function paintTaskTodoPill(host, model) {
   if (host.textContent !== model.text) host.textContent = model.text;
 }
 
-// `jump()` moves to the task's first marker. The pill never takes the caret
+// `jump(host, event)` moves to the task's first marker. The pill never takes the caret
 // or the focus on its own.
 function buildTaskTodoPill(doc, model, jump) {
   const host = doc.createElement("span");
@@ -110,7 +110,7 @@ function buildTaskTodoPill(doc, model, jump) {
   const activate = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    jump(host);
+    jump(host, event);
   };
   host.addEventListener("mousedown", (event) => event.preventDefault());
   host.addEventListener("click", activate);
@@ -195,6 +195,8 @@ class BobLedgerToolsTaskTodosMixin {
         this.registerEditorExtension(extension);
       }
       this.setupTaskTodoReading();
+      this.setupTaskTodoStore();
+      this.setupTaskTodoLinks();
       if (typeof this.register === "function") this.register(() => this.teardownTaskTodoMarks());
       void this.loadTaskTodoMarksSetting();
       this.announceTaskTodosApi();
@@ -207,6 +209,7 @@ class BobLedgerToolsTaskTodosMixin {
     this.taskTodoMarksActive = false;
     this.applyTaskTodoMarks(false);
     this.teardownTaskTodoReading();
+    this.teardownTaskTodoStore();
     this.announceTaskTodosApi();
   }
 
@@ -215,6 +218,7 @@ class BobLedgerToolsTaskTodosMixin {
     this.taskTodoMarksEpoch = (this.taskTodoMarksEpoch || 0) + 1;
     this.applyMarkGateClass(TASK_TODO_GATE_CLASS, enabled);
     this.refreshTaskTagMarkEditors();
+    this.refreshTaskTodoLinks();
   }
 
   async loadTaskTodoMarksSetting() {
@@ -246,11 +250,14 @@ class BobLedgerToolsTaskTodosMixin {
   }
 
   // `api.taskTodos` v1 (docs/develop/plugin-apis.md). A scan reads only the
-  // text it is given and does not depend on the marks toggle.
+  // text it is given; a count comes from the store. Neither depends on the
+  // marks toggle.
   taskTodosApi() {
     return Object.freeze({
       version: 1,
       scan: (text) => taskTodosForText(text),
+      countFor: (path, target) => this.taskTodoCountFor(path, target),
+      onChange: (listener) => this.onTaskTodoChange(listener),
     });
   }
 

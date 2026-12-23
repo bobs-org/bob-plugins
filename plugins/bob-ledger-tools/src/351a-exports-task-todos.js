@@ -14,8 +14,16 @@ try {
       taskTodoPillModel,
       taskTodoSplitSelected,
       taskTodoJumpInEditor,
+      TASK_TODO_STORE_NOTES,
+      taskTodoNoteForText,
+      taskTodoLinkModel,
+      taskTodoPaintChip,
+      ensureTaskTodoLinksRefresh,
       BobLedgerToolsTaskTodosMixin,
       BobLedgerToolsTaskTodosReadingMixin,
+      BobLedgerToolsTaskTodoStoreMixin,
+      BobLedgerToolsTaskTodoLinksMixin,
+      BobLedgerToolsTaskTodoLinksReadingMixin,
     });
   }
 } catch (error) {

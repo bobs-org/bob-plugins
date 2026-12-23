@@ -5205,6 +5205,20 @@ body.bob-task-todo-marks .bob-todo-pill:hover {
   filter: brightness(1.06);
 }
 
+/* After a link, or inside the chip that stands for one, the pill counts
+   another task's TODOs. It is a label, not a button. */
+body.bob-task-todo-marks .bob-todo-pill.is-link {
+  margin-inline-start: 0.3em;
+  cursor: default;
+}
+
+body.bob-task-todo-marks .bob-dep-chip > .bob-todo-pill {
+  flex: 0 0 auto;
+  margin-inline-start: 0;
+  font-size: 0.85em;
+  cursor: inherit;
+}
+
 .bob-todo-pill:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;

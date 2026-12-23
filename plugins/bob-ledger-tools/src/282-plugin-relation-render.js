@@ -657,6 +657,7 @@ class BobLedgerToolsRelationRenderMixin {
       }
       while (anchor.firstChild) anchor.removeChild(anchor.firstChild);
       this.relationAppendAnchorContent(anchor, chip, doc);
+      this.taskTodoTrackChip(anchor, chip, sourcePath);
       if (chip.kind === "mention" && chip.live && Array.isArray(chip.occurrences) && chip.occurrences.length > 0 && anchor.getAttribute("data-bob-mention-jump") !== "1") {
         const self = this;
         anchor.setAttribute("data-bob-mention-jump", "1");

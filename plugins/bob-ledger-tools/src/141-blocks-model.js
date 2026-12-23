@@ -776,6 +776,7 @@ function buildBlocksChipElement(doc, model, options) {
       if (interactive && chip.live) {
         blocksAttachChipRemove(el, chip, doc, opts.onRemove);
       }
+      taskTodoPaintChip(el, chip.todo);
       if (typeof el.addEventListener === "function") {
         const open = (event) => {
           try {

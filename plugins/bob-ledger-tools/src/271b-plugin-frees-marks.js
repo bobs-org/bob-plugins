@@ -805,6 +805,7 @@ class BobLedgerToolsFreesMarksMixin {
           taskLinkAgentMarkReadingIsHost(base.nextSibling)) {
           base = base.nextSibling;
         }
+        if (taskTodoHasClass(base.nextSibling, TASK_TODO_PILL_CLASS)) base = base.nextSibling;
       } catch (error) {
         // Agent-mark skip is best-effort.
       }

@@ -38,6 +38,38 @@ const TEXT = [
   "",
 ].join("\n");
 const RECIPE_TODO_LINE = 9;
+
+// Links to the tasks of another note, and that note.
+const HOST = "area/Host.md";
+const HOST_TEXT = [
+  "- [ ] #task Pick a **host** #agent ^pick",
+  "\t- TODO: name it",
+  "\t- TODO: price it",
+  "- [ ] #task Nothing open ^none",
+  "- [x] #task Closed ^shut",
+  "\t- TODO: late",
+  "- [ ] #task Without an ID",
+  "\t- TODO: one",
+  "",
+].join("\n");
+const LINKS = "Links.md";
+const LINKS_TEXT = [
+  "Intro",
+  "",
+  "Wiki [[Host#^pick]], alias [[Host#^pick|the pick]] and [text](area/Host.md#^pick).",
+  "",
+  "None: [[Host#^none]] [[Host#^shut]] [[Host#^gone]] [[Nowhere#^pick]] `[[Host#^pick]]`",
+  "",
+  "- [ ] #task Owner ^own",
+  "\t- ⛓️ **DEPENDS ON:** [[Host#^pick]] • [[Host#^none]]",
+  "",
+  "```tasks",
+  "path includes Host",
+  "```",
+  "",
+].join("\n");
+const DAILY = "2026/20261221.md";
+const DAILY_TEXT = ["## Pomodoros", "", "- [ ] (0900-0930)", "\t- [[Host#^pick]]", ""].join("\n");
 const VIEW = "app.workspace.activeLeaf.view";
 const EDITOR = VIEW + ".editor";
 const LEDGER = 'app.plugins.plugins["bob-ledger-tools"]';
@@ -49,6 +81,9 @@ function fixture(dir) {
   fs.mkdirSync(home);
   shared.writeNote(vault, NOTE, TEXT);
   shared.writeNote(vault, "Other.md", "Other\n");
+  shared.writeNote(vault, HOST, HOST_TEXT);
+  shared.writeNote(vault, LINKS, LINKS_TEXT);
+  shared.writeNote(vault, DAILY, DAILY_TEXT);
   const json = (file, value) => shared.writeNote(vault, ".obsidian/" + file, JSON.stringify(value));
   json("app.json", { livePreview: true, vimMode: true, showInlineTitle: false, foldIndent: true });
   const plugins = ["bob-ledger-tools", "bob-sase"].map((id) => [id, path.join(__dirname, "../plugins", id)]);
@@ -267,6 +302,106 @@ async function reading(client) {
   console.log(`PASS reading: marks, pills and jump${tasks ? ", with rows the Tasks plugin draws" : ""}`);
 }
 
+// Every pill on a page with what stands before it: a link, a chip or a title.
+const linkPills = (view, scope) => `Array.from(${view}.containerEl.querySelectorAll(${JSON.stringify(scope)} + " .bob-todo-pill"), (el) => {
+  const chip = el.closest(".bob-dep-chip");
+  const row = el.closest(".plugin-tasks-list-item");
+  const link = el.classList.contains("is-link");
+  return (chip ? "chip " : row && !link ? "row " : "link ") + el.textContent;
+}).sort()`;
+
+async function links(client, mode) {
+  assert.ok((await shared.openNote(client, LINKS, mode)).ok);
+  await client.evaluate(EDITOR + ".setCursor({line:0,ch:0})");
+  const scope = contentOf(mode);
+  const tasks = Boolean(options.tasks);
+  // Without Tasks there is no query, and no index the chips could read.
+  const expected = (count) => [
+    ...(tasks ? ["chip TODO " + count] : []), "link TODO " + count, "link TODO " + count, "link TODO " + count,
+    ...(tasks ? ["row TODO 1", "row ⚠ TODO " + count] : []),
+  ].sort();
+  const ours = `${linkPills(VIEW, scope)}${tasks ? "" : '.filter((pill) => !pill.startsWith("chip"))'}`;
+  await shared.waitFor(client, ours, (pills) => pills.join() === expected(2).join(), `${mode}: pills on links`, 10000);
+  const link = `Array.from(${VIEW}.containerEl.querySelectorAll(${JSON.stringify(scope)} + " .bob-todo-pill.is-link")).find((el) => !el.closest(".bob-dep-chip"))`;
+  const look = await client.evaluate(`(() => {
+    const el = ${link};
+    const line = el.closest(".cm-line, p");
+    const before = document.createRange();
+    before.setStart(line, 0);
+    before.setEndBefore(el);
+    return { before: before.toString(), label: el.getAttribute("aria-label"), shown: el.getClientRects().length > 0 };
+  })()`);
+  assert.match(look.before, /^Wiki .*pick(?:\]\])?$/, "right after the link");
+  assert.equal(look.label, null);
+  assert.ok(look.shown);
+  await shots(client, "links-" + mode);
+
+  // The first TODOs are in the pointer's tooltip.
+  const point = await client.evaluate(`(() => { const r = ${link}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  await shared.waitFor(client, `(document.querySelector(".tooltip") || {}).textContent || ""`,
+    (text) => text.includes("TODO: name it") && text.includes("TODO: price it"), "link tooltip", 5000);
+  if (options.out) await shared.capture(client, options.out, `links-${mode}-tooltip`, 900, "light", mode);
+  await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+
+  // An edit in another pane shows before it is saved, down to the last TODO.
+  const unsaved = await client.evaluate(`(async () => {
+    const view = ${VIEW};
+    const pills = () => ${ours.replaceAll(VIEW, "view")}.join();
+    const leaf = app.workspace.getLeaf("split");
+    await leaf.openFile(app.vault.getAbstractFileByPath(${JSON.stringify(HOST)}), { active: false, state: { mode: "source", source: false } });
+    const { editor } = leaf.view;
+    const seen = [];
+    const until = async (want) => {
+      const end = performance.now() + 1500;
+      while (pills() !== want && performance.now() < end) await new Promise((resolve) => setTimeout(resolve, 20));
+      seen.push([pills() === want, await app.vault.adapter.read(${JSON.stringify(HOST)}) === ${JSON.stringify(HOST_TEXT)}, pills()]);
+    };
+    editor.replaceRange("\\t- TODO: again\\n", { line: 1, ch: 0 });
+    await until(${JSON.stringify(expected(3).join())});
+    editor.undo();
+    await until(${JSON.stringify(expected(2).join())});
+    leaf.view.setViewData(${JSON.stringify(HOST_TEXT)}, false);
+    await leaf.view.save();
+    leaf.detach();
+    app.workspace.setActiveLeaf(view.leaf, { focus: true });
+    return seen;
+  })()`, 30000);
+  assert.deepEqual(unsaved.map((entry) => entry.slice(0, 2)), [[true, true], [true, true]], JSON.stringify(unsaved));
+
+  // A saved change of a closed note, then the toggle.
+  const save = (text) => client.evaluate(`app.vault.modify(app.vault.getAbstractFileByPath(${JSON.stringify(HOST)}), ${JSON.stringify(text)})`);
+  await save(HOST_TEXT.replaceAll("TODO: ", "done "));
+  await shared.waitFor(client, ours, (pills) => pills.length === 0, `${mode}: the last TODO is gone`, 8000);
+  await save(HOST_TEXT);
+  await shared.waitFor(client, ours, (pills) => pills.join() === expected(2).join(), `${mode}: pills are back`, 8000);
+  const toggle = () => client.evaluate('app.commands.executeCommandById("bob-ledger-tools:toggle-task-todo-marks")');
+  await toggle();
+  await shared.waitFor(client, linkPills(VIEW, scope), (pills) => pills.length === 0, `${mode}: toggled off`, 5000);
+  await toggle();
+  await shared.waitFor(client, ours, (pills) => pills.join() === expected(2).join(), `${mode}: toggled on`, 5000);
+
+  // The pill on a query row opens its note at the first TODO.
+  if (tasks) {
+    await clickOn(client, `Array.from(${VIEW}.containerEl.querySelectorAll(${JSON.stringify(scope)} + " .plugin-tasks-list-item .bob-todo-pill")).find((el) => el.textContent.startsWith("⚠"))`);
+    await shared.waitFor(client, `[${VIEW}.file.path, ${EDITOR} && ${VIEW}.getMode() === "source" ? ${EDITOR}.getCursor().line : 1].join()`,
+      (at) => at === HOST + ",1", `${mode}: a query pill opens the note`, 5000);
+  }
+
+  // A ledger's Task Link row has a pill.
+  assert.ok((await shared.openNote(client, DAILY, mode)).ok);
+  await client.evaluate(EDITOR + ".setCursor({line:0,ch:0})");
+  await shared.waitFor(client, linkPills(VIEW, scope), (pills) => pills.join() === "link TODO 2", `${mode}: ledger row`, 8000);
+  // Reading view rings the row until the next ring refresh, with or without
+  // the pills, so only Live Preview can be checked for the ring.
+  if (mode === "live") {
+    assert.equal(await client.evaluate(`${VIEW}.containerEl.querySelectorAll(${JSON.stringify(scope)} + " .bob-task-link-mark").length`), 0);
+  }
+  if (options.out) await shared.capture(client, options.out, `links-${mode}-ledger`, 900, "light", mode);
+  console.log(`PASS links ${mode}: links, ledger row, tooltip, unsaved and saved edits, toggle${tasks ? ", chips and query rows" : ""}`);
+}
+
 async function run() {
   const scratch = createScratch({ prefix: "bob-task-todos-e2e-" });
   const { vault, profile, home } = fixture(scratch.dir);
@@ -313,9 +448,13 @@ async function run() {
     });
     await stage("live preview", 90000, () => live(client));
     await stage("reading view", 60000, () => reading(client));
-    assert.equal(fs.readFileSync(path.join(vault, NOTE), "utf8"), TEXT, "the note is unchanged");
+    await stage("links in live preview", 90000, () => links(client, "live"));
+    await stage("links in reading view", 90000, () => links(client, "reading"));
+    for (const [note, text] of [[NOTE, TEXT], [LINKS, LINKS_TEXT], [DAILY, DAILY_TEXT], [HOST, HOST_TEXT]]) {
+      assert.equal(fs.readFileSync(path.join(vault, note), "utf8"), text, note + " is unchanged");
+    }
     assert.deepEqual(errors, []);
-    console.log("PASS no renderer exceptions, and the note on disk is unchanged");
+    console.log("PASS no renderer exceptions, and the notes on disk are unchanged");
     success = true;
   } catch (error) {
     if (client && options.out) await shared.capture(client, options.out, "failure", 900, "light", "failure").catch(() => {});

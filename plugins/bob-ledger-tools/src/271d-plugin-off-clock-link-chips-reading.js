@@ -134,6 +134,7 @@ class BobLedgerToolsOffClockLinkChipsReadingMixin {
       if (["DEL", "S", "STRIKE"].includes(wrapperTag) && children.length === 1 && children[0] === anchor) after = wrapper;
       const markClasses = new Set([
         "bob-task-link-agent",
+        "bob-todo-pill",
         "bob-unblocked-glyph",
         "bob-frees-mark",
         "bob-keep-moving-mark",

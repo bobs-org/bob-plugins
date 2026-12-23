@@ -124,7 +124,8 @@ class BobLedgerToolsRelationModelMixin {
           continue;
         }
       }
-      return relationChipModelForRow({ direction, lineText: text, sourcePath, live, lookup, resolve });
+      const model = relationChipModelForRow({ direction, lineText: text, sourcePath, live, lookup, resolve });
+      return this.taskTodoMarkChips(model, sourcePath);
     } catch (error) {
       return null;
     }

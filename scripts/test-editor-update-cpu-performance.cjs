@@ -745,6 +745,9 @@ const EXPANDED_HOTSPOTS = [
   // Ends at one text check per document version in a note without a TODO; the
   // fast-path test below pins that.
   "createTaskTodoMarkExtension",
+  // Checks visible rows for a block link and reads the ring's document model
+  // only when there is one. It also tells the count store about every edit.
+  "createTaskTodoLinkExtension",
   "createPomodoroHomeChipExtension",
   // Registered by setupBlockMarks in both workloads (timed before it was named).
   "createBlockMarkFoldExtension",

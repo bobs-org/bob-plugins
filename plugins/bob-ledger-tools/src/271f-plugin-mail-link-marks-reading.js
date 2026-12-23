@@ -173,6 +173,9 @@ class BobLedgerToolsMailLinkMarksReadingMixin {
                   taskLinkAgentMarkReadingIsHost(after.nextSibling)) {
                 after = after.nextSibling;
               }
+              if (after && taskTodoHasClass(after.nextSibling, TASK_TODO_PILL_CLASS)) {
+                after = after.nextSibling;
+              }
               if (!after) {
                 const end = this.mailLinkMarkReadingRowEnd(li);
                 this.mailLinkMarkReadingPlace(host, end.parent, end.before);

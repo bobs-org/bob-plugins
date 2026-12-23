@@ -184,6 +184,7 @@ class BobLedgerToolsDependencyRenderMixin {
               if (chip && chip.blockId) {
                 readingActions.push({ anchor, chip });
               }
+              this.taskTodoTrackChip(anchor, chip, path);
             } catch (error) {
               continue;
             }
@@ -522,6 +523,7 @@ class BobLedgerToolsDependencyRenderMixin {
       if (chips.length === 0) {
         return null;
       }
+      this.taskTodoMarkChips({ chips }, source);
       let waiting = 0;
       for (const chip of chips) {
         if (chip.state === "todo" || chip.state === "next" || chip.state === "in-progress" || chip.state === "blocked") {

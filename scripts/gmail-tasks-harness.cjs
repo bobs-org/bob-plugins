@@ -165,7 +165,8 @@ class Vault {
     return cache;
   }
 
-  // What the Tasks plugin caches: the task line alone, never its children.
+  // What the Tasks plugin caches: the task line alone, never its children,
+  // and nothing from frontmatter or a fence.
   // Like Tasks, it hands back the same objects until a note changes.
   // `frozenTasks` holds that cache back, as when it lags an edit.
   tasks() {
@@ -176,8 +177,11 @@ class Vault {
     const tasks = [];
     for (const [path, note] of this.notes) {
       if (typeof note !== "string") continue;
+      const lines = note.split("\n");
+      const frontmatterEnd = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
       let fenced = false;
-      note.split("\n").forEach((text, lineNumber) => {
+      lines.forEach((text, lineNumber) => {
+        if (lineNumber <= frontmatterEnd) return;
         if (/^\s*```/.test(text)) fenced = !fenced;
         const match = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]\s+(.*)$/.exec(text);
         if (!match || fenced || !/(?:^|\s)#task(?:\s|$)/.test(match[2])) return;

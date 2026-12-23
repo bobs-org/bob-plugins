@@ -7,15 +7,22 @@ process.env.XDG_CONFIG_HOME = "/definitely/missing/gmail-tasks-test";
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
+const { parseVectorFrontmatter } = require("./pomodoro-clock-vector-helpers.cjs");
 const {
   El, LedgerToolsPlugin, TestMenu, Vault, flush, mail, notices,
 } = require("./gmail-tasks-harness.cjs");
 const h = LedgerToolsPlugin.helpers;
 
-const TODAY = "2026-11-07";
-const NOON = Date.parse("2026-11-07T12:00:00Z");
+const VECTORS_PATH = path.join(
+  __dirname, "../plugins/bob-ledger-tools/scripts/fixtures/walks/gmail-tasks.json",
+);
+const VECTORS = JSON.parse(fs.readFileSync(VECTORS_PATH, "utf8"));
+const NOON = Date.parse(`${VECTORS.defaults.now}Z`);
+const TODAY = VECTORS.defaults.now.slice(0, 10);
+const DAILY = `${TODAY.slice(0, 4)}/${TODAY.replaceAll("-", "")}.md`;
 const LEASE = "mail/2026/261107_lease.md";
 const LEASE_LINK = "[[mail/2026/261107_lease|Lease]]";
 const ADA_REPLIED = mail("Ada", "yours", "2026-11-05T09:00:00");
@@ -116,60 +123,70 @@ test("a wire says where it came from, and the first firing one carries the reply
 const NEWS = ["1", ""];
 const DUE = ["", "1"];
 const DARK = ["", ""];
-const VECTORS = [
-  ["GI1 unconfirmed Ready task, their turn", `- [ ] #task Reply ${LEASE_LINK}`, ADA_WAITING, NEWS],
-  ["GI1 unconfirmed Ready task, your turn", `- [ ] #task Reply ${LEASE_LINK}`, ADA_REPLIED, NEWS],
-  ["GI2 reply on a later day than the stamp, also stale",
-    `- [ ] #task Reply ${LEASE_LINK} [fresh:: 2026-10-20]`, ADA_REPLIED, NEWS],
-  ["GI3 same-day reply with the unblocked marker",
-    `- [ ] #task Reply ${LEASE_LINK} [fresh:: 2026-11-07] [unblocked:: 2026-11-07]`,
-    mail("Ada", "yours", "2026-11-07T10:00:00"), NEWS],
-  ["GI4 same-day reply without the marker (known limit)",
-    `- [ ] #task Reply ${LEASE_LINK} [fresh:: 2026-11-07]`, mail("Ada", "yours", "2026-11-07T10:00:00"), DARK],
-  ["GI5 the marked same-day reply, the next morning",
-    `- [ ] #task Reply ${LEASE_LINK} [fresh:: 2026-11-06] [unblocked:: 2026-11-06]`,
-    mail("Ada", "yours", "2026-11-06T10:00:00"), DUE],
-  ["GI6 overdue #awaiting_reply",
-    `- [ ] #task #awaiting_reply Reply ${LEASE_LINK} [fresh:: 2026-11-04] [scheduled:: 2026-11-06]`, ADA_WAITING, DUE],
-  ["GI6 a deferral due today",
-    `- [ ] #task Reply ${LEASE_LINK} [fresh:: 2026-11-04] [scheduled:: 2026-11-07]`, ADA_WAITING, DUE],
-  ["GI7 past its freshness interval", `- [ ] #task Reply ${LEASE_LINK} [fresh:: 2026-10-29]`, ADA_WAITING, DUE],
-  ["GI8 Blocked with a strictly newer reply",
-    `- [?] #task #awaiting_reply Reply ${LEASE_LINK} [fresh:: 2026-11-04] [scheduled:: 2026-11-20]`, ADA_REPLIED, NEWS],
-  ["GI9 Blocked with a future hold",
-    `- [?] #task #awaiting_reply Reply ${LEASE_LINK} [fresh:: 2026-11-04] [scheduled:: 2026-11-20]`, ADA_WAITING, DARK],
-  ["GI9 Blocked with no news", `- [?] #task Reply ${LEASE_LINK} [fresh:: 2026-10-01]`, ADA_WAITING, DARK],
-  ["GI10 Next due only for its daily review", `- [*] #task Reply ${LEASE_LINK} [fresh:: 2026-11-01]`, ADA_WAITING, DARK],
-  ["GI10 In Progress due only for its daily review",
-    `- [/] #task Reply ${LEASE_LINK} [fresh:: 2026-11-01]`, ADA_WAITING, DARK],
-  ["GI11 direct child wire", "- [ ] #task Reply\n  - [[mail/2026/261107_lease]]", ADA_WAITING, NEWS],
-  ["GI12 checkbox child", "- [ ] #task Reply\n  - [ ] [[mail/2026/261107_lease]]", ADA_WAITING, DARK],
-  ["GI12 nested bullet", "- [ ] #task Reply\n  - notes\n    - [[mail/2026/261107_lease]]", ADA_WAITING, DARK],
-  ["GI12 prose mention", "- [ ] #task Reply\n  - see [[mail/2026/261107_lease]] first", ADA_WAITING, DARK],
-  ["GI13 two wires on one task", `- [ ] #task Reply ${LEASE_LINK}\n  - [[mail/2026/261108_oak]]`, ADA_WAITING, NEWS],
-  ["GI14 two tasks on one thread",
-    `- [ ] #task Reply ${LEASE_LINK}\n- [ ] #task Call\n  - [[mail/2026/261107_lease]]`, ADA_WAITING, ["2", ""]],
-  ["GI15 done row", `- [x] #task Reply ${LEASE_LINK}`, ADA_REPLIED, DARK],
-  ["GI15 cancelled row", `- [-] #task Reply ${LEASE_LINK}`, ADA_REPLIED, DARK],
-  ["GI15 #hide", `- [ ] #task #hide Reply ${LEASE_LINK}`, ADA_REPLIED, DARK],
-  ["GI15 fenced row", `\`\`\`\n- [ ] #task Reply ${LEASE_LINK}\n\`\`\``, ADA_REPLIED, DARK],
-  ["GI15 fenced child", "- [ ] #task Reply\n  ```\n  - [[mail/2026/261107_lease]]\n  ```", ADA_REPLIED, DARK],
-  ["GI15 frontmatter", `---\nx: 1\n- [ ] #task Reply ${LEASE_LINK}\n---\ntext`, ADA_REPLIED, DARK, { skipTasks: true }],
-];
 const vectorNotes = (note, facts, path = "job.md") => ({
   [path]: note,
   [LEASE]: facts,
   "mail/2026/261108_oak.md": mail("Bo", "theirs", "2026-11-03T09:00:00"),
 });
 
-for (const [name, note, facts, expected, options = {}] of VECTORS) {
-  test(name, async (t) => {
-    const pill = pillOn(t, vectorNotes(note, facts), { ready: false });
-    // Tasks itself never caches a frontmatter line.
-    if (options.skipTasks) pill.vault.frozenTasks = [];
-    pill.vault.layoutReady();
-    await pill.settle();
-    assert.deepEqual(pill.counts, expected);
+// Every step as `{ at, id, notes, expected }`, with the notes as Obsidian
+// holds them: a mail note is its cached frontmatter, any other note its text.
+function vectorSteps() {
+  return VECTORS.vectors.flatMap(({ id, title, steps }) => {
+    const notes = {};
+    return steps.map((step) => {
+      for (const [name, text] of Object.entries(step.notes)) {
+        if (text === null) {
+          delete notes[name];
+          continue;
+        }
+        const frontmatter = parseVectorFrontmatter(text);
+        notes[name] = frontmatter.type === "[[mail]]" ? frontmatter : text;
+      }
+      return { at: `${id} ${title}: ${step.name}`, id, notes: { ...notes }, expected: step.gmail_tasks };
+    });
+  });
+}
+
+// What the Today and Snoozed caches hold for the vector's daily note. Bob and
+// the plugin both leave Ready rows out of the Snoozed set.
+function planDay(plugin, notes) {
+  const planned = { today: new Set(), snoozed: new Set() };
+  let section = "";
+  for (const line of String(notes[DAILY] || "").split("\n")) {
+    if (line.startsWith("## ")) section = line.slice(3);
+    for (const [, target, id] of line.matchAll(/\[\[([^\]#|]+)#\^([A-Za-z0-9-]+)/g)) {
+      if (section === "Pomodoros") planned.today.add(`${target}.md ^${id}`);
+      if (section === "Snoozed") planned.snoozed.add(`${target}.md ^${id}`);
+    }
+  }
+  const key = (task) => `${task.path}${task.blockLink}`;
+  plugin.isTodayTask = (task) => planned.today.has(key(task));
+  plugin.isSnoozedTodayTask = (task) => task.status.symbol !== " " && planned.snoozed.has(key(task));
+}
+
+async function vectorPill(t, notes) {
+  t.mock.timers.reset();
+  const pill = pillOn(t, notes, { ready: false });
+  planDay(pill.plugin, notes);
+  pill.vault.layoutReady();
+  return pill.settle();
+}
+
+test("the GI vectors are a byte-for-byte copy of bob-cli's", { skip: BOB_CLI_SKIP }, () => {
+  assert.ok(fs.readFileSync(VECTORS_PATH).equals(fs.readFileSync(bobCliFixturePath("walks", "gmail-tasks.json"))));
+});
+
+for (const { at, notes, expected } of vectorSteps()) {
+  test(at, async (t) => {
+    const pill = await vectorPill(t, notes);
+    for (const kind of ["news", "due"]) {
+      const want = expected[kind];
+      assert.equal(pill.text(kind), want ? String(want.count) : "", kind);
+      if (!want) continue;
+      assert.equal(pill.part(kind, "name").textContent, want.label);
+      assert.equal(pill.button(kind).attrs["aria-label"], [want.label, ...want.lines].join("\n"));
+    }
   });
 }
 
@@ -185,17 +202,19 @@ test("GI15 _conflicts and _templates notes never count, for either kind of wire"
 
 test("the pill counts a reply exactly when the row's badge shows", async (t) => {
   let checked = 0;
-  for (const [name, note, facts] of VECTORS) {
-    if (/GI1 |GI11|GI13|GI14|GI15/.test(name)) continue; // new rows, and rows the pill excludes
-    t.mock.timers.reset();
-    const pill = await pillOn(t, vectorNotes(note, facts)).settle();
-    const lines = note.split("\n");
+  // One task each, already confirmed or Blocked, and not excluded by the pill.
+  const single = ["GI2", "GI3", "GI4", "GI5", "GI6", "GI7", "GI8", "GI9", "GI10", "GI12", "GI18", "GI19"];
+  for (const { at, id, notes, expected } of vectorSteps()) {
+    const isNew = expected.news !== null && expected.news.lines[0].startsWith("New");
+    if (!single.includes(id) || isNew) continue;
+    const pill = await vectorPill(t, notes);
+    const lines = notes["job.md"].split("\n");
     const badge = pill.plugin.mailReplyBadgeForRow(lines[0], lines, 0, "job.md", TODAY, new Date());
-    if (/GI12/.test(name)) assert.equal(badge, null, name);
-    else assert.equal(pill.text("news") === "1", badge !== null, name);
+    assert.equal(badge !== null, expected.news !== null, at);
+    assert.equal(pill.text("news") === "1", badge !== null, at);
     checked += 1;
   }
-  assert.ok(checked >= 12);
+  assert.ok(checked >= 18, String(checked));
 });
 
 // --- Model copy and order ------------------------------------------------------

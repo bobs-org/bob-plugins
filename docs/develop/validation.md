@@ -429,6 +429,22 @@ forced colors. `BOB_BIN` must have `bob questions file`; `--out` saves the scree
 BOB_BIN=/path/to/bob npm run test:e2e:answer-card -- --out /tmp/answer-card-look
 ```
 
+## Conflict Card preview and e2e
+
+`scripts/preview-conflicts.cjs` draws the [Conflict Card](https://bobs-org.github.io/reference/plugins/bob-conflicts/#the-conflict-card)
+and the chip in headless Chrome, from the reports in `scripts/fixtures/conflicts/`. It
+covers light, dark, and forced colors, wide and narrow, with long text, a stopped sync, and
+a Bob that fails. It fails on low contrast and on text that spills out.
+
+`scripts/obsidian-conflicts-e2e.cjs` makes real conflicts by syncing two scratch clones,
+deploys the plugin with `bob plugins sync`, and answers them with real keys. It compares
+the notes byte for byte after an undo. `BOB_BIN` must have `bob conflicts`.
+
+```bash
+node --experimental-websocket scripts/preview-conflicts.cjs --out /tmp/conflicts-look
+BOB_BIN=/path/to/bob npm run test:e2e:conflicts -- --out /tmp/conflicts-e2e
+```
+
 ## Group-jump walkthrough
 
 `scripts/obsidian-group-jump-e2e.cjs` proves `[N` / `]N` in one owned Obsidian.

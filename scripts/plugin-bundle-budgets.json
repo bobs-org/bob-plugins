@@ -23,6 +23,11 @@
       "ceiling": 430197,
       "sha": "eca65089c1d2f715"
     },
+    "bob-conflicts": {
+      "bytes": 60663,
+      "ceiling": 63697,
+      "sha": "4bc5c9e662c882ec"
+    },
     "bob-emoji": {
       "bytes": 353374,
       "ceiling": 371043,

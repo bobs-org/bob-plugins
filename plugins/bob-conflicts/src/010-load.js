@@ -1,7 +1,8 @@
-// Bob Conflicts: the alarm, the keys and the card for what vault sync set
-// aside. `bob conflicts` decides what a conflict is, what can be done about it
-// and what gets written. This plugin draws its report and sends back the
-// answer (bob-cli docs/conflicts.md). It never reads a note to learn more.
+// Bob Conflicts: the alarm, the keys, the card and the marks in a note for
+// what vault sync set aside. `bob conflicts` decides what a conflict is, what
+// can be done about it and what gets written. This plugin draws its report and
+// sends back the answer (bob-cli docs/conflicts.md). It never reads a note to
+// learn more.
 //
 // It stands alone on purpose: the alarm must work when a larger plugin does
 // not load.
@@ -15,7 +16,12 @@ function conflictsOptionalModule(name) {
 
 const {
   Modal = class {}, Notice, Plugin = class {}, PluginSettingTab = class {}, Setting,
+  editorEditorField, editorInfoField,
 } = conflictsOptionalModule("obsidian") || {};
+const { StateEffect, StateField } = conflictsOptionalModule("@codemirror/state") || {};
+const {
+  Decoration, EditorView, WidgetType = class {}, showPanel,
+} = conflictsOptionalModule("@codemirror/view") || {};
 
 const CONFLICTS_SCHEMA = 1;
 const CONFLICTS_JOURNAL = "_conflicts/journal/";

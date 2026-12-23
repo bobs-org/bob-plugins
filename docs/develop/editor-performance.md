@@ -161,6 +161,10 @@ still involved and is a migration target unless the row calls out a structural r
 
 ## Acceptance coverage
 
+`scripts/test-bob-conflicts-performance.cjs` times the Bob Conflicts marks on a
+20,000-line note, with nothing open and with ten conflicts open. A keystroke and a cursor
+move together may cost 0.1 ms and 0.5 ms, and placing ten ghosts when the note opens 60 ms.
+
 `scripts/test-bob-sase-performance.cjs` times the registered Bob SASE
 extension and suggestion guard on 2,020 task lines with and without a
 task-owned fence, then narrows and repaints a held 1,700-row completion list.

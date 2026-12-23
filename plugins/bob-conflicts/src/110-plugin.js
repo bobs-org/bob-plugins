@@ -48,6 +48,7 @@ class BobConflictsPlugin extends Plugin {
     this.registerObsidianProtocolHandler("bob-conflicts", ({ id }) => this.openUri(id));
     this.addSettingTab(new BobConflictsSettings(this.app, this));
     this.registerKeys();
+    this.markNotes();
     this.watch();
   }
 
@@ -81,6 +82,24 @@ class BobConflictsPlugin extends Plugin {
     };
     window.addEventListener("keydown", onKeydown, true);
     this.register(() => window.removeEventListener("keydown", onKeydown, true));
+  }
+
+  // The banner and the ghosts. An editor that opens later reads its own.
+  markNotes() {
+    if (!StateField || !EditorView || !this.registerEditorExtension) return;
+    this.marks = new ConflictMarks({
+      app: this.app,
+      marksFor: (path) => conflictsNoteMarks(this.source.report, path, this.now()),
+      open: (id) => void this.open({ id }),
+    });
+    this.registerEditorExtension(this.marks.field);
+    const paint = () => this.marks.paint();
+    // Obsidian shows what another program wrote a moment after bob read it.
+    this.source.subscribe(() => {
+      clearTimeout(this.recheck);
+      if (paint()) this.recheck = setTimeout(paint, CONFLICTS_RECHECK_MS);
+    });
+    for (const event of ["file-open", "layout-change"]) this.registerEvent(this.app.workspace.on(event, paint));
   }
 
   // The list is read at the start, when Obsidian gets the focus, when a
@@ -123,11 +142,13 @@ class BobConflictsPlugin extends Plugin {
   // The card is up before the next key arrives. In `]c` `u`, a `u` that came
   // too early would reach Vim and undo an edit in the note. The last list is
   // good enough to start with: an answer names its list, and bob refuses an
-  // old one. Only a link waits, because it names a conflict that may be new.
+  // old one. Only a link to a conflict that is not in the list waits for a new
+  // one.
   async open(target) {
     const { source } = this;
     const fresh = this.freshen();
-    if (target.id || source.absent) await fresh;
+    const isKnown = !target.id || source.report?.items.some(({ id }) => id === target.id);
+    if (!isKnown || source.absent) await fresh;
     if (this.unloaded) return;
     if (this.card) {
       this.card.retarget(target);
@@ -224,7 +245,9 @@ class BobConflictsPlugin extends Plugin {
   onunload() {
     this.unloaded = true;
     clearTimeout(this.soon);
+    clearTimeout(this.recheck);
     this.card?.close();
+    this.marks?.release();
     this.keys?.release();
     this.source?.close();
   }

@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const Module = require("node:module");
 const path = require("node:path");
+const { StateField } = require("@codemirror/state");
 
 const FIXTURES = path.join(__dirname, "fixtures/conflicts");
 const fixture = (name) => JSON.parse(fs.readFileSync(path.join(FIXTURES, `${name}.json`), "utf8"));
@@ -43,6 +44,8 @@ class El {
     const names = selector.split(".").filter(Boolean);
     return this.all().filter((el) => names.every((name) => el.names.has(name)));
   }
+  prepend(child) { child.parent = this; this.children.unshift(child); }
+  remove() { this.parent.children = this.parent.children.filter((child) => child !== this); }
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
 }
 page.body = new El("body");
@@ -65,10 +68,14 @@ class Notice {
   get text() { return typeof this.content === "string" ? this.content : this.content.textContent; }
 }
 
+// Obsidian's two fields. A test puts a tab and its editor in them.
+const nothing = { create: () => null, update: (value) => value };
+const fields = { editorInfoField: StateField.define(nothing), editorEditorField: StateField.define(nothing) };
+
 function load() {
   const original = Module._load;
   Module._load = function stub(request, ...rest) {
-    if (request === "obsidian") return { Modal, Notice, Plugin: class {}, PluginSettingTab: class {}, Setting: class {} };
+    if (request === "obsidian") return { Modal, Notice, Plugin: class {}, PluginSettingTab: class {}, Setting: class {}, ...fields };
     return original.call(this, request, ...rest);
   };
   try {
@@ -95,4 +102,4 @@ function scriptedBob(...replies) {
   return { run, calls };
 }
 
-module.exports = { BobConflictsPlugin, El, fixture, helpers, notices, page, scriptedBob, settle };
+module.exports = { BobConflictsPlugin, El, fields, fixture, helpers, notices, page, scriptedBob, settle };

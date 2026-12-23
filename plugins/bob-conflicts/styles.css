@@ -240,7 +240,84 @@
 
 .bob-conflicts-receipt { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
 
+/* In the note. The banner is as loud as the chip. A ghost is not: it is a hole
+   where a line used to be, so it is faded and its edge is dashed. */
+.bob-conflicts-banner {
+  --bob-conflicts-red: color-mix(in srgb, var(--color-red, #e93147) 80%, black);
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.35em 0.9em;
+  background: var(--bob-conflicts-red);
+  color: #fff;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  line-height: 1.4;
+  user-select: none;
+  cursor: var(--cursor);
+}
+.bob-conflicts-banner:hover { background: color-mix(in srgb, var(--bob-conflicts-red) 90%, black); }
+.bob-conflicts-banner-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.bob-conflicts-banner button.bob-conflicts-banner-review {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 0.45em;
+  height: auto;
+  padding: 0.1em 0.5em;
+  border: 1px solid #fff;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  color: #fff;
+  font-size: inherit;
+  font-weight: inherit;
+  white-space: nowrap;
+}
+.bob-conflicts-banner button.bob-conflicts-banner-review:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.bob-conflicts-banner .bob-conflicts-key { padding: 0; border: 0; background: transparent; color: inherit; }
+/* The banner stays while the note scrolls, as the editor's panel does. */
+.markdown-reading-view.has-bob-conflicts { display: flex; flex-direction: column; }
+.markdown-reading-view.has-bob-conflicts > .markdown-preview-view { flex: 1 1 auto; min-height: 0; }
+
+.bob-conflicts-ghost {
+  --bob-conflicts-remove: var(--color-red, #e93147);
+  padding: 0.15em 0.6em;
+  border-inline-start: 2px dashed var(--bob-conflicts-remove);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  text-indent: 0;
+  user-select: none;
+  cursor: var(--cursor);
+}
+.bob-conflicts-ghost:hover { background: color-mix(in srgb, var(--bob-conflicts-remove) 7%, transparent); }
+.bob-conflicts-ghost-inner { display: flex; align-items: baseline; gap: 0 1em; }
+.bob-conflicts-ghost-body { flex: 1 1 auto; min-width: 0; }
+.bob-conflicts-ghost-row { display: grid; grid-template-columns: 1em minmax(0, 1fr); gap: 0.4em; }
+/* One long paragraph is folded too. */
+.bob-conflicts-ghost .bob-conflicts-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.bob-conflicts-ghost .bob-conflicts-text mark { background: transparent; }
+.bob-conflicts-ghost-remark { overflow-wrap: anywhere; }
+.bob-conflicts-ghost-tag {
+  flex: 0 1 auto;
+  max-width: 50%;
+  color: color-mix(in srgb, var(--bob-conflicts-remove) 60%, var(--text-normal));
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 480px) {
+  .bob-conflicts-ghost-inner { display: block; }
+  .bob-conflicts-ghost-tag { max-width: none; text-align: start; }
   .bob-conflicts-row { grid-template-columns: 1.4em minmax(0, 1fr); }
   .bob-conflicts-note { grid-column: 2; }
 }
@@ -256,4 +333,8 @@
   .bob-conflicts-row.is-removed { border-color: CanvasText; }
   .bob-conflicts-row .bob-conflicts-text mark { background: Canvas; }
   .bob-conflicts-key { border-color: CanvasText; }
+  .bob-conflicts-banner,
+  .bob-conflicts-banner:hover { border-block-end: 2px solid Highlight; background: Canvas; color: CanvasText; }
+  .bob-conflicts-banner button.bob-conflicts-banner-review { border-color: CanvasText; color: CanvasText; }
+  .bob-conflicts-ghost { border-color: CanvasText; }
 }

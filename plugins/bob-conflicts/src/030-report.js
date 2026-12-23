@@ -24,6 +24,7 @@ function conflictsItem(value) {
   }));
   return {
     id: value.id,
+    kind: conflictsText(value.kind),
     label: conflictsText(value.label) || "Conflict",
     change: conflictsText(value.change),
     cause: conflictsText(value.cause),
@@ -33,6 +34,7 @@ function conflictsItem(value) {
     parent: conflictsText(value.parent),
     line: conflictsCount(value.line) || null,
     insert: value.line_role === "insert",
+    noteRevision: conflictsText(value.note_revision),
     at: conflictsText(value.at),
     host: conflictsText(value.host),
     kept: conflictsText(value.kept),
@@ -107,6 +109,7 @@ function conflictsPieces({ text, spans }) {
 
 const conflictsNoteName = (path) => path.replace(/\.md$/, "");
 const conflictsPlural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const conflictsJoin = (parts) => [parts.slice(0, -1).join(", "), ...parts.slice(-1)].filter(Boolean).join(" and ");
 
 function conflictsClock(date) {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;

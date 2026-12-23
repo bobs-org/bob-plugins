@@ -449,11 +449,15 @@ a Bob that fails. It fails on low contrast and on text that spills out.
 
 `scripts/obsidian-conflicts-e2e.cjs` makes real conflicts by syncing two scratch clones,
 deploys the plugin with `bob plugins sync`, and answers them with real keys. It compares
-the notes byte for byte after an undo. `BOB_BIN` must have `bob conflicts`.
+the notes byte for byte after an undo. `scripts/obsidian-conflict-marks-e2e.cjs` checks the
+[banner and the ghost rows](https://bobs-org.github.io/reference/plugins/bob-conflicts/#in-the-note)
+the same way: in Live Preview, Source mode, and Reading view, in splits and windows, under
+a property card, and at the end of a long note. `BOB_BIN` must have `bob conflicts`.
 
 ```bash
 node --experimental-websocket scripts/preview-conflicts.cjs --out /tmp/conflicts-look
 BOB_BIN=/path/to/bob npm run test:e2e:conflicts -- --out /tmp/conflicts-e2e
+BOB_BIN=/path/to/bob npm run test:e2e:conflict-marks -- --out /tmp/conflict-marks-e2e
 ```
 
 ## Group-jump walkthrough

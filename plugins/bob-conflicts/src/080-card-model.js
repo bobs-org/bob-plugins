@@ -24,8 +24,7 @@ function conflictsLinks({ linkedFrom }, now) {
   const shown = names.slice(0, 3);
   const more = names.length - shown.length;
   if (more) shown.push(`${more} more`);
-  const last = shown.pop();
-  return `Still linked from ${shown.length ? `${shown.join(", ")} and ${last}` : last}`;
+  return `Still linked from ${conflictsJoin(shown)}`;
 }
 
 // Rows ready to draw. The line that a missing block belongs above says so.

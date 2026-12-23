@@ -1,82 +1,36 @@
 #!/usr/bin/env node
-// Bob Conflicts in a real Obsidian, with a real bob, over conflicts that real
-// syncs between two scratch clones left behind. It never touches a live vault.
-// `BOB_BIN` names a bob that has `bob conflicts resolve`.
+// The Conflict Card in a real Obsidian, with a real bob, over conflicts that
+// real syncs between two scratch clones left behind. It never touches a live
+// vault. `BOB_BIN` names a bob that has `bob conflicts resolve`.
 //
 //   BOB_BIN=/path/to/bob xvfb-run -a node --experimental-websocket \
 //     scripts/obsidian-conflicts-e2e.cjs --out /tmp/bob-conflicts-look
 "use strict";
 const assert = require("node:assert/strict");
-const { execFileSync, spawn, spawnSync } = require("node:child_process");
-const fs = require("node:fs");
-const path = require("node:path");
-const { parseArgs } = require("node:util");
-const { LOOKS, audit } = require("./bob-conflicts-look.cjs");
-const { stopGroup } = require("./e2e-process-group.cjs");
-const { createScratch, finishScratch } = require("./e2e-scratch.cjs");
+const { AREA, CTRL, PLUGIN, keyboard, run, shoot, tasks } = require("./obsidian-conflicts-e2e-lib.cjs");
 const shared = require("./obsidian-record-card-e2e.cjs");
 
-const { values: options } = parseArgs({ options: { out: { type: "string" } } });
-const CTRL = 2;
 const now = new Date();
 const today = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}`;
 const DAILY = `${now.getFullYear()}/${today}.md`;
 
-const AREA = (title, body) => `---\ntype: "[[area]]"\n---\n# ${title}\n\n## Ready\n\n${body}`;
 const HINGES = "- [ ] #task Oil the hinges ^oil-hinges\n\t- Both doors\n";
 const PAINT = "- [ ] #task Paint the door ^paint-door\n";
 const TRAYS = (what) => `- [ ] #task Order ${what} [priority:: high] ^order-seed-trays\n\t- Two sizes\n`;
-const FILLER = Array.from({ length: 60 }, (_, at) => `- [ ] #task Chore number ${at + 1} ^chore-${at + 1}\n`).join("");
-const PLUGINS = ["bob-conflicts", "bob-navigation-hotkeys"];
 
-function fixture(dir, bob) {
-  const at = (name) => path.join(dir, name);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(SASE|AI_AGENT|BOB_|CLAUDE)/.test(name)));
-  Object.assign(env, {
-    HOME: at("home"), XDG_CONFIG_HOME: at("home/.config"), XDG_STATE_HOME: at("state"), XDG_CACHE_HOME: at("cache"),
-    BOB_DIR: at("vault"), BOB_VAULT_SYNC_LOCK_FILE: at("lock"), BOB_VAULT_SYNC_NOTIFY: "0", BOB_REF_JOBS_KICK: "off",
-    BOB_GMAIL_KICK: "off", HOSTNAME: "mac", TMPDIR: "/tmp", DBUS_SESSION_BUS_ADDRESS: "disabled:",
-  });
-  const git = (clone, ...args) => execFileSync("git", args, { cwd: at(clone), env, encoding: "utf8" });
-  const read = (note) => fs.readFileSync(path.join(at("vault"), note), "utf8");
-  const sync = () => {
-    const done = spawnSync(bob, ["vault-sync"], { env, encoding: "utf8", cwd: at("vault") });
-    assert.equal(done.status, 0, done.stderr + done.stdout);
-  };
-  // Bob waits a while before it calls a missing task lost.
-  const loseTasks = () => {
-    sync();
-    const state = execFileSync("find", [at("state"), "-name", "*.json"], { encoding: "utf8" }).trim().split("\n")
-      .find((file) => fs.readFileSync(file, "utf8").includes("pending_task_losses"));
-    fs.writeFileSync(state, fs.readFileSync(state, "utf8").replace(/("first_seen": ")[^"]+/g, (_, name) => `${name}2020-01-01T00:00:00Z`));
-    sync();
-  };
-  const push = (clone) => {
-    git(clone, "add", "-A", ".");
-    git(clone, "commit", "-q", "-m", "notes");
-    git(clone, "push", "-q", "origin", "master");
-  };
-
-  fs.mkdirSync(at("home/.config/bob"), { recursive: true });
-  // The sync has to have the new plugin on its list.
-  fs.writeFileSync(at("home/.config/bob/config.yml"), `plugins:\n  sync: [${PLUGINS.join(", ")}]\n`);
-  fs.writeFileSync(at("home/.gitconfig"), "[user]\n\tname = Scratch\n\temail = scratch@example.com\n[init]\n\tdefaultBranch = master\n");
-  execFileSync("git", ["init", "-q", "--bare", at("origin.git")], { env });
-  execFileSync("git", ["clone", "-q", at("origin.git"), at("vault")], { env, stdio: "ignore" });
-  const write = (clone, note, text) => shared.writeNote(at(clone), note, text);
-  write("vault", ".gitignore", ".obsidian/\n");
-  write("vault", "garden.md", AREA("Garden", TRAYS("seed trays") + FILLER));
-  write("vault", "shed.md", AREA("Shed", FILLER.replaceAll("Chore", "Repair").replaceAll("^chore", "^repair") + HINGES + PAINT));
+function seed({ read, write, sync, push, clonePeer, loseTasks }) {
+  write("vault", "garden.md", AREA("Garden", TRAYS("seed trays") + tasks(60)));
+  write("vault", "shed.md", AREA("Shed", tasks(60, "Repair") + HINGES + PAINT));
   write("vault", "beds.canvas", '{"nodes":[],"edges":[]}\n');
   write("vault", "today.md", "[[shed#^oil-hinges]]\n");
   push("vault");
-  execFileSync("git", ["clone", "-q", at("origin.git"), at("peer")], { env });
+  clonePeer();
 
   // Both sides edit one task, replace one file, and start the same day.
-  write("vault", "garden.md", AREA("Garden", TRAYS("ten seed trays") + FILLER));
+  write("vault", "garden.md", AREA("Garden", TRAYS("ten seed trays") + tasks(60)));
   write("vault", "beds.canvas", '{"nodes":[],"edges":[],"mine":1}\n');
   write("vault", DAILY, "# Today\n\n- [ ] #task Water the beds ^water-beds\n\t- Early\n- [ ] #task Feed the hens ^feed-hens\n");
-  write("peer", "garden.md", AREA("Garden", TRAYS("peat pots") + FILLER));
+  write("peer", "garden.md", AREA("Garden", TRAYS("peat pots") + tasks(60)));
   write("peer", "beds.canvas", '{"nodes":[],"edges":[],"theirs":1}\n');
   write("peer", DAILY, "# Today\n\n- [ ] #task Mend the fence ^mend-fence\n");
   push("peer");
@@ -84,19 +38,8 @@ function fixture(dir, bob) {
   // Then a task that another note links to goes missing.
   write("vault", "shed.md", read("shed.md").replace(HINGES, ""));
   loseTasks();
-
-  const deploy = spawnSync(bob, ["plugins", "sync", "--repo", path.join(__dirname, ".."), "--no-pull"], { env, encoding: "utf8" });
-  assert.equal(deploy.status, 0, deploy.stderr + deploy.stdout);
-  const json = (file, value) => write("vault", `.obsidian/${file}`, JSON.stringify(value));
-  json("app.json", { livePreview: true, showInlineTitle: false, vimMode: true });
-  json("community-plugins.json", PLUGINS);
-  json("plugins/bob-conflicts/data.json", { bobPath: bob });
-  shared.seedProfile(at("profile"), fs.realpathSync(at("vault")));
-  const list = () => JSON.parse(execFileSync(bob, ["conflicts", "-f", "json"], { env, encoding: "utf8", cwd: at("vault") }));
-  return { vault: at("vault"), profile: at("profile"), env, read, list, loseTasks, write: (note, text) => write("vault", note, text), git: (...args) => git("vault", ...args) };
 }
 
-const PLUGIN = 'app.plugins.plugins["bob-conflicts"]';
 const LOOK = `(() => {
   const root = document.querySelector(".bob-conflicts-card");
   const all = (name) => root ? Array.from(root.querySelectorAll(name), (el) => el.textContent) : [];
@@ -115,37 +58,14 @@ const LOOK = `(() => {
     notices: Array.from(document.querySelectorAll(".notice"), (el) => el.textContent),
   };
 })()`;
-const KEYS = { Enter: 13, Escape: 27, Tab: 9, "[": 219, "]": 221 };
-const CODES = { "[": "BracketLeft", "]": "BracketRight" };
-
-async function scenarios(client, { read, list, write, git, loseTasks }) {
-  const press = async (key, modifiers = 0) => {
-    const parts = {
-      key, modifiers, code: CODES[key] || (key.length === 1 ? `Key${key.toUpperCase()}` : key),
-      windowsVirtualKeyCode: KEYS[key] || key.toUpperCase().charCodeAt(0),
-    };
-    const text = modifiers & CTRL ? undefined : key === "Enter" ? "\r" : key.length === 1 ? key : undefined;
-    await client.call("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...parts, ...(text && { text }) });
-    await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...parts });
-  };
-  const keys = async (...list) => { for (const key of list) await press(key); };
+async function scenarios(client, { read, list, write: writeIn, git: gitIn, loseTasks }) {
+  const write = (note, text) => writeIn("vault", note, text);
+  const git = (...args) => gitIn("vault", ...args);
+  const { press, keys } = keyboard(client);
   const look = (label, test) => shared.waitFor(client, LOOK, (view) => Boolean(view && !view.busy && test(view)), label, 12000);
   const card = (label, test = () => true) => look(label, (view) => view.card && test(view));
   const pass = (text) => console.log(`PASS ${text}`);
-  const shoot = async (name) => {
-    const faults = {};
-    for (const [scheme, forced] of LOOKS) {
-      const shot = `${name}-${forced ? "forced" : scheme}`;
-      await shared.setTheme(client, scheme);
-      await client.call("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: forced ? "active" : "none" }] });
-      const found = await client.evaluate(audit(".modal.bob-conflicts-modal"));
-      if (found.length) faults[shot] = found;
-      if (options.out) await shared.capture(client, options.out, shot, 1000, scheme, name);
-    }
-    await client.call("Emulation.setEmulatedMedia", { features: [] });
-    await shared.setTheme(client, "light");
-    assert.deepEqual(faults, {}, name);
-  };
+  const show = (name) => shoot(client, name, ".modal.bob-conflicts-modal");
   const openNote = async (note, line = 0) => {
     await client.evaluate(`(async () => {
       await app.workspace.openLinkText(${JSON.stringify(note)}, "");
@@ -167,10 +87,10 @@ async function scenarios(client, { read, list, write, git, loseTasks }) {
 
   // ]c, Enter.
   await keys("]", "c");
-  let view = await card("the first conflict", ({ note, count }) => note === items[0].path && count === "1 of 5");
-  assert.equal(view.inCard, true, "the note opens behind the card, which keeps the keys");
+  // The note opens behind the card, which takes the focus back.
+  let view = await card("the first conflict", ({ note, count, inCard }) => note === items[0].path && count === "1 of 5" && inCard);
   assert.match(view.rows.join("\n"), new RegExp(items[0].title));
-  await shoot("task");
+  await show("task");
   await press("Enter");
   view = await card("the next conflict", ({ count }) => count === "1 of 4");
   assert.match(view.message, /^✓ Restored /);
@@ -194,17 +114,17 @@ async function scenarios(client, { read, list, write, git, loseTasks }) {
   // Same words: keep is the default, the other version is previewed.
   assert.equal(view.label, "Competing edit");
   assert.equal(view.choice, "Keep what is there⏎");
-  await shoot("edit");
+  await show("edit");
   await press("e");
   view = await card("the comparison", ({ panes }) => panes.length === 2);
   assert.match(view.panes.join(), /In the vault now · garden\.md,Set aside · _conflicts\/garden/);
-  await shoot("compare");
+  await show("compare");
   await press("[", CTRL);
   await card("the card again", ({ panes, choice }) => !panes.length && choice);
   await press("Tab");
   view = await card("the preview", ({ warning }) => warning?.startsWith("Press ⏎"));
   assert.match(read("garden.md"), /Order peat pots/, "nothing is written yet");
-  await shoot("preview");
+  await show("preview");
 
   // The note changes under the card, so the list it shows is old.
   write("garden.md", read("garden.md").replace("[priority:: high]", "[priority:: highest]"));
@@ -220,7 +140,7 @@ async function scenarios(client, { read, list, write, git, loseTasks }) {
   pass("a competing edit is previewed, and an old list is refused and read again");
 
   // x on the last one closes the card.
-  await shoot("file");
+  await show("file");
   await press("x");
   view = await look("the end", ({ card: isOpen, chip }) => !isOpen && chip === null);
   assert.ok(view.notices.some((text) => /Undo$/.test(text)), "a receipt offers Undo");
@@ -252,11 +172,11 @@ async function scenarios(client, { read, list, write, git, loseTasks }) {
   await keys("]", "c");
   view = await card("nothing open", ({ hints }) => /1 recently removed/.test(hints));
   assert.equal(view.heading, "Conflicts");
-  await shoot("empty");
+  await show("empty");
   await press("r");
   view = await card("the removed task", ({ heading, rows }) => heading === "Recently removed" && rows.length);
   assert.match(view.rows[0], /Chore number 7/);
-  await shoot("removed");
+  await show("removed");
   await press("Enter");
   view = await look("the restored line", ({ card: isOpen, line, typing }) => !isOpen && typing && line === CHORE.trim());
   assert.match(read("garden.md"), /Typed just now\.\n/);
@@ -297,69 +217,7 @@ async function scenarios(client, { read, list, write, git, loseTasks }) {
   pass("nothing is left after the plugin is turned off");
 }
 
-async function run() {
-  const bob = process.env.BOB_BIN;
-  assert.ok(bob && path.isAbsolute(bob), "set BOB_BIN to a bob with `bob conflicts resolve`");
-  execFileSync(bob, ["conflicts", "resolve", "--help"], { stdio: "ignore" });
-  const scratch = createScratch({ prefix: "bob-conflicts-e2e-" });
-  let child;
-  let client;
-  let success = false;
-  const errors = [];
-  let stop;
-  const stopped = new Promise((_, reject) => { stop = (reason) => reject(new Error(reason)); });
-  stopped.catch(() => {});
-  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(name, () => stop(`Stopped by ${name}`));
-  const stage = (label, ms, work) => Promise.race([shared.withTimeout(work(), ms, label), stopped]);
-  let files;
-  try {
-    files = fixture(scratch.dir, bob);
-    client = await stage("open the scratch vault", 60000, async () => {
-      const port = await shared.freePort();
-      child = spawn(process.env.OBSIDIAN_BIN || "/snap/obsidian/current/app/obsidian", [
-        "--no-sandbox", "--password-store=basic", `--user-data-dir=${files.profile}`,
-        `--remote-debugging-port=${port}`, "--remote-allow-origins=http://127.0.0.1/*", files.vault,
-      ], { cwd: files.vault, detached: true, stdio: "ignore", env: files.env });
-      child.once("error", (error) => stop(error.message));
-      return (await shared.selectTarget(port, files.vault, () => child.exitCode == null)).client;
-    });
-    client.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
-      errors.push(exceptionDetails.exception?.description || exceptionDetails.text);
-    });
-    await stage("enable plugins", 60000, async () => {
-      for (const domain of ["Page", "Runtime"]) await client.call(`${domain}.enable`);
-      await client.call("Emulation.setFocusEmulationEnabled", { enabled: true });
-      await shared.trustCommunityPlugins(client);
-      await shared.waitFor(client, `Boolean(${PLUGIN} && app.plugins.plugins["bob-navigation-hotkeys"])`, Boolean, "plugin activation", 20000);
-      await client.evaluate("new Promise((resolve) => app.workspace.onLayoutReady(() => resolve(true)))");
-      await shared.setViewport(client, 1000, 800);
-      await shared.collapseSidebars(client);
-      await shared.setTheme(client, "light");
-      await client.evaluate("app.setting.close()");
-      await shared.waitFor(client, "activeWindow === window", Boolean, "the main window", 8000);
-    });
-    await stage("the card", 120000, () => scenarios(client, files));
-    assert.deepEqual(errors, []);
-    console.log("PASS no renderer exceptions");
-    success = true;
-  } catch (error) {
-    if (client) {
-      if (options.out) await shared.capture(client, options.out, "failure", 1000, "light", "failure").catch(() => {});
-      console.error("bob:", await client.evaluate(`JSON.stringify([${PLUGIN}?.source.failure, ${PLUGIN}?.source.report?.open])`).catch(() => null));
-      console.error("view:", JSON.stringify(await client.evaluate(LOOK).catch(() => null), null, 1), errors);
-    }
-    throw error;
-  } finally {
-    client?.close();
-    try {
-      if (child) await stopGroup(child, { marker: files.profile });
-    } finally {
-      finishScratch(scratch, { success });
-    }
-  }
-}
-
-run().catch((error) => {
+run({ plugins: ["bob-conflicts", "bob-navigation-hotkeys"], seed, scenarios, look: LOOK }).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

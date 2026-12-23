@@ -51,6 +51,25 @@ the time of the last good one. A click opens the card.
 Bob is asked again when Obsidian gets the focus, when a sync or an edit touches something
 in the list, and once a minute.
 
+## In the note
+
+A note that something was set aside in has a red banner across the top, in Live Preview,
+Source mode, and Reading view. It counts what is missing and says when it happened. A click
+opens the first of these conflicts in the [card](#the-conflict-card).
+
+In Live Preview and Source mode, **ghost rows** also show the lost lines right where they
+belonged, faded, with a dashed red edge. A click opens that conflict.
+
+- A ghost is only drawn. The file, the cursor, folds, and copies never contain it.
+- It shows up to three lines. The card has the rest.
+- For an edit it shows the other version, above the block it is about. A change to a
+  property sits right below the properties.
+- It moves along while you type. When its line is gone, or Bob saw another version of the
+  note, it hides until the next check says where it belongs. The banner stays.
+
+Embeds, hover previews, and table cells have neither, because they show only a piece of a
+note.
+
 ## Keys
 
 | Key | Where | Does |

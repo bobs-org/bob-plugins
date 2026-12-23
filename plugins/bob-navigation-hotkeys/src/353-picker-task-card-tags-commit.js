@@ -137,6 +137,45 @@ function taskCardTagsActionableEdits(plan) {
   );
 }
 
+// The edits that could newly arm their task. Every other draft skips the TODO
+// check, including its note reads.
+function taskCardTagsArmingEdits(edits) {
+  return (Array.isArray(edits) ? edits : []).filter(
+    (edit) => edit && agentTodoLineArms(edit.before, edit.after),
+  );
+}
+
+// The final bytes of one note, or null when a target line is not where the
+// draft left it. The only place that places edits, so the TODO card and the
+// write always talk about the same text.
+function taskCardTagsSplice(content, path, group) {
+  const { lines, lineEnding } = splitMarkdownContent(content);
+  const nextLines = lines.slice();
+  const claimed = new Set();
+  const written = [];
+  for (const edit of group) {
+    const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
+    if (index < 0) return null;
+    claimed.add(index);
+    nextLines[index] = edit.after;
+    written.push({ ...edit, path, line: index });
+  }
+  return { path, content, nextContent: nextLines.join(lineEnding), written };
+}
+
+function taskCardTagsTodoRequest(splices) {
+  const request = { gesture: "arm", before: {}, after: {}, targets: [] };
+  for (const { path, content, nextContent, written } of splices) {
+    request.before[path] = content;
+    request.after[path] = nextContent;
+    for (const { line } of written) {
+      const at = { path, line: line + 1 };
+      request.targets.push({ before: at, after: at });
+    }
+  }
+  return request;
+}
+
 function taskCardTagsLandedKeys(picker, model) {
   const landed = new Set();
   const source = model || (picker && picker.taskCardTagsStageModel);
@@ -290,7 +329,12 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
         return true;
       }
       const model = options && options.model || this.taskCardTagsStageModel || null;
-      const write = async () => this.writeTaskCardTagsPlan(edits, skips, model, isCurrent);
+      // The stage asks before it gets here. Ask for any other caller, and
+      // before the inbox route prompt either way.
+      const todos = options.todos || await this.confirmTaskCardTagsTodos(edits);
+      if (!isCurrent() || todos.confirmed !== true) return false;
+      const write = async () =>
+        this.writeTaskCardTagsPlan(edits, skips, model, isCurrent, todos.approval);
       const action = { label: "apply tags" };
       let result = false;
       if (typeof this.runInboxRoutedCommit === "function") {
@@ -314,8 +358,8 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     }
   }
 
-  async writeTaskCardTagsPlan(edits, skips, model, isCurrent = () => true) {
-    if (!isCurrent()) return false;
+  // Edits by note, in draft order. An edit without a path goes to `skips`.
+  groupTaskCardTagsEdits(edits, skips = []) {
     const defaultPath = typeof this.filePath === "string" ? this.filePath : "";
     const groups = new Map();
     for (const edit of edits) {
@@ -329,11 +373,97 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       if (!groups.has(path)) groups.set(path, []);
       groups.get(path).push(edit);
     }
+    return groups;
+  }
+
+  // One reader per card: the footer, the card and the recheck scan each note
+  // version once.
+  taskCardTodoReader() {
+    if (!this.taskCardTodoRead) this.taskCardTodoRead = agentTodoReaderForApp(this.app);
+    return this.taskCardTodoRead;
+  }
+
+  async readTaskCardTagsNote(path) {
+    const editor = this.taskCardTagsEditorForPath(path);
+    if (editor && typeof editor.getValue === "function") return String(editor.getValue() || "");
+    try {
+      const { vault } = this.app;
+      const file = vault.getAbstractFileByPath(path);
+      return file ? String(await vault.read(file)) : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  // Ask about the notes as they are now, before any of them is written. A
+  // note that cannot be read or placed gets no approval, so the write below
+  // reports it as changed.
+  async confirmTaskCardTagsTodos(edits) {
+    const splices = [];
+    if (taskCardTagsArmingEdits(edits).length > 0) {
+      for (const [path, group] of this.groupTaskCardTagsEdits(edits)) {
+        if (taskCardTagsArmingEdits(group).length === 0) continue;
+        const content = await this.readTaskCardTagsNote(path);
+        const splice = content === null ? null : taskCardTagsSplice(content, path, group);
+        if (splice) splices.push(splice);
+      }
+    }
+    const todos = await agentTodoConfirm(this.app, taskCardTagsTodoRequest(splices), {
+      openingKeys: ["Enter"],
+      read: this.taskCardTodoReader(),
+    });
+    if (!todos.confirmed) this.focusTaskCardDraft();
+    return todos;
+  }
+
+  focusTaskCardDraft() {
+    try {
+      if (this.pickerOpen && this.inputEl) this.inputEl.focus();
+    } catch (_error) {
+      // The draft is still there without focus.
+    }
+  }
+
+  // Runs on the exact bytes about to land. A TODO that arrived after the
+  // check, on a counted task or a clean one, sends the note back as changed.
+  taskCardTagsTodosHold(splice, approval) {
+    return taskCardTagsArmingEdits(splice.written).length === 0 ||
+      agentTodoVerify(this.app, approval, taskCardTagsTodoRequest([splice]), this.taskCardTodoReader());
+  }
+
+  // What the draft would arm, for the footer. Unknown shows nothing.
+  taskCardTagsTodoSummary(model) {
+    try {
+      const splices = [];
+      const edits = taskCardTagsActionableEdits(model && model.editPlan);
+      if (taskCardTagsArmingEdits(edits).length === 0) return "";
+      const targets = Array.isArray(model._targets) ? model._targets : [];
+      for (const [path, group] of this.groupTaskCardTagsEdits(edits)) {
+        const arming = taskCardTagsArmingEdits(group);
+        if (arming.length === 0) continue;
+        const editor = this.taskCardTagsEditorForPath(path);
+        const target = targets[arming[0].targetIndex];
+        const content = editor && typeof editor.getValue === "function"
+          ? String(editor.getValue() || "")
+          : target ? target.noteText : "";
+        const splice = taskCardTagsSplice(content, path, group);
+        if (splice) splices.push(splice);
+      }
+      return agentTodoSummary(agentTodoReview(taskCardTagsTodoRequest(splices), this.taskCardTodoReader()));
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  async writeTaskCardTagsPlan(edits, skips, model, isCurrent = () => true, approval = null) {
+    if (!isCurrent()) return false;
+    const defaultPath = typeof this.filePath === "string" ? this.filePath : "";
+    const groups = this.groupTaskCardTagsEdits(edits, skips);
     const written = [];
     let stale = false;
     for (const [path, group] of groups) {
       if (!isCurrent()) return false;
-      const result = await this.writeTaskCardTagsNote(path, group, isCurrent);
+      const result = await this.writeTaskCardTagsNote(path, group, isCurrent, approval);
       if (!isCurrent() || (result && result.reason === "late")) {
         return false;
       }
@@ -362,39 +492,22 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     return true;
   }
 
-  async writeTaskCardTagsNote(path, group, isCurrent = () => true) {
+  async writeTaskCardTagsNote(path, group, isCurrent = () => true, approval = null) {
     const editor = this.taskCardTagsEditorForPath(path);
     if (editor && typeof editor.getValue === "function") {
-      return this.writeTaskCardTagsEditorNote(editor, path, group);
+      return this.writeTaskCardTagsEditorNote(editor, path, group, approval);
     }
     if (!isCurrent()) return { status: "failed", reason: "late" };
-    return await this.writeTaskCardTagsVaultNote(path, group, isCurrent);
+    return await this.writeTaskCardTagsVaultNote(path, group, isCurrent, approval);
   }
 
-  writeTaskCardTagsEditorNote(editor, path, group) {
+  writeTaskCardTagsEditorNote(editor, path, group, approval = null) {
     const content = String(editor.getValue() || "");
-    const split = typeof splitMarkdownContent === "function"
-      ? splitMarkdownContent(content)
-      : { lines: content.split(/\r?\n/), lineEnding: content.includes("\r\n") ? "\r\n" : "\n" };
-    const nextLines = split.lines.slice();
-    const claimed = new Set();
-    const written = [];
-    for (const edit of group) {
-      const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
-      if (index < 0) {
-        return { status: "stale" };
-      }
-      claimed.add(index);
-      nextLines[index] = edit.after;
-      written.push({
-        ...edit,
-        path,
-        line: index,
-        before: edit.before,
-        after: edit.after,
-      });
+    const splice = taskCardTagsSplice(content, path, group);
+    if (!splice || !this.taskCardTagsTodosHold(splice, approval)) {
+      return { status: "stale" };
     }
-    const nextContent = nextLines.join(split.lineEnding);
+    const { nextContent, written } = splice;
     if (nextContent === content) {
       return { status: "ok", written: [] };
     }
@@ -417,7 +530,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     return { status: "ok", written };
   }
 
-  async writeTaskCardTagsVaultNote(path, group, isCurrent = () => true) {
+  async writeTaskCardTagsVaultNote(path, group, isCurrent = () => true, approval = null) {
     const app = this.app || (this.plugin && this.plugin.app) || null;
     const vault = app && app.vault;
     const file = vault && typeof vault.getAbstractFileByPath === "function"
@@ -434,33 +547,15 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
         written = [];
         return data;
       }
-      const content = String(data || "");
-      const split = typeof splitMarkdownContent === "function"
-        ? splitMarkdownContent(content)
-        : { lines: content.split(/\r?\n/), lineEnding: content.includes("\r\n") ? "\r\n" : "\n" };
-      const nextLines = split.lines.slice();
-      const claimed = new Set();
-      const applied = [];
-      for (const edit of group) {
-        const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
-        if (index < 0) {
-          status = "stale";
-          written = [];
-          return data;
-        }
-        claimed.add(index);
-        nextLines[index] = edit.after;
-        applied.push({
-          ...edit,
-          path,
-          line: index,
-          before: edit.before,
-          after: edit.after,
-        });
+      const splice = taskCardTagsSplice(String(data || ""), path, group);
+      if (!splice || !this.taskCardTagsTodosHold(splice, approval)) {
+        status = "stale";
+        written = [];
+        return data;
       }
       status = "ok";
-      written = applied;
-      return nextLines.join(split.lineEnding);
+      written = splice.written;
+      return splice.nextContent;
     });
     if (!isCurrent()) {
       return { status: "failed", reason: "late" };

@@ -273,7 +273,8 @@ absorbed as overtype. `Space` or a click toggles the highlighted row;
 `↑`/`↓` and `Ctrl+P`/`Ctrl+N` move the highlight. With nothing staged and a
 highlighted row, `Enter` toggles that row and applies; with nothing staged
 and no highlight it reports `nothing to apply`. Adding an agent tag to two
-or more targets needs a second `Enter`. `Backspace` on an empty query, or
+or more targets needs a second `Enter`, unless Bob already asked about
+[their TODOs](#todo-card). `Backspace` on an empty query, or
 Back, returns to the card and discards the draft; `Esc`, `q`, and `Ctrl+[`
 clear a non-empty query first, then back out one layer. Nothing is
 highlighted on open. Rows use the listbox pattern with
@@ -309,6 +310,10 @@ an empty, indented `sase` fence after the Cancel Log and managed links, before
 requirements. Editing works while the preview loads and offline. It leaves
 the task's tags alone.
 
+If the task has [TODOs](https://bobs-org.github.io/task-todos/), the banner says
+so, for example `⚠ 2 TODOs in this task`. Arming it then opens the
+[TODO card](#todo-card).
+
 Delegate shows the first three lines of the recipe. Desktop `sase bob preview
 --note <path> --line <line1> -f json` (or `--task <path>#^<id>` for a block ID)
 supplies the derived mode, destination and visibility. While the banner says
@@ -340,6 +345,52 @@ without writing. Use **Edit sase block** for ambiguous recipes.
 Use `↑`/`↓` or `Ctrl+N`/`Ctrl+P` and `Enter` to choose a preset. `Esc`, `q`,
 `Ctrl+[`, `Backspace` on an empty filter, or **Back** returns to the card
 without writing.
+
+## Arming a task that has TODOs {#todo-card}
+
+Tags and Delegate ask before they add `#agent` to an open task that still has
+a TODO. The card names each task, how many TODOs it has, and what they say:
+
+```text
+⚠  Arm #agent with 2 TODOs?
+   dev.md · Fix login redirect
+
+   TODO: Check why it fails on staging.
+   TODO(bryan): Choose the timeout.
+
+   Arming keeps the TODOs in the task.
+
+   [ Keep untagged ]   [ Arm anyway ]
+```
+
+| Key | What happens |
+| --- | --- |
+| `y`, or a click on **Arm anyway** | The tag is written |
+| `↑` / `↓`, `PgUp` / `PgDn` | Scroll a long card |
+| `Tab` | Move between the two buttons |
+| `Enter`, `Esc`, `q`, `Ctrl+[`, any other key, or a click outside | Nothing is written, and you are back in the stage with your draft |
+
+**Keep untagged** has the focus, and `Enter` always keeps the task untagged. Keys
+that repeat or that you still hold from opening the card don't count.
+
+- **Tags** says it will ask before you press `Enter`: the footer reads `⚠ 2 TODOs
+  in this task · Bob asks before arming`. A batch gets one card for all its tasks,
+  and your `y` replaces the second `Enter`.
+- **Delegate** checks the task as the preset would leave it, recipe included. When
+  the preset also needs the **Before** and **After** review, the card shows both, so
+  you answer once.
+- A task that is already armed never asks. Neither does removing the tag.
+
+Bob checks again at the moment it writes. If a TODO or anything else you were
+asked about changed while the card was open, Bob skips that note and tells you to
+reopen the card. Other notes in the batch are still written, and the notice names
+what was skipped.
+
+Without Bob Ledger Tools, Bob can't count TODOs. It then looks for the word
+`TODO` in capitals and says `possible TODOs`, without a number.
+
+[When Bob asks before arming](https://bobs-org.github.io/task-todos/#asks)
+has the full rules.
 
 ## Undo and direct stages
 

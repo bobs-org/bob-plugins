@@ -13,7 +13,7 @@ search and save behavior; the plugin displays its results and inserts links.
 | --- | --- |
 | Name | Bob Mail |
 | ID | `bob-mail` |
-| Version | 0.3.0 |
+| Version | 0.3.1 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | Yes |
 | Description | Link, open, refresh, and send saved Gmail threads from Obsidian. |
@@ -76,7 +76,10 @@ was and the notice shows Bob's message.
   line-borne and child-hop rows. With Bob Navigation Hotkeys enabled, typing
   `[[` opens its LINK band for notes and `((` opens tasks; choosing an ID-less
   task names it in the in-band NAME step. Enter or Tab inserts a link and never
-  captures, and Esc or Ctrl+[ closes the band before the modal.
+  captures, and Esc or Ctrl+[ closes the band before the modal. If Bob refuses
+  the task, for example because it tags a task that has a
+  [TODO](https://bobs-org.github.io/task-todos/) with `#agent`, a notice says
+  why and the text stays open for you to fix.
 - Bob Command Mode offers **Save this email to Bob Mail** under **FROM
   CLIPBOARD** when the clipboard contains a Gmail URL.
 

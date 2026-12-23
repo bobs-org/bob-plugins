@@ -476,10 +476,20 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
     if (!model) {
       return false;
     }
+    // The TODO card comes before every other step, so a card that is declined
+    // writes nothing, routes nothing and leaves the review where it is.
+    const generation = this.taskCardTagsStageGeneration;
+    const todos = await this.confirmTaskCardTagsTodos(taskCardTagsActionableEdits(model.editPlan));
+    if (!todos.confirmed || this.taskCardTagsStageModel !== model ||
+        !this.taskCardTagsStageIsActive(generation)) {
+      return false;
+    }
     const draftKey = JSON.stringify(
       (model.editPlan || []).map((edit) => [edit.path, edit.line, edit.before, edit.after]),
     );
-    if (model.confirmArmed && this.taskCardTagsConfirmNonce !== draftKey) {
+    // An approved card already named every task, so it stands in for the
+    // second Enter of a batch.
+    if (model.confirmArmed && !todos.asked && this.taskCardTagsConfirmNonce !== draftKey) {
       this.taskCardTagsConfirmNonce = draftKey;
       new Notice("Adds an agent tag on several tasks · press Enter again to confirm");
       this.applyOptions({ footerHints: this.taskCardTagsFooterHints(model) });
@@ -494,7 +504,7 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
       new Notice("Tags commit is unavailable");
       return false;
     }
-    return await this.applyTaskCardTagsDraft(model.editPlan, { model });
+    return await this.applyTaskCardTagsDraft(model.editPlan, { model, todos });
   }
 
   ensureTaskCardTagsFooter() {
@@ -606,6 +616,13 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
         continue;
       }
       el.createDiv({ cls: "bob-task-card-tags-consequence", text: clause });
+    }
+    const todoSummary = this.taskCardTagsTodoSummary(model);
+    if (todoSummary) {
+      el.createDiv({
+        cls: "bob-task-card-tags-consequence is-todo",
+        text: `${todoSummary} · Bob asks before arming`,
+      });
     }
     if (model.linePreview && typeof model.linePreview.text === "string") {
       const previewEl = el.createDiv({

@@ -256,6 +256,193 @@
   text-align: right;
 }
 
+/* Agent TODO card: asks before a gesture arms a task with TODOs. */
+.modal.bob-agent-todo-modal {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.bob-agent-todo-card {
+  padding: 22px;
+  outline: none;
+}
+
+.bob-agent-todo-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.bob-agent-todo-icon {
+  display: grid;
+  flex: 0 0 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bob-todo-bg, #ffd700);
+  color: var(--bob-todo-ink, #00005f);
+}
+
+.bob-agent-todo-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.bob-agent-todo-heading {
+  min-width: 0;
+}
+
+.bob-agent-todo-subtitle,
+.bob-agent-todo-task-path,
+.bob-agent-todo-note,
+.bob-agent-todo-recipe-label {
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-todo-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 48vh;
+  margin: 16px 0;
+  overflow-y: auto;
+}
+
+.bob-agent-todo-task {
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--bob-todo-bg, #ffd700);
+}
+
+.bob-agent-todo-task-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.bob-agent-todo-task-title {
+  color: var(--text-normal);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-todo-count,
+.bob-agent-todo-marker {
+  background: var(--bob-todo-bg, #ffd700);
+  color: var(--bob-todo-ink, #00005f);
+  font-weight: 600;
+}
+
+.bob-agent-todo-count {
+  padding: 0 0.5em;
+  border-radius: 999px;
+  font-size: var(--font-smaller);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bob-agent-todo-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bob-agent-todo-task-head + .bob-agent-todo-list {
+  margin-top: 4px;
+}
+
+.bob-agent-todo-row {
+  margin: 0;
+  padding: 2px 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-todo-marker {
+  padding: 0 0.2em;
+}
+
+.bob-agent-todo-body {
+  color: var(--bob-todo-body, #8a5200);
+  font-style: italic;
+}
+
+.theme-dark .bob-agent-todo-body {
+  color: var(--bob-todo-body, #e8b765);
+}
+
+.bob-agent-todo-recipe-title {
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.bob-agent-todo-recipe-text {
+  margin: 2px 0 6px;
+  padding: 4px 8px;
+  font: 0.9em/1.4 var(--font-monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--background-secondary);
+  user-select: text;
+}
+
+.bob-agent-todo-consequence {
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.bob-agent-todo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.bob-agent-todo-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The key hint takes the button's own colors, at the size of its text. */
+.bob-agent-todo-confirm .bob-key-card-key {
+  min-width: 0;
+  min-height: 0;
+  padding: 1px 6px;
+  border-color: currentColor;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+}
+
+.bob-agent-todo-footer {
+  margin-top: 10px;
+  text-align: end;
+}
+
+@media (forced-colors: active) {
+  .bob-agent-todo-icon,
+  .bob-agent-todo-count,
+  .bob-agent-todo-marker {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .bob-agent-todo-actions button:focus {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+.bob-task-card-tags-consequence.is-todo,
+.bob-task-card-delegate-todos {
+  color: var(--text-warning, var(--color-orange));
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+}
+
 /* Requirement rows on successor picker API v6. */
 .bob-cnp-successor .bob-successor-group.is-requirements {
   border-left: 3px solid color-mix(in srgb, var(--bob-successor-req-ink, var(--interactive-accent)) 72%, transparent);

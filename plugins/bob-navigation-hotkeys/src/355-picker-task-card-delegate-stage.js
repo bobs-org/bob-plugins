@@ -51,7 +51,10 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       new Notice(recipe.message);
       return false;
     }
-    this.taskCardDelegateSource = { contents, recipe, target: resolved.target };
+    this.taskCardDelegateSource = {
+      contents, recipe, target: resolved.target,
+      todos: this.taskCardDelegateTodoText(contents, resolved.target),
+    };
     this.taskCardDelegatePending = null;
     const generation = (this.taskCardDelegateStageGeneration || 0) + 1;
     this.taskCardDelegateStageGeneration = generation;
@@ -107,6 +110,40 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         );
       });
     return false;
+  }
+
+  // The task's TODOs as it stands, armed or not. Unknown shows nothing.
+  taskCardDelegateTodoText(contents, target) {
+    try {
+      const task = this.taskCardTodoReader()(contents).find(({ line }) => line === target.line + 1);
+      if (!task || task.count === 0) return "";
+      return task.count === null
+        ? "⚠ This task may have TODOs"
+        : `⚠ ${agentTodoCountLabel(task.count)} in this task`;
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  // Asks about the whole block the preset would leave, recipe included. The
+  // task's line keeps its number: a recipe only ever goes beneath it.
+  // `openingKey` is the key that is still down, or null after a click.
+  async confirmTaskCardDelegateTodos(plan, openingKey) {
+    const { contents, target } = this.taskCardDelegateSource;
+    const path = target.path || this.filePath || "";
+    const at = { path, line: target.line + 1 };
+    const todos = await agentTodoConfirm(this.app, {
+      gesture: "arm",
+      before: { [path]: contents },
+      after: { [path]: plan.updated },
+      targets: [{ before: at, after: at }],
+    }, {
+      openingKeys: openingKey ? [openingKey] : [],
+      recipe: plan.confirm ? { before: plan.before, after: plan.after } : null,
+      read: this.taskCardTodoReader(),
+    });
+    if (!todos.confirmed) this.focusTaskCardDraft();
+    return todos;
   }
 
   taskCardDelegateHighlightedMode() {
@@ -317,6 +354,12 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         text: banner.detail,
       });
     }
+    if (this.taskCardDelegateSource.todos) {
+      bannerEl.createDiv({
+        cls: "bob-task-card-delegate-todos",
+        text: this.taskCardDelegateSource.todos,
+      });
+    }
     const pending = this.taskCardDelegatePending;
     if (pending) {
       for (const [label, text] of [["Before", pending.plan.before], ["After", pending.plan.after]]) {
@@ -436,10 +479,10 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     });
   }
 
-  confirmTaskCardDelegateItem(item) {
+  confirmTaskCardDelegateItem(item, openingKey = null) {
     return runPickerLatchedGesture(
       this,
-      () => this.commitTaskCardDelegateSelection(item),
+      () => this.commitTaskCardDelegateSelection(item, openingKey),
       {
         onError: () =>
           new Notice("Could not delegate the task — see the console"),
@@ -447,7 +490,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     );
   }
 
-  async commitTaskCardDelegateSelection(item) {
+  async commitTaskCardDelegateSelection(item, openingKey = null) {
     const state = this.taskCardDelegateStageState;
     if (!state || this.stage !== "value") {
       return false;
@@ -490,12 +533,16 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       new Notice(plan.message);
       return false;
     }
-    if (plan.confirm && !pending) {
+    const generation = this.taskCardDelegateStageGeneration;
+    const todos = await this.confirmTaskCardDelegateTodos(plan, openingKey);
+    if (!todos.confirmed || !this.taskCardDelegateStageIsActive(generation) ||
+        this.taskCardDelegatePending !== pending) return false;
+    // The TODO card showed the recipe change too, so it is reviewed.
+    if (plan.confirm && !pending && !todos.asked) {
       this.taskCardDelegatePending = { item: targetItem, plan };
       this.showTaskCardDelegateStage();
       return false;
     }
-    const generation = this.taskCardDelegateStageGeneration;
     const write = () => this.taskCardDelegatePending === pending &&
       this.applyTaskCardDelegatePlan(plan, generation);
     const unchanged = plan.updated === this.taskCardDelegateSource.contents;
@@ -511,6 +558,8 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     if (!this.taskCardDelegateStageIsActive(generation)) return false;
     const { contents } = this.taskCardDelegateSource;
     const editor = this.editor;
+    // The TODO check and the recipe review both read `contents`. Any edit
+    // since then, a new TODO included, needs a fresh look.
     if (editor.getValue() !== contents) {
       new Notice("Note changed. Reopen the card.");
       return false;
@@ -650,7 +699,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       }
       const selected =
         (this.visibleItems && this.visibleItems[this.selectedIndex]) || null;
-      void this.confirmTaskCardDelegateItem(selected);
+      void this.confirmTaskCardDelegateItem(selected, key);
       return true;
     }
     if (
@@ -680,7 +729,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
             this.renderResults();
           }
         }
-        void this.confirmTaskCardDelegateItem(modeRow);
+        void this.confirmTaskCardDelegateItem(modeRow, key);
       }
       return true;
     }

@@ -56,12 +56,22 @@ class BobMailTaskModal extends Modal {
       const text = String(this.input && this.input.value || "").trim();
       if (!text) return;
       capture.disabled = true;
-      const result = await this.plugin.mailCaptureTask(text, this.link);
-      if (result) this.close();
-      else capture.disabled = false;
+      let captured = false;
+      try {
+        captured = await this.plugin.mailCaptureTask(text, this.link);
+      } finally {
+        // A refusal, such as a TODO in a task for an agent, is a draft to fix.
+        if (captured) this.close();
+        else this.keepDraft(capture);
+      }
     });
     this.input.focus();
     this.input.select();
+  }
+
+  keepDraft(capture) {
+    capture.disabled = false;
+    if (this.input && typeof this.input.focus === "function") this.input.focus();
   }
 
   // The task text is prose (S13): `[[` and `((` share nav's LINK band.

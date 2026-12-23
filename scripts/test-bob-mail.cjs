@@ -464,3 +464,58 @@ test("mailOpen api v1 opens at the cursor and degrades to false", async () => {
   const emptyView = makeView("2026/20261113.md", emptyEditor, "20261113");
   assert.equal(await plugin.mailOpenGmailAtCursor(emptyView), false);
 });
+
+// bob-cli `task_todos/confirm.rs`: the refusal leads with the warning, and the
+// card and the rerun line follow it.
+const TODO_REFUSAL = [
+  "bob capture: this capture arms #agent on a task with 1 TODO; finish it, or pass --agent-todos with the preview digest",
+  "  Arm #agent with 1 TODO?",
+].join("\n");
+
+test("Task from this email explains a TODO refusal and keeps the draft open", async () => {
+  notices.length = 0;
+  class Element {
+    constructor(options = {}) { Object.assign(this, { value: "", disabled: false, focused: 0, children: [], listeners: {} }, options); }
+    empty() { this.children = []; }
+    createEl(_tag, options) { const child = new Element(options); this.children.push(child); return child; }
+    setAttribute() {}
+    addEventListener(type, run) { this.listeners[type] = run; }
+    focus() { this.focused += 1; }
+    select() {}
+  }
+  const calls = [];
+  let refuse = true;
+  const plugin = Object.create(BobMailPlugin.prototype);
+  plugin.app = makeApp(makeView("mail/thread.md", new Editor(["body"])));
+  const mailCall = plugin.mailCall;
+  plugin.mailCall = (args, options) => mailCall.call(plugin, args, {
+    ...options,
+    execFile: (_bin, argv, _options, done) => {
+      calls.push(argv);
+      if (refuse) done(Object.assign(new Error("Command failed"), { code: 1 }), "", TODO_REFUSAL);
+      else done(null, "captured", "");
+    },
+  });
+  const modal = new mail.BobMailTaskModal(plugin.app, plugin, {}, "Follow up: Launch", "[[mail/thread]]");
+  modal.contentEl = new Element();
+  let closed = 0;
+  modal.close = () => { closed += 1; };
+  modal.onOpen();
+  const capture = modal.contentEl.children.flatMap((child) => child.children).find((child) => child.text === "Capture task");
+
+  modal.input.value = "Follow up: TODO: pick a host #agent";
+  await capture.listeners.click();
+  assert.deepEqual(notices, [TODO_REFUSAL.split("\n")[0]]);
+  assert.equal(closed, 0);
+  assert.equal(modal.input.value, "Follow up: TODO: pick a host #agent");
+  assert.deepEqual([modal.input.disabled, capture.disabled, modal.input.focused], [false, false, 2]);
+
+  // Fixing the draft in place captures it.
+  refuse = false;
+  modal.input.value = "Follow up: pick a host #agent";
+  await capture.listeners.click();
+  assert.equal(closed, 1);
+  assert.deepEqual(calls.map((argv) => argv.at(-1)), [
+    "Follow up: TODO: pick a host #agent [[mail/thread]]", "Follow up: pick a host #agent [[mail/thread]]",
+  ]);
+});

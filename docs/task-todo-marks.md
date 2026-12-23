@@ -71,6 +71,12 @@ Hover over a link's pill to read the first TODOs. Screen readers announce only
 the count. In Live Preview, a click puts the cursor next to the link, and
 `Mod`+click follows it. The pill on a query row opens the note at the first TODO.
 
+## Before you arm a task
+
+Adding `#agent` from the [Task Card](task-card.md#todo-card) to a task that has
+TODOs opens a card that lists them and asks first. This works with the marks
+turned off too.
+
 ## In a SASE recipe
 
 A TODO in the task's `sase` recipe counts too. [Bob SASE](bob-sase.md) paints

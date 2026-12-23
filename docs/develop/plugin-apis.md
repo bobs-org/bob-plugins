@@ -731,6 +731,7 @@ The root `bob-navigation-hotkeys.api` is version 3:
 | `notice` | 6 | Show the Unblocked card; v2 `keep_moving`, v3 `relation_successors`, v4 `offer_closes`, v5 a trailing `↗ “S”` jump line, v6 `req_outcomes`/`req_met`. |
 | `successors` | 5 | Ask which offered successor links to add; v2 accepts `keep_moving`, v3 accepts the `relation` group, v4 resolves verdict closes, and v5 stages a `Ctrl+J` jump pin. |
 | `mailCloseGuard` | 1 | Classify task close targets as Gmail Tasks and show the Mail Close Card before a navigation-owned close. |
+| `agentTodoGuard` | 1 | Ask before a write arms a task that has TODOs, and recheck at the write: [`agentTodoGuard` v1](#agenttodoguard-v1). |
 | `parentPicker` | 1 | Restricted home picker as a choose-only API: `list(sourcePath, query?, limit?)` ranks homes through the Change parent model and `choose(sourcePath, { candidatePath? })` validates headlessly or opens the panel choose-only. Never writes; bob validates the committed `setting.set parent`. |
 | `taskSplit` | 1 | Carry one task requirement into its own task through `carryReq`. |
 | `blocks` | 1 | Open the reverse Blocks stage or remove a dependent. |
@@ -763,7 +764,6 @@ when no target is a Gmail Task. A guarded close opens one card; only `y` confirm
 The `token` names confirmed identities and covers subsets when lines shift; pass
 it as `context.mailCloseConfirmed` so one gesture prompts once. Both methods settle
 without throwing. The root API remains version 3 because this is additive.
-
 
 `inboxRoute.isInboxNote(path)` is synchronous and never throws. `prompt(request)`
 resolves `{ kind: "move", path, name }`, `{ kind: "stay" }`, or
@@ -857,6 +857,65 @@ dropped and the mark kept.
 Ledger Tools sends `t` `{ tier: "over" }` only while the TODAY badge is red, and
 `a` the agent queue's `tier`, `label`, and `counts.tasks`.
 Feature-detect the required `walkMode.version` before using each family.
+
+### `agentTodoGuard` v1
+
+`agentTodoGuard` asks before a write adds a live `#agent` tag to a task that has
+[TODOs](https://bobs-org.github.io/task-todos/#asks). Use it for any deliberate
+write that can arm a task. No method throws or rejects.
+
+```js
+const guard = app.plugins.plugins["bob-navigation-hotkeys"].api.agentTodoGuard;
+// Your own edit: find the task in this version of the note and tag it.
+const plan = (before) => {
+  const { after, line } = tagTask(before);
+  const at = { path: file.path, line };
+  return {
+    gesture: "arm",
+    before: { [file.path]: before },
+    after: { [file.path]: after },
+    targets: [{ before: at, after: at }],
+  };
+};
+
+const { confirmed, approval } = await guard.confirm(plan(await app.vault.read(file)), {
+  openingKeys: ["Enter"],
+});
+if (!confirmed) return; // Keep the draft open. Write nothing.
+await app.vault.process(file, (current) => {
+  const request = plan(current);
+  return guard.verify(approval, request) ? request.after[file.path] : current;
+});
+```
+
+A request describes one gesture:
+
+| Field | Value |
+| --- | --- |
+| `gesture` | `arm`, or `reopen` when the write reopens a closed task. It picks the [card wording](https://bobs-org.github.io/task-todos/#wording) |
+| `before`, `after` | The complete text of each note by path, as it is and as the write leaves it |
+| `targets` | One `{ before, after }` per task, each side `{ path, line }` or `null`. `line` is one-based. `before` is `null` for a new task, and the paths differ for a move |
+
+| Method | Result |
+| --- | --- |
+| `check(request)` | The review at once, without a card: `ask`, `armedCount`, `total`, `tasks`, and `copy`. `null` if the request can't be read |
+| `confirm(request, { openingKeys?, recipe? })` | A promise of `{ confirmed, asked, approval }`. It opens the card only when a newly armed task has a TODO. Otherwise it is `confirmed` at once with `asked: false` |
+| `verify(approval, request)` | `true` when the approval still covers this write. Synchronous, so call it inside the editor transaction or the `vault.process` callback |
+| `confirmReport(report, { gesture?, openingKeys? })` | A promise of `{ confirmed, asked, digest }` for the `agent_todo` report of a `bob` dry run. Pass the `digest` to [`--agent-todos`](https://bobs-org.github.io/task-todos/#confirm) |
+
+- **Always call `verify`,** even when `asked` is `false`. A TODO can arrive between
+  the check and the write. When it returns `false`, treat the task as changed and
+  skip that note.
+- Find each task's line again in the text you pass to `verify`. A line from the
+  earlier text can point at another task.
+- An approval covers the tasks, titles, and markers the user saw, not their line
+  numbers. Verify each note of a batch on its own with the same approval.
+- `openingKeys` names the keys that can open the card, so a key still held down
+  doesn't answer it. `recipe: { before, after }` adds a recipe change to the card.
+- `possible: true` in a review means Bob Ledger Tools is missing or older. The
+  counts are then `null`, and the card says `possible TODOs`.
+- The root API stays at version 3. Feature-detect
+  `api.agentTodoGuard?.version >= 1`.
 
 ## Task Status Cycler
 

@@ -10639,6 +10639,637 @@ function createMailCloseGuardApi(plugin) {
     },
   });
 }
+// ---- src/064-agent-todo-model.js ----
+// Ask before a write arms a task that still has TODOs: the pure half. No DOM,
+// no vault, no clock. The contract is bob-cli `docs/task-todos.md`; card.json
+// pins the wording and arming.json pins which writes newly arm a task.
+//
+// A request says what one gesture is about to write, in the shape of the
+// arming fixtures. Lines are one-based, like the task CLI:
+//   { gesture, before: { path: text }, after: { path: text },
+//     targets: [{ before: { path, line } | null, after: { path, line } }] }
+// The texts are whole notes: parents, fences and comments above a line decide
+// whether it counts. A `null` before is a new task.
+
+const AGENT_TODO_MAX_TITLE = 60;
+const AGENT_TODO_MAX_EXCERPT = 120;
+const AGENT_TODO_WORD = "TODO";
+// The check used when Ledger Tools cannot count: the word on its own.
+// Plurals, identifiers, tags and mentions stay quiet.
+const AGENT_TODO_POSSIBLE_RE =
+  /(?<![\p{Alphabetic}\p{N}_#@-])TODO(?![\p{Alphabetic}\p{N}_-])/u;
+const AGENT_TODO_HEADER_RE = /^TODO(?:\([^()]+\))?:?/;
+
+const AGENT_TODO_GESTURES = Object.freeze({
+  arm: Object.freeze({
+    one: "Arm #agent", many: (count) => `Arm #agent on ${count} tasks`,
+    doing: "Arming", live: false, keep: "Keep untagged", confirm: "Arm anyway",
+  }),
+  reopen: Object.freeze({
+    one: "Reopen #agent task", many: (count) => `Reopen ${count} #agent tasks`,
+    doing: "Reopening", live: true, keep: "Keep closed", confirm: "Reopen anyway",
+  }),
+  split: Object.freeze({
+    one: "Split into an #agent task", many: (count) => `Split into ${count} #agent tasks`,
+    doing: "Splitting", live: true, keep: "Don't split", confirm: "Split anyway",
+  }),
+  carry: Object.freeze({
+    one: "Carry into an #agent task", many: (count) => `Carry into ${count} #agent tasks`,
+    doing: "Carrying", live: true, keep: "Don't carry", confirm: "Carry anyway",
+  }),
+  promote: Object.freeze({
+    one: "Promote to an #agent task", many: (count) => `Promote to ${count} #agent tasks`,
+    doing: "Promoting", live: true, keep: "Don't promote", confirm: "Promote anyway",
+  }),
+});
+
+function agentTodoGesture(name) {
+  return Object.hasOwn(AGENT_TODO_GESTURES, String(name)) ? String(name) : "arm";
+}
+
+function agentTodoClip(text, max) {
+  const characters = Array.from(String(text || ""));
+  if (characters.length <= max) return characters.join("");
+  return `${characters.slice(0, max - 1).join("").replace(/\p{White_Space}+$/u, "")}…`;
+}
+
+function agentTodoCountLabel(count) {
+  return count === 1 ? "1 TODO" : `${count} TODOs`;
+}
+
+// Twin of bob-cli `task_todos/card.rs`. `tasks` are the armed tasks that have
+// TODOs; null when there is nothing to ask. A task whose `count` is null could
+// not be counted, so the card says "possible" and prints no number.
+function agentTodoCardCopy({ gesture, armedCount, tasks } = {}) {
+  const asked = Array.isArray(tasks) ? tasks : [];
+  if (asked.length === 0) return null;
+  const spec = AGENT_TODO_GESTURES[agentTodoGesture(gesture)];
+  const armed = Math.max(Number(armedCount) || 0, asked.length);
+  const possible = asked.some((task) => task.count === null);
+  const total = asked.reduce((sum, task) => sum + (task.count || 0), 0);
+  const what = armed === 1 ? spec.one : spec.many(armed);
+  const have = possible ? "may have TODOs" : "have TODOs";
+  let subtitle;
+  if (armed === 1) {
+    subtitle = `${asked[0].path} · ${agentTodoClip(asked[0].title, AGENT_TODO_MAX_TITLE)}`;
+  } else if (asked.length === armed) {
+    subtitle = armed === 2 ? `Both tasks ${have}` : `All ${armed} tasks ${have}`;
+  } else if (asked.length === 1 && !possible) {
+    subtitle = `1 of ${armed} tasks has ${total === 1 ? "a TODO" : "TODOs"}`;
+  } else {
+    subtitle = `${asked.length} of ${armed} tasks ${have}`;
+  }
+  const kept = `keeps ${possible ? "any TODOs" : total === 1 ? "the TODO" : "the TODOs"}` +
+    ` in the ${asked.length === 1 ? "task" : "tasks"}.`;
+  const live = armed === 1 ? "makes a live agent request" : "makes live agent requests";
+  return Object.freeze({
+    title: `${what} with ${possible ? "possible TODOs" : agentTodoCountLabel(total)}?`,
+    subtitle,
+    consequence: spec.live ? `${spec.doing} ${live} and ${kept}` : `${spec.doing} ${kept}`,
+    keep: spec.keep,
+    confirm: spec.confirm,
+  });
+}
+
+// Fields that Bob stamps and rolls, in either bracket form.
+function agentTodoWithoutFields(text) {
+  return String(text || "")
+    .replace(/\[[A-Za-z][A-Za-z0-9_-]*::\s*[^\]]*\]/g, " ")
+    .replace(/\([A-Za-z][A-Za-z0-9_-]*::\s*[^)]*\)/g, " ")
+    .split(/\p{White_Space}+/u)
+    .filter(Boolean)
+    .join(" ");
+}
+
+// The authored title of a task line, as `bob agents requests` names it: no
+// checkbox, block ID, fields, tags, or agent link.
+function agentTodoTaskTitle(line) {
+  const body = String(line || "")
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?/u, "")
+    .replace(/\s+\^[A-Za-z0-9-]+\s*$/, "");
+  const title = agentTodoWithoutFields(stripAgentLinks(body))
+    .split(" ")
+    .filter((token) => !/^#(?=.*[^\d])[\p{Alphabetic}\p{N}_/-]+$/u.test(token))
+    .join(" ");
+  return title || "(untitled)";
+}
+
+// A live `#agent` on the line itself, in any case. Code, link text, near
+// misses and retired spellings never arm.
+function agentTodoLineHasTag(line) {
+  return /#agent/i.test(String(line || "")) &&
+    taskLineTagsRead(String(line), taskLineTagsBuiltinCatalog()).present
+      .some((tag) => String(tag.name).toLowerCase() === "agent");
+}
+
+// One text check that spares every other write any more work: whether this
+// line edit could newly arm its task.
+function agentTodoLineArms(before, after) {
+  return agentTodoLineHasTag(after) && !agentTodoLineHasTag(before);
+}
+
+function agentTodoLines(text) {
+  return String(text == null ? "" : text).split(/\r\n?|\n/);
+}
+
+// Ledger Tools' records, in the shape the review reads.
+function agentTodoCountedTasks(text, records) {
+  const lines = agentTodoLines(text);
+  return records.map((record) => ({
+    line: record.line,
+    blockId: record.blockId || null,
+    text: lines[record.line - 1] || "",
+    armed: record.armed === true,
+    count: record.items.length,
+    items: record.items.map((item) => ({
+      kind: item.kind,
+      header: item.header,
+      // Fields on a task's own line are metadata, wherever they sit.
+      body: item.kind === "title" ? agentTodoWithoutFields(item.body) : item.body,
+      excerpt: item.excerpt,
+    })),
+  }));
+}
+
+// Without a count: every task, with the lines of its own block that hold the
+// word. Those lines may be prose, so the result is "possible", never a number.
+function agentTodoPossibleTasks(text) {
+  const lines = agentTodoLines(text);
+  const { tasks } = taskMarkdownIndex(lines);
+  return Array.from(tasks, ([index, task]) => {
+    const items = [];
+    for (let at = index; at <= task.lastIndex; at += 1) {
+      const nested = at > index ? tasks.get(at) : null;
+      if (nested) {
+        at = nested.lastIndex;
+        continue;
+      }
+      if (!AGENT_TODO_POSSIBLE_RE.test(lines[at])) continue;
+      const body = at === index ? agentTodoTaskTitle(lines[at]) : lines[at].trim();
+      items.push({
+        kind: "possible", header: "", body,
+        excerpt: agentTodoClip(body, AGENT_TODO_MAX_EXCERPT),
+      });
+    }
+    return {
+      line: index + 1,
+      blockId: taskReqTrailingBlockId(lines[index]) || null,
+      text: lines[index],
+      armed: !["x", "X", "-"].includes(task.statusSymbol) && agentTodoLineHasTag(lines[index]),
+      count: items.length ? null : 0,
+      items,
+    };
+  });
+}
+
+// Reads each note version once. `scan` is `api.taskTodos.scan`, or null when
+// Ledger Tools is missing; a scan that fails answers like a missing one.
+function agentTodoReader(scan) {
+  const seen = new Map();
+  return (text) => {
+    if (typeof text !== "string") return [];
+    if (seen.has(text)) return seen.get(text);
+    let records = null;
+    try {
+      records = typeof scan === "function" ? scan(text) : null;
+    } catch (_error) {
+      records = null;
+    }
+    const tasks = Array.isArray(records)
+      ? agentTodoCountedTasks(text, records)
+      : agentTodoPossibleTasks(text);
+    // A long-lived reader holds only the versions one gesture compares.
+    if (seen.size >= 16) seen.delete(seen.keys().next().value);
+    seen.set(text, tasks);
+    return tasks;
+  };
+}
+
+function agentTodoTaskAt(read, notes, at) {
+  if (!at || !notes) return null;
+  return read(notes[at.path]).find((task) => task.line === at.line) || null;
+}
+
+// What an approval calls this task. Block IDs and titles are note-local and
+// can repeat, so an occurrence tells equal ones apart. Line numbers, stamps
+// and rolled fields are left out.
+function agentTodoIdentity(read, notes, target, before) {
+  if (typeof target.source === "string" && target.source) return ["source", target.source];
+  if (!before) return ["new"];
+  const keyOf = (task) => (task.blockId ? `^${task.blockId}` : agentTodoTaskTitle(task.text));
+  const key = keyOf(before);
+  const occurrence = read(notes[target.before.path])
+    .filter((task) => task.line < before.line && keyOf(task) === key).length;
+  return ["task", target.before.path, key, occurrence];
+}
+
+// Every task the write newly arms, and what an approval of it covers.
+// `evidence` maps each destination note to the canonical text of its rows,
+// zero-count tasks included, so one note can be rechecked on its own.
+function agentTodoReview(request, read) {
+  const source = request && typeof request === "object" ? request : {};
+  const gesture = agentTodoGesture(source.gesture);
+  const armed = [];
+  for (const target of Array.isArray(source.targets) ? source.targets : []) {
+    if (!target || !target.after) continue;
+    const after = agentTodoTaskAt(read, source.after, target.after);
+    if (!after || !after.armed) continue;
+    const before = agentTodoTaskAt(read, source.before, target.before);
+    if (before && before.armed) continue;
+    armed.push({
+      path: target.after.path,
+      line: after.line,
+      blockId: after.blockId,
+      title: agentTodoTaskTitle(after.text),
+      count: after.count,
+      items: after.items,
+      identity: agentTodoIdentity(read, source.before, target, before),
+    });
+  }
+  armed.sort((left, right) =>
+    left.path < right.path ? -1 : left.path > right.path ? 1 : left.line - right.line);
+  const rows = new Map();
+  for (const task of armed) {
+    if (!rows.has(task.path)) rows.set(task.path, []);
+    rows.get(task.path).push([
+      gesture, task.identity, task.title,
+      task.items.map((item) => [item.kind, item.header, item.body]),
+    ]);
+  }
+  const asked = armed.filter((task) => task.count !== 0);
+  const possible = asked.some((task) => task.count === null);
+  return Object.freeze({
+    gesture,
+    ask: asked.length > 0,
+    possible,
+    total: possible ? null : asked.reduce((sum, task) => sum + task.count, 0),
+    armedCount: armed.length,
+    copy: agentTodoCardCopy({ gesture, armedCount: armed.length, tasks: asked }),
+    tasks: Object.freeze(asked.map((task) => Object.freeze({
+      path: task.path,
+      line: task.line,
+      blockId: task.blockId,
+      title: task.title,
+      count: task.count,
+      excerpts: Object.freeze(task.items.map((item) =>
+        Object.freeze({ header: item.header, text: item.excerpt }))),
+    }))),
+    evidence: new Map(Array.from(rows, ([path, list]) => [path, JSON.stringify(list)])),
+  });
+}
+
+// Whether an approval still covers a write, note by note. A new, changed or
+// removed marker, another task, or a note nobody reviewed all say no.
+function agentTodoEvidenceHolds(approved, current) {
+  for (const [path, rows] of current) {
+    if (approved.get(path) !== rows) return false;
+  }
+  return true;
+}
+
+// bob's own `agent_todo` object, in the shape the card draws. The words are
+// bob's; only the button labels come from the gesture. Null without a usable
+// report.
+function agentTodoReviewFromReport(report, gesture) {
+  if (!report || typeof report !== "object" || typeof report.digest !== "string" ||
+      !report.digest || typeof report.title !== "string" || !report.title) return null;
+  const spec = AGENT_TODO_GESTURES[agentTodoGesture(gesture)];
+  const text = (value) => (typeof value === "string" ? value : "");
+  return Object.freeze({
+    gesture: agentTodoGesture(gesture),
+    ask: true,
+    possible: false,
+    total: Number(report.total) || 0,
+    armedCount: Number(report.armed_count) || 0,
+    digest: report.digest,
+    copy: Object.freeze({
+      title: report.title,
+      subtitle: text(report.subtitle),
+      consequence: text(report.consequence),
+      keep: spec.keep,
+      confirm: spec.confirm,
+    }),
+    tasks: Object.freeze((Array.isArray(report.tasks) ? report.tasks : [])
+      .filter((task) => task && typeof task === "object")
+      .map((task) => Object.freeze({
+        path: text(task.path),
+        line: Number(task.line) || null,
+        blockId: text(task.block_id) || null,
+        title: text(task.title),
+        count: Number(task.count) || 0,
+        excerpts: Object.freeze((Array.isArray(task.excerpts) ? task.excerpts : []).map((line) => {
+          const header = (AGENT_TODO_HEADER_RE.exec(text(line)) || [""])[0];
+          return Object.freeze({ header, text: text(line).slice(header.length).trim() });
+        })),
+      }))),
+    evidence: new Map(),
+  });
+}
+
+// One clause for a footer or banner that shows the count before anyone asks.
+function agentTodoSummary(review) {
+  if (!review || !review.ask) return "";
+  if (review.armedCount > 1) return `⚠ ${review.copy.subtitle}`;
+  return review.possible
+    ? "⚠ This task may have TODOs"
+    : `⚠ ${agentTodoCountLabel(review.total)} in this task`;
+}
+// ---- src/065-agent-todo-card-modal.js ----
+// The card that asks before a gesture arms a task with TODOs. Only `y` or a
+// click on the affirmative button approves; Return never does. Everything
+// else leaves the edit unapplied and hands the draft back.
+
+const AGENT_TODO_MODIFIER_KEYS = new Set([
+  "shift", "ctrl", "alt", "meta", "fn", "capslock", "numlock",
+]);
+// Keys an input method sends while it is still composing.
+const AGENT_TODO_COMPOSING_KEYS = new Set(["dead", "process", "unidentified"]);
+const AGENT_TODO_SCROLL_STEPS = Object.freeze({
+  arrowdown: 0.2, arrowup: -0.2, pagedown: 0.9, pageup: -0.9,
+});
+
+class AgentTodoCardModal extends Modal {
+  constructor(app, options = {}) {
+    super(app);
+    this.review = options.review;
+    this.recipe = options.recipe || null;
+    this.onSettle = typeof options.onSettle === "function" ? options.onSettle : null;
+    // The keys that opened the card do nothing until they come back up.
+    this.heldKeys = new Set(
+      (Array.isArray(options.openingKeys) ? options.openingKeys : [])
+        .map(normalizeMailCloseCardKey)
+        .filter(Boolean),
+    );
+    this.releaseHeldKey = (event) => this.heldKeys.delete(normalizeMailCloseCardKey(event && event.key));
+    this.settled = false;
+    this.confirmed = false;
+    this.view = null;
+    this.keepButton = null;
+    this.confirmButton = null;
+    this.scrollEl = null;
+  }
+
+  onOpen() {
+    const { contentEl, modalEl, review } = this;
+    const { copy } = review;
+    contentEl.empty();
+    modalEl.addClass("bob-agent-todo-modal");
+    contentEl.addClass("bob-agent-todo-card");
+    contentEl.addClass("bob-key-card");
+    // A click on the card's text keeps the keys here.
+    contentEl.setAttribute("tabindex", "-1");
+    modalEl.setAttribute("role", "alertdialog");
+    modalEl.setAttribute("aria-modal", "true");
+    modalEl.setAttribute("aria-labelledby", "bob-agent-todo-title");
+    modalEl.setAttribute("aria-describedby", "bob-agent-todo-subtitle bob-agent-todo-consequence");
+
+    const header = contentEl.createDiv({ cls: "bob-agent-todo-header" });
+    const icon = header.createDiv({ cls: "bob-agent-todo-icon", attr: { "aria-hidden": "true" } });
+    applyIcon(icon, "list-todo");
+    const heading = header.createDiv({ cls: "bob-agent-todo-heading" });
+    heading.createDiv({
+      cls: "bob-agent-todo-title bob-key-card-title", text: copy.title,
+      attr: { id: "bob-agent-todo-title" },
+    });
+    heading.createDiv({
+      cls: "bob-agent-todo-subtitle", text: copy.subtitle,
+      attr: { id: "bob-agent-todo-subtitle" },
+    });
+
+    const scroll = contentEl.createDiv({ cls: "bob-agent-todo-scroll" });
+    this.scrollEl = scroll;
+    for (const task of review.tasks) this.renderTask(scroll, task);
+    if (review.possible) {
+      scroll.createDiv({
+        cls: "bob-agent-todo-note",
+        text: "Bob Ledger Tools is unavailable, so Bob can't count these.",
+      });
+    }
+    if (this.recipe) this.renderRecipe(scroll);
+
+    contentEl.createDiv({
+      cls: "bob-agent-todo-consequence", text: copy.consequence,
+      attr: { id: "bob-agent-todo-consequence" },
+    });
+    const actions = contentEl.createDiv({ cls: "bob-agent-todo-actions" });
+    this.keepButton = actions.createEl("button", {
+      cls: "mod-cta bob-agent-todo-keep", text: copy.keep, attr: { type: "button" },
+    });
+    this.keepButton.addEventListener("click", () => this.settle(false));
+    this.confirmButton = actions.createEl("button", {
+      cls: "mod-warning bob-agent-todo-confirm", text: copy.confirm,
+      attr: { type: "button", "aria-keyshortcuts": "y" },
+    });
+    this.confirmButton.createSpan({ cls: "bob-key-card-key", text: "y", attr: { "aria-hidden": "true" } });
+    this.confirmButton.addEventListener("click", () => this.settle(true));
+    contentEl.createDiv({
+      cls: "bob-agent-todo-footer bob-key-card-footer",
+      text: `y: ${copy.confirm.toLowerCase()} · any other key: ${copy.keep.toLowerCase()}`,
+    });
+
+    contentEl.addEventListener("keydown", (event) => this.handleKey(event));
+    this.view = mailCloseCardWindow(this) || (typeof window === "undefined" ? null : window);
+    if (this.view && typeof this.view.addEventListener === "function") {
+      this.view.addEventListener("keyup", this.releaseHeldKey, true);
+    }
+    const focus = () => this.focusButton(this.keepButton);
+    if (this.view && typeof this.view.setTimeout === "function") this.view.setTimeout(focus, 0);
+    else focus();
+  }
+
+  renderTask(parent, task) {
+    const group = parent.createDiv({ cls: "bob-agent-todo-task" });
+    // One task is already named in the subtitle.
+    if (this.review.armedCount > 1) {
+      const head = group.createDiv({ cls: "bob-agent-todo-task-head" });
+      head.createSpan({ cls: "bob-agent-todo-task-title", text: task.title });
+      head.createSpan({
+        cls: "bob-agent-todo-task-path", text: task.line ? `${task.path}:${task.line}` : task.path,
+      });
+      head.createSpan({
+        cls: "bob-agent-todo-count", text: task.count === null ? "TODO ?" : `TODO ${task.count}`,
+      });
+    }
+    const list = group.createEl("ul", { cls: "bob-agent-todo-list" });
+    for (const excerpt of task.excerpts) {
+      const row = list.createEl("li", { cls: "bob-agent-todo-row" });
+      if (excerpt.header) row.createSpan({ cls: "bob-agent-todo-marker", text: excerpt.header });
+      if (excerpt.text) {
+        row.createSpan({
+          cls: excerpt.header ? "bob-agent-todo-body" : "bob-agent-todo-line",
+          text: excerpt.header ? ` ${excerpt.text}` : excerpt.text,
+        });
+      }
+    }
+  }
+
+  // A recipe change that needs its own look is part of the same question.
+  renderRecipe(parent) {
+    const section = parent.createDiv({ cls: "bob-agent-todo-recipe" });
+    section.createDiv({ cls: "bob-agent-todo-recipe-title", text: "This also changes the recipe" });
+    for (const [label, text] of [["Before", this.recipe.before], ["After", this.recipe.after]]) {
+      section.createDiv({ cls: "bob-agent-todo-recipe-label", text: label });
+      section.createEl("pre", { cls: "bob-agent-todo-recipe-text", text });
+    }
+  }
+
+  focusButton(button) {
+    try {
+      if (!this.settled && button) button.focus();
+    } catch (_error) {
+      // Focus is a convenience; the buttons still work.
+    }
+  }
+
+  handleKey(event) {
+    if (!event || this.settled) return;
+    const key = normalizeMailCloseCardKey(event.key);
+    event.stopPropagation();
+    // A modifier on its own is the start of a chord, not an answer.
+    if (AGENT_TODO_MODIFIER_KEYS.has(key)) return;
+    event.preventDefault();
+    if (event.isComposing || event.keyCode === 229 || AGENT_TODO_COMPOSING_KEYS.has(key)) return;
+    if (Object.hasOwn(AGENT_TODO_SCROLL_STEPS, key)) {
+      const el = this.scrollEl;
+      el.scrollTop += AGENT_TODO_SCROLL_STEPS[key] * (el.clientHeight || 0);
+      return;
+    }
+    if (event.repeat || this.heldKeys.has(key)) return;
+    const chord = event.ctrlKey || event.metaKey || event.altKey;
+    if (key === "tab") {
+      this.focusButton(event.target === this.keepButton ? this.confirmButton : this.keepButton);
+      return;
+    }
+    this.settle(key === "y" && !chord);
+  }
+
+  settle(confirmed) {
+    if (this.settled) return;
+    this.settled = true;
+    this.confirmed = confirmed === true;
+    this.close();
+  }
+
+  // Also Esc through the modal scope, or a click outside: neither approves.
+  onClose() {
+    this.settled = true;
+    try {
+      if (this.view && typeof this.view.removeEventListener === "function") {
+        this.view.removeEventListener("keyup", this.releaseHeldKey, true);
+      }
+    } catch (_error) {
+      // A closed pop-out window has nothing left to release.
+    }
+    this.view = null;
+    this.contentEl.empty();
+    const callback = this.onSettle;
+    this.onSettle = null;
+    if (callback) callback(this.confirmed);
+  }
+}
+// ---- src/066-agent-todo-guard-api.js ----
+// `api.agentTodoGuard` v1: review, ask, then recheck inside the write. The
+// order matters. `confirm` answers for the texts it was given; `verify` runs
+// synchronously on the exact bytes about to land and says whether that answer
+// still covers them.
+
+// Only `confirm` can make an approval, so an unanswered review never passes.
+const AGENT_TODO_APPROVALS = new WeakMap();
+
+function agentTodoLedgerScan(app) {
+  try {
+    const api = app.plugins.plugins["bob-ledger-tools"].api.taskTodos;
+    return Number(api.version) >= 1 && typeof api.scan === "function"
+      ? (text) => api.scan(text)
+      : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function agentTodoReaderForApp(app) {
+  return agentTodoReader(agentTodoLedgerScan(app));
+}
+
+function agentTodoApprove(evidence) {
+  const approval = Object.freeze({});
+  AGENT_TODO_APPROVALS.set(approval, evidence);
+  return approval;
+}
+
+function agentTodoAsk(app, review, options = {}) {
+  return new Promise((resolve) => {
+    try {
+      new AgentTodoCardModal(app, {
+        review,
+        recipe: options.recipe,
+        openingKeys: options.openingKeys,
+        onSettle: resolve,
+      }).open();
+    } catch (error) {
+      console.error("[bob-navigation-hotkeys] TODO card failed", error);
+      new Notice("Could not ask about the task's TODOs. Nothing was written.");
+      resolve(false);
+    }
+  });
+}
+
+// `{ confirmed, asked, approval }`. Quiet writes are confirmed at once and
+// still get an approval: a TODO that arrives before the write must be caught.
+async function agentTodoConfirm(app, request, options = {}) {
+  const refused = { confirmed: false, asked: false, approval: null };
+  let review;
+  try {
+    review = agentTodoReview(request, options.read || agentTodoReaderForApp(app));
+  } catch (error) {
+    console.error("[bob-navigation-hotkeys] TODO check failed", error);
+    new Notice("Could not check the task for TODOs. Nothing was written.");
+    return refused;
+  }
+  if (!review.ask) return { confirmed: true, asked: false, approval: agentTodoApprove(review.evidence) };
+  if (!(await agentTodoAsk(app, review, options))) return { ...refused, asked: true };
+  return { confirmed: true, asked: true, approval: agentTodoApprove(review.evidence) };
+}
+
+function agentTodoVerify(app, approval, request, read) {
+  try {
+    const approved = approval ? AGENT_TODO_APPROVALS.get(approval) : null;
+    if (!approved) return false;
+    const { evidence } = agentTodoReview(request, read || agentTodoReaderForApp(app));
+    return agentTodoEvidenceHolds(approved, evidence);
+  } catch (_error) {
+    return false;
+  }
+}
+
+function createAgentTodoGuardApi(plugin) {
+  const appOf = () => (plugin && plugin.app) || null;
+  return Object.freeze({
+    version: 1,
+    check(request) {
+      try {
+        const { evidence: _evidence, ...review } = agentTodoReview(request, agentTodoReaderForApp(appOf()));
+        return Object.freeze(review);
+      } catch (_error) {
+        return null;
+      }
+    },
+    confirm(request, options) {
+      const { openingKeys, recipe } = options || {};
+      return agentTodoConfirm(appOf(), request, { openingKeys, recipe });
+    },
+    async confirmReport(report, options) {
+      const { gesture, openingKeys } = options || {};
+      const review = agentTodoReviewFromReport(report, gesture);
+      if (!review) return { confirmed: false, asked: false, digest: null };
+      const confirmed = await agentTodoAsk(appOf(), review, { openingKeys });
+      return { confirmed, asked: true, digest: confirmed ? review.digest : null };
+    },
+    verify(approval, request) {
+      return agentTodoVerify(appOf(), approval, request);
+    },
+  });
+}
 // ---- src/070-recommended-roll-batch.js ----
 
 // Compose the cancel and set-priority plans into one undoable editor
@@ -91075,6 +91706,45 @@ function taskCardTagsActionableEdits(plan) {
   );
 }
 
+// The edits that could newly arm their task. Every other draft skips the TODO
+// check, including its note reads.
+function taskCardTagsArmingEdits(edits) {
+  return (Array.isArray(edits) ? edits : []).filter(
+    (edit) => edit && agentTodoLineArms(edit.before, edit.after),
+  );
+}
+
+// The final bytes of one note, or null when a target line is not where the
+// draft left it. The only place that places edits, so the TODO card and the
+// write always talk about the same text.
+function taskCardTagsSplice(content, path, group) {
+  const { lines, lineEnding } = splitMarkdownContent(content);
+  const nextLines = lines.slice();
+  const claimed = new Set();
+  const written = [];
+  for (const edit of group) {
+    const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
+    if (index < 0) return null;
+    claimed.add(index);
+    nextLines[index] = edit.after;
+    written.push({ ...edit, path, line: index });
+  }
+  return { path, content, nextContent: nextLines.join(lineEnding), written };
+}
+
+function taskCardTagsTodoRequest(splices) {
+  const request = { gesture: "arm", before: {}, after: {}, targets: [] };
+  for (const { path, content, nextContent, written } of splices) {
+    request.before[path] = content;
+    request.after[path] = nextContent;
+    for (const { line } of written) {
+      const at = { path, line: line + 1 };
+      request.targets.push({ before: at, after: at });
+    }
+  }
+  return request;
+}
+
 function taskCardTagsLandedKeys(picker, model) {
   const landed = new Set();
   const source = model || (picker && picker.taskCardTagsStageModel);
@@ -91228,7 +91898,12 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
         return true;
       }
       const model = options && options.model || this.taskCardTagsStageModel || null;
-      const write = async () => this.writeTaskCardTagsPlan(edits, skips, model, isCurrent);
+      // The stage asks before it gets here. Ask for any other caller, and
+      // before the inbox route prompt either way.
+      const todos = options.todos || await this.confirmTaskCardTagsTodos(edits);
+      if (!isCurrent() || todos.confirmed !== true) return false;
+      const write = async () =>
+        this.writeTaskCardTagsPlan(edits, skips, model, isCurrent, todos.approval);
       const action = { label: "apply tags" };
       let result = false;
       if (typeof this.runInboxRoutedCommit === "function") {
@@ -91252,8 +91927,8 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     }
   }
 
-  async writeTaskCardTagsPlan(edits, skips, model, isCurrent = () => true) {
-    if (!isCurrent()) return false;
+  // Edits by note, in draft order. An edit without a path goes to `skips`.
+  groupTaskCardTagsEdits(edits, skips = []) {
     const defaultPath = typeof this.filePath === "string" ? this.filePath : "";
     const groups = new Map();
     for (const edit of edits) {
@@ -91267,11 +91942,97 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       if (!groups.has(path)) groups.set(path, []);
       groups.get(path).push(edit);
     }
+    return groups;
+  }
+
+  // One reader per card: the footer, the card and the recheck scan each note
+  // version once.
+  taskCardTodoReader() {
+    if (!this.taskCardTodoRead) this.taskCardTodoRead = agentTodoReaderForApp(this.app);
+    return this.taskCardTodoRead;
+  }
+
+  async readTaskCardTagsNote(path) {
+    const editor = this.taskCardTagsEditorForPath(path);
+    if (editor && typeof editor.getValue === "function") return String(editor.getValue() || "");
+    try {
+      const { vault } = this.app;
+      const file = vault.getAbstractFileByPath(path);
+      return file ? String(await vault.read(file)) : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  // Ask about the notes as they are now, before any of them is written. A
+  // note that cannot be read or placed gets no approval, so the write below
+  // reports it as changed.
+  async confirmTaskCardTagsTodos(edits) {
+    const splices = [];
+    if (taskCardTagsArmingEdits(edits).length > 0) {
+      for (const [path, group] of this.groupTaskCardTagsEdits(edits)) {
+        if (taskCardTagsArmingEdits(group).length === 0) continue;
+        const content = await this.readTaskCardTagsNote(path);
+        const splice = content === null ? null : taskCardTagsSplice(content, path, group);
+        if (splice) splices.push(splice);
+      }
+    }
+    const todos = await agentTodoConfirm(this.app, taskCardTagsTodoRequest(splices), {
+      openingKeys: ["Enter"],
+      read: this.taskCardTodoReader(),
+    });
+    if (!todos.confirmed) this.focusTaskCardDraft();
+    return todos;
+  }
+
+  focusTaskCardDraft() {
+    try {
+      if (this.pickerOpen && this.inputEl) this.inputEl.focus();
+    } catch (_error) {
+      // The draft is still there without focus.
+    }
+  }
+
+  // Runs on the exact bytes about to land. A TODO that arrived after the
+  // check, on a counted task or a clean one, sends the note back as changed.
+  taskCardTagsTodosHold(splice, approval) {
+    return taskCardTagsArmingEdits(splice.written).length === 0 ||
+      agentTodoVerify(this.app, approval, taskCardTagsTodoRequest([splice]), this.taskCardTodoReader());
+  }
+
+  // What the draft would arm, for the footer. Unknown shows nothing.
+  taskCardTagsTodoSummary(model) {
+    try {
+      const splices = [];
+      const edits = taskCardTagsActionableEdits(model && model.editPlan);
+      if (taskCardTagsArmingEdits(edits).length === 0) return "";
+      const targets = Array.isArray(model._targets) ? model._targets : [];
+      for (const [path, group] of this.groupTaskCardTagsEdits(edits)) {
+        const arming = taskCardTagsArmingEdits(group);
+        if (arming.length === 0) continue;
+        const editor = this.taskCardTagsEditorForPath(path);
+        const target = targets[arming[0].targetIndex];
+        const content = editor && typeof editor.getValue === "function"
+          ? String(editor.getValue() || "")
+          : target ? target.noteText : "";
+        const splice = taskCardTagsSplice(content, path, group);
+        if (splice) splices.push(splice);
+      }
+      return agentTodoSummary(agentTodoReview(taskCardTagsTodoRequest(splices), this.taskCardTodoReader()));
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  async writeTaskCardTagsPlan(edits, skips, model, isCurrent = () => true, approval = null) {
+    if (!isCurrent()) return false;
+    const defaultPath = typeof this.filePath === "string" ? this.filePath : "";
+    const groups = this.groupTaskCardTagsEdits(edits, skips);
     const written = [];
     let stale = false;
     for (const [path, group] of groups) {
       if (!isCurrent()) return false;
-      const result = await this.writeTaskCardTagsNote(path, group, isCurrent);
+      const result = await this.writeTaskCardTagsNote(path, group, isCurrent, approval);
       if (!isCurrent() || (result && result.reason === "late")) {
         return false;
       }
@@ -91300,39 +92061,22 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     return true;
   }
 
-  async writeTaskCardTagsNote(path, group, isCurrent = () => true) {
+  async writeTaskCardTagsNote(path, group, isCurrent = () => true, approval = null) {
     const editor = this.taskCardTagsEditorForPath(path);
     if (editor && typeof editor.getValue === "function") {
-      return this.writeTaskCardTagsEditorNote(editor, path, group);
+      return this.writeTaskCardTagsEditorNote(editor, path, group, approval);
     }
     if (!isCurrent()) return { status: "failed", reason: "late" };
-    return await this.writeTaskCardTagsVaultNote(path, group, isCurrent);
+    return await this.writeTaskCardTagsVaultNote(path, group, isCurrent, approval);
   }
 
-  writeTaskCardTagsEditorNote(editor, path, group) {
+  writeTaskCardTagsEditorNote(editor, path, group, approval = null) {
     const content = String(editor.getValue() || "");
-    const split = typeof splitMarkdownContent === "function"
-      ? splitMarkdownContent(content)
-      : { lines: content.split(/\r?\n/), lineEnding: content.includes("\r\n") ? "\r\n" : "\n" };
-    const nextLines = split.lines.slice();
-    const claimed = new Set();
-    const written = [];
-    for (const edit of group) {
-      const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
-      if (index < 0) {
-        return { status: "stale" };
-      }
-      claimed.add(index);
-      nextLines[index] = edit.after;
-      written.push({
-        ...edit,
-        path,
-        line: index,
-        before: edit.before,
-        after: edit.after,
-      });
+    const splice = taskCardTagsSplice(content, path, group);
+    if (!splice || !this.taskCardTagsTodosHold(splice, approval)) {
+      return { status: "stale" };
     }
-    const nextContent = nextLines.join(split.lineEnding);
+    const { nextContent, written } = splice;
     if (nextContent === content) {
       return { status: "ok", written: [] };
     }
@@ -91355,7 +92099,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     return { status: "ok", written };
   }
 
-  async writeTaskCardTagsVaultNote(path, group, isCurrent = () => true) {
+  async writeTaskCardTagsVaultNote(path, group, isCurrent = () => true, approval = null) {
     const app = this.app || (this.plugin && this.plugin.app) || null;
     const vault = app && app.vault;
     const file = vault && typeof vault.getAbstractFileByPath === "function"
@@ -91372,33 +92116,15 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
         written = [];
         return data;
       }
-      const content = String(data || "");
-      const split = typeof splitMarkdownContent === "function"
-        ? splitMarkdownContent(content)
-        : { lines: content.split(/\r?\n/), lineEnding: content.includes("\r\n") ? "\r\n" : "\n" };
-      const nextLines = split.lines.slice();
-      const claimed = new Set();
-      const applied = [];
-      for (const edit of group) {
-        const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
-        if (index < 0) {
-          status = "stale";
-          written = [];
-          return data;
-        }
-        claimed.add(index);
-        nextLines[index] = edit.after;
-        applied.push({
-          ...edit,
-          path,
-          line: index,
-          before: edit.before,
-          after: edit.after,
-        });
+      const splice = taskCardTagsSplice(String(data || ""), path, group);
+      if (!splice || !this.taskCardTagsTodosHold(splice, approval)) {
+        status = "stale";
+        written = [];
+        return data;
       }
       status = "ok";
-      written = applied;
-      return nextLines.join(split.lineEnding);
+      written = splice.written;
+      return splice.nextContent;
     });
     if (!isCurrent()) {
       return { status: "failed", reason: "late" };
@@ -91885,10 +92611,20 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
     if (!model) {
       return false;
     }
+    // The TODO card comes before every other step, so a card that is declined
+    // writes nothing, routes nothing and leaves the review where it is.
+    const generation = this.taskCardTagsStageGeneration;
+    const todos = await this.confirmTaskCardTagsTodos(taskCardTagsActionableEdits(model.editPlan));
+    if (!todos.confirmed || this.taskCardTagsStageModel !== model ||
+        !this.taskCardTagsStageIsActive(generation)) {
+      return false;
+    }
     const draftKey = JSON.stringify(
       (model.editPlan || []).map((edit) => [edit.path, edit.line, edit.before, edit.after]),
     );
-    if (model.confirmArmed && this.taskCardTagsConfirmNonce !== draftKey) {
+    // An approved card already named every task, so it stands in for the
+    // second Enter of a batch.
+    if (model.confirmArmed && !todos.asked && this.taskCardTagsConfirmNonce !== draftKey) {
       this.taskCardTagsConfirmNonce = draftKey;
       new Notice("Adds an agent tag on several tasks · press Enter again to confirm");
       this.applyOptions({ footerHints: this.taskCardTagsFooterHints(model) });
@@ -91903,7 +92639,7 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
       new Notice("Tags commit is unavailable");
       return false;
     }
-    return await this.applyTaskCardTagsDraft(model.editPlan, { model });
+    return await this.applyTaskCardTagsDraft(model.editPlan, { model, todos });
   }
 
   ensureTaskCardTagsFooter() {
@@ -92015,6 +92751,13 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
         continue;
       }
       el.createDiv({ cls: "bob-task-card-tags-consequence", text: clause });
+    }
+    const todoSummary = this.taskCardTagsTodoSummary(model);
+    if (todoSummary) {
+      el.createDiv({
+        cls: "bob-task-card-tags-consequence is-todo",
+        text: `${todoSummary} · Bob asks before arming`,
+      });
     }
     if (model.linePreview && typeof model.linePreview.text === "string") {
       const previewEl = el.createDiv({
@@ -92226,7 +92969,10 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       new Notice(recipe.message);
       return false;
     }
-    this.taskCardDelegateSource = { contents, recipe, target: resolved.target };
+    this.taskCardDelegateSource = {
+      contents, recipe, target: resolved.target,
+      todos: this.taskCardDelegateTodoText(contents, resolved.target),
+    };
     this.taskCardDelegatePending = null;
     const generation = (this.taskCardDelegateStageGeneration || 0) + 1;
     this.taskCardDelegateStageGeneration = generation;
@@ -92282,6 +93028,40 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         );
       });
     return false;
+  }
+
+  // The task's TODOs as it stands, armed or not. Unknown shows nothing.
+  taskCardDelegateTodoText(contents, target) {
+    try {
+      const task = this.taskCardTodoReader()(contents).find(({ line }) => line === target.line + 1);
+      if (!task || task.count === 0) return "";
+      return task.count === null
+        ? "⚠ This task may have TODOs"
+        : `⚠ ${agentTodoCountLabel(task.count)} in this task`;
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  // Asks about the whole block the preset would leave, recipe included. The
+  // task's line keeps its number: a recipe only ever goes beneath it.
+  // `openingKey` is the key that is still down, or null after a click.
+  async confirmTaskCardDelegateTodos(plan, openingKey) {
+    const { contents, target } = this.taskCardDelegateSource;
+    const path = target.path || this.filePath || "";
+    const at = { path, line: target.line + 1 };
+    const todos = await agentTodoConfirm(this.app, {
+      gesture: "arm",
+      before: { [path]: contents },
+      after: { [path]: plan.updated },
+      targets: [{ before: at, after: at }],
+    }, {
+      openingKeys: openingKey ? [openingKey] : [],
+      recipe: plan.confirm ? { before: plan.before, after: plan.after } : null,
+      read: this.taskCardTodoReader(),
+    });
+    if (!todos.confirmed) this.focusTaskCardDraft();
+    return todos;
   }
 
   taskCardDelegateHighlightedMode() {
@@ -92492,6 +93272,12 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
         text: banner.detail,
       });
     }
+    if (this.taskCardDelegateSource.todos) {
+      bannerEl.createDiv({
+        cls: "bob-task-card-delegate-todos",
+        text: this.taskCardDelegateSource.todos,
+      });
+    }
     const pending = this.taskCardDelegatePending;
     if (pending) {
       for (const [label, text] of [["Before", pending.plan.before], ["After", pending.plan.after]]) {
@@ -92611,10 +93397,10 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     });
   }
 
-  confirmTaskCardDelegateItem(item) {
+  confirmTaskCardDelegateItem(item, openingKey = null) {
     return runPickerLatchedGesture(
       this,
-      () => this.commitTaskCardDelegateSelection(item),
+      () => this.commitTaskCardDelegateSelection(item, openingKey),
       {
         onError: () =>
           new Notice("Could not delegate the task — see the console"),
@@ -92622,7 +93408,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     );
   }
 
-  async commitTaskCardDelegateSelection(item) {
+  async commitTaskCardDelegateSelection(item, openingKey = null) {
     const state = this.taskCardDelegateStageState;
     if (!state || this.stage !== "value") {
       return false;
@@ -92665,12 +93451,16 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       new Notice(plan.message);
       return false;
     }
-    if (plan.confirm && !pending) {
+    const generation = this.taskCardDelegateStageGeneration;
+    const todos = await this.confirmTaskCardDelegateTodos(plan, openingKey);
+    if (!todos.confirmed || !this.taskCardDelegateStageIsActive(generation) ||
+        this.taskCardDelegatePending !== pending) return false;
+    // The TODO card showed the recipe change too, so it is reviewed.
+    if (plan.confirm && !pending && !todos.asked) {
       this.taskCardDelegatePending = { item: targetItem, plan };
       this.showTaskCardDelegateStage();
       return false;
     }
-    const generation = this.taskCardDelegateStageGeneration;
     const write = () => this.taskCardDelegatePending === pending &&
       this.applyTaskCardDelegatePlan(plan, generation);
     const unchanged = plan.updated === this.taskCardDelegateSource.contents;
@@ -92686,6 +93476,8 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     if (!this.taskCardDelegateStageIsActive(generation)) return false;
     const { contents } = this.taskCardDelegateSource;
     const editor = this.editor;
+    // The TODO check and the recipe review both read `contents`. Any edit
+    // since then, a new TODO included, needs a fresh look.
     if (editor.getValue() !== contents) {
       new Notice("Note changed. Reopen the card.");
       return false;
@@ -92825,7 +93617,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
       }
       const selected =
         (this.visibleItems && this.visibleItems[this.selectedIndex]) || null;
-      void this.confirmTaskCardDelegateItem(selected);
+      void this.confirmTaskCardDelegateItem(selected, key);
       return true;
     }
     if (
@@ -92855,7 +93647,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
             this.renderResults();
           }
         }
-        void this.confirmTaskCardDelegateItem(modeRow);
+        void this.confirmTaskCardDelegateItem(modeRow, key);
       }
       return true;
     }
@@ -115681,6 +116473,7 @@ function createDependencyNavApi(plugin) {
     blocks: createBlocksNavApi(plugin),
     relations: createRelationsNavApi(plugin),
     mailCloseGuard: createMailCloseGuardApi(plugin),
+    agentTodoGuard: createAgentTodoGuardApi(plugin),
     walkMode: createWalkModeApi(plugin),
     openReferencePdf(path, options) {
       if (!plugin || typeof plugin.openReferencePdfPath !== "function") {
@@ -178816,6 +179609,19 @@ Object.assign(module.exports.helpers, {
   mailCloseTargetsFromCloseIdentities,
   confirmMailCloseForPlugin,
   confirmMailCloseForApp,
+});
+// ---- src/733a-agent-todo-exports.js ----
+Object.assign(module.exports.helpers, {
+  agentTodoCardCopy,
+  agentTodoTaskTitle,
+  agentTodoLineHasTag,
+  agentTodoLineArms,
+  agentTodoReader,
+  agentTodoReview,
+  agentTodoReviewFromReport,
+  agentTodoSummary,
+  AgentTodoCardModal,
+  createAgentTodoGuardApi,
 });
 // ---- src/734-nav-task-settle-exports.js ----
 Object.assign(module.exports.helpers, {

@@ -917,6 +917,7 @@ function createDependencyNavApi(plugin) {
     blocks: createBlocksNavApi(plugin),
     relations: createRelationsNavApi(plugin),
     mailCloseGuard: createMailCloseGuardApi(plugin),
+    agentTodoGuard: createAgentTodoGuardApi(plugin),
     walkMode: createWalkModeApi(plugin),
     openReferencePdf(path, options) {
       if (!plugin || typeof plugin.openReferencePdfPath !== "function") {

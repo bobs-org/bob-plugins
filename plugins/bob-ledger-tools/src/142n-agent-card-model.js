@@ -45,6 +45,7 @@ const AGENT_CARD_ACTIONS = Object.freeze([
   Object.freeze({ id: "open-note", key: "o", label: "Open note" }),
   Object.freeze({ id: "close", key: "esc", label: "Close" }),
 ]);
+const AGENT_CARD_ACCEPT_EMAIL_LABEL = "Accept";
 const AGENT_CARD_HINT = "o open note · h history · esc close";
 const AGENT_CARD_ACTION_STATES = Object.freeze({
   accept: Object.freeze(["review", "review_thin"]),
@@ -322,6 +323,19 @@ function agentCardModel(facts, context) {
   } catch (error) {
     return null;
   }
+}
+
+// The same card once its task is known to be a Gmail Task. Accept leaves that
+// task open, so the button and the hint stop promising to close it.
+function agentCardEmailTaskModel(model) {
+  const actions = Object.freeze(model.actions.map((action) =>
+    action.id === "accept" ? Object.freeze({ ...action, label: AGENT_CARD_ACCEPT_EMAIL_LABEL }) : action));
+  return Object.freeze({
+    ...model,
+    emailTask: true,
+    actions,
+    hint: model.cardActionsEnabled ? agentCardActionHint(actions) : model.hint,
+  });
 }
 
 function agentCardHistoryResult(state, entries, earlier) {

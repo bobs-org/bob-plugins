@@ -40173,6 +40173,7 @@ const AGENT_CARD_ACTIONS = Object.freeze([
   Object.freeze({ id: "open-note", key: "o", label: "Open note" }),
   Object.freeze({ id: "close", key: "esc", label: "Close" }),
 ]);
+const AGENT_CARD_ACCEPT_EMAIL_LABEL = "Accept";
 const AGENT_CARD_HINT = "o open note · h history · esc close";
 const AGENT_CARD_ACTION_STATES = Object.freeze({
   accept: Object.freeze(["review", "review_thin"]),
@@ -40450,6 +40451,19 @@ function agentCardModel(facts, context) {
   } catch (error) {
     return null;
   }
+}
+
+// The same card once its task is known to be a Gmail Task. Accept leaves that
+// task open, so the button and the hint stop promising to close it.
+function agentCardEmailTaskModel(model) {
+  const actions = Object.freeze(model.actions.map((action) =>
+    action.id === "accept" ? Object.freeze({ ...action, label: AGENT_CARD_ACCEPT_EMAIL_LABEL }) : action));
+  return Object.freeze({
+    ...model,
+    emailTask: true,
+    actions,
+    hint: model.cardActionsEnabled ? agentCardActionHint(actions) : model.hint,
+  });
 }
 
 function agentCardHistoryResult(state, entries, earlier) {
@@ -238237,9 +238251,14 @@ function agentCardDecodeVerbResponse(stdout, stderr, exitCode) {
   };
 }
 
-function agentCardActionNotice(action, result) {
+// `emailTask` is true when the card knows the run's task is a Gmail Task.
+function agentCardActionNotice(action, result, emailTask) {
   if (result && result.ok) {
-    if (action === "accept") return "Accepted and closed.";
+    if (action === "accept") {
+      if (result.report && result.report.task_left_open) return "Accepted. The email task is still open.";
+      // A repeated accept leaves the task open too, but does not report it.
+      return emailTask ? "Accepted." : "Accepted and closed.";
+    }
     if (action === "request-changes") return "Changes requested.";
     if (action === "drop") return "Dropped.";
   }
@@ -238247,8 +238266,10 @@ function agentCardActionNotice(action, result) {
   if (code === "agent_refused") return "Ask Bryan to settle agent work.";
   if (code === "state_conflict") return "This run changed. Reopen the card and try again.";
   if (code === "question_answer_required") return "File this question's answer first: close it in its note.";
+  if (code === "mail_close_confirmation_required") return "Close the email task under this one first, then accept again.";
   if (action === "request-changes" && code === "invalid_value") return "Feedback must be 1–2,000 characters.";
-  const label = action === "accept" ? "Accept & close" : action === "request-changes" ? "Request changes" : "Drop";
+  const acceptLabel = emailTask ? AGENT_CARD_ACCEPT_EMAIL_LABEL : "Accept & close";
+  const label = action === "accept" ? acceptLabel : action === "request-changes" ? "Request changes" : "Drop";
   return `${label} could not finish. Try again.`;
 }
 
@@ -238623,13 +238644,13 @@ class AgentCardModal extends AgentCardModalBase {
         cardActionsEnabled: this.cardActionsEnabled,
       });
       if (!model) return false;
-      this.model = model;
+      this.model = this.model && this.model.emailTask ? agentCardEmailTaskModel(model) : model;
       this.agentCardWaitingForMetadata = false;
       this.agentCardActionPending = false;
       const content = this.contentEl;
       const doc = this.agentCardDoc();
       if (content && typeof content.empty === "function") content.empty();
-      this.cardEl = buildAgentCardElement(doc, model);
+      this.cardEl = buildAgentCardElement(doc, this.model);
       if (content && this.cardEl && typeof content.appendChild === "function") content.appendChild(this.cardEl);
       if (this.history) this.setHistory(this.history);
       try {
@@ -238652,6 +238673,20 @@ class AgentCardModal extends AgentCardModalBase {
       if (!path) return false;
       this.close();
       void Promise.resolve(workspace.openLinkText(path, this.sourcePath, false)).catch(() => {});
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // Relabel Accept in place, so focus and a pressed button keep their state.
+  setEmailTask() {
+    try {
+      if (this.closed || !this.cardEl) return false;
+      this.model = agentCardEmailTaskModel(this.model);
+      const button = this.cardEl.querySelector(`button[${AGENT_CARD_ACTION_ATTR}="accept"]`);
+      if (button) button.querySelector(".bob-agent-card-action-label").textContent = AGENT_CARD_ACCEPT_EMAIL_LABEL;
+      this.cardEl.querySelector(".bob-agent-card-hint").textContent = this.model.hint;
       return true;
     } catch (error) {
       return false;
@@ -238919,6 +238954,7 @@ class BobLedgerToolsAgentCardMixin {
       this.agentCardModal = modal;
       modal.open();
       modal.historyRead = this.agentCardReadHistory(modal, file);
+      modal.emailTaskRead = this.agentCardReadEmailTask(modal, file);
       return modal;
     } catch (error) {
       return null;
@@ -238963,7 +238999,7 @@ class BobLedgerToolsAgentCardMixin {
     } catch (_error) {
       result = { ok: false, code: "spawn-failed" };
     }
-    try { new Notice(agentCardActionNotice(action, result)); } catch (_error) {}
+    try { new Notice(agentCardActionNotice(action, result, Boolean(modal.model.emailTask))); } catch (_error) {}
     modal.agentCardActionFinished(Boolean(result && result.ok));
     return result || { ok: false, code: "spawn-failed" };
   }
@@ -238979,18 +239015,39 @@ class BobLedgerToolsAgentCardMixin {
     return ok === true;
   }
 
+  // Where the run's task is now, as `{ path, text, line, blockId }` with a
+  // 1-based line (0 when the note no longer holds it). Throws when unreadable.
+  async agentCardBoundTask(file) {
+    const { task } = agentCardFactsFromFrontmatter(this.app.metadataCache.getFileCache(file).frontmatter);
+    const [, linkpath, blockId] = /^\[\[([^\][|#]+)#\^([A-Za-z0-9-]+)(?:\|[^\][]*)?\]\]$/.exec(task);
+    const note = this.app.metadataCache.getFirstLinkpathDest(linkpath, file.path);
+    const text = await this.app.vault.read(note);
+    const line = text.split(/\r\n?|\n/).findIndex((row) => pomodoroThemeTrailingBlockId(row) === blockId) + 1;
+    return { path: note.path, text, line, blockId };
+  }
+
   // The run's task when it is a question, or null. An unreadable task is left
   // to bob, which refuses an unfiled question itself.
   async agentCardQuestionLocator(file) {
     try {
-      const { task } = agentCardFactsFromFrontmatter(this.app.metadataCache.getFileCache(file).frontmatter);
-      const [, linkpath, blockId] = /^\[\[([^\][|#]+)#\^([A-Za-z0-9-]+)(?:\|[^\][]*)?\]\]$/.exec(task);
-      const note = this.app.metadataCache.getFirstLinkpathDest(linkpath, file.path);
-      const text = await this.app.vault.read(note);
-      const line = text.split(/\r\n?|\n/).findIndex((row) => pomodoroThemeTrailingBlockId(row) === blockId) + 1;
-      return this.answerCardQuestion({ path: note.path, text, line }) ? `${note.path}#^${blockId}` : null;
+      const { path, text, line, blockId } = await this.agentCardBoundTask(file);
+      return this.answerCardQuestion({ path, text, line }) ? `${path}#^${blockId}` : null;
     } catch (_error) {
       return null;
+    }
+  }
+
+  // Relabels Accept when the run's task is a Gmail Task. A task that cannot be
+  // read keeps the usual label. Resolves to whether the label changed.
+  async agentCardReadEmailTask(modal, file) {
+    try {
+      if (!modal.agentCardHasAction("accept")) return false;
+      const { path, text, line } = await this.agentCardBoundTask(file);
+      const lines = text.split(/\r\n?|\n/);
+      const wires = line ? this.gmailTaskWiresForRow(lines[line - 1], lines, line - 1, path) : [];
+      return wires.length > 0 && modal.setEmailTask();
+    } catch (_error) {
+      return false;
     }
   }
 

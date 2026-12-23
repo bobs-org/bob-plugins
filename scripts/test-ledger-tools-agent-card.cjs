@@ -241,7 +241,7 @@ function makeDom() {
   return doc;
 }
 
-// A fake app whose vault records every call; the card may only cachedRead.
+// A fake app whose vault records every call; the card may only read.
 function fakeApp(notes, doc) {
   const calls = [];
   const files = new Map(Object.keys(notes).map((notePath) => [notePath, { path: notePath }]));
@@ -270,6 +270,11 @@ function fakeApp(notes, doc) {
       cachedRead(file) {
         calls.push(["cachedRead", file.path]);
         return Promise.resolve(notes[file.path] && notes[file.path].text);
+      },
+      read(file) {
+        calls.push(["read", file.path]);
+        const text = notes[file.path].text;
+        return typeof text === "string" ? Promise.resolve(text) : Promise.reject(new Error("unreadable"));
       },
     },
     workspace: {
@@ -956,6 +961,101 @@ test("AC-card-11e: Notices use the safe copy and never echo private markers", as
   refused.close();
 });
 
+// --- Email tasks -------------------------------------------------------------
+
+const RUN_PATH = "agents/2026/sase-1yx.9.md";
+const MAIL_LINK = "[[mail/2026/invoice|Made-up invoice]]";
+
+// An open card, with actions on, for a run in review whose task note is
+// `rows` (or cannot be read). `reply` is bob's `[stdout, exit code]`.
+async function emailCard(rows, reply) {
+  noticeCalls.length = 0;
+  const app = fakeApp({
+    [RUN_PATH]: { frontmatter: { ...DISPATCH, state: "review", task: "[[work#^email]]" }, text: NOTE_TEXT },
+    "work.md": { text: rows && rows.join("\n") },
+    "mail/2026/invoice.md": { frontmatter: { type: "[[mail]]", gmail_thread_id: "thread-1" } },
+    "ref/invoice.md": { frontmatter: { type: "[[ref]]" } },
+  }, makeDom());
+  const plugin = cardPlugin(app);
+  plugin.agentCardActionsEnabled = () => true;
+  plugin.agentCardSpawnJson = async (args, decode) => decode(JSON.stringify(reply[0]), "", reply[1]);
+  const card = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  await card.historyRead;
+  await card.emailTaskRead;
+  const accept = () => card.cardEl.querySelector(`button[${h.AGENT_CARD_ACTION_ATTR}="accept"]`);
+  return {
+    app,
+    card,
+    label: () => accept().querySelector(".bob-agent-card-action-label").textContent,
+    hint: () => card.cardEl.querySelector(".bob-agent-card-hint").textContent,
+    async accept() {
+      card.agentCardAction("accept");
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+  };
+}
+
+test("AC-card-17: the button reads Accept only when the bound task is a Gmail Task", async () => {
+  for (const [why, ...rows] of [
+    ["a link on the line", "# Work", `- [/] #task Answer ${MAIL_LINK} ^email`],
+    ["a task that is only a link", `- [ ] #task ${MAIL_LINK} ^email`],
+    ["a link-only child bullet", "- [/] #task Answer the invoice ^email", `\t- ${MAIL_LINK}`],
+    ["a Done email task", `- [x] #task Answer ${MAIL_LINK} ^email`],
+  ]) {
+    const { app, card, label, hint } = await emailCard(rows);
+    assert.equal(label(), "Accept", why);
+    assert.match(hint(), /^↵ accept · /, why);
+    assert.equal(app.calls.filter((call) => call[0] === "read").length, 1, "one read of the task's note per open");
+    card.close();
+  }
+  for (const [why, ...rows] of [
+    ["an ordinary task", "- [/] #task Fix it ^email"],
+    ["a link to another kind of note", "- [/] #task Read [[ref/invoice]] ^email"],
+    ["a prose mention in a child", "- [/] #task Fix it ^email", `\t- see ${MAIL_LINK} for why`],
+    ["another task's email", "- [/] #task Fix it ^email", `- [ ] #task Answer ${MAIL_LINK} ^other`],
+    ["a task that is gone", `- [/] #task Answer ${MAIL_LINK} ^moved`],
+  ]) {
+    const { card, label, hint } = await emailCard(rows);
+    assert.equal(label(), "Accept & close", why);
+    assert.match(hint(), /^↵ accept & close · /, why);
+    card.close();
+  }
+  const unreadable = await emailCard(null);
+  assert.equal(unreadable.label(), "Accept & close", "an unreadable task keeps the usual label");
+  unreadable.card.close();
+  assert.equal(unreadable.card.setEmailTask(), false, "a late read never touches a closed card");
+});
+
+test("AC-card-18: Accept says what it did with the email task", async () => {
+  const email = [`- [/] #task Answer ${MAIL_LINK} ^email`];
+  const accepted = { ok: true, changed: true, state: "accepted", task_changed: false };
+  const refused = (code) => [{ ok: false, error: { code, message: "ZX9Q_CARD_RESPONSE_PRIV" } }, 2];
+  for (const [why, rows, reply, notice] of [
+    ["an open email task", email, [{ ...accepted, task_left_open: "gmail" }, 0], "Accepted. The email task is still open."],
+    ["an email task the card could not read", null, [{ ...accepted, task_left_open: "gmail" }, 0], "Accepted. The email task is still open."],
+    ["a run already accepted elsewhere", email, [{ ...accepted, changed: false }, 0], "Accepted."],
+    ["an ordinary task", ["- [/] #task Fix it ^email"], [{ ...accepted, task_changed: true }, 0], "Accepted and closed."],
+    ["an email task under an ordinary one", ["- [/] #task Fix it ^email"], refused("mail_close_confirmation_required"),
+      "Close the email task under this one first, then accept again."],
+    ["a failure names the button", email, refused("vault_error"), "Accept could not finish. Try again."],
+  ]) {
+    const at = await emailCard(rows, reply);
+    await at.accept();
+    assert.deepEqual(noticeCalls, [notice], why);
+    assert.equal(at.card.agentCardActionPending, reply[0].ok, "only a refused card can be used again at once");
+    at.card.close();
+  }
+});
+
+test("AC-card-19: a card that repaints in review keeps the Accept label", async () => {
+  const at = await emailCard([`- [/] #task Answer ${MAIL_LINK} ^email`], [{ ok: true, task_left_open: "gmail" }, 0]);
+  await at.accept();
+  at.app.emitMetadataChanged(RUN_PATH);
+  assert.equal(at.card.agentCardWaitingForMetadata, false);
+  assert.equal(at.label(), "Accept");
+  at.card.close();
+});
+
 test("AC-card-12: the command opens the card for the agent link under the caret", () => {
   const plugin = cardPlugin({});
   const commands = [];
@@ -1021,7 +1121,7 @@ test("AC-card-14: styles.css: stacked actions on narrow widths, forced colors, n
 
 test("AC-card-15: docs describe the card actions and default-off switch", () => {
   const doc = fs.readFileSync(path.join(DOCS, "agent-chips.md"), "utf8").replace(/\s+/g, " ");
-  for (const phrase of ["Agent Card", "Open agent card", "Host-attested", "Agent says", "Check it", "History", "Open note", "Accept & close", "Request changes", "Drop", "agent_card.actions: true", "Checking visibility"]) {
+  for (const phrase of ["Agent Card", "Open agent card", "Host-attested", "Agent says", "Check it", "History", "Open note", "Accept & close", "**Accept**", "The email task is still open.", "Request changes", "Drop", "agent_card.actions: true", "Checking visibility"]) {
     assert.ok(doc.indexOf(phrase) !== -1, `docs mention ${phrase}`);
   }
 });

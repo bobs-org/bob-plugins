@@ -416,11 +416,19 @@ The card is a 20-second read of one run, top to bottom:
    stay view-only. Without a visibility key, the modal says **Checking
    visibility** and keeps Send disabled.
    Nothing an agent wrote is ever a link or an action.
+
+   On an [email task](https://bobs-org.github.io/agents/#accept-email) the button
+   reads **Accept**, because accepting settles the run and leaves the task open.
+   The notice then says so: "Accepted. The email task is still open." Accepting an
+   ordinary task closes the tasks embedded under it too. If one of those is an
+   email task, nothing changes and the notice asks you to close that one first.
 6. **History** (`h`), collapsed: the managed region's timeline, oldest
    first, up to the newest 30 events.
 
 The card reads the metadata cache plus one `vault.cachedRead` per open, for
-History. Actions call only the corresponding `bob agents` verb; the card
+History. When it offers Accept, it also reads the task's note once, to tell
+whether the task is an email; if it cannot, the button keeps **Accept & close**.
+Actions call only the corresponding `bob agents` verb; the card
 waits for the metadata cache before repainting, with no polling. A missing
 or damaged note opens a card that says so instead of guessing. Forced colors
 keep the pill outlined and Agent says dashed, reduced motion stays off, and

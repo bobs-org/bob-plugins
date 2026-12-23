@@ -7,6 +7,9 @@
 //     scripts/obsidian-conflicts-e2e.cjs --out /tmp/bob-conflicts-look
 "use strict";
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
 const { AREA, CTRL, PLUGIN, keyboard, run, shoot, tasks } = require("./obsidian-conflicts-e2e-lib.cjs");
 const shared = require("./obsidian-record-card-e2e.cjs");
 
@@ -58,7 +61,7 @@ const LOOK = `(() => {
     notices: Array.from(document.querySelectorAll(".notice"), (el) => el.textContent),
   };
 })()`;
-async function scenarios(client, { read, list, write: writeIn, git: gitIn, loseTasks }) {
+async function scenarios(client, { at, env, read, list, write: writeIn, git: gitIn, sync, push, loseTasks }) {
   const write = (note, text) => writeIn("vault", note, text);
   const git = (...args) => gitIn("vault", ...args);
   const { press, keys } = keyboard(client);
@@ -148,6 +151,34 @@ async function scenarios(client, { read, list, write: writeIn, git: gitIn, loseT
   assert.equal(list().counts.open, 0);
   assert.match(read("beds.canvas"), /theirs/);
   pass("x keeps the file, and then nothing red is left");
+
+  // Sync stops on a merge it cannot commit. Nothing is in conflict, and still
+  // it is red, until the merge is finished and a sync has gone through.
+  const hook = path.join(at("vault"), ".git/hooks/pre-commit");
+  fs.writeFileSync(hook, "#!/bin/sh\nif test -f .git/MERGE_HEAD; then exit 1; fi\nexit 0\n", { mode: 0o755 });
+  sync();
+  gitIn("peer", "pull", "-q", "--no-edit");
+  writeIn("peer", "today.md", "[[shed#^oil-hinges]] and [[shed#^paint-door]]\n");
+  push("peer");
+  write("shed.md", read("shed.md").replace("Both doors", "Both doors, twice"));
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    assert.equal(spawnSync(process.env.BOB_BIN, ["vault-sync"], { env, cwd: at("vault") }).status, 1);
+  }
+  assert.deepEqual([list().sync.state, list().counts.open], ["halted", 0]);
+  await client.evaluate(`${PLUGIN}.source.refresh()`);
+  await look("the alarm of a stopped sync", ({ chip }) => chip === "Sync stopped");
+  await keys("]", "c");
+  view = await card("why sync stopped", ({ heading }) => /Sync stopped$/.test(heading));
+  assert.equal(view.choice, "Check again⏎", "there is nothing to answer");
+  await show("halted");
+  await press("q");
+  await look("still red", ({ card: isOpen, chip }) => !isOpen && chip === "Sync stopped");
+  fs.rmSync(hook);
+  git("commit", "-q", "--no-edit");
+  sync();
+  await client.evaluate(`${PLUGIN}.source.refresh()`);
+  await look("no alarm once sync runs", ({ chip }) => chip === null);
+  pass("a stopped sync is red with nothing open, and clears when it runs again");
 
   // ]c u after the card closed, then restore and land on the line.
   await client.evaluate('document.querySelectorAll(".notice").forEach((el) => el.click())');

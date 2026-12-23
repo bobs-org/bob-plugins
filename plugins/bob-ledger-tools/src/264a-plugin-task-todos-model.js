@@ -139,16 +139,22 @@ function taskTodoRecipeItems(texts, fence) {
   return items;
 }
 
-// `agent_tags::line_tags`: a live `#agent` on the task's own line. Code spans
-// and Markdown links hide a tag; near misses and retired spellings never arm.
+// `agent_tags::line_tags`: a live `#agent` on the task's own line. Code spans,
+// Markdown links, and wikilinks hide a tag, because a link's label can be the
+// subject of a stranger's email. Near misses and retired spellings never arm.
 function taskTodoHasAgentTag(line) {
   if (!/#agent/i.test(line)) return false;
   let shown = "";
   for (let at = 0; at < line.length; ) {
     let end = -1;
+    let filler = " ";
     if (line[at] === "`") {
       const run = taskTodoRunLength(line, at, "`");
       end = taskTodoCodeClose(line, at + run, run);
+    } else if (line.startsWith("[[", at) && line.includes("]]", at + 2)) {
+      end = line.indexOf("]]", at + 2) + 2;
+      // Not a space: a tag glued to the link stays glued, as bob reads it.
+      filler = "x";
     } else if (line[at] === "[") {
       const link = /^\[[^\]]*\]\([^)]*\)/.exec(line.slice(at));
       if (link) end = at + link[0].length;
@@ -157,7 +163,7 @@ function taskTodoHasAgentTag(line) {
       shown += line[at];
       at += 1;
     } else {
-      shown += " ".repeat(end - at);
+      shown += filler.repeat(end - at);
       at = end;
     }
   }

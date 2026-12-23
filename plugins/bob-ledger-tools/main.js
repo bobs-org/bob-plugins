@@ -222652,16 +222652,22 @@ function taskTodoRecipeItems(texts, fence) {
   return items;
 }
 
-// `agent_tags::line_tags`: a live `#agent` on the task's own line. Code spans
-// and Markdown links hide a tag; near misses and retired spellings never arm.
+// `agent_tags::line_tags`: a live `#agent` on the task's own line. Code spans,
+// Markdown links, and wikilinks hide a tag, because a link's label can be the
+// subject of a stranger's email. Near misses and retired spellings never arm.
 function taskTodoHasAgentTag(line) {
   if (!/#agent/i.test(line)) return false;
   let shown = "";
   for (let at = 0; at < line.length; ) {
     let end = -1;
+    let filler = " ";
     if (line[at] === "`") {
       const run = taskTodoRunLength(line, at, "`");
       end = taskTodoCodeClose(line, at + run, run);
+    } else if (line.startsWith("[[", at) && line.includes("]]", at + 2)) {
+      end = line.indexOf("]]", at + 2) + 2;
+      // Not a space: a tag glued to the link stays glued, as bob reads it.
+      filler = "x";
     } else if (line[at] === "[") {
       const link = /^\[[^\]]*\]\([^)]*\)/.exec(line.slice(at));
       if (link) end = at + link[0].length;
@@ -222670,7 +222676,7 @@ function taskTodoHasAgentTag(line) {
       shown += line[at];
       at += 1;
     } else {
-      shown += " ".repeat(end - at);
+      shown += filler.repeat(end - at);
       at = end;
     }
   }
@@ -225452,11 +225458,15 @@ const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
 
 const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
 
+// Code spans and wikilinks, whichever opens first. bob ignores a tag inside
+// either: a link's label can be the subject of a stranger's email.
+const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)[^`]+\1|\[\[.*?\]\]/g;
+
 // An armed task carries an agent tag on its own line. Tolerant of the
 // punctuation capture and the Task Card allow around a tag.
 function taskSaseOwnerArmed(ownerText) {
   try {
-    const text = String(ownerText == null ? "" : ownerText);
+    const text = String(ownerText == null ? "" : ownerText).replace(TASK_SASE_TAG_HIDDEN_SPANS, "x");
     if (!text) return false;
     return /(?:^|[\s(\[{])#agent(?:_plan|_research)?(?=$|[\s)\]},.;:!?])/i.test(text);
   } catch (_error) {

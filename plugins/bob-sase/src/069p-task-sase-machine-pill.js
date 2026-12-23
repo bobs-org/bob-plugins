@@ -27,11 +27,15 @@ const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
 
 const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
 
+// Code spans and wikilinks, whichever opens first. bob ignores a tag inside
+// either: a link's label can be the subject of a stranger's email.
+const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)[^`]+\1|\[\[.*?\]\]/g;
+
 // An armed task carries an agent tag on its own line. Tolerant of the
 // punctuation capture and the Task Card allow around a tag.
 function taskSaseOwnerArmed(ownerText) {
   try {
-    const text = String(ownerText == null ? "" : ownerText);
+    const text = String(ownerText == null ? "" : ownerText).replace(TASK_SASE_TAG_HIDDEN_SPANS, "x");
     if (!text) return false;
     return /(?:^|[\s(\[{])#agent(?:_plan|_research)?(?=$|[\s)\]},.;:!?])/i.test(text);
   } catch (_error) {

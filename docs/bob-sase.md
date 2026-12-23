@@ -12,7 +12,7 @@ Bob SASE connects task-owned SASE blocks to the local language server in Obsidia
 | --- | --- |
 | Name | Bob SASE |
 | ID | `bob-sase` |
-| Version | 0.3.0 |
+| Version | 0.3.1 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Connect task-owned SASE blocks to the local SASE language server. |

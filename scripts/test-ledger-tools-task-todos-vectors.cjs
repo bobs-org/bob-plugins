@@ -95,6 +95,27 @@ test("a reader that throws makes the scan null, never a short count", () => {
   }
 });
 
+// The cases of bob-cli's `line_tags_skip_wikilinks_but_not_the_tags_around_them`.
+test("a tag inside a wikilink never arms a task, and one beside it does", () => {
+  const armed = (line) => scan([line, "\t- TODO: ask"])[0].armed;
+  for (const line of [
+    "- [ ] #task Read [[mail/a|Ask #agent to pay]]",
+    "- [ ] #task Read [[mail/a|Pay now #agent]]",
+    "- [ ] #task Read [[mail/a|#agent]] and [[b| #agent ]]",
+    "- [ ] #task Read [[notes #agent list]]",
+    "- [ ] #task Read ![[mail/a|Ask #agent to pay]]",
+    "- [ ] #task Read [[mail/a|Fix `x` then #agent go]]",
+    "- [ ] #task Read [[mail/a|It`s time to #agent go]]",
+    "- [ ] #task Read [[mail/a|`[[` then #agent go]]",
+    "- [ ] #task Glued [[mail/a]]#agent",
+  ]) {
+    assert.equal(armed(line), false, line);
+    assert.equal(armed(`${line} #agent ^id`), true, line);
+  }
+  assert.equal(armed("- [ ] #task Never closed [[mail/a #agent"), true);
+  assert.equal(armed("- [ ] #task Code `[[` #agent `]]`"), true);
+});
+
 test("a long body is kept whole beside its excerpt", () => {
   const body = "word ".repeat(60).trim();
   const [item] = scan(["- [ ] #task Long", `\t- TODO: ${body}`])[0].items;

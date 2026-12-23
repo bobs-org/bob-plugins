@@ -773,6 +773,20 @@ test("card machine pills name the fence machine, ghost the default, and warn on 
   assert.ok(taskSaseOwnerArmed(armed));
   assert.ok(taskSaseOwnerArmed("- [ ] #task Fix me (#agent_plan)"));
   assert.equal(taskSaseOwnerArmed(idle), false);
+  // An email's subject is a link label, so a stranger can write it.
+  for (const line of [
+    "- [ ] #task Read [[mail/a|Ask #agent to pay]]",
+    "- [ ] #task Read ![[mail/a|#agent_plan]] and [[b| (#agent) ]]",
+    "- [ ] #task Read [[mail/a|Fix `x` then #agent go]]",
+    "- [ ] #task Read [[mail/a|`[[` then #agent go]]",
+    "- [ ] #task Say ` #agent ` in code",
+    "- [ ] #task Glued [[mail/a]]#agent",
+  ]) {
+    assert.equal(taskSaseOwnerArmed(line), false, line);
+    assert.equal(taskSaseOwnerArmed(`${line} #agent ^id`), true, line);
+  }
+  assert.ok(taskSaseOwnerArmed("- [ ] #task Never closed [[mail/a #agent"));
+  assert.ok(taskSaseOwnerArmed("- [ ] #task Code `[[` #agent `]]`"));
   assert.deepEqual(taskSaseMachinesNormalize({ machines: [{ name: "Apollo", label: "x", color: "blue" }] }).invalid, true);
   assert.deepEqual(taskSaseMachinesNormalize({ machines: [{ name: "solo", label: "x", color: "teal" }] }).invalid, true);
   assert.deepEqual(taskSaseMachinesNormalize({ machines: "apollo" }).invalid, true);

@@ -406,6 +406,7 @@
   "241tpa-plugin-cabinet-snapshots-subject-rows.js",
   "241tq-plugin-cabinet-snapshot-sheet.js",
   "241tqa-plugin-snapshot-inert-markdown.js",
+  "241tqaa-plugin-inert-document.js",
   "241tqb-plugin-snapshot-version-sheet.js",
   "241tr-plugin-cabinet-snapshot-changes.js",
   "241trb-plugin-snapshot-version-changes.js",

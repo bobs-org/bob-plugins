@@ -21253,6 +21253,36 @@ button.bob-prose-snapshot-sheet-chip { cursor: pointer; }
 .bob-snapshot-inert-embed { color: var(--text-muted); font-style: italic; }
 .bob-snapshot-inert-properties { margin: 0 0 0.75em; }
 .bob-snapshot-inert-properties > summary { color: var(--text-muted); font-size: 0.9em; cursor: pointer; }
+/* The same page showing a long document, such as a plan under review. */
+.bob-snapshot-inert-document { overflow-wrap: anywhere; }
+.bob-snapshot-inert-document .is-nested { margin-inline-start: calc(var(--bob-snapshot-inert-depth) * 1.4em + 0.15em); }
+.bob-snapshot-inert-li-text { flex: 1; min-width: 0; }
+.bob-snapshot-inert-document .bob-snapshot-inert-li { margin: 0.25em 0; }
+.bob-snapshot-inert-document .bob-snapshot-inert-li + :not(.bob-snapshot-inert-li) { margin-top: 0.5em; }
+/* A marker whose item opens with a quote or callout sits beside that box. */
+.bob-snapshot-inert-document .bob-snapshot-inert-li.is-lead { height: 0; margin: 0; }
+.bob-snapshot-inert-document .bob-snapshot-inert-li.is-lead > * { position: relative; top: 0.4em; }
+.bob-snapshot-inert-target { color: var(--text-muted); font-size: 0.9em; }
+.bob-snapshot-inert-table-box { max-width: 100%; margin: 0 0 0.9em; overflow-x: auto; }
+.bob-snapshot-inert-table-box:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.bob-snapshot-inert-table-box table { min-width: 100%; margin: 0; border-collapse: collapse; line-height: 1.45; overflow-wrap: normal; }
+.bob-snapshot-inert-table-box th,
+.bob-snapshot-inert-table-box td { min-width: 5em; padding: 0.35em 0.6em; border: 1px solid var(--background-modifier-border); text-align: start; vertical-align: top; }
+.bob-snapshot-inert-table-box th { background: var(--background-secondary); font-weight: 600; }
+.bob-snapshot-inert-table-box .is-center { text-align: center; }
+.bob-snapshot-inert-table-box .is-right { text-align: end; }
+.bob-snapshot-inert-callout { margin: 0 0 0.9em; padding: 0.5em 0.9em; border: 1px solid var(--background-modifier-border); border-inline-start-width: 4px; border-radius: 6px; }
+.bob-snapshot-inert-callout-title { display: flex; flex-wrap: wrap; gap: 0 0.7em; margin: 0 0 0.2em; font-size: 0.9em; }
+.bob-snapshot-inert-callout-type,
+.bob-snapshot-inert-callout-branch { font-weight: 600; }
+.bob-snapshot-inert-callout-branch { font-family: var(--font-monospace); }
+.bob-snapshot-inert-callout-state { color: var(--text-muted); }
+.bob-snapshot-inert-document .bob-snapshot-inert-quote > :last-child,
+.bob-snapshot-inert-callout > :last-child { margin-bottom: 0; }
+/* The selected branch: a word, a solid edge, and a tint. The other: a word, a
+   dashed edge, and quieter text. */
+.bob-snapshot-inert-callout.is-selected { border-color: var(--interactive-accent); background: color-mix(in srgb, var(--interactive-accent) 8%, transparent); }
+.bob-snapshot-inert-callout.is-unselected { border-style: dashed; border-inline-start-style: solid; color: var(--text-muted); }
 .bob-snapshot-contents,
 .bob-snapshot-records { display: grid; gap: 0.6em; }
 .bob-snapshot-records-summary,

@@ -180397,6 +180397,9 @@ function cabinetSnapshotsOpenVersion(plugin, path, data, version) {
 // code), a task is a glyph with no checkbox to toggle, an embed is a labelled
 // placeholder rather than the live note, and a link shows its text exactly as
 // written: nothing resolves, navigates, or rewrites it.
+//
+// A long document, such as a plan, reads better with more layout. Those rules
+// are options, off by default; SNAPSHOT_INERT_DOCUMENT in 241tqaa names them.
 const SNAPSHOT_INERT_TASKS = Object.freeze({
   " ": ["☐", "open task"],
   x: ["☑", "done task"],
@@ -180442,23 +180445,33 @@ function snapshotInertLinkText(inner) {
   return shown || target.trim();
 }
 
-function snapshotInertAppendInline(doc, parent, text) {
+function snapshotInertAppendInline(doc, parent, text, options = {}) {
   const source = String(text ?? "");
   // A fresh scanner per call: emphasis recurses into its own text.
-  const pattern = new RegExp(SNAPSHOT_INERT_INLINE.source, "g");
+  const pattern = new RegExp((options.keepText ? SNAPSHOT_INERT_INLINE_STRICT : SNAPSHOT_INERT_INLINE).source, "g");
   let at = 0;
   for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
     if (match.index > at) parent.appendChild(doc.createTextNode(source.slice(at, match.index)));
     at = match.index + match[0].length;
     if (match[2] !== undefined) {
-      parent.appendChild(snapshotInertEl(doc, "code", "bob-snapshot-inert-code", match[2]));
+      parent.appendChild(snapshotInertEl(doc, "code", "bob-snapshot-inert-code", options.keepText ? snapshotInertCodeText(match[2]) : match[2]));
+    } else if (match[15] !== undefined) {
+      parent.appendChild(doc.createTextNode(match[15]));
     } else if (match[3] !== undefined || match[4] !== undefined) {
+      if (options.neutral) {
+        snapshotInertAppendTargeted(doc, parent, match, options);
+        continue;
+      }
       const name = match[3] !== undefined ? snapshotInertLinkText(match[3]) : (match[4] || match[5] || "image");
       const embed = snapshotInertEl(doc, "span", "bob-snapshot-inert-embed", `⧉ ${name}`);
       embed.setAttribute("title", `Embedded ${match[0]} — not shown live in a kept version`);
       embed.setAttribute("data-inert", "embed");
       parent.appendChild(embed);
     } else if (match[6] !== undefined || match[7] !== undefined) {
+      if (options.neutral) {
+        snapshotInertAppendTargeted(doc, parent, match, options);
+        continue;
+      }
       const wiki = match[6] !== undefined;
       const link = snapshotInertEl(doc, "span", "bob-snapshot-inert-link", wiki ? snapshotInertLinkText(match[6]) : match[7]);
       link.setAttribute("title", wiki ? match[0] : match[8]);
@@ -180469,7 +180482,7 @@ function snapshotInertAppendInline(doc, parent, text) {
       const tag = match[9] !== undefined || match[10] !== undefined ? "strong"
         : match[11] !== undefined ? "del" : match[12] !== undefined ? "mark" : "em";
       const node = snapshotInertEl(doc, tag, "");
-      snapshotInertAppendInline(doc, node, inner);
+      snapshotInertAppendInline(doc, node, inner, options);
       parent.appendChild(node);
     }
   }
@@ -180478,14 +180491,15 @@ function snapshotInertAppendInline(doc, parent, text) {
 }
 
 // Obsidian hides a trailing block id in reading view; so does this page.
-function snapshotInertLine(line) {
-  return String(line).replace(/\s+\^[A-Za-z0-9-]+\s*$/, "");
+function snapshotInertLine(line, options = {}) {
+  return options.keepText ? String(line) : String(line).replace(/\s+\^[A-Za-z0-9-]+\s*$/, "");
 }
 
-function snapshotInertAppendLines(doc, parent, lines) {
+function snapshotInertAppendLines(doc, parent, lines, options = {}) {
+  if (options.join) return snapshotInertAppendJoined(doc, parent, lines, options);
   lines.forEach((line, index) => {
     if (index) parent.appendChild(doc.createElement("br"));
-    snapshotInertAppendInline(doc, parent, snapshotInertLine(line));
+    snapshotInertAppendInline(doc, parent, snapshotInertLine(line, options), options);
   });
   return parent;
 }
@@ -180496,28 +180510,34 @@ function snapshotInertIndent(text) {
   return width;
 }
 
-function snapshotInertCodeBlock(doc, info, lines) {
+function snapshotInertCodeBlock(doc, info, lines, options = {}) {
   const language = String(info || "").trim().split(/\s+/)[0].toLowerCase();
   const block = snapshotInertEl(doc, "div", "bob-snapshot-inert-fence");
   if (SNAPSHOT_INERT_QUERY_LANGUAGES.includes(language)) {
     block.classList?.add?.("is-query");
-    block.appendChild(snapshotInertEl(doc, "p", "bob-snapshot-inert-caption", `${language} query · not run in a kept version`));
+    block.appendChild(snapshotInertEl(doc, "p", "bob-snapshot-inert-caption",
+      options.neutral ? `${language} · shown as text, not run` : `${language} query · not run in a kept version`));
   }
   const pre = snapshotInertEl(doc, "pre", "bob-snapshot-inert-pre");
   const code = snapshotInertEl(doc, "code", "", lines.join("\n"));
-  if (language) code.setAttribute("data-language", language);
+  if (language && !options.neutral) code.setAttribute("data-language", language);
   pre.appendChild(code);
   block.appendChild(pre);
   return block;
 }
 
-function snapshotInertListItem(doc, match) {
-  const depth = Math.min(8, Math.ceil(snapshotInertIndent(match[1]) / 4));
+// One list item with its marker. Returns it with the text still to append.
+function snapshotInertListItem(doc, match, depth, options = {}) {
   const item = snapshotInertEl(doc, "p", "bob-snapshot-inert-li");
   item.setAttribute("data-depth", String(depth));
   item.setAttribute("style", `--bob-snapshot-inert-depth: ${depth}`);
-  let rest = match[3];
-  const task = /^\[(.)\](?:\s+|$)([\s\S]*)$/.exec(rest);
+  const task = /^\[(.)\](?:\s+|$)([\s\S]*)$/.exec(match[3]);
+  const numbered = /^\d/.test(match[2]);
+  if (!task || (options.keepText && numbered)) {
+    const bullet = snapshotInertEl(doc, "span", "bob-snapshot-inert-bullet", numbered ? match[2] : "•");
+    if (!options.keepText || !numbered) bullet.setAttribute("aria-hidden", "true");
+    item.appendChild(bullet);
+  }
   if (task) {
     const [glyph, label] = SNAPSHOT_INERT_TASKS[task[1]] || [`[${task[1]}]`, `task marked ${task[1]}`];
     const mark = snapshotInertEl(doc, "span", "bob-snapshot-inert-task", glyph);
@@ -180525,15 +180545,137 @@ function snapshotInertListItem(doc, match) {
     mark.setAttribute("data-task", task[1]);
     item.appendChild(mark);
     item.setAttribute("data-task", task[1]);
-    rest = task[2];
-  } else {
-    const marker = /^\d/.test(match[2]) ? match[2] : "•";
-    const bullet = snapshotInertEl(doc, "span", "bob-snapshot-inert-bullet", marker);
-    bullet.setAttribute("aria-hidden", "true");
-    item.appendChild(bullet);
   }
-  snapshotInertAppendInline(doc, item, snapshotInertLine(rest));
-  return item;
+  return { item, rest: task ? task[2] : match[3] };
+}
+
+// Lines of Markdown as inert blocks under `parent`. `level` counts the quotes
+// and callouts around them.
+function snapshotInertAppendBlocks(doc, parent, lines, options = {}, level = 0) {
+  const nesting = options.join ? snapshotInertNesting() : null;
+  const layered = (options.join || options.callouts) && level < SNAPSHOT_INERT_MAX_LEVEL;
+  const quoteLine = layered ? /^ *>/ : /^\s{0,3}>/;
+  // Text still collecting lines: a paragraph, or an item when lines are joined.
+  let open = null;
+  let listOpen = false;
+  const flush = () => {
+    if (open) snapshotInertAppendLines(doc, open.node, open.lines, options);
+    open = null;
+    listOpen = false;
+  };
+  const place = (node, indent) => {
+    const depth = nesting ? nesting.blockAt(indent) : 0;
+    if (depth) {
+      node.classList.add("is-nested");
+      node.setAttribute("style", `--bob-snapshot-inert-depth: ${depth}`);
+    }
+    return parent.appendChild(node);
+  };
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const indent = snapshotInertIndent(/^\s*/.exec(line)[0]);
+    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+    // Backticks later on the line make it inline code, not a fence.
+    if (fence && !(options.keepText && fence[1][0] === "`" && fence[2].includes("`"))) {
+      flush();
+      const code = [];
+      const close = new RegExp(`^\\s*${fence[1][0] === "`" ? "`" : "~"}{${fence[1].length},}\\s*$`);
+      for (index += 1; index < lines.length && !close.test(lines[index]); index += 1) {
+        code.push(nesting ? snapshotInertDedent(lines[index], indent) : lines[index]);
+      }
+      place(snapshotInertCodeBlock(doc, fence[2], code, options), indent);
+      continue;
+    }
+    if (!line.trim()) {
+      flush();
+      continue;
+    }
+    const heading = (options.keepText ? /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/ : /^(#{1,6})\s+(.*?)\s*#*\s*$/).exec(line);
+    if (heading) {
+      flush();
+      const node = snapshotInertEl(doc, `h${heading[1].length}`, "bob-snapshot-inert-heading");
+      place(snapshotInertAppendInline(doc, node, snapshotInertLine(heading[2], options), options), indent);
+      options.headings?.push({ level: heading[1].length, text: node.textContent, el: node });
+      continue;
+    }
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+      flush();
+      place(doc.createElement("hr"), indent);
+      continue;
+    }
+    const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
+    if (item && !(nesting && open && nesting.wraps(item, indent))) {
+      flush();
+      const depth = nesting ? nesting.itemAt(item, indent) : Math.min(8, Math.ceil(indent / 4));
+      const { item: node, rest } = snapshotInertListItem(doc, item, depth, options);
+      parent.appendChild(node);
+      if (layered && /^>/.test(rest)) {
+        // The item opens with a quote or callout: draw it beside the marker.
+        node.classList.add("is-lead");
+        lines[index] = " ".repeat(nesting ? nesting.textColumn() : 0) + rest;
+        index -= 1;
+      } else if (nesting) {
+        const text = snapshotInertEl(doc, "span", "bob-snapshot-inert-li-text");
+        node.appendChild(text);
+        open = { node: text, lines: [rest] };
+      } else {
+        snapshotInertAppendInline(doc, node, snapshotInertLine(rest, options), options);
+        listOpen = true;
+      }
+      continue;
+    }
+    if (quoteLine.test(line)) {
+      flush();
+      const quoted = [];
+      for (; index < lines.length && quoteLine.test(lines[index]); index += 1) {
+        quoted.push(lines[index].replace(/^\s*>\s?/, ""));
+      }
+      index -= 1;
+      if (layered) {
+        for (const node of snapshotInertQuotes(doc, quoted, options, level)) place(node, indent);
+      } else {
+        const quote = snapshotInertEl(doc, "blockquote", "bob-snapshot-inert-quote");
+        quote.appendChild(snapshotInertAppendLines(doc, snapshotInertEl(doc, "p", "bob-snapshot-inert-p"), quoted, options));
+        place(quote, indent);
+      }
+      continue;
+    }
+    const table = options.tables ? snapshotInertTableAt(lines, index) : null;
+    if (table) {
+      flush();
+      place(snapshotInertTable(doc, table, options), indent);
+      index = table.end - 1;
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      flush();
+      const rows = [];
+      for (; index < lines.length && /^\s*\|.*\|\s*$/.test(lines[index]); index += 1) rows.push(lines[index]);
+      index -= 1;
+      place(snapshotInertEl(doc, "pre", "bob-snapshot-inert-pre bob-snapshot-inert-table", rows.join("\n")), indent);
+      continue;
+    }
+    if (nesting && !open) {
+      const code = snapshotInertIndentedCodeAt(lines, index, nesting.codeIndent(indent));
+      if (code) {
+        place(snapshotInertCodeBlock(doc, "", code.lines, options), indent);
+        index = code.end - 1;
+        continue;
+      }
+    }
+    // An indented line under a list item continues that item.
+    const last = parent.children ? parent.children[parent.children.length - 1] : parent.lastChild;
+    if (listOpen && /^\s+\S/.test(line) && last?.classList?.contains?.("bob-snapshot-inert-li")) {
+      last.appendChild(doc.createElement("br"));
+      snapshotInertAppendInline(doc, last, snapshotInertLine(line.trim(), options), options);
+      continue;
+    }
+    listOpen = false;
+    if (!open) open = { node: place(snapshotInertEl(doc, "p", "bob-snapshot-inert-p"), indent), lines: [] };
+    open.lines.push(line);
+  }
+  flush();
+  return parent;
 }
 
 // Kept Markdown as an inert page: properties, headings, paragraphs, lists,
@@ -180548,85 +180690,297 @@ function snapshotInertRender(doc, markdown, options = {}) {
     details.appendChild(snapshotInertEl(doc, "pre", "bob-snapshot-inert-pre", frontmatter));
     page.appendChild(details);
   }
-  const lines = body.split("\n");
-  let paragraph = [];
-  let listOpen = false;
-  const flush = () => {
-    if (paragraph.length) page.appendChild(snapshotInertAppendLines(doc, snapshotInertEl(doc, "p", "bob-snapshot-inert-p"), paragraph));
-    paragraph = [];
+  return snapshotInertAppendBlocks(doc, page, body.split("\n"), options);
+}
+// ---- src/241tqaa-plugin-inert-document.js ----
+// The inert page's options for a long document, such as the plan an agent
+// wants reviewed. `snapshotInertDocument` turns them all on. The note version
+// sheet uses none of them.
+//
+// Every option keeps the page inert: text nodes only, nothing runs, loads,
+// resolves, or navigates.
+const SNAPSHOT_INERT_DOCUMENT = Object.freeze({
+  // Hard-wrapped lines flow into one paragraph or list item, and a block
+  // inside a list item is indented with it.
+  join: true,
+  tables: true,
+  callouts: true,
+  // Nothing the author can see in Obsidian goes missing: a trailing `^word`
+  // stays, a line that starts with inline triple backticks is not a fence,
+  // and `2 ** 3`, `x == y`, and `*.py` are not emphasis.
+  keepText: true,
+  // Captions do not mention kept versions, and link targets are page text.
+  // Beyond a decision's id and branch, no document text enters an attribute.
+  neutral: true,
+});
+const SNAPSHOT_INERT_MAX_LEVEL = 8;
+
+// SNAPSHOT_INERT_INLINE with the same groups, plus 15, an escaped character.
+// Marks must hug their text and stand clear of words. Code inside them may
+// contain the mark itself. No pattern reads past the next mark of its kind, so
+// a long page of unclosed marks still draws quickly.
+const SNAPSHOT_INERT_INLINE_STRICT = (() => {
+  const marked = (mark, char, not = "") =>
+    `(?<![\\w${char}])${mark}(?![\\s${char}]${not})((?:\`[^\`\\n]*\`|\\\\.|[^${char}\\n\`\\\\])+?)(?<!\\s)${mark}(?![\\w${char}])`;
+  // A link target may hold one level of parentheses.
+  const target = (count) => `\\(((?:[^()\\n]|\\([^()\\n]*\\))${count})\\)`;
+  return new RegExp([
+    "(?<!(?<!\\\\)`)(`+)(?!`)([\\s\\S]*?[^`])\\1(?!`)", // 1-2 inline code
+    "!\\[\\[([^[\\]\\n]+)\\]\\]", // 3 wiki embed
+    `!\\[([^[\\]\\n]*)\\]${target("*")}`, // 4-5 Markdown embed
+    "\\[\\[([^[\\]\\n]+)\\]\\]", // 6 wikilink
+    `\\[([^[\\]\\n]+)\\]${target("+")}`, // 7-8 Markdown link
+    marked("\\*\\*", "*"), // 9 bold
+    marked("__", "_", "|\\w+__"), // 10 bold, but `__init__` is a name
+    marked("~~", "~"), // 11 strike
+    marked("==", "=", "|\\W"), // 12 highlight, but `==|` is code
+    marked("\\*", "*"), // 13 italic
+    marked("_", "_"), // 14 italic
+    "\\\\([!-/:-@\\[-`{-~])", // 15 escaped character
+  ].join("|"), "g");
+})();
+
+// One space inside each end of a code span only separates its backticks.
+function snapshotInertCodeText(text) {
+  return /^ .*[^ ].* $/s.test(text) ? text.slice(1, -1) : text;
+}
+
+// A link or embed with its target beside it, when its text does not say it.
+function snapshotInertAppendTargeted(doc, parent, match, options) {
+  const wiki = match[3] ?? match[6];
+  const isEmbed = match[3] !== undefined || match[4] !== undefined;
+  const target = (wiki !== undefined ? wiki.split("|")[0] : match[5] ?? match[8]).trim();
+  const shown = wiki !== undefined ? snapshotInertLinkText(wiki) : (match[4] ?? match[7]) || target || "image";
+  const node = snapshotInertEl(doc, "span", isEmbed ? "bob-snapshot-inert-embed" : "bob-snapshot-inert-link", isEmbed ? "⧉ " : "");
+  node.setAttribute("data-inert", isEmbed ? "embed" : "link");
+  if (isEmbed) node.setAttribute("title", "Shown as text, not loaded");
+  if (match[7] !== undefined) snapshotInertAppendInline(doc, node, shown, options);
+  else node.appendChild(doc.createTextNode(shown));
+  parent.appendChild(node);
+  if (target && target !== shown) parent.appendChild(snapshotInertEl(doc, "span", "bob-snapshot-inert-target", ` (${target})`));
+}
+
+// Hard-wrapped lines as flowing text. Two trailing spaces still break a line,
+// and each link definition keeps its own.
+function snapshotInertAppendJoined(doc, parent, lines, options) {
+  let text = "";
+  lines.forEach((raw, index) => {
+    const line = snapshotInertLine(raw, options).trim();
+    if (index && (/ {2}$/.test(lines[index - 1]) || /^\[[^\]]+\]:\s/.test(line))) {
+      snapshotInertAppendInline(doc, parent, text, options);
+      parent.appendChild(doc.createElement("br"));
+      text = line;
+    } else {
+      text += `${text ? " " : ""}${line}`;
+    }
+  });
+  return snapshotInertAppendInline(doc, parent, text, options);
+}
+
+// Where blocks sit inside list items: the column each open item's text starts
+// at. A line belongs to the deepest item whose text it reaches.
+function snapshotInertNesting() {
+  const columns = [];
+  const settle = (indent) => {
+    while (columns.length && indent < columns[columns.length - 1]) columns.pop();
+    return Math.min(SNAPSHOT_INERT_MAX_LEVEL, columns.length);
   };
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    const fence = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence) {
-      flush();
-      listOpen = false;
-      const code = [];
-      const close = new RegExp(`^\\s*${fence[1][0] === "`" ? "`" : "~"}{${fence[1].length},}\\s*$`);
-      for (index += 1; index < lines.length && !close.test(lines[index]); index += 1) code.push(lines[index]);
-      page.appendChild(snapshotInertCodeBlock(doc, fence[2], code));
-      continue;
-    }
-    if (!line.trim()) {
-      flush();
-      listOpen = false;
-      continue;
-    }
-    const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
-    if (heading) {
-      flush();
-      listOpen = false;
-      const node = snapshotInertEl(doc, `h${heading[1].length}`, "bob-snapshot-inert-heading");
-      page.appendChild(snapshotInertAppendInline(doc, node, snapshotInertLine(heading[2])));
-      continue;
-    }
-    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
-      flush();
-      listOpen = false;
-      page.appendChild(doc.createElement("hr"));
-      continue;
-    }
-    const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (item) {
-      flush();
-      listOpen = true;
-      page.appendChild(snapshotInertListItem(doc, item));
-      continue;
-    }
-    if (/^\s{0,3}>/.test(line)) {
-      flush();
-      listOpen = false;
-      const quoted = [];
-      for (; index < lines.length && /^\s{0,3}>/.test(lines[index]); index += 1) {
-        quoted.push(lines[index].replace(/^\s{0,3}>\s?/, ""));
-      }
-      index -= 1;
-      const quote = snapshotInertEl(doc, "blockquote", "bob-snapshot-inert-quote");
-      quote.appendChild(snapshotInertAppendLines(doc, snapshotInertEl(doc, "p", "bob-snapshot-inert-p"), quoted));
-      page.appendChild(quote);
-      continue;
-    }
-    if (/^\s*\|.*\|\s*$/.test(line)) {
-      flush();
-      listOpen = false;
-      const rows = [];
-      for (; index < lines.length && /^\s*\|.*\|\s*$/.test(lines[index]); index += 1) rows.push(lines[index]);
-      index -= 1;
-      page.appendChild(snapshotInertEl(doc, "pre", "bob-snapshot-inert-pre bob-snapshot-inert-table", rows.join("\n")));
-      continue;
-    }
-    // An indented line under a list item continues that item.
-    const last = page.children ? page.children[page.children.length - 1] : page.lastChild;
-    if (listOpen && /^\s+\S/.test(line) && last?.classList?.contains?.("bob-snapshot-inert-li")) {
-      last.appendChild(doc.createElement("br"));
-      snapshotInertAppendInline(doc, last, snapshotInertLine(line.trim()));
-      continue;
-    }
-    listOpen = false;
-    paragraph.push(line);
+  return {
+    blockAt: settle,
+    textColumn: () => columns[columns.length - 1] ?? 0,
+    itemAt(item, indent) {
+      const depth = settle(indent);
+      const gap = /^\s*/.exec(item[0].slice(item[1].length + item[2].length))[0].length;
+      columns.push(indent + item[2].length + (gap > 4 ? 1 : gap));
+      return depth;
+    },
+    // Wrapped text that happens to start with a number, such as "in\n2026. We".
+    wraps: (item, indent) => /^\d/.test(item[2]) && Number.parseInt(item[2], 10) !== 1 &&
+      indent >= (columns[columns.length - 1] ?? 0),
+    codeIndent: (indent) => {
+      settle(indent);
+      return (columns[columns.length - 1] ?? 0) + 4;
+    },
+  };
+}
+
+function snapshotInertDedent(line, width) {
+  let at = 0;
+  for (let column = 0; column < width && /[ \t]/.test(line[at] || ""); at += 1) column += line[at] === "\t" ? 4 : 1;
+  return line.slice(at);
+}
+
+// Code marked only by its indent, as `{ lines, end }`, or null.
+function snapshotInertIndentedCodeAt(lines, start, width) {
+  const reaches = (line) => snapshotInertIndent(/^\s*/.exec(line)[0]) >= width;
+  if (!reaches(lines[start])) return null;
+  let end = start + 1;
+  for (let index = end; index < lines.length && (!lines[index].trim() || reaches(lines[index])); index += 1) {
+    if (lines[index].trim()) end = index + 1;
   }
-  flush();
-  return page;
+  return { lines: lines.slice(start, end).map((line) => snapshotInertDedent(line, width)), end };
+}
+
+// ---- Tables ----
+
+// One row's cells. `\|` is a pipe in a cell, and so is any pipe in a code span
+// when `spans` is set.
+function snapshotInertCells(line, spans) {
+  const source = line.trim().replace(/^\|/, "");
+  const pattern = spans ? /\\\||\||(?<!`)(`+)(?!`)(?:.*?[^`])\1(?!`)/g : /\\\||\|/g;
+  const cells = [];
+  let cell = "";
+  let at = 0;
+  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+    cell += source.slice(at, match.index);
+    at = match.index + match[0].length;
+    if (match[0] === "|") {
+      cells.push(cell.trim());
+      cell = "";
+    } else {
+      cell += match[0].replace(/\\\|/g, "|");
+    }
+  }
+  cell += source.slice(at);
+  // The row's closing pipe does not open another cell.
+  if (cell.trim() || !cells.length) cells.push(cell.trim());
+  return cells;
+}
+
+// The table that starts at `lines[start]` as `{ align, head, rows, end }`, or
+// null. The header sets the column count: a formatter that split a code span at
+// its pipe gives the rule and the rows too many. A row keeps any cells beyond
+// its header's, because they are text too.
+function snapshotInertTableAt(lines, start) {
+  const rule = lines[start + 1];
+  if (!lines[start].includes("|") || !rule?.includes("|") || !/^[\s|:-]+$/.test(rule)) return null;
+  const marks = snapshotInertCells(rule, false);
+  if (!marks.every((mark) => /^:?-+:?$/.test(mark))) return null;
+  // A stray backtick can hide a real cell edge. Then the plain split fits.
+  const split = (line, columns) => {
+    const cells = snapshotInertCells(line, true);
+    if (cells.length === columns) return cells;
+    const plain = snapshotInertCells(line, false);
+    return plain.length === columns ? plain : cells;
+  };
+  const head = split(lines[start], marks.length);
+  const piped = (line) => /^\s*\|.*\|\s*$/.test(line);
+  if (head.length !== marks.length && !(piped(lines[start]) && piped(rule))) return null;
+  const rows = [];
+  let end = start + 2;
+  for (; end < lines.length && lines[end].trim() && !/^\s*(?:>|#{1,6}\s|[-*+]\s|\d+[.)]\s|`{3}|~{3})/.test(lines[end]); end += 1) {
+    const cells = split(lines[end], head.length);
+    while (cells.length < head.length) cells.push("");
+    rows.push(cells);
+  }
+  const align = marks.slice(0, head.length).map((mark) => (mark.endsWith(":") ? (mark.startsWith(":") ? "is-center" : "is-right") : ""));
+  return { align, head, rows, end };
+}
+
+// A table in its own scrolling box, which the keyboard can reach.
+function snapshotInertTable(doc, { align, head, rows }, options) {
+  const box = snapshotInertEl(doc, "div", "bob-snapshot-inert-table-box");
+  box.setAttribute("tabindex", "0");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", "Table");
+  const table = box.appendChild(doc.createElement("table"));
+  const addRow = (section, tag, cells) => {
+    const row = section.appendChild(doc.createElement("tr"));
+    cells.forEach((text, column) => {
+      const cell = snapshotInertEl(doc, tag, align[column] || "");
+      if (tag === "th") cell.setAttribute("scope", "col");
+      row.appendChild(snapshotInertAppendInline(doc, cell, text, options));
+    });
+  };
+  addRow(table.appendChild(doc.createElement("thead")), "th", head);
+  const body = table.appendChild(doc.createElement("tbody"));
+  for (const cells of rows) addRow(body, "td", cells);
+  return box;
+}
+
+// ---- Quotes and callouts ----
+
+// SASE's branch header, read the way its own parser does
+// (`sase_core::plan::decisions::callout`): the id is the first word, a branch
+// needs `=` right after it, no `=` means "yes", and the rest is prose.
+function snapshotInertDecisionHeader(line) {
+  const header = /^\s*\[!decision\]\s*([^\s=]*)(.*)$/.exec(line);
+  if (!header) return null;
+  const branch = /^\s*=\s*(\S*)(.*)$/.exec(header[2]);
+  return { id: header[1], branch: branch ? branch[1] : "yes", prose: (branch ? branch[2] : header[2]).trim() };
+}
+
+// One run of quoted lines as nodes. A callout starts on the first line; a
+// decision header also starts one mid-quote, ending whatever came before it.
+function snapshotInertQuotes(doc, quoted, options, level) {
+  const groups = [];
+  quoted.forEach((line, index) => {
+    const decision = options.callouts ? snapshotInertDecisionHeader(line) : null;
+    const callout = options.callouts && !index ? /^\s*\[!([^\]]+)\][+-]?(.*)$/.exec(line) : null;
+    if (decision) groups.push({ decision, lines: [decision.prose] });
+    else if (callout) groups.push({ callout, lines: [] });
+    else if (!index) groups.push({ lines: [line] });
+    else groups[groups.length - 1].lines.push(line);
+  });
+  const nested = { ...options, headings: null };
+  return groups.map(({ decision, callout, lines }) => {
+    if (!decision && !callout) {
+      const quote = snapshotInertEl(doc, "blockquote", "bob-snapshot-inert-quote");
+      if (options.join) return snapshotInertAppendBlocks(doc, quote, lines, nested, level + 1);
+      quote.appendChild(snapshotInertAppendLines(doc, snapshotInertEl(doc, "p", "bob-snapshot-inert-p"), lines, options));
+      return quote;
+    }
+    const box = snapshotInertEl(doc, "div", "bob-snapshot-inert-callout");
+    const title = box.appendChild(snapshotInertEl(doc, "p", "bob-snapshot-inert-callout-title"));
+    if (decision) {
+      const { id, branch } = decision;
+      box.classList.add("is-decision");
+      if (id && branch) {
+        box.setAttribute("data-decision", id);
+        box.setAttribute("data-branch", branch);
+      }
+      title.appendChild(snapshotInertEl(doc, "span", "bob-snapshot-inert-callout-branch", id ? `${id} = ${branch}` : "decision"));
+      title.appendChild(snapshotInertEl(doc, "span", "bob-snapshot-inert-callout-state"));
+    } else {
+      const type = callout[1].trim();
+      title.appendChild(snapshotInertEl(doc, "span", "bob-snapshot-inert-callout-type", type.charAt(0).toUpperCase() + type.slice(1)));
+      const words = callout[2].trim();
+      if (words) snapshotInertAppendInline(doc, title.appendChild(snapshotInertEl(doc, "span", "")), words, options);
+    }
+    return snapshotInertAppendBlocks(doc, box, lines, nested, level + 1);
+  });
+}
+
+// ---- The document page ----
+
+// A document as `{ page, headings }`. `headings` holds `{ level, text, el }` in
+// page order for an outline; a heading inside a quote is not one of them.
+function snapshotInertDocument(doc, markdown, options = {}) {
+  const headings = [];
+  const page = snapshotInertRender(doc, markdown, {
+    ...options,
+    ...SNAPSHOT_INERT_DOCUMENT,
+    className: `bob-snapshot-inert-document ${options.className || ""}`.trim(),
+    headings,
+  });
+  return { page, headings };
+}
+
+// Marks each decision passage on a drawn page as selected or not. `values` maps
+// a decision id to its value: true, false, or a choice key. A passage whose
+// decision has no value stays unmarked. Only the marks change, so the reader
+// keeps its scroll position and focus.
+function snapshotInertMarkDecisions(page, values) {
+  for (const box of page.querySelectorAll("[data-decision]")) {
+    const id = box.getAttribute("data-decision");
+    const value = values && Object.prototype.hasOwnProperty.call(values, id) ? values[id] : null;
+    const branch = value === true ? "yes" : value === false ? "no" : value;
+    const mark = branch === null || branch === undefined ? "" : box.getAttribute("data-branch") === branch ? "is-selected" : "is-unselected";
+    box.classList.remove("is-selected", "is-unselected");
+    if (mark) box.classList.add(mark);
+    const state = box.querySelector(".bob-snapshot-inert-callout-state");
+    state.textContent = mark === "is-selected" ? "selected" : mark ? "not selected" : "";
+  }
 }
 // ---- src/241tqb-plugin-snapshot-version-sheet.js ----
 // Read-only version sheet for every history the shared SnapshotService lists:
@@ -314010,6 +314364,9 @@ try {
       snapshotInertRender,
       snapshotInertSplitFrontmatter,
       snapshotInertAppendInline,
+      SNAPSHOT_INERT_DOCUMENT,
+      snapshotInertDocument,
+      snapshotInertMarkDecisions,
       cabinetSnapshotsDecodeSections,
       snapshotVersionDecodeDiff,
       snapshotVersionRenderChanges,

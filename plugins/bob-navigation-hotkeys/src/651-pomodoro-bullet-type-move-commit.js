@@ -78,22 +78,29 @@ function pomodoroBulletMoveFieldWrite(api, record, plan) {
 function pomodoroBulletMoveTypePlanRows(api, preview, destinationName, options = {}) {
   const retype = options.typeMode === "retype";
   const rename = options.typeMode === "rename";
+  // Naming an entry grows its name for each question in turn, so every
+  // question sees the name so far. Ordinary tasks take the name as typed,
+  // never the type a question added to it.
+  let grown = destinationName;
   return (Array.isArray(preview && preview.records) ? preview.records : []).map((record) => {
+    const question = pomodoroRecordIsQuestion(record);
+    const destination = question && (retype || rename) ? grown : destinationName;
     let plan = null;
     try {
       plan = rename
-        ? gestureRetypeRenamePlanForTask(api, record, destinationName, options.tabPick)
+        ? gestureRetypeRenamePlanForTask(api, record, destination, options.tabPick)
         : api.planLanding({
             field: record.field,
             effective: record.effective,
             inherited: record.inherited,
-            destination: destinationName,
+            destination,
             retype,
             ...(options.tabPick && retype ? { tabPick: options.tabPick } : {}),
           });
     } catch (_error) {
       plan = null;
     }
+    if (question && plan && plan.kind === "merge") grown = plan.name;
     return Object.freeze({ record, plan });
   });
 }
@@ -167,12 +174,12 @@ function pomodoroBulletMoveTypeToast(plans, typeMode, destinationName) {
     return "";
   }
   const changed = rows.filter((item) => item.plan && (item.plan.kind === "set" || item.plan.kind === "clear"));
-  if (typeMode === "merge" && changed.length === 0) {
-    const names = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
-    return names.length === 1
-      ? ` · keeps ${names[0]}`
-      : " · keeps task types";
-  }
+  // A merge keeps every type, so only a question under MEET needs a word.
+  const keeps = pomodoroKeptQuestionsText(
+    typeMode === "merge" ? rows.filter((item) => item.plan && item.plan.kind === "keep") : rows,
+  );
+  const kept = keeps ? ` · ${keeps}` : "";
+  if (changed.length === 0 && kept) return kept;
   if (changed.length === 0) {
     const names = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
     return names.length === 1
@@ -183,15 +190,15 @@ function pomodoroBulletMoveTypeToast(plans, typeMode, destinationName) {
   const clearPlans = changed.filter((item) => item.plan.kind === "clear");
   const names = [...new Set(setPlans.map((item) => item.plan.name).filter(Boolean))];
   if (setPlans.length === changed.length && names.length === 1) {
-    return ` · ${changed.length} task${changed.length === 1 ? "" : "s"} now ${names[0]}`;
+    return ` · ${changed.length} task${changed.length === 1 ? "" : "s"} now ${names[0]}${kept}`;
   }
   if (clearPlans.length === changed.length && changed.length === 1) {
-    return " · type cleared";
+    return ` · type cleared${kept}`;
   }
   if (clearPlans.length === changed.length) {
-    return ` · ${changed.length} task types cleared`;
+    return ` · ${changed.length} task types cleared${kept}`;
   }
-  return ` · ${changed.length} task types updated`;
+  return ` · ${changed.length} task types updated${kept}`;
 }
 
 function pomodoroBulletMoveFinalDestinationName(row, keepName) {
@@ -272,10 +279,6 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
   const api = freshPreview.api;
   const typeMode = pomodoroBulletMoveTypeMode(row, options.typeMode);
   const destinationName = pomodoroBulletMoveCurrentDestinationName(row);
-  const merged = api && freshPreview.records.length > 0 && typeMode === "merge"
-    ? mergePomodoroBulletMoveTaskTypes(api, freshPreview.records, destinationName)
-    : { name: destinationName, appended: [] };
-  const finalDestinationName = pomodoroBulletMoveFinalDestinationName(row, merged.name);
   const typePlans = api
     ? pomodoroBulletMoveTypePlanRows(api, freshPreview, destinationName, {
         ...options,
@@ -283,6 +286,12 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
       })
     : [];
   const usableTypePlans = typePlans.some((item) => !item.plan) ? [] : typePlans;
+  const grownName = typeMode === "retype"
+    ? pomodoroNameGrownByQuestions(usableTypePlans, destinationName)
+    : api && freshPreview.records.length > 0
+      ? mergePomodoroBulletMoveTaskTypes(api, freshPreview.records, destinationName).name
+      : destinationName;
+  const finalDestinationName = pomodoroBulletMoveFinalDestinationName(row, grownName);
   const writes = pomodoroBulletMoveTaskWrites(
     api,
     usableTypePlans,
@@ -324,7 +333,6 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
     if (
       plan.valid &&
       row.kind === "existing" &&
-      typeMode === "merge" &&
       finalDestinationName !== destinationName
     ) {
       const lines = splitMarkdownContent(plan.after).lines;

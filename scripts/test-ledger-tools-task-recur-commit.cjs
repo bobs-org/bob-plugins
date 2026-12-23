@@ -203,6 +203,23 @@ test("close notices name the next date, recipe, and still-due suffix", () => {
   assert.match(helpers.taskRecurFormatCloseNotice({ stopped: true }, "stop", { day: "2026-12-16" }), /^Stopped repeating · Dec 16 was the last$/);
 });
 
+test("a closed occurrence keeps its answer above the new back link", async () => {
+  const answer = "\t- 🅰️ **ANSWER:** *2026-12-15 10:02* — Yes\n\t\t- with a detail\n";
+  const source = `- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16] ^teeth\n${answer}\t- a note\n`;
+  const editor = new CommitEditor(source, { line: 0, ch: 4 });
+  const { api } = makeApi(makeVault({ [PATH]: source }));
+  const closed = await api.commitClose({ editor, file: { path: PATH }, line: 0, kind: "done", clock: CLOCK });
+  assert.equal(closed.ok, true, JSON.stringify(closed));
+  assert.equal(editor.getValue(), [
+    "- [?] #task Brush teeth [repeat:: every day] [due:: 2026-12-17] [created:: 2026-12-16] ^teeth-20261217",
+    "\t- 🪢 **LINKS:** recurred from [[#^teeth]]",
+    "- [x] #task Brush teeth [closed_at:: 2026-12-16T10:35] [repeat:: every day] [due:: 2026-12-16] [completion:: 2026-12-16] ^teeth",
+    `${answer}\t- 🪢 **LINKED FROM:** [[#^teeth-20261217]] (recurred from)`,
+    "\t- a note",
+    "",
+  ].join("\n"), "the next occurrence starts without the old answer");
+});
+
 test("commitReopenReversal reverses a pristine spawn in one write", async () => {
   const source = "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16] ^teeth\n";
   const editor = new CommitEditor(source, { line: 0, ch: 4 });

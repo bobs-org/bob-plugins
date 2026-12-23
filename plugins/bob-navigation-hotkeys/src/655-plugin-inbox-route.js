@@ -23,6 +23,29 @@ function gestureRetypeFindTaskLineByBlockId(content, blockId) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+// A question whose type comes only from its note would take the destination's
+// type when it moves. `(line, sourceLine)` returns the moved line with that
+// type written on it; every other line comes back as it is.
+function noteMoveQuestionTypePin(api, options) {
+  if (!api || typeof api.effectiveTypeFor !== "function" || typeof api.setTaskTheme !== "function") {
+    return null;
+  }
+  const { sourcePath, sourceContent, destinationPath } = options;
+  return (line, sourceLine) => {
+    try {
+      if (!line.includes("#task") || api.taskThemeOf(line)?.state !== "none") return line;
+      const effective = (path, number, text) =>
+        api.effectiveTypeFor({ path, line: number, text, asIfOpen: true });
+      const before = effective(sourcePath, sourceLine + 1, sourceContent);
+      if (before?.question !== true || effective(destinationPath, 1, line)?.question === true) return line;
+      const pinned = api.setTaskTheme(line, before.theme.name);
+      return typeof pinned === "string" ? pinned : line;
+    } catch (_error) {
+      return line;
+    }
+  };
+}
+
 function planNoteMoveLedgerRelocation(plugin, options = {}) {
   const sourcePath = normalizeVaultRelativePath(options.sourcePath);
   const destinationPath = normalizeVaultRelativePath(options.destinationPath);
@@ -297,6 +320,11 @@ class BobNavigationHotkeysInboxRouteMixin {
         Array.from(snapshots, ([path, content]) => ({ path, content })),
       ),
       dailyPath,
+      pinTaskType: noteMoveQuestionTypePin(getNavigationPomodoroThemesApi(this.app), {
+        sourcePath,
+        sourceContent,
+        destinationPath,
+      }),
     });
     if (!plan.valid) {
       return { ok: false, reason: `${plan.error}; nothing was moved` };

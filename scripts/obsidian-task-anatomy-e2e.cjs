@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Real-Obsidian CDP verification of task anatomy marks (log, link, and wire
-// glyphs, the relation wrap fix, and the reference screenshot task) in an
-// owned scratch vault/profile. Never opens the live vault.
+// Real-Obsidian CDP verification of task anatomy marks (answer, log, link, and
+// wire glyphs, the relation wrap fix, the ANSWERED pill, and the reference
+// screenshot task) in an owned scratch vault/profile. Never opens the live vault.
 "use strict";
 
 const base = require("./obsidian-task-reqs-e2e.cjs");
@@ -9,7 +9,7 @@ const look = require("./obsidian-task-anatomy-look-e2e.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const GROUPS = ["look", "screenshot", "agent"];
+const GROUPS = ["look", "question", "screenshot", "agent"];
 const HELP = [
   "Usage: node scripts/obsidian-task-anatomy-e2e.cjs [OPTIONS]",
   "",
@@ -30,6 +30,9 @@ function selfTest() {
   if (look.SCREENSHOT_CASES.length !== 4) throw new Error("screenshot matrix must cover light/dark and live/reading");
   if (!look.SOURCE.includes("**REOPEN LOG**") || !look.SOURCE.includes("✉️ Mail thread")) {
     throw new Error("all-roles fixture lacks a managed log or Gmail wire row");
+  }
+  if (!look.SOURCE.includes("🅰️ **ANSWER:**") || !look.QUESTION_SOURCE.includes("[type:: QUESTION]")) {
+    throw new Error("the fixtures lack an answer or a question");
   }
   for (const label of ["DEPENDS ON:", "LINKS:", "BLOCKS:", "LINKED FROM:", "MOVED:", "Sub-projects:"]) {
     if (!look.SOURCE.includes("**" + label + "**")) throw new Error("all-roles fixture lacks the " + label + " link row");
@@ -52,6 +55,7 @@ async function main() {
   if (args.only && !GROUPS.includes(args.only)) throw new Error("--only must be one of " + GROUPS.join(", "));
   await base.runE2e(args, {
     defaultGroups: GROUPS,
+    configLines: look.QUESTION_CONFIG,
     groups: {
       look: {
         cases: look.CASES,
@@ -60,6 +64,12 @@ async function main() {
           setMode: base.setMode,
           waitFor: base.waitFor,
           args,
+        }),
+      },
+      question: {
+        cases: look.CASES.map(({ theme, mode }) => ({ name: "question " + theme + " " + mode, theme, mode })),
+        run: (client, entry) => look.runQuestion(client, entry, {
+          setDoc: base.setDoc, setMode: base.setMode, waitFor: base.waitFor, args,
         }),
       },
       agent: {

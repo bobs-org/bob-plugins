@@ -24,6 +24,7 @@ module.exports.helpers = {
   pomodoroThemeWriteExemptKeys,
   pomodoroPlanDestinationName,
   resolvePomodoroLinkThemeWrite,
+  pomodoroLinkThemeTaskContext,
   pomodoroTargetDestinationName,
   planPomodoroLinkWithTypeMerge,
   agreePomodoroLedgerPlan,

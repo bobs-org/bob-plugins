@@ -27,6 +27,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
     this.setupTaskDrawerMarks();
     this.setupTaskAnatomyMarks();
     this.setupTaskTodoMarks();
+    this.setupAnsweredPills();
     this.setupPriorityMarks();
     this.setupDateMarks();
     this.setupProgressMarks();

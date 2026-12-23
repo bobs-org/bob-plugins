@@ -184,6 +184,10 @@ function taskSplitCollectCandidates(lines, ownerLine, ownerEnd, kind) {
       }
       const drawerHeader = isDirect ? recognize_drawer_header(source, drawerOwner, index) : null;
       const classified = taskSplitClassifyChild(stripped[index], drawerHeader);
+      // Only a direct child is the answer; it stays with its question.
+      if (isDirect && taskAnswerIsLine(stripped[index])) {
+        continue;
+      }
       const drawerTitle =
         classified.kind === "drawer" ? classified.title : null;
       if (

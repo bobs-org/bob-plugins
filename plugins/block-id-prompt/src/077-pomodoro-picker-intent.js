@@ -271,7 +271,8 @@ function callPomodoroPlanLanding(planLanding, shown, inherited, destination, ret
 
 // Consequence line for the highlighted Link to today row. Enter merges by
 // default; Alt+Enter explicitly retypes. `⇥ …` appears only for a composite
-// with two or more type components. Every failure degrades to no preview.
+// with two or more type components. A question offers neither: Alt+Enter and
+// a new entry grow the name for it too. Every failure degrades to no preview.
 function describePomodoroThemeFooterPreview(input = {}) {
   try {
     const opts = input && typeof input === "object" ? input : {};
@@ -318,9 +319,9 @@ function describePomodoroThemeFooterPreview(input = {}) {
         || rowName;
       consequence = "type cleared";
       source = describePomodoroTypeFooterSource(inherited || shown, true);
-    } else if (enterPlan.kind === "container" || enterPlan.kind === "consistent") {
+    } else if (["container", "consistent", "keep"].includes(enterPlan.kind)) {
       arrow = rowName;
-      consequence = `keeps ${effectiveName}`;
+      consequence = `${enterPlan.kind === "keep" ? "stays" : "keeps"} ${effectiveName}`;
     } else {
       return null;
     }
@@ -340,7 +341,8 @@ function describePomodoroThemeFooterPreview(input = {}) {
     }
     const candidates = pomodoroTypeComponentCandidates(opts.themesApi, rowName);
     let tab = "";
-    if (candidates.length >= 2) {
+    // A question keeps its type, so there is no other type to pick.
+    if (candidates.length >= 2 && shown.question !== true) {
       const current = opts.tabPick || defaultPomodoroTypeTabPick(candidates, opts.exemptKeys);
       const nextKey = nextPomodoroTypeTabPick({
         themesApi: opts.themesApi,

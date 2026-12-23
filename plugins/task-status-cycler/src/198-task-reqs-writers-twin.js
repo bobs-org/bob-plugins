@@ -373,6 +373,7 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
       if (kind.type !== "authored") {
         const label = kind.type === "drawer" ? "drawer"
           : kind.type === "wire" ? "Gmail wire"
+          : kind.type === "answer" ? "answer"
           : kind.type === "nested-task" ? "nested task"
           : kind.type === "requirement" ? "requirement"
           : kind.type === "sase-block" ? "SASE block"
@@ -400,13 +401,14 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
   if (!item) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   // A checkbox that is no req by structure is an ordinary checklist.
   if (kind.type === "requirement") return taskReqWriteParentRefusal();
-  if (kind.type !== "authored") return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
-
   const parent = taskReqDocParent(doc, lineIndex);
+  const parentTask = parent === null ? null : taskBlockFindTask(contents, parent, options);
+  // Answer text below a requirement or in a drawer is a plain note.
+  const plainAnswerText = kind.type === "answer" && parent !== null && !parentTask;
+  if (kind.type !== "authored" && !plainAnswerText) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   if (parent === null) return taskReqWriteParentRefusal();
   let ownerLine;
   let depth;
-  const parentTask = taskBlockFindTask(contents, parent, options);
   const parentReq = parentTask ? null : forest.find((row) => row.lineIndex === parent);
   if (parentTask) {
     ownerLine = parentTask.lineIndex;
@@ -714,7 +716,7 @@ function taskSaseBlockWrite({ doc, task, fence, resolved }, machine, payload) {
   return taskBlockRestoreFinalNewline(contents, taskBlockInsertLines(remaining, slot.offset, lines));
 }
 
-// Insert at Zone 3, replace in place, or clear with the empty string.
+// Insert at Zone 4, replace in place, or clear with the empty string.
 // `options.machine` names the fence's machine independently of the payload:
 // an empty payload with a machine keeps a machine-only fence, while an
 // invalid machine refuses like any other invalid block.

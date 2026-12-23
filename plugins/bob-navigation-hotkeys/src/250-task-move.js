@@ -140,8 +140,11 @@ function planTaskMoveAcrossFiles(options = {}) {
       role: "moved",
     });
     let lines = rewritten.content.split("\n");
+    const sourceRange = rangeResult.ranges[blockIndex];
+    if (typeof options.pinTaskType === "function") {
+      lines = lines.map((line, offset) => options.pinTaskType(line, sourceRange.startLine + offset));
+    }
     if (moveStamper) {
-      const sourceRange = rangeResult.ranges[blockIndex];
       lines = lines.map((line, offset) =>
         applyFreshStampLine(line, moveStamper, moveFreshDateText, {
           content: sourceContent,

@@ -93,7 +93,7 @@ class BlockIdPromptPomodoroLinkPickerMixin {
       const themeSnapshot = safeBlockPomodoroThemePickerSnapshot(
         this.app,
         model,
-        pomodoroLinkThemeTaskContext(source, taskText),
+        pomodoroLinkThemeTaskContext(source, taskText, getBlockPomodoroThemesApi(this.app)),
       );
       attachBlockPomodoroThemePickerSnapshot(model, themeSnapshot);
 

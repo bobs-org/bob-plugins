@@ -243,7 +243,8 @@ function findBlocksChildren(lines, taskLine) {
 
 // Insert slot for a new BLOCKS line: after the Depends-On subtree when there
 // is one, else the Depends-On slot (`docs/task-dependencies.md` §14). Reuses
-// the Depends-On insert line, which already skips a first-child Cancel Log.
+// the Depends-On insert line, which already skips a leading Cancel Log and
+// answer.
 // Any Depends-On verdict but `not-a-line` counts, mirroring Rust's
 // `dependency_child_of`.
 function blocksInsertLine(lines, parentLine) {

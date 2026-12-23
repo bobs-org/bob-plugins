@@ -49,7 +49,8 @@ function ledgerTypeMarkLinks(content) {
   }
 }
 
-function ledgerTypeMarkKind(taskKey, entryName, sources) {
+// A question under MEET is an accepted mismatch: neither side ever changes.
+function ledgerTypeMarkKind(taskKey, entryName, sources, question) {
   try {
     if (!taskKey) {
       return null;
@@ -64,7 +65,7 @@ function ledgerTypeMarkKind(taskKey, entryName, sources) {
         : [];
     const typeCount = components.filter((item) => item && item.isType).length;
     if (!agrees) {
-      return "disagree";
+      return question === true && taskTypeIsMeetName(entryName) ? null : "disagree";
     }
     if (typeCount >= 2) {
       return "composite";

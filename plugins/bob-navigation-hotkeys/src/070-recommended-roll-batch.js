@@ -422,8 +422,9 @@ function computeFinalDependencyLinkOrder(existingIds, addIds, removeIds) {
 }
 
 // Insertion point for a new Depends-On line: the first direct child, or
-// after the whole `❌ **CANCEL LOG**` subtree when one exists (inserting at
-// `cancel.line + 1` would split the log from its entries).
+// after a leading Cancel Log and answer, each with its whole subtree
+// (`task_dependencies::blocks::first_link_line`). One that drifted below
+// another child is left for tidy.
 function getDependencyInsertLine(lines, parentLine) {
   const sourceLines = Array.isArray(lines)
     ? lines
@@ -433,17 +434,20 @@ function getDependencyInsertLine(lines, parentLine) {
     return 0;
   }
   const block = findCurrentBulletChildBlock(sourceLines, parentIndex);
-  const cancel = findCancelLogParent(sourceLines, parentIndex);
-  if (
-    cancel &&
-    cancel.line >= block.startLine &&
-    cancel.line < block.endLineExclusive &&
-    findNearestParentListItem(sourceLines, cancel.line) === parentIndex
-  ) {
-    return findCurrentBulletChildBlock(sourceLines, cancel.line)
-      .endLineExclusive;
+  let lead = null;
+  for (let index = block.startLine; index < block.endLineExclusive; index += 1) {
+    if (
+      taskReqListItemBody(sourceLines[index]) === null ||
+      findNearestParentListItem(sourceLines, index) !== parentIndex
+    ) {
+      continue;
+    }
+    if (!taskAnswerLeadsManagedLinks(sourceLines[index])) break;
+    lead = index;
   }
-  return block.startLine;
+  return lead === null
+    ? block.startLine
+    : findCurrentBulletChildBlock(sourceLines, lead).endLineExclusive;
 }
 
 // Owning task of any line in its block: the line itself when it is a task,

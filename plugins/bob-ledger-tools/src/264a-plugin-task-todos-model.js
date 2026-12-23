@@ -65,7 +65,7 @@ function taskTodoRowScope(model, index, row, parentScope) {
         : taskTodoBeneath(parentScope, "checklist");
     }
     default:
-      // Managed links, wires, and logs, with everything under them.
+      // Answers, managed links, wires, and logs, with everything under them.
       return TASK_TODO_DEAD;
   }
 }

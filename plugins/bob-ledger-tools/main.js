@@ -26199,7 +26199,8 @@ function ledgerTypeMarkLinks(content) {
   }
 }
 
-function ledgerTypeMarkKind(taskKey, entryName, sources) {
+// A question under MEET is an accepted mismatch: neither side ever changes.
+function ledgerTypeMarkKind(taskKey, entryName, sources, question) {
   try {
     if (!taskKey) {
       return null;
@@ -26214,7 +26215,7 @@ function ledgerTypeMarkKind(taskKey, entryName, sources) {
         : [];
     const typeCount = components.filter((item) => item && item.isType).length;
     if (!agrees) {
-      return "disagree";
+      return question === true && taskTypeIsMeetName(entryName) ? null : "disagree";
     }
     if (typeCount >= 2) {
       return "composite";
@@ -49083,7 +49084,14 @@ function taskRecurCreateMirror(lines, ownerIndex, spawnId) {
     return { replacements: [[first.line, taskRecurFormatLinkedFrom(indent, entries)], ...children.slice(1).map((child) => [child.line, ""])] };
   }
   const indent = `${" ".repeat(taskRecurIndent(lines[ownerIndex]))}\t`;
-  return { insertion: [ownerIndex + 1, taskRecurFormatLinkedFrom(indent, [{ target: source, label: "recurred from" }])] };
+  // Below a leading Cancel Log and answer, where every link writer puts it.
+  let at = ownerIndex + 1;
+  for (const child of taskRecurDirectChildrenForOwner(lines, ownerIndex)) {
+    if (!taskAnatomyIsCancelLog(lines[child.line]) && !taskAnatomyAnswerRange(lines[child.line])) break;
+    at = child.end + 1;
+    while (at > child.line + 1 && !String(lines[at - 1]).trim()) at -= 1;
+  }
+  return { insertion: [at, taskRecurFormatLinkedFrom(indent, [{ target: source, label: "recurred from" }])] };
 }
 function taskRecurTaskRows(lines) {
   const tasks = [];
@@ -219951,6 +219959,20 @@ function taskAnatomyIsCancelLog(line) {
   return body.startsWith("❌") && body.includes("CANCEL LOG");
 }
 
+const TASK_ANATOMY_ANSWER_RE = /^\u{1f170}\ufe0f?[ \t]*\*\*ANSWER:\*\*[ \t]*/u;
+
+// `task_answer::marker_range`: the answer marker's UTF-16 range in `line`,
+// `{from, to}`, from the emoji through the label and the blanks after it.
+// Only a direct child of a task is an answer; deeper it is a note.
+function taskAnatomyAnswerRange(line) {
+  const text = String(line == null ? "" : line);
+  const item = taskReqListItem(text);
+  const marker = item ? TASK_ANATOMY_ANSWER_RE.exec(item.body) : null;
+  if (!marker) return null;
+  const from = text.length - item.body.length;
+  return { from, to: from + marker[0].length };
+}
+
 function taskAnatomyManagedLogLabel(rest) {
   if (!rest.startsWith("**")) return null;
   const afterOpen = rest.slice(2);
@@ -220084,6 +220106,7 @@ function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
     }
     const log = taskAnatomyManagedLogKind(text);
     if (log !== null) return { type: "managed-log", log };
+    if (taskAnatomyAnswerRange(text)) return { type: "answer" };
     if (taskAnatomyIsGmailWireBullet(text, gmailFolder)) {
       return { type: "wire" };
     }
@@ -220156,6 +220179,7 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
     const kind = taskAnatomyClassifyChild(text, globalFilter, gmailFolder);
     if (kind.type === "requirement") return make("req");
     if (kind.type === "drawer") return make("drawer");
+    if (kind.type === "answer") return make("answer");
     if (kind.type === "wire") return make("wire");
     if (kind.type === "managed-link") {
       return make("link", kind.link, taskAnatomyLinkOrigin(kind.link));
@@ -220695,7 +220719,7 @@ function taskTodoRowScope(model, index, row, parentScope) {
         : taskTodoBeneath(parentScope, "checklist");
     }
     default:
-      // Managed links, wires, and logs, with everything under them.
+      // Answers, managed links, wires, and logs, with everything under them.
       return TASK_TODO_DEAD;
   }
 }
@@ -221786,7 +221810,7 @@ const TASK_TODO_READING_SKIP_TAGS = new Set([
   "UL", "OL", "PRE", "TABLE", "BLOCKQUOTE", "BUTTON", "INPUT", "SVG", "SCRIPT", "STYLE",
 ]);
 const TASK_TODO_READING_SKIP_CLASS_RE =
-  /(?:^|\s)(?:list-bullet|(?:list-)?collapse-indicator|bob-todo-pill)(?:\s|$)/;
+  /(?:^|\s)(?:list-bullet|(?:list-)?collapse-indicator|bob-todo-pill|bob-answered-pill)(?:\s|$)/;
 const TASK_TODO_READING_INLINE_TAGS = new Set([
   "A", "B", "CODE", "DEL", "EM", "I", "MARK", "S", "STRONG", "U",
 ]);
@@ -221971,6 +221995,21 @@ function taskTodoReadingPlacePill(li, aligned, titleEnd, pill) {
   node.parentNode.insertBefore(pill, node.nextSibling);
 }
 
+// Sweep a section now and whenever rows arrive: Tasks swaps its rows in
+// later, and again on every checkbox click.
+function taskTodoWatchReadingRows(el, ctx, sweep) {
+  sweep();
+  if (typeof MutationObserver !== "function" || typeof ctx.addChild !== "function") return;
+  const row = (node) => node.nodeType === 1 && (node.tagName === "LI" || node.querySelector("li"));
+  const observer = new MutationObserver((changes) => {
+    if (changes.some((change) => Array.from(change.addedNodes).some(row))) sweep();
+  });
+  observer.observe(el, { childList: true, subtree: true });
+  const child = new MarkdownRenderChild(el);
+  child.register(() => observer.disconnect());
+  ctx.addChild(child);
+}
+
 class BobLedgerToolsTaskTodosReadingMixin {
   setupTaskTodoReading() {
     this.taskTodoReadingRows = new WeakMap();
@@ -221996,19 +222035,7 @@ class BobLedgerToolsTaskTodosReadingMixin {
       // A folded recipe card shows one line, so its text proves nothing.
       const text = String(el.textContent || "");
       if (!text.includes(TASK_TODO_WORD) && !el.querySelector(".bob-sase-card")) return;
-      this.sweepTaskTodoReading(el, ctx);
-      // Tasks swaps its rows in later, and again on every checkbox click.
-      if (typeof MutationObserver !== "function" || typeof ctx.addChild !== "function") return;
-      const observer = new MutationObserver((changes) => {
-        const row = (node) => node.nodeType === 1 && (node.tagName === "LI" || node.querySelector("li"));
-        if (changes.some((change) => Array.from(change.addedNodes).some(row))) {
-          this.sweepTaskTodoReading(el, ctx);
-        }
-      });
-      observer.observe(el, { childList: true, subtree: true });
-      const child = new MarkdownRenderChild(el);
-      child.register(() => observer.disconnect());
-      ctx.addChild(child);
+      taskTodoWatchReadingRows(el, ctx, () => this.sweepTaskTodoReading(el, ctx));
     } catch (error) {
       // A mark never breaks Reading view.
     }
@@ -222109,6 +222136,204 @@ class BobLedgerToolsTaskTodosReadingMixin {
     } catch (error) {
       return false;
     }
+  }
+}
+// ---- src/264b-plugin-answered-pills.js ----
+// --- ANSWERED pills: which questions are ready to close ----------------------
+// `BobLedgerToolsAnsweredPillsMixin`, installed in `310-install-methods.js`.
+// An open question task that holds its answer gets a small `ANSWERED` pill
+// where its title ends, so a scan down a note shows what only needs a look
+// and a close. It is a label, never a button, and it writes nothing. The
+// task anatomy marks toggle hides it with the rest of the task's marks. Which
+// tasks are questions is `279d-plugin-question-tasks.js`'s decision.
+
+const ANSWERED_PILL_CLASS = "bob-answered-pill";
+const ANSWERED_PILL_TEXT = "ANSWERED";
+const ANSWERED_PILL_WORD = "**ANSWER:**";
+// Right after the title, before the TODO pill.
+const ANSWERED_PILL_SIDE = 0.5;
+const ANSWERED_PILL_MAX_EXCERPT = 120;
+
+// Open tasks of a note that hold exactly one answer with words in it, as
+// `{ line, tooltip }` with one-based task lines. An empty answer answers
+// nothing, and two answers need a repair before the task can close.
+function answeredPillTasks(note) {
+  const answers = new Map();
+  for (const row of note.rows) {
+    if (row.role !== "answer" || row.ownerState !== "open") continue;
+    answers.set(row.owner, answers.has(row.owner) ? null : note.texts[row.lineIndex]);
+  }
+  const tasks = [];
+  for (const [line, text] of answers) {
+    const words = text === null ? "" : answeredPillExcerpt(text);
+    if (words) tasks.push({ line, tooltip: `Answered. Ready to close.\n${words}` });
+  }
+  return tasks;
+}
+
+// The answer's own words: no marker, no stamp (even one with nothing after
+// it), links as they read. Never `::`, which Dataview would scan in an
+// attribute.
+function answeredPillExcerpt(line) {
+  const range = taskAnatomyAnswerRange(line);
+  if (!range) return "";
+  const text = stripNoteStamp(line.slice(range.to))
+    .replace(/^\*[^*]*\*[ \t]*—?[ \t]*$/u, "")
+    .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/gu, (_link, target, alias) => alias || target)
+    .replace(/::/gu, ":")
+    .trim();
+  const units = Array.from(text);
+  return units.length > ANSWERED_PILL_MAX_EXCERPT
+    ? `${units.slice(0, ANSWERED_PILL_MAX_EXCERPT).join("").trimEnd()}…`
+    : text;
+}
+
+function buildAnsweredPill(doc, tooltip) {
+  const host = doc.createElement("span");
+  host.setAttribute("class", ANSWERED_PILL_CLASS);
+  host.setAttribute("contenteditable", "false");
+  host.setAttribute("aria-label", tooltip);
+  host.setAttribute("data-tooltip-position", "top");
+  host.textContent = ANSWERED_PILL_TEXT;
+  return host;
+}
+
+let AnsweredPillWidget = null;
+if (typeof WidgetType === "function") {
+  AnsweredPillWidget = class extends WidgetType {
+    constructor(tooltip) {
+      super();
+      this.tooltip = tooltip;
+    }
+
+    eq(other) {
+      return other instanceof AnsweredPillWidget && other.tooltip === this.tooltip;
+    }
+
+    toDOM(view) {
+      return buildAnsweredPill((view && view.dom && view.dom.ownerDocument) || document, this.tooltip);
+    }
+  };
+}
+
+class BobLedgerToolsAnsweredPillsMixin {
+  setupAnsweredPills() {
+    try {
+      this.answeredPillsActive = true;
+      this.answeredPillRows = new WeakMap();
+      const extension = this.createAnsweredPillExtension();
+      if (extension && typeof this.registerEditorExtension === "function") {
+        this.registerEditorExtension(extension);
+      }
+      if (typeof this.registerMarkdownPostProcessor === "function") {
+        // With the TODO pills, and after them, so this pill lands first.
+        this.registerMarkdownPostProcessor((el, ctx) => this.renderAnsweredPillsIn(el, ctx), 44);
+      }
+      if (typeof this.register === "function") this.register(() => this.teardownAnsweredPills());
+    } catch (error) {
+      // A pill never breaks plugin startup.
+    }
+  }
+
+  // Reading view keeps its DOM when the plugin unloads.
+  teardownAnsweredPills() {
+    this.answeredPillsActive = false;
+    for (const doc of this.markGateDocuments()) {
+      for (const pill of Array.from(doc.querySelectorAll?.(`.${ANSWERED_PILL_CLASS}`) || [])) {
+        if (!pill.closest?.(".cm-editor")) pill.remove();
+      }
+    }
+  }
+
+  // The answered questions of one note, whichever view shows it. A task's type
+  // needs only its own line and its note's metadata, so the lookup gets just
+  // the line. Nothing is looked up while questions are off.
+  answeredQuestions(path, note) {
+    if (!this.questionTaskConfiguredKey()) return [];
+    return answeredPillTasks(note).filter(({ line }) =>
+      Boolean(this.taskTypeEffectiveTypeFor({ path, line: 1, text: note.texts[line - 1] })?.question),
+    );
+  }
+
+  createAnsweredPillExtension() {
+    if (!ViewPlugin || !Decoration || !AnsweredPillWidget || !editorInfoField || !editorLivePreviewField) {
+      return null;
+    }
+    const plugin = this;
+    const AnsweredPills = class {
+      constructor(view) {
+        this.decorations = plugin.buildAnsweredPillDecorations(view.state);
+      }
+
+      // Cursor moves and scrolls change nothing here.
+      update(update) {
+        if (!update.docChanged && !editorUpdateNeedsFullRender(update, ensureTaskTagMarksRefresh())) return;
+        this.decorations = plugin.buildAnsweredPillDecorations(update.state);
+      }
+    };
+    return ViewPlugin.fromClass(AnsweredPills, { decorations: (value) => value.decorations });
+  }
+
+  // Most notes hold no answer: they cost one text check per version.
+  buildAnsweredPillDecorations(state) {
+    try {
+      const text = state.field(editorLivePreviewField) ? taskTodoDocText(state.doc) : "";
+      if (!text.includes(ANSWERED_PILL_WORD)) return Decoration.none;
+      const file = state.field(editorInfoField)?.file;
+      const note = file && taskAnatomyNoteModelForDoc(state.doc);
+      if (!note) return Decoration.none;
+      const ranges = this.answeredQuestions(file.path, note).map(({ line, tooltip }) => {
+        const { from, text: source } = state.doc.line(line);
+        const widget = new AnsweredPillWidget(tooltip);
+        return Decoration.widget({ widget, side: ANSWERED_PILL_SIDE }).range(from + taskTodoTitleEnd(source));
+      });
+      return Decoration.set(ranges, true);
+    } catch (error) {
+      return Decoration.none;
+    }
+  }
+
+  renderAnsweredPillsIn(el, ctx) {
+    try {
+      if (!el || !ctx || typeof ctx.getSectionInfo !== "function") return;
+      if (!String(el.textContent || "").includes("ANSWER:")) return;
+      taskTodoWatchReadingRows(el, ctx, () => this.sweepAnsweredPills(el, ctx));
+    } catch (error) {
+      // A pill never breaks Reading view.
+    }
+  }
+
+  // Rows that already show their pill are left alone, so sweeps settle.
+  sweepAnsweredPills(el, ctx) {
+    if (!this.answeredPillsActive) return;
+    try {
+      const info = ctx.getSectionInfo(el);
+      if (!info || !info.text.includes(ANSWERED_PILL_WORD)) return;
+      const lines = info.text.split(/\r?\n/);
+      const questions = new Map(
+        this.answeredQuestions(ctx.sourcePath, taskAnatomyNoteModel(info.text))
+          .map(({ line, tooltip }) => [line - 1, tooltip]),
+      );
+      if (!questions.size) return;
+      for (const li of this.taskAnatomyRenderedRows(el)) {
+        const mapped = li.tagName === "LI" ? this.taskAnatomyReadingSectionLine(li, info, lines) : null;
+        const tooltip = mapped && questions.get(mapped.lineIndex);
+        if (tooltip) this.paintAnsweredPill(li, lines, mapped.lineIndex, tooltip);
+      }
+    } catch (error) {
+      // The next sweep tries again.
+    }
+  }
+
+  paintAnsweredPill(li, lines, lineIndex, tooltip) {
+    if (this.answeredPillRows.get(li) === lines[lineIndex]) return;
+    const source = taskTodoReadingSource(lines, lineIndex);
+    if (!source) return;
+    const { at, offset } = source.starts.get(lineIndex + 1);
+    const titleEnd = at + taskTodoTitleEnd(lines[lineIndex]) - offset;
+    const nodes = taskTodoReadingAlign(source, taskTodoReadingTextNodes(li));
+    taskTodoReadingPlacePill(li, nodes, titleEnd, buildAnsweredPill(li.ownerDocument, tooltip));
+    this.answeredPillRows.set(li, lines[lineIndex]);
   }
 }
 // ---- src/264-plugin-task-drawer-marks.js ----
@@ -222571,11 +222796,12 @@ try {
 }
 // ---- src/264-plugin-task-anatomy-marks.js ----
 // --- Task anatomy marks: role attributes and slot glyphs -------------------
-// The taskAnatomyForest is the one row-role authority. Managed log headers
-// and entries, managed links, SASE openers and Gmail wires wear a slot glyph.
+// The taskAnatomyForest is the one row-role authority. The answer, managed log
+// headers and entries, managed links, SASE openers and Gmail wires wear a slot
+// glyph.
 // Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["link", "wire", "sase-block", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "link", "wire", "sase-block", "log-header", "log-entry"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -222633,7 +222859,10 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
     subprojects: /^🧩\uFE0F?[ \t]+/u,
   }),
   wire: /^✉\uFE0F?[ \t]+/u,
+  answer: /^\u{1f170}\uFE0F?[ \t]*/u,
 });
+// Rows no chip widget ever owns, so their emoji hides beside the line marks.
+const TASK_ANATOMY_PLAIN_EMOJI_ROLES = new Set(["answer", "log-header"]);
 const TASK_ANATOMY_READING_EMOJI_ATTR = "data-bob-anatomy-source-emoji";
 
 // Bare openers have no native list marker. Replace the opener (including
@@ -222880,7 +223109,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
         }
       };
-      // Line attributes, SASE openers and log-header emoji.
+      // Line attributes, SASE openers, and answer and log-header emoji.
       const marks = Prec.highest(ViewPlugin.fromClass(
         makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },
@@ -223057,7 +223286,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           builder.add(line.from, line.from, lineDecoration);
           const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
           if (lineRange && additions) additions.push(lineRange);
-          if ((!widget && row.role !== "log-header") || claimed || onCaret) continue;
+          if ((!widget && !TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) || claimed || onCaret) continue;
           const range = widget
             ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
             : taskAnatomyEmojiRange(line.text, row.role, row.kind);
@@ -223253,7 +223482,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     const attrs = this.taskAnatomyMarkAttributes(row, count);
     if (pill) Object.assign(attrs, pill);
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
-    if (row.role === "log-header" || row.role === "link" || row.role === "wire") this.taskAnatomyWrapRenderedEmoji(li, row);
+    this.taskAnatomyWrapRenderedEmoji(li, row);
   }
 
   renderTaskAnatomyIn(root, ctx) {
@@ -230357,7 +230586,12 @@ class BobLedgerToolsLedgerTypeMarksMixin {
           if (!typeName) {
             continue;
           }
-          const kind = ledgerTypeMarkKind(typeKey || typeName, link.entryName, sources);
+          const kind = ledgerTypeMarkKind(
+            typeKey || typeName,
+            link.entryName,
+            sources,
+            this.questionTaskIsOfType(link.target || filePath, lineText, typeKey || typeName),
+          );
           if (!kind) {
             continue;
           }
@@ -230524,6 +230758,7 @@ class BobLedgerToolsProgressMarksReadingMixin {
                 "bob-task-link-mark",
                 "bob-task-link-agent",
                 "bob-todo-pill",
+                "bob-answered-pill",
                 "bob-progress-mark",
                 "bob-unblocked-glyph",
                 "bob-frees-mark",
@@ -234473,6 +234708,7 @@ class BobLedgerToolsOffClockLinkChipsReadingMixin {
       const markClasses = new Set([
         "bob-task-link-agent",
         "bob-todo-pill",
+        "bob-answered-pill",
         "bob-unblocked-glyph",
         "bob-frees-mark",
         "bob-keep-moving-mark",
@@ -239540,6 +239776,7 @@ class BobLedgerToolsKeepMovingMarksReadingMixin {
       const beforeClasses = new Set([
         "bob-task-link-agent",
         "bob-todo-pill",
+        "bob-answered-pill",
         "bob-unblocked-glyph",
         "bob-mail-reply-badge",
         "bob-frees-mark",
@@ -242886,7 +243123,10 @@ function taskTypeIsMeetName(name) {
 
 // Default Task Link landing (R2). A named destination merges the task's
 // effective type into its name unless the gesture explicitly requests a
-// field retype or the destination is calendar-owned MEET.
+// field retype or the destination is calendar-owned MEET. A question
+// (`question: true`, `docs/questions.md`) never retypes: its name grows
+// whatever `retype` asks, and under MEET, which never grows, nothing is
+// written (`keep`).
 function planLanding(input, sources) {
   const opts = input && typeof input === "object" ? input : {};
   const destination = String(opts.destination == null ? "" : opts.destination);
@@ -242908,7 +243148,12 @@ function planLanding(input, sources) {
   if (entryKeys.has(effectiveKey)) {
     return { kind: "consistent" };
   }
-  if (opts.retype !== true && !taskTypeIsMeetName(destination)) {
+  const question = opts.question === true;
+  const isMeet = taskTypeIsMeetName(destination);
+  if (question && isMeet) {
+    return { kind: "keep" };
+  }
+  if ((opts.retype !== true || question) && !isMeet) {
     const current = opts.effectiveName || opts.effectiveKey || "";
     const canonical = pomodoroThemeCanonicalName(current) || String(current || "");
     return { kind: "merge", name: `${destination.trim()} + ${canonical}` };
@@ -242917,6 +243162,7 @@ function planLanding(input, sources) {
 }
 
 // Version-1 compatibility alias: retype is the explicit `planLanding` mode.
+// A question keeps its type here too.
 function planRetype(input, sources) {
   return planLanding({ ...(input && typeof input === "object" ? input : {}), retype: true }, sources);
 }
@@ -243015,7 +243261,8 @@ function agreeEntry(input, sources) {
   if (taskTypeIsMeetName(opts.name)) {
     const unrepaired = [];
     for (const child of children) {
-      if (!child || child.kind !== "live") continue;
+      // A question under MEET is an accepted mismatch.
+      if (!child || child.kind !== "live" || child.question === true) continue;
       const key = pomodoroThemeNormalizeKey(child.key);
       if (key !== "meet") {
         unrepaired.push({ code: "meet_mismatch", key: key || null });
@@ -249538,9 +249785,8 @@ class BobLedgerToolsTaskThemeApiMixin {
     if (struck || token.embedded || tomato) {
       return { kind: "worked", key, name };
     }
-    return isOpen
-      ? { kind: "live", key, name }
-      : { kind: "unknown" };
+    if (!isOpen) return { kind: "unknown" };
+    return { kind: "live", key, name, ...(suggestion.question ? { question: true } : {}) };
   }
 
   async taskTypeAgreeLedgerEntries(request) {
@@ -249636,31 +249882,9 @@ class BobLedgerToolsTaskThemeApiMixin {
     }
   }
 
+  // Version-1 alias: retype is the explicit landing mode.
   taskTypePlanRetype(options) {
-    try {
-      const opts = options && typeof options === "object" ? options : {};
-      const effective = opts.effective !== undefined ? opts.effective : opts.suggestion;
-      const inherited = opts.inheritedKey !== undefined ? opts.inheritedKey : opts.inherited;
-      return planRetype(
-        {
-          field: opts.field,
-          effectiveKey: effective && typeof effective === "object"
-            ? pomodoroThemeKeyOf(effective.theme || effective)
-            : effective,
-          effectiveName: taskTypeThemeNameOf(effective),
-          inheritedKey: inherited && typeof inherited === "object"
-            ? pomodoroThemeKeyOf(inherited.theme || inherited)
-            : inherited,
-          destination: opts.destination !== undefined ? opts.destination : opts.destinationName,
-          selector: opts.selector,
-          keepType: opts.keepType,
-          tabPick: opts.tabPick,
-        },
-        opts.sources !== undefined ? opts.sources : this.taskTypeSources(),
-      );
-    } catch (error) {
-      return null;
-    }
+    return this.taskTypePlanLanding({ ...options, retype: true });
   }
 
   taskTypePlanLanding(options) {
@@ -249681,6 +249905,8 @@ class BobLedgerToolsTaskThemeApiMixin {
           destination: opts.destination !== undefined ? opts.destination : opts.destinationName,
           selector: opts.selector,
           retype: opts.retype,
+          // A question never retypes: its Pomodoro's name grows instead.
+          question: opts.question === true || Boolean(effective && effective.question),
           tabPick: opts.tabPick,
         },
         opts.sources !== undefined ? opts.sources : this.taskTypeSources(),
@@ -250199,8 +250425,7 @@ class BobLedgerToolsTaskThemeApiMixin {
   }
 
   pomodoroThemeSuggestFor(request) {
-    const suggestion = this.taskTypeEffectiveTypeFor(request);
-    return suggestion;
+    return this.taskTypeEffectiveTypeFor(request);
   }
 
   taskTypeEffectiveTypeFor(request) {
@@ -250238,7 +250463,8 @@ class BobLedgerToolsTaskThemeApiMixin {
         },
         themeRef: (key, name, known) => this.pomodoroThemeRef(key, name, known),
       });
-      return result && result.suggestion ? result.suggestion : null;
+      if (!result || !result.suggestion) return null;
+      return this.questionTaskTagSuggestion(result.suggestion, input.path, input.lineText);
     } catch (error) {
       return null;
     }
@@ -251061,6 +251287,95 @@ class BobLedgerToolsTaskTagsMixin {
       onChange: (callback) => this.onTaskTagsChange(callback),
       effectiveClock: (path, line) => this.taskTagsEffectiveClock(path, line),
     });
+  }
+}
+// ---- src/279d-plugin-question-tasks.js ----
+// --- Question tasks: the one rule for what counts as a question -------------
+// Twin of bob-cli `src/native/questions.rs`; the contract is bob-cli
+// `docs/questions.md`. A question is a `#task` whose effective type is
+// `questions.type` in the shared Bob config. Everything here that treats a
+// question specially asks `questionTaskIsOfType`, so two gestures cannot
+// disagree about which types are protected. Without a `questions:` block no
+// task is a question. Mobile cannot read the config, so it knows none either.
+
+const QUESTION_TASK_RESERVED_KEYS = new Set([
+  ...POMODORO_THEME_RESERVED_CLOCK_NAMES,
+  ...POMODORO_THEME_RESERVED_AGENT_NAMES,
+]);
+const QUESTION_TASK_GTD_RE = /(?:^|[\p{White_Space}([{`])#gtd(?=$|[\p{White_Space}\])}`:.,;!?])/u;
+// The type key each parsed config names. Snapshots share one frozen object
+// per file version, so a config is judged once.
+const QUESTION_TASK_CONFIG_KEYS = new WeakMap();
+
+// The normalized `questions.type` of a parsed config, or null. Only `type`
+// matters here: a broken `album` never switches the protection off.
+function questionTaskTypeKey(parsed) {
+  if (!parsed || typeof parsed !== "object") return null;
+  if (QUESTION_TASK_CONFIG_KEYS.has(parsed)) return QUESTION_TASK_CONFIG_KEYS.get(parsed);
+  const block = parsed.questions;
+  const raw = block && typeof block === "object" && !Array.isArray(block) ? block.type : null;
+  const name = pomodoroThemeCanonicalName(raw);
+  const key = name && !name.includes("+") ? pomodoroThemeNormalizeKey(name) : null;
+  const type = key && !QUESTION_TASK_RESERVED_KEYS.has(key) ? key : null;
+  QUESTION_TASK_CONFIG_KEYS.set(parsed, type);
+  return type;
+}
+
+// Whether this kind of line may be a question at all. Recurring tasks, Event
+// Tasks, reading tasks, `^prj` lines and `#gtd` checklist rows keep their own
+// close rules whatever their type is.
+function questionTaskCanBe(path, line) {
+  const task = pomodoroThemeStripBlockquotePrefix(String(line || ""));
+  if (pomodoroThemeTaskMark(task) === null || !/#task(?![A-Za-z0-9_-])/.test(task)) return false;
+  if (/[[(]repeat::|🔁/u.test(task)) return false;
+  if (pomodoroThemeCanonicalDailyPath(path) && questionTaskHasEventSpan(task)) return false;
+  return (
+    !pomodoroThemeIsReadingTask(task) &&
+    pomodoroThemeTrailingBlockId(task) !== "prj" &&
+    !QUESTION_TASK_GTD_RE.test(task)
+  );
+}
+
+function questionTaskHasEventSpan(task) {
+  const match = /^[ \t]*- \[[^\]]\][ \t]*#task[ \t]+\*\*(\d{4})-(\d{4})\*\*(?=$|[ \t])/u.exec(task);
+  return Boolean(match) && match.slice(1).every(
+    (time) => Number(time.slice(0, 2)) < 24 && Number(time.slice(2)) < 60,
+  );
+}
+
+class BobLedgerToolsQuestionTasksMixin {
+  // The configured question type's key, or null while the block is absent.
+  // A config that cannot be read right now keeps the last answer: half an
+  // edit in the file must not expose a question to a retype.
+  questionTaskConfiguredKey() {
+    if (typeof Platform !== "undefined" && Platform && Platform.isDesktopApp === false) return null;
+    const snapshot = sharedConfigSnapshotSafe({ configPath: planConfigPath() });
+    const status = snapshot ? snapshot.status : "unavailable";
+    if (status === "ok") {
+      this.questionTaskLastKey = questionTaskTypeKey(snapshot.parsed);
+    } else if (status === "missing" || status === "unavailable") {
+      this.questionTaskLastKey = null;
+    }
+    return this.questionTaskLastKey || null;
+  }
+
+  // Whether `line`, a task in the note at `path` with this effective type, is
+  // a question. Done and cancelled tasks count: an answered question is still
+  // a question.
+  questionTaskIsOfType(path, line, typeKey) {
+    try {
+      const key = pomodoroThemeNormalizeKey(typeKey);
+      return Boolean(key) && questionTaskCanBe(path, line) && key === this.questionTaskConfiguredKey();
+    } catch (error) {
+      return false;
+    }
+  }
+
+  // `suggestion` with `question: true` when its task is a question.
+  questionTaskTagSuggestion(suggestion, path, line) {
+    if (!suggestion || !suggestion.theme) return suggestion;
+    const question = this.questionTaskIsOfType(path, line, suggestion.theme.key);
+    return question ? { ...suggestion, question: true } : suggestion;
   }
 }
 // ---- src/279-plugin-pomodoro-theme-chips.js ----
@@ -264375,6 +264690,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
     this.setupTaskDrawerMarks();
     this.setupTaskAnatomyMarks();
     this.setupTaskTodoMarks();
+    this.setupAnsweredPills();
     this.setupPriorityMarks();
     this.setupDateMarks();
     this.setupProgressMarks();
@@ -305303,6 +305619,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskTodosMixin,
   BobLedgerToolsTaskTodosReadingMixin,
   BobLedgerToolsTaskTodoStoreMixin,
+  BobLedgerToolsAnsweredPillsMixin,
   BobLedgerToolsNoReplyPillsMixin,
   BobLedgerToolsTaskTagStageLabelsMixin,
   BobLedgerToolsTaskTagTypeMixin,
@@ -305322,6 +305639,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsLogHistoryMixin,
   BobLedgerToolsTaskThemeApiMixin,
   BobLedgerToolsTaskTagsMixin,
+  BobLedgerToolsQuestionTasksMixin,
   BobLedgerToolsTaskThemeEditorMixin,
   BobLedgerToolsTaskRootMarksMixin,
   BobLedgerToolsTaskThemeReadingMixin,
@@ -308972,6 +309290,11 @@ try {
       taskTodoLinkModel,
       taskTodoPaintChip,
       ensureTaskTodoLinksRefresh,
+      answeredPillTasks,
+      questionTaskTypeKey,
+      questionTaskCanBe,
+      BobLedgerToolsAnsweredPillsMixin,
+      BobLedgerToolsQuestionTasksMixin,
       BobLedgerToolsTaskTodosMixin,
       BobLedgerToolsTaskTodosReadingMixin,
       BobLedgerToolsTaskTodoStoreMixin,

@@ -250,7 +250,14 @@ function taskRecurCreateMirror(lines, ownerIndex, spawnId) {
     return { replacements: [[first.line, taskRecurFormatLinkedFrom(indent, entries)], ...children.slice(1).map((child) => [child.line, ""])] };
   }
   const indent = `${" ".repeat(taskRecurIndent(lines[ownerIndex]))}\t`;
-  return { insertion: [ownerIndex + 1, taskRecurFormatLinkedFrom(indent, [{ target: source, label: "recurred from" }])] };
+  // Below a leading Cancel Log and answer, where every link writer puts it.
+  let at = ownerIndex + 1;
+  for (const child of taskRecurDirectChildrenForOwner(lines, ownerIndex)) {
+    if (!taskAnatomyIsCancelLog(lines[child.line]) && !taskAnatomyAnswerRange(lines[child.line])) break;
+    at = child.end + 1;
+    while (at > child.line + 1 && !String(lines[at - 1]).trim()) at -= 1;
+  }
+  return { insertion: [at, taskRecurFormatLinkedFrom(indent, [{ target: source, label: "recurred from" }])] };
 }
 function taskRecurTaskRows(lines) {
   const tasks = [];

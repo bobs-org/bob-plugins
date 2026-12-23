@@ -694,8 +694,11 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, ins
         continue;
       }
       // Loose notes (images, Gmail links, and every other unmarked bullet
-      // included) become ## Notes, even on requirement-less tasks.
-      pushNotesLines([projectSeedReqStripDirectIndent(line, directChildIndent)]);
+      // included) become ## Notes, even on requirement-less tasks. So does the
+      // answer, without its marker.
+      pushNotesLines([
+        projectPromotionAnswerAsNote(projectSeedReqStripDirectIndent(line, directChildIndent)),
+      ]);
       for (let index = start + 1; index < end; index += 1) {
         const nested = lines[index];
         if (String(nested || "").trim() === "") {

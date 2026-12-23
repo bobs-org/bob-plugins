@@ -404,6 +404,19 @@ xvfb-run -a node --experimental-websocket scripts/obsidian-task-todos-e2e.cjs \
   --tasks ~/bob/.obsidian/plugins/obsidian-tasks-plugin
 ```
 
+## Task anatomy e2e
+
+`scripts/obsidian-task-anatomy-e2e.cjs` checks the marks of a task's rows in light and
+dark, Live Preview and Reading view. The `question` group covers the answer's A
+on open, done and cancelled tasks, the `ANSWERED` pill, the cursor on the answer,
+forced colors, and the toggle. `--only GROUP` runs one group. `-r` also saves
+screenshots next to the report.
+
+```bash
+node --experimental-websocket scripts/obsidian-task-anatomy-e2e.cjs \
+  --only question -r /tmp/anatomy-look/report.json
+```
+
 ## Group-jump walkthrough
 
 `scripts/obsidian-group-jump-e2e.cjs` proves `[N` / `]N` in one owned Obsidian.

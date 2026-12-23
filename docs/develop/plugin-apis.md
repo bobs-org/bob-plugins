@@ -520,6 +520,12 @@ accepts `type` and legacy `theme` fields in bracket or parenthesis form.
 `setTaskTheme` writes canonical `[type:: NAME]` text in its returned string
 and removes both spellings; these helpers never write the vault.
 
+A suggestion from `suggestFor` or `effectiveTypeFor` carries `question: true` when
+its task is a [question](https://bobs-org.github.io/reference/plugins/question-tasks/).
+The flag is absent otherwise. It is the only thing a caller needs to know about
+questions: never compare a type name with the config. A line that moves to another
+note takes that note's default type, so read the flag at the source first.
+
 `effectiveTypeFor({ path, line, text?, asIfOpen? })` applies the same
 suggestion cascade. Done and cancelled tasks return `null` unless
 `asIfOpen: true` requests their stored or inherited type. `typeComponentsOf`
@@ -530,10 +536,14 @@ invariant. `agreeEntry` returns `{ name, added, removed, unrepaired }`;
 reconciled text and entry reports without writing; unresolved or ambiguous
 links remain unknown and prevent type removal.
 
-The pure planners are `planLanding`, its v1 alias `planRetype`, `planSplit`,
+The pure planners are `planLanding`, `planRetype`, `planSplit`,
 `mergeNames`, `narrowClosed`, `shed`, `planPlacement`, and `planRelocation`.
 They return the selected type or placement action, split partitions, or an
-unusable-input result without spawning Bob or writing. Full cascade, parser,
+unusable-input result without spawning Bob or writing. `planRetype` is
+`planLanding` with `retype: true`. Pass a suggestion as `effective` and both honor
+its `question` flag: a retype returns `merge` with the grown name instead of `set`
+or `clear`, and a landing under MEET returns `keep`, which changes neither the name
+nor the type. Callers that name an entry must handle both. Full cascade, parser,
 and planner rules are in the [Pomodoro Themes contract](https://bobs-org.github.io/pomodoro-themes/).
 
 Explicit `[theme:: NAME]` / `(theme:: NAME)` fields render as PT13 pills in

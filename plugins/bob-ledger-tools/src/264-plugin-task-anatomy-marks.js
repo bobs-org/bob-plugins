@@ -1,9 +1,10 @@
 // --- Task anatomy marks: role attributes and slot glyphs -------------------
-// The taskAnatomyForest is the one row-role authority. Managed log headers
-// and entries, managed links, SASE openers and Gmail wires wear a slot glyph.
+// The taskAnatomyForest is the one row-role authority. The answer, managed log
+// headers and entries, managed links, SASE openers and Gmail wires wear a slot
+// glyph.
 // Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["link", "wire", "sase-block", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "link", "wire", "sase-block", "log-header", "log-entry"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -61,7 +62,10 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
     subprojects: /^🧩\uFE0F?[ \t]+/u,
   }),
   wire: /^✉\uFE0F?[ \t]+/u,
+  answer: /^\u{1f170}\uFE0F?[ \t]*/u,
 });
+// Rows no chip widget ever owns, so their emoji hides beside the line marks.
+const TASK_ANATOMY_PLAIN_EMOJI_ROLES = new Set(["answer", "log-header"]);
 const TASK_ANATOMY_READING_EMOJI_ATTR = "data-bob-anatomy-source-emoji";
 
 // Bare openers have no native list marker. Replace the opener (including
@@ -308,7 +312,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
         }
       };
-      // Line attributes, SASE openers and log-header emoji.
+      // Line attributes, SASE openers, and answer and log-header emoji.
       const marks = Prec.highest(ViewPlugin.fromClass(
         makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },
@@ -485,7 +489,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           builder.add(line.from, line.from, lineDecoration);
           const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
           if (lineRange && additions) additions.push(lineRange);
-          if ((!widget && row.role !== "log-header") || claimed || onCaret) continue;
+          if ((!widget && !TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) || claimed || onCaret) continue;
           const range = widget
             ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
             : taskAnatomyEmojiRange(line.text, row.role, row.kind);
@@ -681,7 +685,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     const attrs = this.taskAnatomyMarkAttributes(row, count);
     if (pill) Object.assign(attrs, pill);
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
-    if (row.role === "log-header" || row.role === "link" || row.role === "wire") this.taskAnatomyWrapRenderedEmoji(li, row);
+    this.taskAnatomyWrapRenderedEmoji(li, row);
   }
 
   renderTaskAnatomyIn(root, ctx) {

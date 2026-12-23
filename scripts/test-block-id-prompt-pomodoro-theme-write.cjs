@@ -944,7 +944,9 @@ test("a routed inbox task retypes from the destination suggestion", async () => 
   assert.equal(result, true);
   assert.equal(h.editor.getValue(), "- [*] #task Ship it [type:: FIX] ^ship");
   assert.match(lastNotice(), /type FIX/);
+  // First whether the task is a question here, which its move would keep.
   assert.deepEqual(suggestionCalls, [
+    { path: "mac_inbox.md", line: 1, text: "- [*] #task Ship it ^ship" },
     { path: "Areas/sase_blog.md", line: 1, text: "- [*] #task Ship it ^ship" },
   ]);
 });

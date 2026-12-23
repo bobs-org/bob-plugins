@@ -43,6 +43,23 @@ function splitProjectPromotionManagedLinks(parentLine, childLines) {
   });
 }
 
+// `task_answer::answer_as_note` for the bullet's own line: a promoted
+// question's answer becomes a `## Notes` bullet. The marker goes; the stamp,
+// the text and the record link stay. Any other line comes back unchanged, and
+// so does an answer whose text would not read as a note by itself: an empty
+// one, a checkbox, a drawer title, or a managed row.
+function projectPromotionAnswerAsNote(line) {
+  const source = String(line == null ? "" : line);
+  const marker = taskAnswerMarkerRange(source);
+  if (!marker) return source;
+  const text = source.slice(marker.to);
+  const note = `${source.slice(0, marker.from)}${text}`;
+  const checkbox = /^\[.\]/u.test(text);
+  return text.trim() === "" || checkbox || taskBlockClassifyChild(note, null).type !== "authored"
+    ? source
+    : note;
+}
+
 function rebaseProjectPromotionManagedLinkLines(carried, options = {}) {
   const groups = Array.isArray(carried) ? carried : [];
   const rebased = [];

@@ -627,6 +627,24 @@ test("each managed line redirects to the owner's note slot", () => {
   }
 });
 
+test("the answer line is managed, and its details are the author's", () => {
+  const text = [
+    "- [ ] #task Which engine?",
+    "\t- 🅰️ **ANSWER:** *2026-12-21 10:02* — Yes",
+    "\t\t- because it is simpler",
+    "\t- [ ] A requirement",
+  ].join("\n");
+  assert.equal(openLineClassify(text, 1).kind, "managed");
+  assert.deepEqual(openLineManagedRefuse(text, 1), { mode: "refuse", message: OPEN_LINE_MANAGED_NOTICE });
+  assert.notEqual(openLineClassify(text, 2).kind, "managed");
+  for (const direction of ["below", "above"]) {
+    const plan = planOpenLine(text, 1, direction, TODAY);
+    const lines = apply(text, plan).split("\n");
+    assert.equal(plan.scaffold.kind, "note", direction);
+    assert.deepEqual(lines.slice(0, 3), text.split("\n").slice(0, 3), `${direction}: nothing opens inside the answer`);
+  }
+});
+
 test("creating a notes drawer before a work-log origin shifts origin by two", () => {
   const text = [
     "- [ ] #task Ship",

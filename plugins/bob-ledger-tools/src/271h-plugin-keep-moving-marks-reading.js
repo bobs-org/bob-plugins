@@ -241,6 +241,7 @@ class BobLedgerToolsKeepMovingMarksReadingMixin {
       const beforeClasses = new Set([
         "bob-task-link-agent",
         "bob-todo-pill",
+        "bob-answered-pill",
         "bob-unblocked-glyph",
         "bob-mail-reply-badge",
         "bob-frees-mark",

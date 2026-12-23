@@ -222,7 +222,8 @@ function openLineClassify(contents, lineIndex) {
     const covering = openLineChildCovering(block, lineIndex);
     if (
       covering &&
-      (covering.zone === "cancel-log" ||
+      ((covering.zone === "answer" && covering.lineIndex === lineIndex) ||
+        covering.zone === "cancel-log" ||
         covering.zone === "managed-links" ||
         covering.zone === "logs")
     ) {

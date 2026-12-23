@@ -11,7 +11,7 @@ const TASK_TODO_READING_SKIP_TAGS = new Set([
   "UL", "OL", "PRE", "TABLE", "BLOCKQUOTE", "BUTTON", "INPUT", "SVG", "SCRIPT", "STYLE",
 ]);
 const TASK_TODO_READING_SKIP_CLASS_RE =
-  /(?:^|\s)(?:list-bullet|(?:list-)?collapse-indicator|bob-todo-pill)(?:\s|$)/;
+  /(?:^|\s)(?:list-bullet|(?:list-)?collapse-indicator|bob-todo-pill|bob-answered-pill)(?:\s|$)/;
 const TASK_TODO_READING_INLINE_TAGS = new Set([
   "A", "B", "CODE", "DEL", "EM", "I", "MARK", "S", "STRONG", "U",
 ]);
@@ -196,6 +196,21 @@ function taskTodoReadingPlacePill(li, aligned, titleEnd, pill) {
   node.parentNode.insertBefore(pill, node.nextSibling);
 }
 
+// Sweep a section now and whenever rows arrive: Tasks swaps its rows in
+// later, and again on every checkbox click.
+function taskTodoWatchReadingRows(el, ctx, sweep) {
+  sweep();
+  if (typeof MutationObserver !== "function" || typeof ctx.addChild !== "function") return;
+  const row = (node) => node.nodeType === 1 && (node.tagName === "LI" || node.querySelector("li"));
+  const observer = new MutationObserver((changes) => {
+    if (changes.some((change) => Array.from(change.addedNodes).some(row))) sweep();
+  });
+  observer.observe(el, { childList: true, subtree: true });
+  const child = new MarkdownRenderChild(el);
+  child.register(() => observer.disconnect());
+  ctx.addChild(child);
+}
+
 class BobLedgerToolsTaskTodosReadingMixin {
   setupTaskTodoReading() {
     this.taskTodoReadingRows = new WeakMap();
@@ -221,19 +236,7 @@ class BobLedgerToolsTaskTodosReadingMixin {
       // A folded recipe card shows one line, so its text proves nothing.
       const text = String(el.textContent || "");
       if (!text.includes(TASK_TODO_WORD) && !el.querySelector(".bob-sase-card")) return;
-      this.sweepTaskTodoReading(el, ctx);
-      // Tasks swaps its rows in later, and again on every checkbox click.
-      if (typeof MutationObserver !== "function" || typeof ctx.addChild !== "function") return;
-      const observer = new MutationObserver((changes) => {
-        const row = (node) => node.nodeType === 1 && (node.tagName === "LI" || node.querySelector("li"));
-        if (changes.some((change) => Array.from(change.addedNodes).some(row))) {
-          this.sweepTaskTodoReading(el, ctx);
-        }
-      });
-      observer.observe(el, { childList: true, subtree: true });
-      const child = new MarkdownRenderChild(el);
-      child.register(() => observer.disconnect());
-      ctx.addChild(child);
+      taskTodoWatchReadingRows(el, ctx, () => this.sweepTaskTodoReading(el, ctx));
     } catch (error) {
       // A mark never breaks Reading view.
     }

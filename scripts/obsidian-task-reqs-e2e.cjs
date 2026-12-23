@@ -639,7 +639,8 @@ function findTasksPluginSource() {
     ? candidate : null;
 }
 
-function buildFixture(vault, profilePath, configHome) {
+// `configLines` are more top-level lines for that config.
+function buildFixture(vault, profilePath, configHome, configLines = []) {
   fs.mkdirSync(vault, { recursive: true });
   fs.writeFileSync(path.join(vault, NOTE), "# Task requirements fixture\n");
   // A hermetic bullet-property config for the owner Task Card scenario:
@@ -654,6 +655,7 @@ function buildFixture(vault, profilePath, configHome) {
       "    values: date",
       "  - name: dependsOn",
       "    values: local_task_id",
+      ...configLines,
       "",
     ].join("\n"));
   }
@@ -1083,7 +1085,7 @@ async function runE2e(args, options = {}) {
   const vault = path.join(runRoot, "vault");
   const profile = path.join(runRoot, "profile");
   const configHome = path.join(runRoot, "xdg");
-  buildFixture(vault, profile, configHome);
+  buildFixture(vault, profile, configHome, options.configLines);
   const fixturePath = fs.realpathSync(vault);
   const port = await freePort();
   // Obsidian gets its own private display: sharing the runner's Xvfb made

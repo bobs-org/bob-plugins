@@ -12127,7 +12127,8 @@ function resolveSuccessorThemeWrite(options = {}) {
         mergeBaseName: destinationName,
       };
     }
-    if (change.kind === "container" || change.kind === "consistent") {
+    // `keep` is a question under MEET: neither the name nor the type changes.
+    if (["container", "consistent", "keep"].includes(change.kind)) {
       return {
         themeEdit: null,
         suggestionChanged: false,
@@ -43333,6 +43334,32 @@ function taskReqIsCancelLog(line) {
   return body.startsWith("❌") && body.includes("CANCEL LOG");
 }
 
+// --- The answer row (`task_answer.rs`, `docs/task-anatomy.md` §Answer rows) --
+
+const TASK_ANSWER_MARKER_RE = /^\u{1f170}\ufe0f?[ \t]*\*\*ANSWER:\*\*[ \t]*/u;
+
+// The marker's UTF-16 range in `line`, `{from, to}`: from the emoji through
+// the label and the blanks after it. Null for any other line. Only a direct
+// child of a task is an answer; the same text anywhere deeper is a note.
+function taskAnswerMarkerRange(line) {
+  const text = String(line == null ? "" : line);
+  const body = taskReqListItemBody(text);
+  const marker = body === null ? null : TASK_ANSWER_MARKER_RE.exec(body);
+  if (!marker) return null;
+  const from = text.length - body.length;
+  return { from, to: from + marker[0].length };
+}
+
+function taskAnswerIsLine(line) {
+  return taskAnswerMarkerRange(line) !== null;
+}
+
+// The direct children that stay above the managed links: the Cancel Log and
+// the answer. Link writers land after them.
+function taskAnswerLeadsManagedLinks(line) {
+  return taskReqIsCancelLog(line) || taskAnswerIsLine(line);
+}
+
 function taskReqManagedLogLabel(rest) {
   if (!rest.startsWith("**")) return null;
   const afterOpen = rest.slice(2);
@@ -43835,10 +43862,11 @@ function taskReqGlyph(state) {
 // Plugin-agnostic and copied byte for byte; update bob-cli first, then this
 // file, then its copies. Reads the RQ twin (`task-reqs-lines-twin.js`).
 //
-// A task's direct children sit in seven zones, in order: Cancel Log, managed
-// links, SASE block, reqs (each with its whole subtree), authored (loose notes and nested
-// `#task` subtasks), drawers (`NOTES` first on a req owner), and logs. Order
-// inside a zone is authored order and is never re-sorted. A task that owns
+// A task's direct children sit in eight zones, in order: Cancel Log, answer,
+// managed links, SASE block, reqs (each with its whole subtree), authored
+// (loose notes and nested `#task` subtasks), drawers (`NOTES` first on a req
+// owner), and logs. The answer is never a loose note. Order inside a zone is
+// authored order and is never re-sorted. A task that owns
 // reqs keeps its notes in a `NOTES` drawer, created only when a note lands in
 // it. On a `^prj` owner the home is the project note's `## Notes` section
 // (Title Case when created; an existing `## NOTES` spelling is kept), with
@@ -43852,9 +43880,10 @@ const TASK_BLOCK_NOTES_TITLE = "Notes";
 const TASK_BLOCK_NOTES_SECTION_TITLE = "Notes";
 // Drawer slots read the block with the default filter, as bob-cli does.
 const TASK_BLOCK_DEFAULT_FILTER = "#task";
-const TASK_BLOCK_ZONES = Object.freeze(["cancel-log", "managed-links", "sase-block", "reqs", "authored", "drawers", "logs"]);
+const TASK_BLOCK_ZONES = Object.freeze(["cancel-log", "answer", "managed-links", "sase-block", "reqs", "authored", "drawers", "logs"]);
 const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "cancel-log",
+  "answer",
   "managed-link",
   "sase-block",
   "req",
@@ -43879,7 +43908,9 @@ function taskBlockCarriesTaskFilter(line, globalFilter) {
 // context). Kinds: `{type: "managed-link", link}`, `{type: "managed-log",
 // log}`, `{type: "wire"}`, `{type: "nested-task", open}`,
 // `{type: "requirement", mark}`, `{type: "drawer", title}`,
-// `{type: "sase-block"}`, `{type: "authored"}`.
+// `{type: "sase-block"}`, `{type: "answer"}`, `{type: "authored"}`. This is a
+// single-line check: only a direct child of a task is an answer, so a caller
+// that classifies deeper lines reads `answer` as `authored` there.
 function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder) {
   const filter = typeof globalFilter === "string" ? globalFilter : TASK_REQ_GLOBAL_FILTER;
   const text = String(line == null ? "" : line);
@@ -43899,6 +43930,7 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
   if (taskReqIsCancelLog(text)) return { type: "managed-log", log: "cancel" };
   const log = taskReqManagedLogKind(text);
   if (log !== null) return { type: "managed-log", log };
+  if (taskAnswerIsLine(text)) return { type: "answer" };
   if (taskReqIsGmailWireBullet(text, gmailFolder)) return { type: "wire" };
   const marker = taskFenceMarker(text);
   // A named machine (`sase @apollo`) and invalid trailing text (`sase extra`)
@@ -43931,6 +43963,7 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
 // and never counts as a loose note.
 function taskBlockZoneOf(kind) {
   if (kind.type === "managed-log") return kind.log === "cancel" ? "cancel-log" : "logs";
+  if (kind.type === "answer") return "answer";
   if (kind.type === "managed-link") return "managed-links";
   if (kind.type === "sase-block") return "sase-block";
   if (kind.type === "requirement") return "reqs";
@@ -44076,22 +44109,23 @@ function taskBlockSlotLine(doc, block, kind) {
     return null;
   };
   const firstIn = (zone) => children.find((child) => child.zone === zone) || null;
-  const managedRank = taskBlockZoneRank("managed-links");
-  const managedEnd = () => {
-    const last = lastIn((rank) => rank <= managedRank);
+  const endThrough = (zone) => {
+    const through = taskBlockZoneRank(zone);
+    const last = lastIn((rank) => rank <= through);
     if (last) return after(last);
     return children.length ? children[0].lineIndex : block.lastLineIndex + 1;
   };
   const saseEnd = () => {
     const last = lastIn((rank) => rank === taskBlockZoneRank("sase-block"));
-    return last ? after(last) : managedEnd();
+    return last ? after(last) : endThrough("managed-links");
   };
   const tail = () => {
     const log = firstIn("logs");
     return log ? log.lineIndex : block.lastLineIndex + 1;
   };
   if (kind === "cancel-log") return block.taskLineIndex + 1;
-  if (kind === "managed-link") return managedEnd();
+  if (kind === "answer") return endThrough("answer");
+  if (kind === "managed-link") return endThrough("managed-links");
   if (kind === "sase-block") return saseEnd();
   if (kind === "req") {
     const last = lastIn((rank) => rank === taskBlockZoneRank("reqs"));
@@ -44409,13 +44443,14 @@ function taskBlockDesiredOrder(block) {
 }
 
 // `task_block_layout::layout_violations`: `{lineIndex, kind, zone}` with
-// `kind` one of `out-of-zone`, `notes-not-first`, `note-outside-notes`, in
-// document order.
+// `kind` one of `out-of-zone`, `notes-not-first`, `note-outside-notes`,
+// `duplicate_answer`, in document order.
 function taskBlockLayoutViolations(contents, task, options) {
   const block = taskBlockRead(contents, task, options);
   const ownsReqs = taskBlockOwnsReqs(block);
   const violations = [];
   let highest = null;
+  let answered = false;
   for (const child of block.children) {
     // A wire's authored slot is pinned; it neither violates nor raises the
     // bar for the children around it.
@@ -44430,6 +44465,10 @@ function taskBlockLayoutViolations(contents, task, options) {
       });
     }
     if (highest === null || taskBlockCompareKeys(key, highest) > 0) highest = key;
+    if (child.zone === "answer") {
+      if (answered) violations.push({ lineIndex: child.lineIndex, kind: "duplicate_answer", zone: child.zone });
+      answered = true;
+    }
     if (ownsReqs && child.zone === "authored" && taskBlockIsLooseNote(child)) {
       violations.push({ lineIndex: child.lineIndex, kind: "note-outside-notes", zone: child.zone });
     }
@@ -45041,6 +45080,7 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
       if (kind.type !== "authored") {
         const label = kind.type === "drawer" ? "drawer"
           : kind.type === "wire" ? "Gmail wire"
+          : kind.type === "answer" ? "answer"
           : kind.type === "nested-task" ? "nested task"
           : kind.type === "requirement" ? "requirement"
           : kind.type === "sase-block" ? "SASE block"
@@ -45068,13 +45108,14 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
   if (!item) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   // A checkbox that is no req by structure is an ordinary checklist.
   if (kind.type === "requirement") return taskReqWriteParentRefusal();
-  if (kind.type !== "authored") return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
-
   const parent = taskReqDocParent(doc, lineIndex);
+  const parentTask = parent === null ? null : taskBlockFindTask(contents, parent, options);
+  // Answer text below a requirement or in a drawer is a plain note.
+  const plainAnswerText = kind.type === "answer" && parent !== null && !parentTask;
+  if (kind.type !== "authored" && !plainAnswerText) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   if (parent === null) return taskReqWriteParentRefusal();
   let ownerLine;
   let depth;
-  const parentTask = taskBlockFindTask(contents, parent, options);
   const parentReq = parentTask ? null : forest.find((row) => row.lineIndex === parent);
   if (parentTask) {
     ownerLine = parentTask.lineIndex;
@@ -45382,7 +45423,7 @@ function taskSaseBlockWrite({ doc, task, fence, resolved }, machine, payload) {
   return taskBlockRestoreFinalNewline(contents, taskBlockInsertLines(remaining, slot.offset, lines));
 }
 
-// Insert at Zone 3, replace in place, or clear with the empty string.
+// Insert at Zone 4, replace in place, or clear with the empty string.
 // `options.machine` names the fence's machine independently of the payload:
 // an empty payload with a machine keeps a machine-only fence, while an
 // invalid machine refuses like any other invalid block.
@@ -49728,7 +49769,8 @@ function openLineClassify(contents, lineIndex) {
     const covering = openLineChildCovering(block, lineIndex);
     if (
       covering &&
-      (covering.zone === "cancel-log" ||
+      ((covering.zone === "answer" && covering.lineIndex === lineIndex) ||
+        covering.zone === "cancel-log" ||
         covering.zone === "managed-links" ||
         covering.zone === "logs")
     ) {
@@ -50902,7 +50944,7 @@ function planDrawerToggle(contents, lineIndex, cursorCh) {
     if (
       taskReqIsSubprojectsLine(line) ||
       taskReqIsManagedLinkLine(line) ||
-      taskReqIsCancelLog(line) ||
+      taskAnswerLeadsManagedLinks(line) ||
       taskReqManagedLogKind(line) !== null
     ) {
       return { ok: false, message: DRAWER_TOGGLE_MANAGED_COPY };
@@ -52243,6 +52285,9 @@ Object.assign(module.exports.helpers, {
   taskReqIsMovedLine,
   taskReqIsManagedLinkLine,
   taskReqIsCancelLog,
+  taskAnswerMarkerRange,
+  taskAnswerIsLine,
+  taskAnswerLeadsManagedLinks,
   taskReqTrailingBlockId,
   taskReqCleanDescription,
   taskReqNoteTasks,

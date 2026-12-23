@@ -182,6 +182,20 @@ function taskAnatomyIsCancelLog(line) {
   return body.startsWith("❌") && body.includes("CANCEL LOG");
 }
 
+const TASK_ANATOMY_ANSWER_RE = /^\u{1f170}\ufe0f?[ \t]*\*\*ANSWER:\*\*[ \t]*/u;
+
+// `task_answer::marker_range`: the answer marker's UTF-16 range in `line`,
+// `{from, to}`, from the emoji through the label and the blanks after it.
+// Only a direct child of a task is an answer; deeper it is a note.
+function taskAnatomyAnswerRange(line) {
+  const text = String(line == null ? "" : line);
+  const item = taskReqListItem(text);
+  const marker = item ? TASK_ANATOMY_ANSWER_RE.exec(item.body) : null;
+  if (!marker) return null;
+  const from = text.length - item.body.length;
+  return { from, to: from + marker[0].length };
+}
+
 function taskAnatomyManagedLogLabel(rest) {
   if (!rest.startsWith("**")) return null;
   const afterOpen = rest.slice(2);
@@ -315,6 +329,7 @@ function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
     }
     const log = taskAnatomyManagedLogKind(text);
     if (log !== null) return { type: "managed-log", log };
+    if (taskAnatomyAnswerRange(text)) return { type: "answer" };
     if (taskAnatomyIsGmailWireBullet(text, gmailFolder)) {
       return { type: "wire" };
     }
@@ -387,6 +402,7 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
     const kind = taskAnatomyClassifyChild(text, globalFilter, gmailFolder);
     if (kind.type === "requirement") return make("req");
     if (kind.type === "drawer") return make("drawer");
+    if (kind.type === "answer") return make("answer");
     if (kind.type === "wire") return make("wire");
     if (kind.type === "managed-link") {
       return make("link", kind.link, taskAnatomyLinkOrigin(kind.link));

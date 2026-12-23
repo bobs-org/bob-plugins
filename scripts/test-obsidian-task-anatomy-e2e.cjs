@@ -23,6 +23,11 @@ test("task anatomy Obsidian e2e has an offline scenario contract", () => {
     assert.ok(look.AGENT_SOURCE.includes("- [" + status + "] #task "));
   }
   assert.equal(typeof look.runAgent, "function");
+  assert.ok(look.SOURCE.includes("🅰️ **ANSWER:**"));
+  assert.equal(typeof look.runQuestion, "function");
+  for (const status of [" ", "x", "-"]) {
+    assert.ok(look.QUESTION_SOURCE.includes("- [" + status + "] #task "));
+  }
   assert.equal(look.SCREENSHOT_CASES.length, 4);
   assert.ok(look.SCREENSHOT_SOURCE.includes("Rank each task link with a number starting at 1!"));
 });

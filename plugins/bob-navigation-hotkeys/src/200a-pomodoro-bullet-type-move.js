@@ -232,22 +232,37 @@ function planPomodoroBulletMoveRetypes(api, records, destinationName, tabPick) {
   if (!api || typeof api.planLanding !== "function") {
     return [];
   }
-  return (Array.isArray(records) ? records : []).map((record) => {
-    let plan = null;
-    try {
-      plan = api.planLanding({
-        field: record.field,
-        effective: record.effective,
-        inherited: record.inherited,
-        destination: destinationName,
-        retype: true,
-        ...(tabPick ? { tabPick } : {}),
-      });
-    } catch (_error) {
-      plan = null;
-    }
-    return Object.freeze({ record, plan });
+  return pomodoroBulletMoveTypePlanRows(api, { records }, destinationName, {
+    typeMode: "retype",
+    tabPick,
   });
+}
+
+// A question keeps its type whatever its Pomodoro is named (bob-cli
+// `docs/questions.md`); the type API decides which tasks are questions.
+function pomodoroRecordIsQuestion(record) {
+  return Boolean(record && record.effective && record.effective.question === true);
+}
+
+// The entry's name once its questions have grown it, for plans that name an
+// entry (retype and rename). Ordinary tasks never grow it.
+function pomodoroNameGrownByQuestions(plans, destinationName) {
+  let name = String(destinationName || "");
+  for (const { record, plan } of Array.isArray(plans) ? plans : []) {
+    if (pomodoroRecordIsQuestion(record) && plan && plan.kind === "merge") name = plan.name;
+  }
+  return name;
+}
+
+// What a naming left alone, e.g. `^pair stays QUESTION under MEET`, or "".
+function pomodoroKeptQuestionsText(plans) {
+  const questions = (Array.isArray(plans) ? plans : [])
+    .filter(({ record, plan }) => plan && pomodoroRecordIsQuestion(record));
+  const underMeet = questions.some(({ plan }) => plan.kind === "keep");
+  if (!underMeet && !questions.some(({ plan }) => plan.kind === "merge")) return "";
+  const { blockId, typeName } = questions[0].record;
+  const who = questions.length === 1 ? `^${blockId} stays` : `${questions.length} questions stay`;
+  return `${who} ${typeName}${underMeet ? " under MEET" : ""}`;
 }
 
 function pomodoroBulletMoveRetypeDefaultKey(api, records, destinationName) {
@@ -365,22 +380,23 @@ function pomodoroBulletMovePickerConsequence(modal, row) {
   }
 
   const selectedPick = pomodoroBulletMovePickerTabPick(modal, row);
-  const merged = createsNamedEntry
-    ? { name: destinationName, appended: [] }
-    : mergePomodoroBulletMoveTaskTypes(preview.api, records, destinationName);
-  const typeNames = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
-  let consequence = createsNamedEntry
-    ? `→ ${destinationName} · new Pomodoro`
-    : merged.name !== destinationName
-      ? `→ ${merged.name} · keeps ${typeNames.length === 1 ? typeNames[0] : "task types"}`
-      : `→ ${destinationName} · types already match`;
-
   const retypePlans = planPomodoroBulletMoveRetypes(
     preview.api,
     records,
     destinationName,
     selectedPick,
   );
+  const kept = pomodoroKeptQuestionsText(retypePlans);
+  const merged = createsNamedEntry
+    ? { name: pomodoroNameGrownByQuestions(retypePlans, destinationName), appended: [] }
+    : mergePomodoroBulletMoveTaskTypes(preview.api, records, destinationName);
+  const typeNames = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
+  let consequence = createsNamedEntry
+    ? `→ ${merged.name} · new Pomodoro${kept ? ` · ${kept}` : ""}`
+    : merged.name !== destinationName
+      ? `→ ${merged.name} · keeps ${typeNames.length === 1 ? typeNames[0] : "task types"}`
+      : `→ ${destinationName} · ${kept || "types already match"}`;
+
   const changes = retypePlans.filter((item) =>
     item.plan && (item.plan.kind === "set" || item.plan.kind === "clear"),
   );
@@ -392,7 +408,7 @@ function pomodoroBulletMovePickerConsequence(modal, row) {
   if (createsNamedEntry && changes.length > 0) {
     consequence += ` · retypes ${changes.length} task type${changes.length === 1 ? "" : "s"}`;
   } else if (createsNamedEntry) {
-    consequence += " · task types already match";
+    if (!kept) consequence += " · task types already match";
   } else if (setNames.length === 1 && clearCount === 0) {
     consequence += ` · ⌥↵ retype to ${setNames[0]}`;
   } else if (clearCount > 0 && setNames.length === 0) {
@@ -400,7 +416,7 @@ function pomodoroBulletMovePickerConsequence(modal, row) {
   } else if (changes.length > 0) {
     consequence += ` · ⌥↵ retype ${changes.length} task types`;
   }
-  if (candidates.length > 1) {
+  if (candidates.length > 1 && !records.every(pomodoroRecordIsQuestion)) {
     const currentKey = selectedPick || pomodoroBulletMoveRetypeDefaultKey(
       preview.api,
       records,
@@ -455,9 +471,16 @@ function pomodoroEntryRenameTypeConsequence(modal, row) {
     }
   }
   const countText = (count, singular, plural) => `${count} ${count === 1 ? singular : plural}`;
-  const pieces = [...changes.entries()].map(([name, count]) =>
-    `${countText(count, "task", "tasks")} ${count === 1 ? "becomes" : "become"} ${name}`,
-  );
+  const typedName = String(row.name || "").trim();
+  const grownName = pomodoroNameGrownByQuestions(plans, typedName);
+  const kept = pomodoroKeptQuestionsText(plans);
+  const pieces = [
+    ...(grownName !== typedName ? [`→ ${grownName}`] : []),
+    ...(kept ? [kept] : []),
+    ...[...changes.entries()].map(([name, count]) =>
+      `${countText(count, "task", "tasks")} ${count === 1 ? "becomes" : "become"} ${name}`,
+    ),
+  ];
   if (inheritedCount > 0) {
     pieces.push(`${countText(inheritedCount, "task", "tasks")} ${inheritedCount === 1 ? "uses" : "use"} inherited types`);
   }
@@ -481,7 +504,7 @@ function cyclePomodoroBulletMoveType(modal, row, backwards = false) {
   }
   const destinationName = pomodoroBulletMoveDestinationName(row);
   const candidates = pomodoroBulletMoveTypeCandidates(preview.api, destinationName);
-  if (candidates.length < 2) {
+  if (candidates.length < 2 || (preview.records || []).some(Boolean) && preview.records.every(pomodoroRecordIsQuestion)) {
     return false;
   }
   const rowKey = pomodoroBulletMovePickerRowKey(row);

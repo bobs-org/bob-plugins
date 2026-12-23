@@ -299,6 +299,32 @@ function taskReqIsCancelLog(line) {
   return body.startsWith("❌") && body.includes("CANCEL LOG");
 }
 
+// --- The answer row (`task_answer.rs`, `docs/task-anatomy.md` §Answer rows) --
+
+const TASK_ANSWER_MARKER_RE = /^\u{1f170}\ufe0f?[ \t]*\*\*ANSWER:\*\*[ \t]*/u;
+
+// The marker's UTF-16 range in `line`, `{from, to}`: from the emoji through
+// the label and the blanks after it. Null for any other line. Only a direct
+// child of a task is an answer; the same text anywhere deeper is a note.
+function taskAnswerMarkerRange(line) {
+  const text = String(line == null ? "" : line);
+  const body = taskReqListItemBody(text);
+  const marker = body === null ? null : TASK_ANSWER_MARKER_RE.exec(body);
+  if (!marker) return null;
+  const from = text.length - body.length;
+  return { from, to: from + marker[0].length };
+}
+
+function taskAnswerIsLine(line) {
+  return taskAnswerMarkerRange(line) !== null;
+}
+
+// The direct children that stay above the managed links: the Cancel Log and
+// the answer. Link writers land after them.
+function taskAnswerLeadsManagedLinks(line) {
+  return taskReqIsCancelLog(line) || taskAnswerIsLine(line);
+}
+
 function taskReqManagedLogLabel(rest) {
   if (!rest.startsWith("**")) return null;
   const afterOpen = rest.slice(2);

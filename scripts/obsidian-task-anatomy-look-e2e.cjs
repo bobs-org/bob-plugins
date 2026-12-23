@@ -21,6 +21,7 @@ const SOURCE = [
   "\t#plan",
   "\t- **WORK LOG**",
   "\t```",
+  "  - 🅰️ **ANSWER:** *2026-11-29 10:11* — Use the lifecycle engine",
   "  - Ordinary note stays dotted",
   "  - [ ] Requirement",
   "    ```sase",
@@ -238,7 +239,7 @@ function pageRows() {
       visible: visible.slice(0, 200),
       flairVisible: Boolean(flair && !transparent(getComputedStyle(flair).color)),
       code: role === "sase-block" ? row.querySelector(":scope > pre > code")?.textContent : undefined,
-      containsSourceEmoji: /[❌🗓🛠🥀📬⛓🪢🔗🧱🚧🧩✉]/u.test(visible),
+      containsSourceEmoji: /[🅰❌🗓🛠🥀📬⛓🪢🔗🧱🚧🧩✉]/u.test(visible),
       emojiDisplay: sourceEmoji ? getComputedStyle(sourceEmoji).display : "",
       labelEmojiDisplay: labelEmoji ? getComputedStyle(labelEmoji).display : "",
       dot: dotVisible(bullet, isLive ? null : row),
@@ -394,6 +395,18 @@ function assertSlotGlyph(row, diamond, label, glyphScale = 1) {
   assert.ok(strokeDelta <= 0.05, label + " glyph stroke is within 5% of the scaled diamond");
 }
 
+// The letter A in the marker slot, with its emoji hidden at rest.
+function assertAnswerMark(row, diamond, ownerState) {
+  const label = ownerState + " answer";
+  assert.ok(row, "missing the " + label + " row");
+  assertSlotGlyph(row, diamond, label);
+  assert.ok(row.mask.includes("M3.5 13 8 3l4.5 10 M5.1 9.5h5.8"), label + " wears the letter A");
+  assert.equal(row.containsSourceEmoji, false, label + " emoji is hidden at rest: " + row.visible);
+  assert.match(row.visible, /ANSWER:/, label + " keeps its label");
+  const fade = ownerState === "open" ? 1 : 0.58;
+  assert.ok(Math.abs(row.opacity - fade) < 0.001, label + " fades with its task: " + row.opacity);
+}
+
 async function run(client, entry, { setDoc, setMode, waitFor, args }) {
   await client.call("Emulation.setDeviceMetricsOverride", {
     width: 1280, height: 1350, deviceScaleFactor: 1, mobile: false,
@@ -406,6 +419,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
     state && state.rows && state.rows.filter((row) => row.role === "log-header").length === 6
       && state.rows.filter((row) => row.role === "log-entry").length === 7
       && state.rows.filter((row) => row.role === "link").length === 6
+      && state.rows.filter((row) => row.role === "answer").length === 1
       && state.rows.filter((row) => row.role === "wire").length === 1
       && state.rows.filter((row) => row.role === "sase-block").length === 2,
   "all managed rows annotated", 12000);
@@ -513,6 +527,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       assert.equal(row.containsSourceEmoji, false, kind + " link emoji is hidden at rest: " + row.visible);
       if (row.labelEmojiDisplay) assert.equal(row.labelEmojiDisplay, "none", kind + " chip label emoji is hidden");
     }
+    assertAnswerMark(byKey.get("answer//open"), state.diamond, "open");
     const wire = state.rows.find((row) => row.role === "wire");
     assertSlotGlyph(wire, state.diamond, "wire");
     assert.equal(wire.containsSourceEmoji, false, "wire alias envelope emoji is hidden at rest");
@@ -525,6 +540,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       return row.contrast;
     };
     const ladder = [
+      ["answer", tier((row) => row.role === "answer", "answer")],
       ["link-authored", tier((row) => row.role === "link" && row.origin === "authored", "link-authored")],
       ["sase-block", tier((row) => row.role === "sase-block", "sase-block")],
       ["log-header", tier((row) => row.role === "log-header", "log-header")],
@@ -897,8 +913,166 @@ async function runAgent(client, entry, deps) {
   return evidence;
 }
 
+// Bob's own config for the question group.
+const QUESTION_CONFIG = ["", "questions:", "  type: QUESTION"];
+const QUESTION_ANSWER = "  - 🅰️ **ANSWER:** *2026-12-21 10:02 · 🤖 cfg-2* — ";
+const QUESTION_SOURCE = [
+  "# Questions",
+  "",
+  "- [ ] #task Which engine closes a question? [type:: QUESTION] ^engine",
+  QUESTION_ANSWER + "Use the lifecycle engine · [[question/engine|❓ record]]",
+  "  - Ordinary note stays dotted",
+  "- [ ] #task Not answered yet [type:: QUESTION] ^unanswered",
+  "  - [ ] A requirement",
+  "- [ ] #task Answered, but no question [type:: SASE] ^ordinary",
+  QUESTION_ANSWER + "An ordinary task may hold one too",
+  "- [x] #task Closed question [type:: QUESTION] ^closed",
+  QUESTION_ANSWER + "Closed with its answer",
+  "- [-] #task Cancelled question [type:: QUESTION] ^cancelled",
+  QUESTION_ANSWER + "Cancelled with its answer",
+  "",
+  "End of questions sheet.",
+].join("\n");
+
+// In-page: every ANSWERED pill of the active view, with the text before it on
+// its row and its contrast once the translucent tint is painted.
+function answeredPills(mode) {
+  const root = window.app.workspace.activeLeaf.view.contentEl
+    .querySelector(mode === "live" ? ".cm-content" : ".markdown-preview-view");
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const luminance = (...layers) => {
+    ctx.clearRect(0, 0, 1, 1);
+    for (const layer of layers) {
+      ctx.fillStyle = layer;
+      ctx.fillRect(0, 0, 1, 1);
+    }
+    const linear = (v) => v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4;
+    const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map(linear);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const rowOf = (needle) => [...root.querySelectorAll(".cm-line, li")].find((row) => row.textContent.includes(needle));
+  return {
+    pills: [...root.querySelectorAll(".bob-answered-pill")].map((pill) => {
+      const row = pill.closest(".cm-line, li");
+      const style = getComputedStyle(pill);
+      const before = document.createRange();
+      before.setStart(row, 0);
+      before.setEndBefore(pill);
+      const page = style.getPropertyValue("--background-primary").trim();
+      const ground = luminance(page, style.backgroundColor);
+      const ink = luminance(style.color);
+      return {
+        text: pill.textContent, label: pill.getAttribute("aria-label"),
+        before: before.toString().trim(), shown: pill.getClientRects().length > 0,
+        color: style.color, fill: style.backgroundColor, tinted: ground !== luminance(page),
+        outline: style.outlineStyle, em: parseFloat(style.fontSize) / parseFloat(getComputedStyle(row).fontSize),
+        contrast: (Math.max(ground, ink) + 0.05) / (Math.min(ground, ink) + 0.05),
+      };
+    }),
+    // One line of text each, with and without a pill.
+    answeredHeight: mode === "live" ? rowOf("Which engine").getBoundingClientRect().height : 0,
+    unansweredHeight: mode === "live" ? rowOf("Not answered yet").getBoundingClientRect().height : 0,
+    canvasText: (() => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = "CanvasText";
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    })(),
+  };
+}
+
+// The letter A on open and closed tasks, and the ANSWERED pill that only an
+// open, answered question gets.
+async function runQuestion(client, entry, deps) {
+  const lines = QUESTION_SOURCE.split("\n");
+  await prepare(client, entry, deps, QUESTION_SOURCE, true, [lines.length - 1, 0]);
+  const evidence = { theme: entry.theme, mode: entry.mode };
+  try {
+    await deps.waitFor(client, "[(" + pageRows.toString() + ")().rows.filter((row) => row.role === \"answer\").length, ("
+      + answeredPills.toString() + ")(" + JSON.stringify(entry.mode) + ").pills.length].join()",
+    (counts) => counts === "4,1", "four answers and one pill", 12000);
+    await client.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+    await pause(400);
+    const { rows, diamond } = await evaluate(client, pageRows);
+    const look = evidence.look = await evaluate(client, answeredPills, entry.mode);
+    evidence.shot = await captureShot(client, deps.args, "question-" + entry.theme + "-" + entry.mode, true);
+    const answers = rows.filter((row) => row.role === "answer");
+    assert.deepEqual(answers.map((row) => row.state), ["open", "open", "done", "cancelled"]);
+    for (const row of answers) assertAnswerMark(row, diamond, row.state);
+    assert.ok(answers[0].contrast >= 4.5, "the open mark stands out");
+
+    const [pill] = look.pills;
+    assert.equal(pill.text, "ANSWERED");
+    assert.equal(pill.label, "Answered. Ready to close.\nUse the lifecycle engine · ❓ record");
+    assert.match(pill.before, /Which engine closes a question\?$/, "the pill ends the title");
+    assert.ok(pill.shown && pill.tinted && pill.contrast >= 4.5, "the pill is readable on its tint");
+    assert.ok(Math.abs(pill.em - 0.7) < 0.01, "the pill is small");
+    assert.equal(look.answeredHeight, look.unansweredHeight, "the pill keeps its row's height");
+
+    await client.call("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+    await pause(200);
+    const forcedPill = await evaluate(client, answeredPills, entry.mode);
+    const forcedRows = (await evaluate(client, pageRows)).rows.filter((row) => row.role === "answer");
+    evidence.forced = { look: forcedPill, inks: forcedRows.map((row) => [row.ink, row.opacity]) };
+    evidence.forcedShot = await captureShot(client, deps.args, "question-" + entry.theme + "-" + entry.mode + "-forced", true);
+    assert.equal(forcedPill.pills[0].color, forcedPill.canvasText);
+    assert.equal(forcedPill.pills[0].outline, "solid", "an outline replaces the tint");
+    assert.ok(forcedPill.pills[0].contrast >= 4.5, "the pill is readable in forced colors");
+    assert.ok(forcedRows.every((row) => row.mask && row.ink === forcedPill.canvasText), "forced colors paint every mark in CanvasText");
+    assert.deepEqual(forcedRows.map((row) => row.opacity), [1, 1, 0.58, 0.58], "a closed task still fades its mark");
+    await client.call("Emulation.setEmulatedMedia", { features: [] });
+
+    if (entry.mode === "live") {
+      const setCursor = (line) => evaluate(client, (at) => {
+        const { editor } = window.app.workspace.activeLeaf.view;
+        editor.setCursor({ line: at, ch: 8 });
+        editor.focus();
+      }, line);
+      await setCursor(3);
+      await deps.waitFor(client, "(" + pageRows.toString() + ")().rows.find((row) => row.role === \"answer\")",
+        (row) => row && row.containsSourceEmoji && row.dot, "the caret shows the answer's source", 4000);
+      await setCursor(lines.length - 1);
+      await deps.waitFor(client, "(" + pageRows.toString() + ")().rows.find((row) => row.role === \"answer\")",
+        (row) => row && !row.containsSourceEmoji && !row.dot, "the mark returns", 4000);
+      // The pill follows the answer, not the save.
+      const edit = (name) => evaluate(client, (command) => window.app.workspace.activeLeaf.view.editor[command](), name);
+      await evaluate(client, () => {
+        const { editor } = window.app.workspace.activeLeaf.view;
+        editor.replaceRange("", { line: 3, ch: 0 }, { line: 4, ch: 0 });
+      });
+      const count = "(" + answeredPills.toString() + ")(\"live\").pills.length";
+      await deps.waitFor(client, count, (n) => n === 0, "no answer, no pill", 4000);
+      await edit("undo");
+      await deps.waitFor(client, count, (n) => n === 1, "the pill is back", 4000);
+    }
+
+    const toggle = () => evaluate(client, () => window.app.plugins.plugins["bob-ledger-tools"].toggleTaskAnatomyMarks());
+    const shown = "(" + answeredPills.toString() + ")(" + JSON.stringify(entry.mode) + ").pills.filter((pill) => pill.shown).length";
+    await toggle();
+    await deps.waitFor(client, shown, (n) => n === 0, "the marks toggle hides the pill", 4000);
+    await toggle();
+    await deps.waitFor(client, shown, (n) => n === 1, "the marks toggle shows the pill", 4000);
+    const saved = await evaluate(client, async () => {
+      const { view } = window.app.workspace.activeLeaf;
+      if (view.getMode() === "source") await view.save();
+      return window.app.vault.read(view.file);
+    });
+    assert.equal(saved, QUESTION_SOURCE, "marks and pills change no Markdown");
+    return JSON.stringify(evidence);
+  } catch (error) {
+    error.message = (error.message || String(error)) + "\nQuestion diagnostics: " + JSON.stringify(evidence);
+    throw error;
+  } finally {
+    await client.call("Emulation.setEmulatedMedia", { features: [] }).catch(() => null);
+  }
+}
+
 module.exports = {
   runAgent,
+  runQuestion,
+  QUESTION_CONFIG,
+  QUESTION_SOURCE,
   AGENT_SOURCE,
   CASES,
   SCREENSHOT_CASES,

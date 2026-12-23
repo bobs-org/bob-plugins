@@ -518,7 +518,8 @@ function resolveSuccessorThemeWrite(options = {}) {
         mergeBaseName: destinationName,
       };
     }
-    if (change.kind === "container" || change.kind === "consistent") {
+    // `keep` is a question under MEET: neither the name nor the type changes.
+    if (["container", "consistent", "keep"].includes(change.kind)) {
       return {
         themeEdit: null,
         suggestionChanged: false,

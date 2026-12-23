@@ -5249,6 +5249,50 @@ body:not(.bob-task-todo-marks) .bob-todo-pill {
   }
 }
 
+/* An open question that holds its answer says so where its title ends. The
+   words carry the meaning; the green tint only helps the eye find them. Part
+   of the task anatomy marks, so their toggle hides it too. */
+body.bob-task-anatomy-marks .bob-answered-pill {
+  display: inline-block;
+  margin-inline-start: 0.4em;
+  padding: 0.05em 0.5em;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-green) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-green) 55%, transparent);
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  font-size: 0.7em;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: inherit;
+  white-space: nowrap;
+  text-decoration: none;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: default;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.theme-dark.bob-task-anatomy-marks .bob-answered-pill {
+  background: color-mix(in srgb, var(--color-green) 24%, transparent);
+}
+
+body:not(.bob-task-anatomy-marks) .bob-answered-pill {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  body.bob-task-anatomy-marks .bob-answered-pill,
+  .theme-dark.bob-task-anatomy-marks .bob-answered-pill {
+    background: Canvas;
+    color: CanvasText;
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}
+
 /* Daily Stats page block (bob-cli-6l page): `.bob-stats` root emitted by
    the `bob-stats` code block processor. Header range chips, tile row,
    table view, footer, and honest states. All text uses Obsidian text
@@ -9615,13 +9659,14 @@ body.bob-task-drawer-marks .markdown-preview-view li[data-bob-drawer="true"].is-
 }
 
 /* Task anatomy marks (bob-task-anatomy-render-v1, docs/task-anatomy.md):
-   managed logs, managed links, SASE openers and Gmail wires own
+   the answer, managed logs, managed links, SASE openers and Gmail wires own
    a quiet stroke glyph in the native list-marker slot. Only note bullets keep
    Obsidian's dot. Identity is shape; ink tiers are defined once below and
-   follow actionability: link-authored > sase-block > log-header > link-generated >
-   link-frozen > log-entry. Logs are drawn one typographic step below drawers.
+   follow actionability: answer > link-authored > sase-block > log-header >
+   link-generated > link-frozen > log-entry. Logs are drawn one typographic step below drawers.
    Glyphs are monochrome and never owner-hued. */
 body.bob-task-anatomy-marks {
+  --bob-anatomy-glyph-answer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 13 8 3l4.5 10 M5.1 9.5h5.8'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-cancel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='5.9'/%3E%3Cpath d='M3.83 3.83l8.34 8.34'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-schedule: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.2h11v9.3h-11zM2.5 7.3h11M5.3 2.2v3M10.7 2.2v3'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-work: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.8 2.4a3.4 3.4 0 0 0-3.9 4.5L3 10.8a1.5 1.5 0 1 0 2.1 2.1l3.9-3.9a3.4 3.4 0 0 0 4.5-3.9l-2 2-1.8-1.8z'/%3E%3C/svg%3E");
@@ -9636,6 +9681,7 @@ body.bob-task-anatomy-marks {
   --bob-anatomy-glyph-subprojects: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 2.5v9h4.7 M3.5 5.5h4.7 M12.4 5.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0 M12.4 11.5a2.1 2.1 0 1 1-4.2 0a2.1 2.1 0 1 1 4.2 0'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-wire: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4h12v8H2Z M2.3 4.3 8 8.7l5.7-4.4'/%3E%3C/svg%3E");
   --bob-anatomy-glyph-sase-block: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3.5 1.5 8l4.5 4.5 M10 3.5l4.5 4.5L10 12.5'/%3E%3C/svg%3E");
+  --bob-anatomy-ink-answer: var(--text-normal);
   --bob-anatomy-ink-link-authored: var(--text-muted);
   --bob-anatomy-ink-sase-block: var(--text-muted);
   --bob-anatomy-ink-log-header: var(--text-muted);
@@ -9648,6 +9694,7 @@ body.bob-task-anatomy-marks {
   --bob-anatomy-log-label-rise: 0.08em;
   --bob-anatomy-log-glyph-size: 0.8em 0.8em;
   --bob-anatomy-ink-log-text: var(--text-muted);
+  --bob-anatomy-opacity-answer: 1;
   --bob-anatomy-opacity-link-authored: 1;
   --bob-anatomy-opacity-sase-block: 0.95;
   --bob-anatomy-opacity-log-header: 0.9;
@@ -9659,6 +9706,11 @@ body.bob-task-anatomy-marks {
 body.bob-task-anatomy-marks [data-bob-anatomy-role] {
   --bob-anatomy-owner-fade: 1;
   --bob-anatomy-mask-size: contain;
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="answer"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-answer);
+  --bob-anatomy-ink: var(--bob-anatomy-ink-answer);
+  --bob-anatomy-opacity: var(--bob-anatomy-opacity-answer);
 }
 body.bob-task-anatomy-marks [data-bob-anatomy-role="sase-block"] {
   --bob-anatomy-mask: var(--bob-anatomy-glyph-sase-block);
@@ -9933,7 +9985,7 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
 }
 
 @media (forced-colors: active) {
-  body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-role="log-header"], [data-bob-anatomy-role="link"], [data-bob-anatomy-role="wire"], [data-bob-anatomy-role="sase-block"]) {
+  body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-role="answer"], [data-bob-anatomy-role="log-header"], [data-bob-anatomy-role="link"], [data-bob-anatomy-role="wire"], [data-bob-anatomy-role="sase-block"]) {
     --bob-anatomy-ink: CanvasText !important;
     --bob-anatomy-opacity: 1 !important;
   }

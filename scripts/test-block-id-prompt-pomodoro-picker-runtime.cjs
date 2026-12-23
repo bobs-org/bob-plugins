@@ -387,7 +387,9 @@ test("a routed move suggests from the destination with a one-line virtual note",
     return null;
   };
   await h.plugin.openPomodoroTaskLink(h.editor, h.view);
+  // First whether the task is a question here, which its move would keep.
   assert.deepEqual(suggestionCalls, [
+    { path: "Tasks.md", line: 1, text: "- [*] #task Ship it ^ship" },
     { path: "Areas/sase_blog.md", line: 1, text: "- [*] #task Ship it ^ship" },
   ]);
   assert.ok(pickerRequest);

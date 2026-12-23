@@ -263,9 +263,8 @@ class BobLedgerToolsTaskThemeApiMixin {
     if (struck || token.embedded || tomato) {
       return { kind: "worked", key, name };
     }
-    return isOpen
-      ? { kind: "live", key, name }
-      : { kind: "unknown" };
+    if (!isOpen) return { kind: "unknown" };
+    return { kind: "live", key, name, ...(suggestion.question ? { question: true } : {}) };
   }
 
   async taskTypeAgreeLedgerEntries(request) {
@@ -361,31 +360,9 @@ class BobLedgerToolsTaskThemeApiMixin {
     }
   }
 
+  // Version-1 alias: retype is the explicit landing mode.
   taskTypePlanRetype(options) {
-    try {
-      const opts = options && typeof options === "object" ? options : {};
-      const effective = opts.effective !== undefined ? opts.effective : opts.suggestion;
-      const inherited = opts.inheritedKey !== undefined ? opts.inheritedKey : opts.inherited;
-      return planRetype(
-        {
-          field: opts.field,
-          effectiveKey: effective && typeof effective === "object"
-            ? pomodoroThemeKeyOf(effective.theme || effective)
-            : effective,
-          effectiveName: taskTypeThemeNameOf(effective),
-          inheritedKey: inherited && typeof inherited === "object"
-            ? pomodoroThemeKeyOf(inherited.theme || inherited)
-            : inherited,
-          destination: opts.destination !== undefined ? opts.destination : opts.destinationName,
-          selector: opts.selector,
-          keepType: opts.keepType,
-          tabPick: opts.tabPick,
-        },
-        opts.sources !== undefined ? opts.sources : this.taskTypeSources(),
-      );
-    } catch (error) {
-      return null;
-    }
+    return this.taskTypePlanLanding({ ...options, retype: true });
   }
 
   taskTypePlanLanding(options) {
@@ -406,6 +383,8 @@ class BobLedgerToolsTaskThemeApiMixin {
           destination: opts.destination !== undefined ? opts.destination : opts.destinationName,
           selector: opts.selector,
           retype: opts.retype,
+          // A question never retypes: its Pomodoro's name grows instead.
+          question: opts.question === true || Boolean(effective && effective.question),
           tabPick: opts.tabPick,
         },
         opts.sources !== undefined ? opts.sources : this.taskTypeSources(),
@@ -924,8 +903,7 @@ class BobLedgerToolsTaskThemeApiMixin {
   }
 
   pomodoroThemeSuggestFor(request) {
-    const suggestion = this.taskTypeEffectiveTypeFor(request);
-    return suggestion;
+    return this.taskTypeEffectiveTypeFor(request);
   }
 
   taskTypeEffectiveTypeFor(request) {
@@ -963,7 +941,8 @@ class BobLedgerToolsTaskThemeApiMixin {
         },
         themeRef: (key, name, known) => this.pomodoroThemeRef(key, name, known),
       });
-      return result && result.suggestion ? result.suggestion : null;
+      if (!result || !result.suggestion) return null;
+      return this.questionTaskTagSuggestion(result.suggestion, input.path, input.lineText);
     } catch (error) {
       return null;
     }

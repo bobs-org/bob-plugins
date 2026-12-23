@@ -4,6 +4,7 @@ Object.assign(module.exports.helpers, {
   pomodoroBulletMoveTypePlanRows,
   agreePomodoroBulletMoveSource,
   pomodoroBulletMovePickerConsequence,
+  resolvePomodoroBulletMoveTypePreview,
   agreeDeferredPomodoroLinkCleanup,
   agreeTaskCardTypeMoveSources,
 });

@@ -88,10 +88,13 @@ function rlRunners(helpers) {
       const contents = sourceOf(testCase);
       const plan = helpers.taskBlockPlanTidy(contents, taskAt(helpers, contents, testCase));
       if (!plan) return null;
-      // A tidied block has no violations and tidies to nothing.
+      // A tidied block has nothing out of place and tidies to nothing. Tidy
+      // never drops a row, so a second answer stays reported.
       const tidied = helpers.taskBlockFindTask(plan.updated, testCase.task - 1);
       assert.ok(tidied, `${testCase.id} task survives tidy`);
-      assert.deepEqual(helpers.taskBlockLayoutViolations(plan.updated, tidied), [], `${testCase.id} leaves no violations`);
+      const left = helpers.taskBlockLayoutViolations(plan.updated, tidied)
+        .filter((violation) => violation.kind !== "duplicate_answer");
+      assert.deepEqual(left, [], `${testCase.id} leaves nothing out of place`);
       assert.equal(helpers.taskBlockPlanTidy(plan.updated, tidied), null, `${testCase.id} is idempotent`);
       return {
         lines: linesOf(plan.updated),

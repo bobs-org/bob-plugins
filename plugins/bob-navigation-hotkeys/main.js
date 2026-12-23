@@ -11064,8 +11064,9 @@ function computeFinalDependencyLinkOrder(existingIds, addIds, removeIds) {
 }
 
 // Insertion point for a new Depends-On line: the first direct child, or
-// after the whole `❌ **CANCEL LOG**` subtree when one exists (inserting at
-// `cancel.line + 1` would split the log from its entries).
+// after a leading Cancel Log and answer, each with its whole subtree
+// (`task_dependencies::blocks::first_link_line`). One that drifted below
+// another child is left for tidy.
 function getDependencyInsertLine(lines, parentLine) {
   const sourceLines = Array.isArray(lines)
     ? lines
@@ -11075,17 +11076,20 @@ function getDependencyInsertLine(lines, parentLine) {
     return 0;
   }
   const block = findCurrentBulletChildBlock(sourceLines, parentIndex);
-  const cancel = findCancelLogParent(sourceLines, parentIndex);
-  if (
-    cancel &&
-    cancel.line >= block.startLine &&
-    cancel.line < block.endLineExclusive &&
-    findNearestParentListItem(sourceLines, cancel.line) === parentIndex
-  ) {
-    return findCurrentBulletChildBlock(sourceLines, cancel.line)
-      .endLineExclusive;
+  let lead = null;
+  for (let index = block.startLine; index < block.endLineExclusive; index += 1) {
+    if (
+      taskReqListItemBody(sourceLines[index]) === null ||
+      findNearestParentListItem(sourceLines, index) !== parentIndex
+    ) {
+      continue;
+    }
+    if (!taskAnswerLeadsManagedLinks(sourceLines[index])) break;
+    lead = index;
   }
-  return block.startLine;
+  return lead === null
+    ? block.startLine
+    : findCurrentBulletChildBlock(sourceLines, lead).endLineExclusive;
 }
 
 // Owning task of any line in its block: the line itself when it is a task,
@@ -12727,7 +12731,8 @@ function findBlocksChildren(lines, taskLine) {
 
 // Insert slot for a new BLOCKS line: after the Depends-On subtree when there
 // is one, else the Depends-On slot (`docs/task-dependencies.md` §14). Reuses
-// the Depends-On insert line, which already skips a first-child Cancel Log.
+// the Depends-On insert line, which already skips a leading Cancel Log and
+// answer.
 // Any Depends-On verdict but `not-a-line` counts, mirroring Rust's
 // `dependency_child_of`.
 function blocksInsertLine(lines, parentLine) {
@@ -13343,7 +13348,7 @@ function findLinkedFromChildren(lines, taskLine) {
 function isRelationSlotAnchor(lineText) {
   const text = String(lineText || "");
   return Boolean(
-    parseCancelLogParentBullet(text) ||
+    taskAnswerLeadsManagedLinks(text) ||
       parseDependencyLine(text, { isDirectChildOfTask: true }).verdict !==
         "not-a-line" ||
       isTaskBlocksLine(text) ||
@@ -25251,8 +25256,11 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, ins
         continue;
       }
       // Loose notes (images, Gmail links, and every other unmarked bullet
-      // included) become ## Notes, even on requirement-less tasks.
-      pushNotesLines([projectSeedReqStripDirectIndent(line, directChildIndent)]);
+      // included) become ## Notes, even on requirement-less tasks. So does the
+      // answer, without its marker.
+      pushNotesLines([
+        projectPromotionAnswerAsNote(projectSeedReqStripDirectIndent(line, directChildIndent)),
+      ]);
       for (let index = start + 1; index < end; index += 1) {
         const nested = lines[index];
         if (String(nested || "").trim() === "") {
@@ -44381,22 +44389,37 @@ function planPomodoroBulletMoveRetypes(api, records, destinationName, tabPick) {
   if (!api || typeof api.planLanding !== "function") {
     return [];
   }
-  return (Array.isArray(records) ? records : []).map((record) => {
-    let plan = null;
-    try {
-      plan = api.planLanding({
-        field: record.field,
-        effective: record.effective,
-        inherited: record.inherited,
-        destination: destinationName,
-        retype: true,
-        ...(tabPick ? { tabPick } : {}),
-      });
-    } catch (_error) {
-      plan = null;
-    }
-    return Object.freeze({ record, plan });
+  return pomodoroBulletMoveTypePlanRows(api, { records }, destinationName, {
+    typeMode: "retype",
+    tabPick,
   });
+}
+
+// A question keeps its type whatever its Pomodoro is named (bob-cli
+// `docs/questions.md`); the type API decides which tasks are questions.
+function pomodoroRecordIsQuestion(record) {
+  return Boolean(record && record.effective && record.effective.question === true);
+}
+
+// The entry's name once its questions have grown it, for plans that name an
+// entry (retype and rename). Ordinary tasks never grow it.
+function pomodoroNameGrownByQuestions(plans, destinationName) {
+  let name = String(destinationName || "");
+  for (const { record, plan } of Array.isArray(plans) ? plans : []) {
+    if (pomodoroRecordIsQuestion(record) && plan && plan.kind === "merge") name = plan.name;
+  }
+  return name;
+}
+
+// What a naming left alone, e.g. `^pair stays QUESTION under MEET`, or "".
+function pomodoroKeptQuestionsText(plans) {
+  const questions = (Array.isArray(plans) ? plans : [])
+    .filter(({ record, plan }) => plan && pomodoroRecordIsQuestion(record));
+  const underMeet = questions.some(({ plan }) => plan.kind === "keep");
+  if (!underMeet && !questions.some(({ plan }) => plan.kind === "merge")) return "";
+  const { blockId, typeName } = questions[0].record;
+  const who = questions.length === 1 ? `^${blockId} stays` : `${questions.length} questions stay`;
+  return `${who} ${typeName}${underMeet ? " under MEET" : ""}`;
 }
 
 function pomodoroBulletMoveRetypeDefaultKey(api, records, destinationName) {
@@ -44514,22 +44537,23 @@ function pomodoroBulletMovePickerConsequence(modal, row) {
   }
 
   const selectedPick = pomodoroBulletMovePickerTabPick(modal, row);
-  const merged = createsNamedEntry
-    ? { name: destinationName, appended: [] }
-    : mergePomodoroBulletMoveTaskTypes(preview.api, records, destinationName);
-  const typeNames = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
-  let consequence = createsNamedEntry
-    ? `→ ${destinationName} · new Pomodoro`
-    : merged.name !== destinationName
-      ? `→ ${merged.name} · keeps ${typeNames.length === 1 ? typeNames[0] : "task types"}`
-      : `→ ${destinationName} · types already match`;
-
   const retypePlans = planPomodoroBulletMoveRetypes(
     preview.api,
     records,
     destinationName,
     selectedPick,
   );
+  const kept = pomodoroKeptQuestionsText(retypePlans);
+  const merged = createsNamedEntry
+    ? { name: pomodoroNameGrownByQuestions(retypePlans, destinationName), appended: [] }
+    : mergePomodoroBulletMoveTaskTypes(preview.api, records, destinationName);
+  const typeNames = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
+  let consequence = createsNamedEntry
+    ? `→ ${merged.name} · new Pomodoro${kept ? ` · ${kept}` : ""}`
+    : merged.name !== destinationName
+      ? `→ ${merged.name} · keeps ${typeNames.length === 1 ? typeNames[0] : "task types"}`
+      : `→ ${destinationName} · ${kept || "types already match"}`;
+
   const changes = retypePlans.filter((item) =>
     item.plan && (item.plan.kind === "set" || item.plan.kind === "clear"),
   );
@@ -44541,7 +44565,7 @@ function pomodoroBulletMovePickerConsequence(modal, row) {
   if (createsNamedEntry && changes.length > 0) {
     consequence += ` · retypes ${changes.length} task type${changes.length === 1 ? "" : "s"}`;
   } else if (createsNamedEntry) {
-    consequence += " · task types already match";
+    if (!kept) consequence += " · task types already match";
   } else if (setNames.length === 1 && clearCount === 0) {
     consequence += ` · ⌥↵ retype to ${setNames[0]}`;
   } else if (clearCount > 0 && setNames.length === 0) {
@@ -44549,7 +44573,7 @@ function pomodoroBulletMovePickerConsequence(modal, row) {
   } else if (changes.length > 0) {
     consequence += ` · ⌥↵ retype ${changes.length} task types`;
   }
-  if (candidates.length > 1) {
+  if (candidates.length > 1 && !records.every(pomodoroRecordIsQuestion)) {
     const currentKey = selectedPick || pomodoroBulletMoveRetypeDefaultKey(
       preview.api,
       records,
@@ -44604,9 +44628,16 @@ function pomodoroEntryRenameTypeConsequence(modal, row) {
     }
   }
   const countText = (count, singular, plural) => `${count} ${count === 1 ? singular : plural}`;
-  const pieces = [...changes.entries()].map(([name, count]) =>
-    `${countText(count, "task", "tasks")} ${count === 1 ? "becomes" : "become"} ${name}`,
-  );
+  const typedName = String(row.name || "").trim();
+  const grownName = pomodoroNameGrownByQuestions(plans, typedName);
+  const kept = pomodoroKeptQuestionsText(plans);
+  const pieces = [
+    ...(grownName !== typedName ? [`→ ${grownName}`] : []),
+    ...(kept ? [kept] : []),
+    ...[...changes.entries()].map(([name, count]) =>
+      `${countText(count, "task", "tasks")} ${count === 1 ? "becomes" : "become"} ${name}`,
+    ),
+  ];
   if (inheritedCount > 0) {
     pieces.push(`${countText(inheritedCount, "task", "tasks")} ${inheritedCount === 1 ? "uses" : "use"} inherited types`);
   }
@@ -44630,7 +44661,7 @@ function cyclePomodoroBulletMoveType(modal, row, backwards = false) {
   }
   const destinationName = pomodoroBulletMoveDestinationName(row);
   const candidates = pomodoroBulletMoveTypeCandidates(preview.api, destinationName);
-  if (candidates.length < 2) {
+  if (candidates.length < 2 || (preview.records || []).some(Boolean) && preview.records.every(pomodoroRecordIsQuestion)) {
     return false;
   }
   const rowKey = pomodoroBulletMovePickerRowKey(row);
@@ -55915,6 +55946,23 @@ function splitProjectPromotionManagedLinks(parentLine, childLines) {
   });
 }
 
+// `task_answer::answer_as_note` for the bullet's own line: a promoted
+// question's answer becomes a `## Notes` bullet. The marker goes; the stamp,
+// the text and the record link stay. Any other line comes back unchanged, and
+// so does an answer whose text would not read as a note by itself: an empty
+// one, a checkbox, a drawer title, or a managed row.
+function projectPromotionAnswerAsNote(line) {
+  const source = String(line == null ? "" : line);
+  const marker = taskAnswerMarkerRange(source);
+  if (!marker) return source;
+  const text = source.slice(marker.to);
+  const note = `${source.slice(0, marker.from)}${text}`;
+  const checkbox = /^\[.\]/u.test(text);
+  return text.trim() === "" || checkbox || taskBlockClassifyChild(note, null).type !== "authored"
+    ? source
+    : note;
+}
+
 function rebaseProjectPromotionManagedLinkLines(carried, options = {}) {
   const groups = Array.isArray(carried) ? carried : [];
   const rebased = [];
@@ -63888,8 +63936,11 @@ function planTaskMoveAcrossFiles(options = {}) {
       role: "moved",
     });
     let lines = rewritten.content.split("\n");
+    const sourceRange = rangeResult.ranges[blockIndex];
+    if (typeof options.pinTaskType === "function") {
+      lines = lines.map((line, offset) => options.pinTaskType(line, sourceRange.startLine + offset));
+    }
     if (moveStamper) {
-      const sourceRange = rangeResult.ranges[blockIndex];
       lines = lines.map((line, offset) =>
         applyFreshStampLine(line, moveStamper, moveFreshDateText, {
           content: sourceContent,
@@ -66659,6 +66710,10 @@ function taskSplitCollectCandidates(lines, ownerLine, ownerEnd, kind) {
       }
       const drawerHeader = isDirect ? recognize_drawer_header(source, drawerOwner, index) : null;
       const classified = taskSplitClassifyChild(stripped[index], drawerHeader);
+      // Only a direct child is the answer; it stays with its question.
+      if (isDirect && taskAnswerIsLine(stripped[index])) {
+        continue;
+      }
       const drawerTitle =
         classified.kind === "drawer" ? classified.title : null;
       if (
@@ -67953,6 +68008,15 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
     const raw = taskSplitStripEnding(
       lines[index] == null ? "" : String(lines[index]),
     );
+    if (taskAnswerIsLine(raw)) {
+      return {
+        selected: null,
+        error: taskSplitError(
+          "split_managed_line",
+          "The answer stays with its question — split a note or drawer entry instead",
+        ),
+      };
+    }
     if (
       parseManagedTaskLogParentBullet(raw) !== null ||
       taskReqIsGmailWireBullet(raw) ||
@@ -151677,13 +151741,11 @@ function gestureRetypeRenamePlanForTask(api, record, destinationName, tabPick) {
     return null;
   }
   if (!plan || typeof plan !== "object") return null;
-  if (
-    plan.kind !== "set" &&
-    plan.kind !== "clear" &&
-    plan.kind !== "container" &&
-    plan.kind !== "consistent"
-  ) return null;
-  return plan;
+  // `merge` and `keep` come back for questions only: the name grows, or MEET
+  // stands, and the type stays.
+  return ["set", "clear", "container", "consistent", "merge", "keep"].includes(plan.kind)
+    ? plan
+    : null;
 }
 
 class BobNavigationHotkeysMoveCommitMixin {
@@ -151723,7 +151785,7 @@ class BobNavigationHotkeysMoveCommitMixin {
     const destinationLabel = isMove
       ? getPomodoroBulletMoveDestinationLabel(row.entry)
       : null;
-    const plan = isMove
+    let plan = isMove
       ? planPomodoroBulletMove(session.sourceContent, {
           scope: "entry",
           targets: session.discovery.targets,
@@ -151786,6 +151848,26 @@ class BobNavigationHotkeysMoveCommitMixin {
         if (!renameTaskWrites.valid) {
           new Notice(`${renameTaskWrites.error}; nothing was changed`);
           return false;
+        }
+        // A question keeps its type, so the new name grows to hold it.
+        const grownName = pomodoroNameGrownByQuestions(renameTypePlans, plan.name);
+        if (grownName !== plan.name) {
+          plan = planPomodoroEntryRename(session.sourceContent, {
+            sourceEntryLine,
+            sourceRawLine,
+            name: grownName,
+            preserveSpelling: true,
+          });
+          if (!plan.valid) {
+            new Notice(`${plan.error}; nothing was changed`);
+            return false;
+          }
+          if (plan.unchanged && !renameTaskWrites.local.length && !renameTaskWrites.groups.length) {
+            new Notice(
+              `${pomodoroKeptQuestionsText(renameTypePlans)}, so Pomodoro #${session.sourceEntry.position} is still named ${plan.name}`,
+            );
+            return false;
+          }
         }
       } catch (_error) {
         renameTypePlans = [];
@@ -152601,22 +152683,29 @@ function pomodoroBulletMoveFieldWrite(api, record, plan) {
 function pomodoroBulletMoveTypePlanRows(api, preview, destinationName, options = {}) {
   const retype = options.typeMode === "retype";
   const rename = options.typeMode === "rename";
+  // Naming an entry grows its name for each question in turn, so every
+  // question sees the name so far. Ordinary tasks take the name as typed,
+  // never the type a question added to it.
+  let grown = destinationName;
   return (Array.isArray(preview && preview.records) ? preview.records : []).map((record) => {
+    const question = pomodoroRecordIsQuestion(record);
+    const destination = question && (retype || rename) ? grown : destinationName;
     let plan = null;
     try {
       plan = rename
-        ? gestureRetypeRenamePlanForTask(api, record, destinationName, options.tabPick)
+        ? gestureRetypeRenamePlanForTask(api, record, destination, options.tabPick)
         : api.planLanding({
             field: record.field,
             effective: record.effective,
             inherited: record.inherited,
-            destination: destinationName,
+            destination,
             retype,
             ...(options.tabPick && retype ? { tabPick: options.tabPick } : {}),
           });
     } catch (_error) {
       plan = null;
     }
+    if (question && plan && plan.kind === "merge") grown = plan.name;
     return Object.freeze({ record, plan });
   });
 }
@@ -152690,12 +152779,12 @@ function pomodoroBulletMoveTypeToast(plans, typeMode, destinationName) {
     return "";
   }
   const changed = rows.filter((item) => item.plan && (item.plan.kind === "set" || item.plan.kind === "clear"));
-  if (typeMode === "merge" && changed.length === 0) {
-    const names = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
-    return names.length === 1
-      ? ` · keeps ${names[0]}`
-      : " · keeps task types";
-  }
+  // A merge keeps every type, so only a question under MEET needs a word.
+  const keeps = pomodoroKeptQuestionsText(
+    typeMode === "merge" ? rows.filter((item) => item.plan && item.plan.kind === "keep") : rows,
+  );
+  const kept = keeps ? ` · ${keeps}` : "";
+  if (changed.length === 0 && kept) return kept;
   if (changed.length === 0) {
     const names = [...new Set(records.map((record) => record.typeName).filter(Boolean))];
     return names.length === 1
@@ -152706,15 +152795,15 @@ function pomodoroBulletMoveTypeToast(plans, typeMode, destinationName) {
   const clearPlans = changed.filter((item) => item.plan.kind === "clear");
   const names = [...new Set(setPlans.map((item) => item.plan.name).filter(Boolean))];
   if (setPlans.length === changed.length && names.length === 1) {
-    return ` · ${changed.length} task${changed.length === 1 ? "" : "s"} now ${names[0]}`;
+    return ` · ${changed.length} task${changed.length === 1 ? "" : "s"} now ${names[0]}${kept}`;
   }
   if (clearPlans.length === changed.length && changed.length === 1) {
-    return " · type cleared";
+    return ` · type cleared${kept}`;
   }
   if (clearPlans.length === changed.length) {
-    return ` · ${changed.length} task types cleared`;
+    return ` · ${changed.length} task types cleared${kept}`;
   }
-  return ` · ${changed.length} task types updated`;
+  return ` · ${changed.length} task types updated${kept}`;
 }
 
 function pomodoroBulletMoveFinalDestinationName(row, keepName) {
@@ -152795,10 +152884,6 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
   const api = freshPreview.api;
   const typeMode = pomodoroBulletMoveTypeMode(row, options.typeMode);
   const destinationName = pomodoroBulletMoveCurrentDestinationName(row);
-  const merged = api && freshPreview.records.length > 0 && typeMode === "merge"
-    ? mergePomodoroBulletMoveTaskTypes(api, freshPreview.records, destinationName)
-    : { name: destinationName, appended: [] };
-  const finalDestinationName = pomodoroBulletMoveFinalDestinationName(row, merged.name);
   const typePlans = api
     ? pomodoroBulletMoveTypePlanRows(api, freshPreview, destinationName, {
         ...options,
@@ -152806,6 +152891,12 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
       })
     : [];
   const usableTypePlans = typePlans.some((item) => !item.plan) ? [] : typePlans;
+  const grownName = typeMode === "retype"
+    ? pomodoroNameGrownByQuestions(usableTypePlans, destinationName)
+    : api && freshPreview.records.length > 0
+      ? mergePomodoroBulletMoveTaskTypes(api, freshPreview.records, destinationName).name
+      : destinationName;
+  const finalDestinationName = pomodoroBulletMoveFinalDestinationName(row, grownName);
   const writes = pomodoroBulletMoveTaskWrites(
     api,
     usableTypePlans,
@@ -152847,7 +152938,6 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
     if (
       plan.valid &&
       row.kind === "existing" &&
-      typeMode === "merge" &&
       finalDestinationName !== destinationName
     ) {
       const lines = splitMarkdownContent(plan.after).lines;
@@ -154917,6 +155007,29 @@ function gestureRetypeFindTaskLineByBlockId(content, blockId) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+// A question whose type comes only from its note would take the destination's
+// type when it moves. `(line, sourceLine)` returns the moved line with that
+// type written on it; every other line comes back as it is.
+function noteMoveQuestionTypePin(api, options) {
+  if (!api || typeof api.effectiveTypeFor !== "function" || typeof api.setTaskTheme !== "function") {
+    return null;
+  }
+  const { sourcePath, sourceContent, destinationPath } = options;
+  return (line, sourceLine) => {
+    try {
+      if (!line.includes("#task") || api.taskThemeOf(line)?.state !== "none") return line;
+      const effective = (path, number, text) =>
+        api.effectiveTypeFor({ path, line: number, text, asIfOpen: true });
+      const before = effective(sourcePath, sourceLine + 1, sourceContent);
+      if (before?.question !== true || effective(destinationPath, 1, line)?.question === true) return line;
+      const pinned = api.setTaskTheme(line, before.theme.name);
+      return typeof pinned === "string" ? pinned : line;
+    } catch (_error) {
+      return line;
+    }
+  };
+}
+
 function planNoteMoveLedgerRelocation(plugin, options = {}) {
   const sourcePath = normalizeVaultRelativePath(options.sourcePath);
   const destinationPath = normalizeVaultRelativePath(options.destinationPath);
@@ -155191,6 +155304,11 @@ class BobNavigationHotkeysInboxRouteMixin {
         Array.from(snapshots, ([path, content]) => ({ path, content })),
       ),
       dailyPath,
+      pinTaskType: noteMoveQuestionTypePin(getNavigationPomodoroThemesApi(this.app), {
+        sourcePath,
+        sourceContent,
+        destinationPath,
+      }),
     });
     if (!plan.valid) {
       return { ok: false, reason: `${plan.error}; nothing was moved` };
@@ -173575,6 +173693,32 @@ function taskReqIsCancelLog(line) {
   return body.startsWith("❌") && body.includes("CANCEL LOG");
 }
 
+// --- The answer row (`task_answer.rs`, `docs/task-anatomy.md` §Answer rows) --
+
+const TASK_ANSWER_MARKER_RE = /^\u{1f170}\ufe0f?[ \t]*\*\*ANSWER:\*\*[ \t]*/u;
+
+// The marker's UTF-16 range in `line`, `{from, to}`: from the emoji through
+// the label and the blanks after it. Null for any other line. Only a direct
+// child of a task is an answer; the same text anywhere deeper is a note.
+function taskAnswerMarkerRange(line) {
+  const text = String(line == null ? "" : line);
+  const body = taskReqListItemBody(text);
+  const marker = body === null ? null : TASK_ANSWER_MARKER_RE.exec(body);
+  if (!marker) return null;
+  const from = text.length - body.length;
+  return { from, to: from + marker[0].length };
+}
+
+function taskAnswerIsLine(line) {
+  return taskAnswerMarkerRange(line) !== null;
+}
+
+// The direct children that stay above the managed links: the Cancel Log and
+// the answer. Link writers land after them.
+function taskAnswerLeadsManagedLinks(line) {
+  return taskReqIsCancelLog(line) || taskAnswerIsLine(line);
+}
+
 function taskReqManagedLogLabel(rest) {
   if (!rest.startsWith("**")) return null;
   const afterOpen = rest.slice(2);
@@ -174077,10 +174221,11 @@ function taskReqGlyph(state) {
 // Plugin-agnostic and copied byte for byte; update bob-cli first, then this
 // file, then its copies. Reads the RQ twin (`task-reqs-lines-twin.js`).
 //
-// A task's direct children sit in seven zones, in order: Cancel Log, managed
-// links, SASE block, reqs (each with its whole subtree), authored (loose notes and nested
-// `#task` subtasks), drawers (`NOTES` first on a req owner), and logs. Order
-// inside a zone is authored order and is never re-sorted. A task that owns
+// A task's direct children sit in eight zones, in order: Cancel Log, answer,
+// managed links, SASE block, reqs (each with its whole subtree), authored
+// (loose notes and nested `#task` subtasks), drawers (`NOTES` first on a req
+// owner), and logs. The answer is never a loose note. Order inside a zone is
+// authored order and is never re-sorted. A task that owns
 // reqs keeps its notes in a `NOTES` drawer, created only when a note lands in
 // it. On a `^prj` owner the home is the project note's `## Notes` section
 // (Title Case when created; an existing `## NOTES` spelling is kept), with
@@ -174094,9 +174239,10 @@ const TASK_BLOCK_NOTES_TITLE = "Notes";
 const TASK_BLOCK_NOTES_SECTION_TITLE = "Notes";
 // Drawer slots read the block with the default filter, as bob-cli does.
 const TASK_BLOCK_DEFAULT_FILTER = "#task";
-const TASK_BLOCK_ZONES = Object.freeze(["cancel-log", "managed-links", "sase-block", "reqs", "authored", "drawers", "logs"]);
+const TASK_BLOCK_ZONES = Object.freeze(["cancel-log", "answer", "managed-links", "sase-block", "reqs", "authored", "drawers", "logs"]);
 const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "cancel-log",
+  "answer",
   "managed-link",
   "sase-block",
   "req",
@@ -174121,7 +174267,9 @@ function taskBlockCarriesTaskFilter(line, globalFilter) {
 // context). Kinds: `{type: "managed-link", link}`, `{type: "managed-log",
 // log}`, `{type: "wire"}`, `{type: "nested-task", open}`,
 // `{type: "requirement", mark}`, `{type: "drawer", title}`,
-// `{type: "sase-block"}`, `{type: "authored"}`.
+// `{type: "sase-block"}`, `{type: "answer"}`, `{type: "authored"}`. This is a
+// single-line check: only a direct child of a task is an answer, so a caller
+// that classifies deeper lines reads `answer` as `authored` there.
 function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder) {
   const filter = typeof globalFilter === "string" ? globalFilter : TASK_REQ_GLOBAL_FILTER;
   const text = String(line == null ? "" : line);
@@ -174141,6 +174289,7 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
   if (taskReqIsCancelLog(text)) return { type: "managed-log", log: "cancel" };
   const log = taskReqManagedLogKind(text);
   if (log !== null) return { type: "managed-log", log };
+  if (taskAnswerIsLine(text)) return { type: "answer" };
   if (taskReqIsGmailWireBullet(text, gmailFolder)) return { type: "wire" };
   const marker = taskFenceMarker(text);
   // A named machine (`sase @apollo`) and invalid trailing text (`sase extra`)
@@ -174173,6 +174322,7 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
 // and never counts as a loose note.
 function taskBlockZoneOf(kind) {
   if (kind.type === "managed-log") return kind.log === "cancel" ? "cancel-log" : "logs";
+  if (kind.type === "answer") return "answer";
   if (kind.type === "managed-link") return "managed-links";
   if (kind.type === "sase-block") return "sase-block";
   if (kind.type === "requirement") return "reqs";
@@ -174318,22 +174468,23 @@ function taskBlockSlotLine(doc, block, kind) {
     return null;
   };
   const firstIn = (zone) => children.find((child) => child.zone === zone) || null;
-  const managedRank = taskBlockZoneRank("managed-links");
-  const managedEnd = () => {
-    const last = lastIn((rank) => rank <= managedRank);
+  const endThrough = (zone) => {
+    const through = taskBlockZoneRank(zone);
+    const last = lastIn((rank) => rank <= through);
     if (last) return after(last);
     return children.length ? children[0].lineIndex : block.lastLineIndex + 1;
   };
   const saseEnd = () => {
     const last = lastIn((rank) => rank === taskBlockZoneRank("sase-block"));
-    return last ? after(last) : managedEnd();
+    return last ? after(last) : endThrough("managed-links");
   };
   const tail = () => {
     const log = firstIn("logs");
     return log ? log.lineIndex : block.lastLineIndex + 1;
   };
   if (kind === "cancel-log") return block.taskLineIndex + 1;
-  if (kind === "managed-link") return managedEnd();
+  if (kind === "answer") return endThrough("answer");
+  if (kind === "managed-link") return endThrough("managed-links");
   if (kind === "sase-block") return saseEnd();
   if (kind === "req") {
     const last = lastIn((rank) => rank === taskBlockZoneRank("reqs"));
@@ -174651,13 +174802,14 @@ function taskBlockDesiredOrder(block) {
 }
 
 // `task_block_layout::layout_violations`: `{lineIndex, kind, zone}` with
-// `kind` one of `out-of-zone`, `notes-not-first`, `note-outside-notes`, in
-// document order.
+// `kind` one of `out-of-zone`, `notes-not-first`, `note-outside-notes`,
+// `duplicate_answer`, in document order.
 function taskBlockLayoutViolations(contents, task, options) {
   const block = taskBlockRead(contents, task, options);
   const ownsReqs = taskBlockOwnsReqs(block);
   const violations = [];
   let highest = null;
+  let answered = false;
   for (const child of block.children) {
     // A wire's authored slot is pinned; it neither violates nor raises the
     // bar for the children around it.
@@ -174672,6 +174824,10 @@ function taskBlockLayoutViolations(contents, task, options) {
       });
     }
     if (highest === null || taskBlockCompareKeys(key, highest) > 0) highest = key;
+    if (child.zone === "answer") {
+      if (answered) violations.push({ lineIndex: child.lineIndex, kind: "duplicate_answer", zone: child.zone });
+      answered = true;
+    }
     if (ownsReqs && child.zone === "authored" && taskBlockIsLooseNote(child)) {
       violations.push({ lineIndex: child.lineIndex, kind: "note-outside-notes", zone: child.zone });
     }
@@ -175283,6 +175439,7 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
       if (kind.type !== "authored") {
         const label = kind.type === "drawer" ? "drawer"
           : kind.type === "wire" ? "Gmail wire"
+          : kind.type === "answer" ? "answer"
           : kind.type === "nested-task" ? "nested task"
           : kind.type === "requirement" ? "requirement"
           : kind.type === "sase-block" ? "SASE block"
@@ -175310,13 +175467,14 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
   if (!item) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   // A checkbox that is no req by structure is an ordinary checklist.
   if (kind.type === "requirement") return taskReqWriteParentRefusal();
-  if (kind.type !== "authored") return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
-
   const parent = taskReqDocParent(doc, lineIndex);
+  const parentTask = parent === null ? null : taskBlockFindTask(contents, parent, options);
+  // Answer text below a requirement or in a drawer is a plain note.
+  const plainAnswerText = kind.type === "answer" && parent !== null && !parentTask;
+  if (kind.type !== "authored" && !plainAnswerText) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   if (parent === null) return taskReqWriteParentRefusal();
   let ownerLine;
   let depth;
-  const parentTask = taskBlockFindTask(contents, parent, options);
   const parentReq = parentTask ? null : forest.find((row) => row.lineIndex === parent);
   if (parentTask) {
     ownerLine = parentTask.lineIndex;
@@ -175624,7 +175782,7 @@ function taskSaseBlockWrite({ doc, task, fence, resolved }, machine, payload) {
   return taskBlockRestoreFinalNewline(contents, taskBlockInsertLines(remaining, slot.offset, lines));
 }
 
-// Insert at Zone 3, replace in place, or clear with the empty string.
+// Insert at Zone 4, replace in place, or clear with the empty string.
 // `options.machine` names the fence's machine independently of the payload:
 // an empty payload with a machine keeps a machine-only fence, while an
 // invalid machine refuses like any other invalid block.
@@ -177689,6 +177847,7 @@ Object.assign(module.exports.helpers, {
   pomodoroBulletMoveTypePlanRows,
   agreePomodoroBulletMoveSource,
   pomodoroBulletMovePickerConsequence,
+  resolvePomodoroBulletMoveTypePreview,
   agreeDeferredPomodoroLinkCleanup,
   agreeTaskCardTypeMoveSources,
 });
@@ -178465,6 +178624,9 @@ try {
       isManagedMovedLine,
       MOVED_LINE_NOTICE,
       taskReqIsCancelLog,
+      taskAnswerMarkerRange,
+      taskAnswerIsLine,
+      taskAnswerLeadsManagedLinks,
       taskReqTrailingBlockId,
       taskReqCleanDescription,
       taskReqNoteTasks,

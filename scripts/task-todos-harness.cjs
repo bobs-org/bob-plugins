@@ -30,7 +30,7 @@ Module._load = function loadWithStubs(request, parent, isMain) {
       Notice: class { constructor(text) { notices.push(text); } },
       Plugin: Empty,
       normalizePath: (value) => value,
-      parseYaml: () => ({}),
+      parseYaml: (text) => JSON.parse(text || "{}"),
       editorLivePreviewField: livePreview,
       editorInfoField: info,
     };

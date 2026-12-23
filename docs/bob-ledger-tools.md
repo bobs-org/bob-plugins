@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.196.0 |
+| Version | 1.197.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -408,14 +408,14 @@ Marks are display-only; session toggles restore source rendering:
 - Drawer trays: **Toggle task drawer marks** (default on) is display-only
   ([contract](https://bobs-org.github.io/task-drawers/)).
 - **Toggle task anatomy marks** defaults on. Only notes keep dots.
-  Logs, links and wires wear glyphs. Logs are quieter and smaller than
+  The answer, logs, links and wires wear glyphs. Logs are quieter and smaller than
   drawers. A direct `sase` fence under a task gets one `< >` mark on its
   opener, bare or bulleted. The caret reveals the source.
   With [Bob SASE](bob-sase.md), its recipe card supplies the
   mark and reveals the block for editing. Ledger Tools still marks
   duplicate and unfinished openers. A named opener (`sase @apollo`) wears
   a `● apollo` pill in its configured hue after the mark; an armed task
-  with no named machine wears a dim, borderless `● athena`, and an unknown
+  without one wears a dim, borderless `● athena`, and an unknown
   name warns dashed. Nested examples stay ordinary code.
   Fenced content never creates
   [task rows](https://bobs-org.github.io/task-anatomy/).
@@ -444,8 +444,8 @@ Marks are display-only; session toggles restore source rendering:
   comments and managed Depends-On, BLOCKS, LINKS, LINKED FROM and Sub-projects
   rows stay plain. Reduced motion disables swaps. **Toggle task link marks**
   restores plain links.
-- [Task TODO marks](task-todo-marks.md) highlight and count
-  unfinished task TODOs.
+- [Task TODO marks](task-todo-marks.md) count unfinished TODOs;
+  [answered questions](question-tasks.md) wear a pill.
 - [Task link agent marks](agent-chips.md#task-link-agent-marks) add a quiet
   robot with a state pip after links to tasks with an active agent. Click opens
   the Agent Card; **Toggle agent chips** hides the marks.

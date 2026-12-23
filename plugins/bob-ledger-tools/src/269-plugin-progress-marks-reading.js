@@ -86,6 +86,7 @@ class BobLedgerToolsProgressMarksReadingMixin {
                 "bob-task-link-mark",
                 "bob-task-link-agent",
                 "bob-todo-pill",
+                "bob-answered-pill",
                 "bob-progress-mark",
                 "bob-unblocked-glyph",
                 "bob-frees-mark",

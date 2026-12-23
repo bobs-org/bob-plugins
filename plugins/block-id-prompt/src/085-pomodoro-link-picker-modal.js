@@ -484,6 +484,9 @@ class PomodoroLinkPickerModal extends Modal {
   }
 
   cycleTypeTabPick(backwards) {
+    if (this.shownSuggestion && this.shownSuggestion.question === true) {
+      return;
+    }
     const next = nextPomodoroTypeTabPick({
       themesApi: this.themesApi,
       rowName: destinationPomodoroRowName(this.rows[this.selectedIndex]),

@@ -408,7 +408,12 @@ class BobLedgerToolsLedgerTypeMarksMixin {
           if (!typeName) {
             continue;
           }
-          const kind = ledgerTypeMarkKind(typeKey || typeName, link.entryName, sources);
+          const kind = ledgerTypeMarkKind(
+            typeKey || typeName,
+            link.entryName,
+            sources,
+            this.questionTaskIsOfType(link.target || filePath, lineText, typeKey || typeName),
+          );
           if (!kind) {
             continue;
           }

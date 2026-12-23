@@ -52,13 +52,11 @@ function gestureRetypeRenamePlanForTask(api, record, destinationName, tabPick) {
     return null;
   }
   if (!plan || typeof plan !== "object") return null;
-  if (
-    plan.kind !== "set" &&
-    plan.kind !== "clear" &&
-    plan.kind !== "container" &&
-    plan.kind !== "consistent"
-  ) return null;
-  return plan;
+  // `merge` and `keep` come back for questions only: the name grows, or MEET
+  // stands, and the type stays.
+  return ["set", "clear", "container", "consistent", "merge", "keep"].includes(plan.kind)
+    ? plan
+    : null;
 }
 
 class BobNavigationHotkeysMoveCommitMixin {
@@ -98,7 +96,7 @@ class BobNavigationHotkeysMoveCommitMixin {
     const destinationLabel = isMove
       ? getPomodoroBulletMoveDestinationLabel(row.entry)
       : null;
-    const plan = isMove
+    let plan = isMove
       ? planPomodoroBulletMove(session.sourceContent, {
           scope: "entry",
           targets: session.discovery.targets,
@@ -161,6 +159,26 @@ class BobNavigationHotkeysMoveCommitMixin {
         if (!renameTaskWrites.valid) {
           new Notice(`${renameTaskWrites.error}; nothing was changed`);
           return false;
+        }
+        // A question keeps its type, so the new name grows to hold it.
+        const grownName = pomodoroNameGrownByQuestions(renameTypePlans, plan.name);
+        if (grownName !== plan.name) {
+          plan = planPomodoroEntryRename(session.sourceContent, {
+            sourceEntryLine,
+            sourceRawLine,
+            name: grownName,
+            preserveSpelling: true,
+          });
+          if (!plan.valid) {
+            new Notice(`${plan.error}; nothing was changed`);
+            return false;
+          }
+          if (plan.unchanged && !renameTaskWrites.local.length && !renameTaskWrites.groups.length) {
+            new Notice(
+              `${pomodoroKeptQuestionsText(renameTypePlans)}, so Pomodoro #${session.sourceEntry.position} is still named ${plan.name}`,
+            );
+            return false;
+          }
         }
       } catch (_error) {
         renameTypePlans = [];

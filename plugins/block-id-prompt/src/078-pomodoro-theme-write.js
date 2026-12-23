@@ -220,27 +220,27 @@ function pomodoroThemeWriteLineText(taskContent, line) {
 // Shared suggestion context for the Ctrl+Shift+Enter link direction. The
 // Ledger Tools cascade reads only path (residence chain), line, and the
 // task's own line text, so a routed task suggests from a one-line virtual
-// note at the destination.
-function pomodoroLinkThemeTaskContext(source, liveText) {
+// note at the destination. A routed question is the exception: its move
+// writes the type it has here on the line, so it suggests from here.
+function pomodoroLinkThemeTaskContext(source, liveText, themesApi) {
+  const path = source && typeof source.sourcePath === "string" ? source.sourcePath : "";
+  const line = Number.isInteger(source && source.line) ? source.line + 1 : 0;
+  const text = typeof liveText === "string" ? liveText : "";
+  const here = { path, line, text };
   try {
     const gate = source && source.inboxRouteGate;
     if (
       gate && gate.kind === "move" &&
       typeof gate.path === "string" && gate.path
     ) {
-      const lineText = pomodoroThemeWriteLineText(
-        typeof liveText === "string" ? liveText : "",
-        source && source.line,
-      );
-      return { path: gate.path, line: 1, text: lineText };
+      const shown = path && line && themesApi ? themesApi.suggestFor(here) : null;
+      if (shown && shown.question === true) return here;
+      return { path: gate.path, line: 1, text: pomodoroThemeWriteLineText(text, source.line) };
     }
   } catch (_error) {
     // Fall through to the inbox context below.
   }
-  const path = source && typeof source.sourcePath === "string" ? source.sourcePath : "";
-  const line = Number.isInteger(source && source.line) ? source.line + 1 : 0;
-  const text = typeof liveText === "string" ? liveText : "";
-  return { path, line, text };
+  return here;
 }
 
 function resolvePomodoroLinkThemeWrite(plugin, source, target, taskContent) {
@@ -270,6 +270,7 @@ function resolvePomodoroLinkThemeWrite(plugin, source, target, taskContent) {
     const context = pomodoroLinkThemeTaskContext(
       source,
       typeof taskContent === "string" ? taskContent : "",
+      themesApi,
     );
     if (!context.path || context.line < 1) {
       return emptyPomodoroThemeWrite();
@@ -318,7 +319,8 @@ function resolvePomodoroLinkThemeWrite(plugin, source, target, taskContent) {
         retypeKind: "merge",
       };
     }
-    if (outcome.kind === "container" || outcome.kind === "consistent") {
+    // `keep` is a question under MEET: neither the name nor the type changes.
+    if (["container", "consistent", "keep"].includes(outcome.kind)) {
       return {
         themeEdit: null,
         suggestionChanged: false,
@@ -606,6 +608,9 @@ function formatPomodoroThemeLinkChip(plan) {
     }
     if (plan.themeMergeName && plan.themeKeepsName) {
       return ` · merged ${plan.themeKeepsName}`;
+    }
+    if (plan.themeRetypeKind === "keep" && plan.themeKeepsName) {
+      return ` · stays ${plan.themeKeepsName} under MEET`;
     }
     if (plan.themeKeepsName) {
       return ` · keeps ${plan.themeKeepsName}`;

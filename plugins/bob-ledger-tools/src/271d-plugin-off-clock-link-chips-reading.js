@@ -135,6 +135,7 @@ class BobLedgerToolsOffClockLinkChipsReadingMixin {
       const markClasses = new Set([
         "bob-task-link-agent",
         "bob-todo-pill",
+        "bob-answered-pill",
         "bob-unblocked-glyph",
         "bob-frees-mark",
         "bob-keep-moving-mark",

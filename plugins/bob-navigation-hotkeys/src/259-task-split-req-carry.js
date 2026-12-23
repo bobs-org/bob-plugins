@@ -568,6 +568,15 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
     const raw = taskSplitStripEnding(
       lines[index] == null ? "" : String(lines[index]),
     );
+    if (taskAnswerIsLine(raw)) {
+      return {
+        selected: null,
+        error: taskSplitError(
+          "split_managed_line",
+          "The answer stays with its question — split a note or drawer entry instead",
+        ),
+      };
+    }
     if (
       parseManagedTaskLogParentBullet(raw) !== null ||
       taskReqIsGmailWireBullet(raw) ||

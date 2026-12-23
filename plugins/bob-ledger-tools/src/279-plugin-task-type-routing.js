@@ -138,7 +138,10 @@ function taskTypeIsMeetName(name) {
 
 // Default Task Link landing (R2). A named destination merges the task's
 // effective type into its name unless the gesture explicitly requests a
-// field retype or the destination is calendar-owned MEET.
+// field retype or the destination is calendar-owned MEET. A question
+// (`question: true`, `docs/questions.md`) never retypes: its name grows
+// whatever `retype` asks, and under MEET, which never grows, nothing is
+// written (`keep`).
 function planLanding(input, sources) {
   const opts = input && typeof input === "object" ? input : {};
   const destination = String(opts.destination == null ? "" : opts.destination);
@@ -160,7 +163,12 @@ function planLanding(input, sources) {
   if (entryKeys.has(effectiveKey)) {
     return { kind: "consistent" };
   }
-  if (opts.retype !== true && !taskTypeIsMeetName(destination)) {
+  const question = opts.question === true;
+  const isMeet = taskTypeIsMeetName(destination);
+  if (question && isMeet) {
+    return { kind: "keep" };
+  }
+  if ((opts.retype !== true || question) && !isMeet) {
     const current = opts.effectiveName || opts.effectiveKey || "";
     const canonical = pomodoroThemeCanonicalName(current) || String(current || "");
     return { kind: "merge", name: `${destination.trim()} + ${canonical}` };
@@ -169,6 +177,7 @@ function planLanding(input, sources) {
 }
 
 // Version-1 compatibility alias: retype is the explicit `planLanding` mode.
+// A question keeps its type here too.
 function planRetype(input, sources) {
   return planLanding({ ...(input && typeof input === "object" ? input : {}), retype: true }, sources);
 }
@@ -267,7 +276,8 @@ function agreeEntry(input, sources) {
   if (taskTypeIsMeetName(opts.name)) {
     const unrepaired = [];
     for (const child of children) {
-      if (!child || child.kind !== "live") continue;
+      // A question under MEET is an accepted mismatch.
+      if (!child || child.kind !== "live" || child.question === true) continue;
       const key = pomodoroThemeNormalizeKey(child.key);
       if (key !== "meet") {
         unrepaired.push({ code: "meet_mismatch", key: key || null });

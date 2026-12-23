@@ -443,6 +443,10 @@ test("Toggle Drawer refuses with a notice and no write", () => {
   assert.equal(planDrawerToggle(`${TASK}\n  - `, 1, 4).ok, false);
   // Managed lines refuse.
   assert.equal(planDrawerToggle(`${TASK}\n  - **DEPENDS ON** x`, 1, 5).ok, false);
+  assert.equal(
+    planDrawerToggle(`${TASK}\n  - 🅰️ **ANSWER:** yes`, 1, 8).message,
+    planDrawerToggle(`${TASK}\n  - ❌ **CANCEL LOG**`, 1, 8).message,
+  );
   // Deeper positions refuse, including through the command route.
   assert.equal(planDrawerToggle(`${TASK}\n  - note\n    - deep`, 2, 8).ok, false);
   const deeper = toggleAt(`${TASK}\n  - note\n    - deep`, 2, 8);

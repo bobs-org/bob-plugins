@@ -106,7 +106,7 @@ function findLinkedFromChildren(lines, taskLine) {
 function isRelationSlotAnchor(lineText) {
   const text = String(lineText || "");
   return Boolean(
-    parseCancelLogParentBullet(text) ||
+    taskAnswerLeadsManagedLinks(text) ||
       parseDependencyLine(text, { isDirectChildOfTask: true }).verdict !==
         "not-a-line" ||
       isTaskBlocksLine(text) ||

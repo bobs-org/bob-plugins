@@ -337,7 +337,7 @@ function planDrawerToggle(contents, lineIndex, cursorCh) {
     if (
       taskReqIsSubprojectsLine(line) ||
       taskReqIsManagedLinkLine(line) ||
-      taskReqIsCancelLog(line) ||
+      taskAnswerLeadsManagedLinks(line) ||
       taskReqManagedLogKind(line) !== null
     ) {
       return { ok: false, message: DRAWER_TOGGLE_MANAGED_COPY };

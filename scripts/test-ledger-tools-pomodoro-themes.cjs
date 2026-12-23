@@ -828,6 +828,7 @@ test("type vectors: landing mirrors the R2 merge/retype rule", () => {
         destination: item.destination,
         selector: item.selector,
         retype: item.retype,
+        question: item.question,
         tabPick: item.tab_pick,
       },
       routingSources(item),

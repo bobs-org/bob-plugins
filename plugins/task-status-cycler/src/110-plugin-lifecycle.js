@@ -10,7 +10,7 @@ class TaskStatusCyclerPlugin extends Plugin {
     // Cross-plugin surface (plugins never import one another's `main.js`).
     // Keep the shape additive: bump `version` whenever a method is added.
     this.api = Object.freeze({
-      version: 7,
+      version: 8,
       recoverBlockedDependents: (closedIdentities, context) =>
         this.recoverBlockedDependents(closedIdentities, context),
       completeTaskAtCursor: (editor, options) => this.completeTaskAtCursor(editor, options),
@@ -24,6 +24,7 @@ class TaskStatusCyclerPlugin extends Plugin {
       applyOfferCloses: (options) => this.applyOfferCloses(options),
       captureReqCloseOwners: (identities, context) =>
         this.captureReqCloseOwners(identities, context),
+      questionCloseRefusal: (closes) => this.questionCloseRefusal(closes),
     });
 
     this.addCommand({

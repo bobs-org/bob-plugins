@@ -164,6 +164,36 @@ function writerArgs(sources, add, extra = {}) {
   };
 }
 
+test("a relation that would finish an unfiled question writes nothing", async () => {
+  const initial = "- [ ] #task Pair it? [type:: QUESTION] ^source\n- [ ] #task Target ^target";
+  const relate = async (refusal) => {
+    const harness = makePlugin({ "Tasks.md": initial });
+    const asked = [];
+    harness.api.questionCloseRefusal = (closes) => {
+      asked.push(...closes);
+      return refusal;
+    };
+    const outcome = await harness.plugin.applyRelationEdit(writerArgs(
+      [{ path: "Tasks.md", line: 0, blockId: "source" }],
+      [{ path: "Tasks.md", blockId: "target", label: "implemented by" }],
+    ));
+    return { harness, asked, outcome };
+  };
+  const refused = await relate("❓ Nothing closed — file this answer first: “Pair it?”");
+  assert.deepEqual(refused.asked, [{
+    path: "Tasks.md", text: initial, line: 1, lineText: initial.split("\n")[0], before: " ", after: "x",
+  }]);
+  assert.deepEqual([refused.outcome.ok, refused.outcome.reason, refused.outcome.notice], [
+    false, "answer-not-filed", "❓ Nothing closed — file this answer first: “Pair it?”",
+  ]);
+  assert.equal(refused.harness.store.get("Tasks.md"), initial);
+  assert.equal(refused.harness.finalizations.length, 0);
+
+  const filed = await relate(null);
+  assert.equal(filed.outcome.ok, true);
+  assert.match(filed.harness.store.get("Tasks.md"), /^- \[x\] #task Pair it\?/);
+});
+
 test("same-note completion and LINKS write share one undo transaction; post-Done waits", async () => {
   const initial = "- [ ] #task Source ^source\n- [ ] #task Target ^target";
   const harness = makePlugin({ "Tasks.md": initial }, { cycler: { reopened: 2, successorNotice: "Next: Review" } });

@@ -181,7 +181,7 @@ function makeParkedFixture({
   };
 }
 
-test("cycler api v7 offerParkedSuccessors is frozen and never throws", () => {
+test("cycler api v8 offerParkedSuccessors is frozen and never throws", () => {
   const plugin = new TaskStatusCyclerPlugin();
   plugin.addCommand = () => {};
   plugin.registerEvent = () => {};
@@ -194,7 +194,7 @@ test("cycler api v7 offerParkedSuccessors is frozen and never throws", () => {
   };
   plugin.onload();
 
-  assert.equal(plugin.api.version, 7);
+  assert.equal(plugin.api.version, 8);
   assert.equal(Object.isFrozen(plugin.api), true);
   assert.equal(typeof plugin.api.offerParkedSuccessors, "function");
 });

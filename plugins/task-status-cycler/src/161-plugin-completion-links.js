@@ -182,8 +182,12 @@ class TaskStatusCyclerCompletionLinksMixin {
     const mail = pomodoroTransclusion
       ? await this.confirmCyclerMailCloseForResolvedTree(resolvedTarget, targetContext)
       : await this.confirmCyclerMailCloseForResolvedClose(resolvedTarget, targetContext, "x");
-    if (!mail || mail.confirmed !== true ||
-      !(await this.prepareSelectedTaskLinkTook(candidate, resolvedTarget, context, targetContext, options))) {
+    const question = mail && mail.confirmed === true && await this.askQuestionClose(
+      mail.closes, { context: targetContext, openingKeys: TODO_GUARD_TOGGLE_KEYS },
+    );
+    if (!question ||
+      !(await this.prepareSelectedTaskLinkTook(candidate, resolvedTarget, context, targetContext, options)) ||
+      !(await this.fileQuestionForTarget(question, resolvedTarget, targetContext))) {
       return { resolved: true, changed: false };
     }
 

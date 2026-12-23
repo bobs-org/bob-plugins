@@ -255,7 +255,9 @@ class TaskStatusCyclerAgentTodoReopenMixin {
   }
 
   // Everything a counted cycle asks before its first write: the mail it would
-  // archive, then the TODOs it would send. A no to either leaves every row alone.
+  // archive, the TODOs it would send, then the answer it has to file. A no to
+  // any of them leaves every row alone. Resolves to true, false, or how to
+  // start the cycle over (`fileQuestionForRange`).
   async confirmCycleRange(
     editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
   ) {
@@ -265,18 +267,22 @@ class TaskStatusCyclerAgentTodoReopenMixin {
     const mail = await this.confirmCyclerMailCloseRange(editor, activePath, rows, context);
     if (!mail || mail.confirmed !== true) return false;
     const text = lines.join("\n");
-    const pass = await this.askBeforeReopen(rows.map(({ taskStatus, nextSymbol, target }) => (target
-      ? todoGuardTargetRow(target, nextSymbol)
-      : todoGuardReopenRow(activePath, text, taskStatus, nextSymbol))), { openingKeys: TODO_GUARD_CYCLE_KEYS });
+    const pass = (context && context.reopenPass) ||
+      await this.askBeforeReopen(rows.map(({ taskStatus, nextSymbol, target }) => (target
+        ? todoGuardTargetRow(target, nextSymbol)
+        : todoGuardReopenRow(activePath, text, taskStatus, nextSymbol))), { openingKeys: TODO_GUARD_CYCLE_KEYS });
     if (!pass) return false;
-    if (pass === TODO_GUARD_NO_PASS) return true;
-    // The range writes by line number, so any other edit ends it.
-    if (this.getEditorLineTexts(editor).join("\n") !== text) {
-      new Notice(TODO_GUARD_REOPEN_STALE_NOTICE);
-      return false;
+    if (pass !== TODO_GUARD_NO_PASS) {
+      // The range writes by line number, so any other edit ends it.
+      if (this.getEditorLineTexts(editor).join("\n") !== text) {
+        new Notice(TODO_GUARD_REOPEN_STALE_NOTICE);
+        return false;
+      }
+      if (context) context.reopenPass = pass;
     }
-    if (context) context.reopenPass = pass;
-    return true;
+    const question = await this.askQuestionClose(mail.closes, { context, openingKeys: TODO_GUARD_CYCLE_KEYS });
+    if (!question || !question.filing) return Boolean(question);
+    return this.fileQuestionForRange(question, editor, activePath, [startLine, endLine], context);
   }
 
   // Whether the gesture's pass still covers the task on exactly this line.

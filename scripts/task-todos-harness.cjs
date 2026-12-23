@@ -12,6 +12,7 @@ const unfoldEffect = StateEffect.define();
 let folds = [];
 
 const notices = [];
+const Platform = { isDesktopApp: true };
 class Empty {}
 class Child {
   constructor(el) {
@@ -28,6 +29,7 @@ Module._load = function loadWithStubs(request, parent, isMain) {
       MarkdownRenderChild: Child,
       MarkdownView: Empty,
       Notice: class { constructor(text) { notices.push(text); } },
+      Platform,
       Plugin: Empty,
       normalizePath: (value) => value,
       parseYaml: (text) => JSON.parse(text || "{}"),
@@ -287,6 +289,7 @@ function decorationsOf(set, text) {
 }
 
 module.exports = {
+  Platform,
   helpers,
   notices,
   livePreview,

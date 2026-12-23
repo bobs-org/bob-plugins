@@ -429,6 +429,17 @@ forced colors. `BOB_BIN` must have `bob questions file`; `--out` saves the scree
 BOB_BIN=/path/to/bob npm run test:e2e:answer-card -- --out /tmp/answer-card-look
 ```
 
+## Question close e2e
+
+`scripts/obsidian-question-close-e2e.cjs` [closes questions](https://bobs-org.github.io/reference/plugins/question-tasks/#closing)
+with real keys and clicks over the same kind of vault. It covers `Ctrl+Enter`, a click in
+Live Preview and in Reading view, a Task Link beside its open note, a refused group,
+Accept & close, and a failed close that ends with one record.
+
+```bash
+BOB_BIN=/path/to/bob npm run test:e2e:question-close -- --out /tmp/question-close-look
+```
+
 ## Conflict Card preview and e2e
 
 `scripts/preview-conflicts.cjs` draws the [Conflict Card](https://bobs-org.github.io/reference/plugins/bob-conflicts/#the-conflict-card)

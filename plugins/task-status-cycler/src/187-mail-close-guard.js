@@ -384,7 +384,9 @@ class TaskStatusCyclerMailCloseMixin {
   cyclerMailCloseTargetFromEditor(editor, path, taskStatus, after) {
     if (!taskStatus || !path) return null;
     let children = [];
+    let text = "";
     try {
+      text = this.getEditorSnapshotText(editor);
       const lines = this.getEditorLineTexts(editor);
       children = cyclerMailCloseChildrenAt(lines, taskStatus.line);
     } catch (_error) {
@@ -392,6 +394,7 @@ class TaskStatusCyclerMailCloseMixin {
     }
     return {
       path,
+      text,
       line: taskStatus.line + 1,
       lineText: String(taskStatus.lineText || ""),
       before: String(taskStatus.symbol || " "),
@@ -417,6 +420,7 @@ class TaskStatusCyclerMailCloseMixin {
       : " ";
     return {
       path: resolvedTarget.file.path,
+      text: String(resolvedTarget.sourceText || ""),
       line: resolvedTarget.line + 1,
       lineText: String(lineText || ""),
       before,
@@ -487,6 +491,8 @@ class TaskStatusCyclerMailCloseMixin {
     return targets;
   }
 
+  // The result's `closes` are the targets it covers. The question guard asks
+  // about the same ones next.
   async confirmCyclerMailCloseIfNeeded(targets, context, options = {}) {
     const token = context && typeof context.mailCloseConfirmed === "string"
       ? context.mailCloseConfirmed
@@ -498,7 +504,7 @@ class TaskStatusCyclerMailCloseMixin {
     if (result && result.confirmed === true && result.token && context && typeof context === "object") {
       context.mailCloseConfirmed = result.token;
     }
-    return result;
+    return result && { ...result, closes: targets };
   }
 
   maybeDeferCyclerMailCloseLocalCycle(editor, view, taskStatus, nextSymbol, direction) {
@@ -535,10 +541,10 @@ class TaskStatusCyclerMailCloseMixin {
     return true;
   }
 
-  // `rows` come from `cycleRangeRows`.
+  // `rows` come from `cycleRangeRows`. The guards skip what is no close to them.
   async confirmCyclerMailCloseRange(editor, activePath, rows, context) {
     const targets = rows
-      .filter(({ taskStatus, nextSymbol }) => cyclerMailCloseIsClose(taskStatus.symbol, nextSymbol))
+      .filter(({ nextSymbol }) => nextSymbol === "x" || nextSymbol === "-")
       .map(({ taskStatus, nextSymbol, target }) => (target
         ? this.cyclerMailCloseTargetFromResolved(target, nextSymbol)
         : this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, nextSymbol)))
@@ -548,9 +554,11 @@ class TaskStatusCyclerMailCloseMixin {
 
   async confirmCyclerMailCloseForEditorClose(editor, activePath, taskStatus, after, options = {}) {
     const target = this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, after);
-    return confirmCyclerMailClose(this, target ? [target] : [], {
+    const closes = target ? [target] : [];
+    const result = await confirmCyclerMailClose(this, closes, {
       context: options && options.context,
     });
+    return result && { ...result, closes };
   }
 
   async confirmCyclerMailCloseForCheckbox(editor, activePath, taskStatus, transclusionCandidate, options = {}) {
@@ -583,7 +591,7 @@ class TaskStatusCyclerMailCloseMixin {
     if (result && result.confirmed === true && result.token && options && typeof options === "object") {
       options.mailCloseConfirmed = result.token;
     }
-    return result;
+    return result && { ...result, closes: targets };
   }
 
   async confirmCyclerMailCloseForResolvedClose(resolvedTarget, context, after = "x") {
@@ -656,17 +664,19 @@ class TaskStatusCyclerMailCloseMixin {
       const after = row.outcome === "cancelled" ? "-" : "x";
       const before = String(row.status || " ").slice(0, 1);
       let children = [];
+      let text = "";
       try {
         const live = liveNotes && liveNotes.has && liveNotes.has(path)
           ? liveNotes.get(path)
           : (providedNotes && providedNotes.get && providedNotes.get(path));
         if (typeof live === "string") {
+          text = live;
           children = cyclerMailCloseChildrenAt(String(live).split(/\r?\n/), line);
         }
       } catch (_error) {
         children = [];
       }
-      targets.push({ path, line: line + 1, lineText, before, after, children });
+      targets.push({ path, text, line: line + 1, lineText, before, after, children });
     }
     return this.confirmCyclerMailCloseIfNeeded(targets, context);
   }
@@ -787,6 +797,7 @@ class TaskStatusCyclerMailCloseMixin {
       } catch (_error) {}
       return false;
     }
+    cyclerCatchUpHiddenEditor(view);
     let lineText = "";
     try { lineText = String(view.editor.getLine(line) || ""); } catch (_error) { return false; }
     const taskStatus = getTaskStatusForLine(lineText, line);
@@ -794,8 +805,10 @@ class TaskStatusCyclerMailCloseMixin {
     const after = getNextOpenDoneSymbol(taskStatus);
     if (!cyclerMailCloseIsClose(taskStatus.symbol, after)) return false;
     const target = this.cyclerMailCloseTargetFromEditor(view.editor, path, taskStatus, after);
-    const decision = cyclerMailCloseSyncDecision(this, target ? [target] : []);
-    if (decision.kind === "allow") return false;
+    const closes = target ? [target] : [];
+    const decision = cyclerMailCloseSyncDecision(this, closes);
+    // A question's click takes the same way: the toggle below asks about it.
+    if (decision.kind === "allow" && this.questionCloses(closes).questions.length === 0) return false;
     try {
       event.preventDefault();
       event.stopPropagation();
@@ -811,21 +824,29 @@ class TaskStatusCyclerMailCloseMixin {
       return true;
     }
     if (this.cyclerMailCloseClickPending === true) return true;
+    // One physical click arrives as several events, so it stays pending until
+    // its last card is answered.
     this.cyclerMailCloseClickPending = true;
-    void this.confirmCyclerMailClose(target ? [target] : []).then((result) => {
-      this.cyclerMailCloseClickPending = false;
+    void this.confirmCyclerMailClose(closes).then((result) => {
       if (!result || result.confirmed !== true) return;
-      try {
-        if (typeof view.editor.setCursor === "function") {
-          view.editor.setCursor({ line, ch: Math.min(3, lineText.length) });
-        }
-      } catch (_error) {}
-      const live = this.getActiveTaskStatus(view.editor);
-      if (!live || live.line !== line || live.lineText !== lineText) return;
-      return this.toggleActiveCheckboxOpenDoneAndPropagate(view.editor, file, live, {
-        mailCloseConfirmed: result.token,
+      return cyclerWithShownEditor(view, async () => {
+        let caret = null;
+        try {
+          if (typeof view.editor.setCursor === "function") {
+            caret = view.editor.getCursor();
+            view.editor.setCursor({ line, ch: Math.min(3, lineText.length) });
+          }
+        } catch (_error) {}
+        const live = this.getActiveTaskStatus(view.editor);
+        if (!live || live.line !== line || live.lineText !== lineText) return;
+        await this.toggleActiveCheckboxOpenDoneAndPropagate(view.editor, file, live, {
+          mailCloseConfirmed: result.token,
+        });
+        // The toggle works on the caret's line. A click that closed nothing
+        // leaves the caret where it was.
+        if (caret && view.editor.getLine(line) === lineText) view.editor.setCursor(caret);
       });
-    }).catch(() => {
+    }).catch(() => false).then(() => {
       this.cyclerMailCloseClickPending = false;
     });
     return true;

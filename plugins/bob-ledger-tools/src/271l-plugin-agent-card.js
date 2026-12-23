@@ -92,6 +92,7 @@ function agentCardActionNotice(action, result) {
   const code = result && result.code;
   if (code === "agent_refused") return "Ask Bryan to settle agent work.";
   if (code === "state_conflict") return "This run changed. Reopen the card and try again.";
+  if (code === "question_answer_required") return "File this question's answer first: close it in its note.";
   if (action === "request-changes" && code === "invalid_value") return "Feedback must be 1–2,000 characters.";
   const label = action === "accept" ? "Accept & close" : action === "request-changes" ? "Request changes" : "Drop";
   return `${label} could not finish. Try again.`;
@@ -788,6 +789,10 @@ class BobLedgerToolsAgentCardMixin {
     const args = agentCardVerbArgs(action, stem, model.pill.state);
     if (!args) return { ok: false, code: "unavailable" };
     modal.agentCardActionStarted();
+    if (action === "accept" && this.questionTaskConfiguredKey() && !(await this.agentCardFileAnswer(modal.file))) {
+      modal.agentCardActionFinished(false);
+      return { ok: false, code: "answer_not_filed" };
+    }
     let result;
     try {
       const spawn = typeof this.agentCardSpawnJson === "function"
@@ -807,6 +812,32 @@ class BobLedgerToolsAgentCardMixin {
     try { new Notice(agentCardActionNotice(action, result)); } catch (_error) {}
     modal.agentCardActionFinished(Boolean(result && result.ok));
     return result || { ok: false, code: "spawn-failed" };
+  }
+
+  // bob accepts a question only after its answer is filed, so the Answer Card
+  // comes first. Resolves to whether bob may be asked to accept.
+  async agentCardFileAnswer(file) {
+    const locator = await this.agentCardQuestionLocator(file);
+    if (!locator) return true;
+    const asked = await this.answerCardOpen({ locator, openingKeys: ["Enter"] });
+    const { ok, error } = asked.filing ? await this.answerCardFinish(asked.filing) : asked;
+    if (error) new Notice("Not accepted: this question's answer is not filed.");
+    return ok === true;
+  }
+
+  // The run's task when it is a question, or null. An unreadable task is left
+  // to bob, which refuses an unfiled question itself.
+  async agentCardQuestionLocator(file) {
+    try {
+      const { task } = agentCardFactsFromFrontmatter(this.app.metadataCache.getFileCache(file).frontmatter);
+      const [, linkpath, blockId] = /^\[\[([^\][|#]+)#\^([A-Za-z0-9-]+)(?:\|[^\][]*)?\]\]$/.exec(task);
+      const note = this.app.metadataCache.getFirstLinkpathDest(linkpath, file.path);
+      const text = await this.app.vault.read(note);
+      const line = text.split(/\r\n?|\n/).findIndex((row) => pomodoroThemeTrailingBlockId(row) === blockId) + 1;
+      return this.answerCardQuestion({ path: note.path, text, line }) ? `${note.path}#^${blockId}` : null;
+    } catch (_error) {
+      return null;
+    }
   }
 
   // The one `cachedRead` per open; the card paints History when it lands.

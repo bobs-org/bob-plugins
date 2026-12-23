@@ -1,6 +1,6 @@
 ---
 title: "Question tasks"
-description: "How the Obsidian plugins draw a task's answer, confirm it on the Answer Card, and keep a question's type in every Pomodoro gesture."
+description: "How the Obsidian plugins draw a task's answer, file it before a question closes, and keep a question's type in every Pomodoro gesture."
 ---
 
 A [question task](https://bobs-org.github.io/questions/) holds one answer. In
@@ -62,14 +62,51 @@ MEET and the task stays a question. The footer and the notice say
 To make a question an ordinary task, change its type on the
 [Task Card](task-card.md) or in the text.
 
+## Closing a question {#closing}
+
+A question becomes Done only after its answer is filed. That is Bob's
+[close rule](https://bobs-org.github.io/questions/#closing), and it holds for every
+gesture here. Closing one question shows its cards in this order:
+
+1. The [Mail Close Card](bob-navigation-hotkeys.md), if the question is a Gmail Task.
+2. The [Answer Card](#answer-card).
+3. The Took card, if the close asks how long the task took.
+
+Then Bob writes the record, and the task becomes Done. Successors are offered last, as
+for any task. `Esc` on the Answer Card or the Took card leaves every file as it was.
+
+| Gesture | What happens |
+| --- | --- |
+| `Ctrl+Enter` on a question, its Task Link, or its embed | The card opens |
+| Cycling a question to Done, or clicking its checkbox | The card opens |
+| Marking an offered question Done on the successor card | The card opens |
+| **Accept & close** on the [Agent Card](agent-chips.md) | The card opens. Bob then files the answer and accepts the run |
+| Closing several tasks at once: a counted cycle, a Pomodoro, or several offers | Nothing closes while one of them is an unfiled question. A notice names it |
+| Adding a relation that completes a question | Nothing is written until the answer is filed |
+| Cancelling a question | No card. A cancelled question needs no record |
+| Cycling a cancelled question back to Done | Refused until you reopen it, because Bob files no answer for a cancelled question |
+
+A group whose questions are all filed closes without the card. A filed question that you
+close alone still opens it, so you can correct the record.
+
+If the task can't close after its answer was filed, it stays open and keeps the link to
+its record. Close it again, and Bob updates that record instead of writing a second one.
+
+Two cases need care:
+
+- Clicking a checkbox in Tasks or Dataview results is not covered. The question becomes
+  Done without a filed answer, and `bob questions check` lists it.
+- If Bob Ledger Tools is missing or too old, a question stays open and a notice says why.
+  Other tasks close as usual.
+
 ## The Answer Card {#answer-card}
 
 The Answer Card shows a question's answer and topic and files both with one Enter.
 Bob then writes the question's [record](https://bobs-org.github.io/questions/) and
 links it from the task. Until you confirm, nothing in the vault changes.
 
-Closing a question doesn't open the card yet. For now only other plugins can open it,
-through [`api.answers`](../../develop/plugins/plugin-apis.md#answer-card-v1).
+Other plugins open it through
+[`api.answers`](../../develop/plugins/plugin-apis.md#answer-card-v2).
 
 | On the card | When it shows |
 | --- | --- |
@@ -107,7 +144,7 @@ punctuation don't make a new topic: `gateway` finds `📎 Gateway`.
 - **You close the card.** What you typed is back when you open the card for that
   question again. Restarting Obsidian clears it.
 - **Bob refuses.** The card shows the reason, keeps your text, and moves to the field
-  that needs a change.
+  that needs a change. It comes back even when Bob refuses after the Took card.
 - **The answer on the task changed** while the card was open. The card loads the new
   answer and asks you to read it again.
 - **Bob is too old** to file answers. The card says so, and the task stays open.
@@ -116,6 +153,10 @@ punctuation don't make a new topic: `gateway` finds `📎 Gateway`.
 
 Obsidian on a phone or tablet can't read Bob's config. The A still shows, but there is
 no `ANSWERED` pill and gestures treat a question as any other task.
+
+There is no `bob` to file with either. A question whose type is named `QUESTION` closes
+without the card, and a notice says that its answer is not filed. On the desktop,
+`bob questions check` lists it.
 
 ## Related
 

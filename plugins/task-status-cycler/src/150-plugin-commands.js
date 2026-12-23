@@ -525,7 +525,7 @@ class TaskStatusCyclerCommandsMixin {
     return true;
   }
 
-  async cycleTaskStatusRange(editor, activeFile, direction, repeat) {
+  async cycleTaskStatusRange(editor, activeFile, direction, repeat, asked = null) {
     if (!editor || typeof editor.getCursor !== "function") {
       return false;
     }
@@ -574,7 +574,7 @@ class TaskStatusCyclerCommandsMixin {
       ? {
           editor,
           activePath,
-          originPath: activePath,
+          originPath: activePath, ...asked,
           reqCloseOwners: [],
           reqCloseRangeOwners: rangeReqCloseOwners,
         }
@@ -646,7 +646,7 @@ class TaskStatusCyclerCommandsMixin {
     const confirmed = await this.confirmCycleRange(
       editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
     );
-    if (!confirmed) return false;
+    if (confirmed !== true) return confirmed && this.cycleTaskStatusRange(editor, activeFile, direction, ...confirmed);
 
     for (let line = startLine; line <= endLine; line += 1) {
       if (isLaneSkippedRangeLine(line)) {

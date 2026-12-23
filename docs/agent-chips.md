@@ -409,7 +409,8 @@ The card is a 20-second read of one run, top to bottom:
 5. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
    Ctrl+[) closes the card. Dispatch actions are off by default; set
    `agent_card.actions: true` in `~/.config/bob/config.yml` to enable them.
-   **Accept & close** (`↵`) settles Review runs; **Request changes** (`r`)
+   **Accept & close** (`↵`) settles Review runs, and
+   [files a question's answer](question-tasks.md#closing) first; **Request changes** (`r`)
    shows the project and visibility before sending feedback; **Drop** (`d`)
    drops eligible runs. Each appears only in its allowed state. Manual binds
    stay view-only. Without a visibility key, the modal says **Checking

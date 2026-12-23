@@ -501,6 +501,7 @@ module.exports = {
   TestModal,
   notices,
   Notice: obsidianStub.Notice,
+  Platform: obsidianStub.Platform,
   createTestDomNode,
   createInMemoryObsidianApp,
   getEmbeddedTarget,

@@ -1,6 +1,10 @@
 // --- Answer Card API --------------------------------------------------------
-// `api.answers` v1. `open` asks, `file` writes; the caller decides what runs
-// between them (bob-plugins `docs/develop/plugin-apis.md`, "Answer Card v1").
+// `api.answers` v2. `question` says what a task is, `open` asks, `file` and
+// `finish` write; the caller decides what runs between them (bob-plugins
+// `docs/develop/plugin-apis.md`, "Answer Card v2").
+
+// The link that filing leaves on an answer.
+const ANSWER_CARD_RECORD_LINK_RE = /\[\[([^\][|#]+)(?:#[^\][|]*)?\|❓ record\]\]/u;
 
 // The note a locator names: `note:id`, `[[note#^id]]`, `path#^id`, `path@hash`.
 function answerCardNote(locator) {
@@ -10,10 +14,47 @@ function answerCardNote(locator) {
 class BobLedgerToolsAnswerCardMixin {
   answerCardApi() {
     return Object.freeze({
-      version: 1,
+      version: 2,
+      question: (request) => this.answerCardQuestion(request),
       open: (request) => this.answerCardOpen(request),
       file: (filing) => this.answerCardFile(filing),
+      finish: (filing) => this.answerCardFinish(filing),
     });
+  }
+
+  // The question on one line (from 1) of a note's `text`: its `title`, and
+  // whether its answer is `filed`. Null for every other task.
+  answerCardQuestion(request) {
+    try {
+      const { path, text, line } = request;
+      const source = text.split(/\r\n?|\n/)[line - 1];
+      if (!this.answerCardIsQuestion(path, source)) return null;
+      return { title: keepMovingMarkRowTitle(source), filed: this.answerCardIsFiled(path, text, line) };
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  // A phone can't read Bob's config, so there the type's usual name decides.
+  answerCardIsQuestion(path, source) {
+    const mobile = questionTaskOnMobile();
+    if (!mobile && !this.questionTaskConfiguredKey()) return false;
+    const type = this.taskTypeEffectiveTypeFor({ path, line: 1, text: source, asIfOpen: true });
+    if (!mobile) return Boolean(type?.question);
+    return pomodoroThemeNormalizeKey(type?.theme?.key) === "question" && questionTaskCanBe(path, source);
+  }
+
+  // bob's state `filed`: one answer, whose record link reaches a note in the
+  // question album.
+  answerCardIsFiled(path, text, line) {
+    const note = taskAnatomyNoteModel(text);
+    const answers = note.rows.filter((row) => row.role === "answer" && row.owner === line);
+    const link = answers.length === 1 && ANSWER_CARD_RECORD_LINK_RE.exec(note.texts[answers[0].lineIndex]);
+    const record = link && this.app.metadataCache.getFirstLinkpathDest(link[1], path);
+    if (!record) return false;
+    if (questionTaskOnMobile()) return true;
+    const album = sharedConfigSnapshotSafe({ configPath: planConfigPath() })?.parsed?.questions?.album;
+    return record.path === `${album}/${record.path.split("/").pop()}`;
   }
 
   // What was typed into a card that closed without filing, by question. It
@@ -53,6 +94,17 @@ class BobLedgerToolsAnswerCardMixin {
     this.answerCardDrafts().delete(filing.locator);
     const { action, changed, question, form } = reply.report;
     return { ok: true, action, changed, question, form };
+  }
+
+  // Files, and after a failure opens the card again with the reason, until
+  // the answer is filed or the card is cancelled. Resolves like `file` once it
+  // is filed, else like a cancelled `open`.
+  async answerCardFinish(filing) {
+    const reply = await this.answerCardFile(filing);
+    if (reply.ok) return reply;
+    const { locator, question: { title, note } } = filing;
+    const asked = await this.answerCardOpen({ locator, title, note, error: reply.message });
+    return asked.filing ? this.answerCardFinish(asked.filing) : asked;
   }
 
   // bob reads and writes files, so what an open editor still holds of `notes`

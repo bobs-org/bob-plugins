@@ -201,7 +201,7 @@ class TaskStatusCyclerReferencesMixin {
         view &&
         view.file &&
         view.file.path &&
-        view.editor &&
+        view.editor && !cyclerEditorIsHidden(view) &&
         typeof view.editor.getValue === "function"
       ) {
         editors.set(view.file.path, view.editor);

@@ -22,6 +22,7 @@ class TaskStatusCyclerCycleSettleMixin {
       }
     }
     if (this.deferCycleReopen(editor, activePath, taskStatus, nextSymbol)) return true;
+    if (this.deferQuestionCycle(editor, activePath, taskStatus, nextSymbol)) return true;
     return this.applyCycledLocalTask(editor, activePath, taskStatus, nextSymbol);
   }
 

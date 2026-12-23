@@ -69,14 +69,15 @@ index_facets:
 
 // bob, unless a word in `mode` asks for a failure.
 const SHIM = (bob, mode) => `#!/bin/sh
-case "$1 $(cat '${mode}')" in
-  "questions busy") echo '{"ok":false,"schema_version":1,"error":{"code":"lock_busy","message":"another bob command holds the vault lock; try again in a moment"}}'; exit 1 ;;
-  "questions old") echo "error: unrecognized subcommand 'questions'" >&2; exit 2 ;;
+case "$1 $(cat '${mode}') $*" in
+  *" busy-writes "*" --dry-run "*) ;;
+  "questions busy"*) echo '{"ok":false,"schema_version":1,"error":{"code":"lock_busy","message":"another bob command holds the vault lock; try again in a moment"}}'; exit 1 ;;
+  "questions old"*) echo "error: unrecognized subcommand 'questions'" >&2; exit 2 ;;
 esac
 exec '${bob}' "$@"
 `;
 
-function fixture(dir, bob) {
+function fixture(dir, bob, { note, notes = {}, config: more = "", hotkeys = {}, plugins }) {
   const vault = path.join(dir, "vault");
   const profile = path.join(dir, "profile");
   const config = path.join(dir, "home/.config/bob/config.yml");
@@ -85,15 +86,14 @@ function fixture(dir, bob) {
   fs.writeFileSync(mode, "real");
   fs.writeFileSync(shim, SHIM(bob, mode), { mode: 0o755 });
   fs.mkdirSync(path.dirname(config), { recursive: true });
-  fs.writeFileSync(config, `questions:\n  type: QUESTION\n  album: question\ntypes:\n  QUESTION: auto\nstats:\n  bob_path: ${shim}\n`);
+  fs.writeFileSync(config, `questions:\n  type: QUESTION\n  album: question\ntypes:\n  QUESTION: auto\nstats:\n  bob_path: ${shim}\n${more}`);
   shared.writeNote(vault, "root.md", '---\ntype: "[[root]]"\n---\n');
   shared.writeNote(vault, "home.md", '---\ntype: "[[area]]"\n---\n# Home\n');
-  shared.writeNote(vault, NOTE, DEV);
+  for (const [name, text] of Object.entries({ [NOTE]: note, ...notes })) shared.writeNote(vault, name, text);
   shared.writeNote(vault, "question.md", ALBUM);
   shared.writeNote(vault, "question/what_is_taken.md", "# Somebody else's note\n");
   const json = (file, value) => shared.writeNote(vault, `.obsidian/${file}`, JSON.stringify(value));
   json("app.json", { livePreview: true, showInlineTitle: false });
-  const plugins = ["bob-ledger-tools", "bob-navigation-hotkeys"];
   for (const id of plugins) {
     fs.mkdirSync(path.join(vault, ".obsidian/plugins", id), { recursive: true });
     for (const file of ["manifest.json", "main.js", "styles.css"]) {
@@ -101,6 +101,7 @@ function fixture(dir, bob) {
     }
   }
   json("community-plugins.json", plugins);
+  json("hotkeys.json", hotkeys);
   shared.seedProfile(profile, fs.realpathSync(vault));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(SASE|AI_AGENT|BOB_)/.test(name)));
   Object.assign(env, {
@@ -181,7 +182,8 @@ const AUDIT = `(() => {
 const KEYS = { Enter: 13, Escape: 27, Tab: 9, Backspace: 8, ArrowDown: 40, "[": 219 };
 const CODES = { "[": "BracketLeft" };
 
-async function scenarios(client, { vault, read, setMode }) {
+// Real keys, and the card as a person would wait for it.
+function hands(client) {
   const press = async (key, modifiers = 0, autoRepeat = false) => {
     const vk = KEYS[key] || key.toUpperCase().charCodeAt(0);
     const parts = { key, modifiers, code: CODES[key] || (key.length === 1 ? `Key${key.toUpperCase()}` : key), windowsVirtualKeyCode: vk };
@@ -192,6 +194,12 @@ async function scenarios(client, { vault, read, setMode }) {
   const type = (text) => client.call("Input.insertText", { text });
   const look = (label, test = () => true) =>
     shared.waitFor(client, LOOK, (card) => Boolean(card && card.ready && test(card)), label, 15000);
+  const gone = () => shared.waitFor(client, `!${CARD}`, Boolean, "the card is gone", 15000);
+  return { press, type, look, gone };
+}
+
+async function scenarios(client, { vault, read, setMode }) {
+  const { press, type, look } = hands(client);
   const open = async (locator, more = {}) => {
     await client.evaluate(`(() => {
       window.answered = undefined;
@@ -377,12 +385,13 @@ async function scenarios(client, { vault, read, setMode }) {
   pass("links complete in the answer");
 }
 
-async function run() {
+// Opens a scratch vault, runs `scenarios` in it, and cleans up.
+async function run({ prefix, ready, scenarios, ...vault }) {
   const bob = process.env.BOB_BIN;
   assert.ok(bob && path.isAbsolute(bob), "set BOB_BIN to a bob with `bob questions file`");
   execFileSync(bob, ["questions", "file", "--help"], { stdio: "ignore" });
-  const scratch = createScratch({ prefix: "bob-answer-card-e2e-" });
-  const files = fixture(scratch.dir, bob);
+  const scratch = createScratch({ prefix });
+  const files = fixture(scratch.dir, bob, vault);
   let child;
   let client;
   let success = false;
@@ -409,7 +418,7 @@ async function run() {
       for (const domain of ["Page", "Runtime"]) await client.call(`${domain}.enable`);
       await client.call("Emulation.setFocusEmulationEnabled", { enabled: true });
       await shared.trustCommunityPlugins(client);
-      await shared.waitFor(client, `Boolean(app.plugins.plugins["bob-ledger-tools"]?.api?.answers && app.plugins.plugins["bob-navigation-hotkeys"]?.api?.proseField)`, Boolean, "plugin activation", 20000);
+      await shared.waitFor(client, `Boolean(${ready})`, Boolean, "plugin activation", 20000);
       await client.evaluate("new Promise((resolve) => app.workspace.onLayoutReady(() => resolve(true)))");
       await shared.setViewport(client, 900);
       await shared.collapseSidebars(client);
@@ -419,7 +428,7 @@ async function run() {
       await shared.waitFor(client, "activeWindow === window", Boolean, "the main window", 8000);
       await client.evaluate(`app.workspace.openLinkText(${JSON.stringify(NOTE)}, "")`);
     });
-    await stage("the card", 180000, () => scenarios(client, files));
+    await stage("the scenarios", 180000, () => scenarios(client, files));
     assert.deepEqual(errors, []);
     console.log("PASS no renderer exceptions");
     success = true;
@@ -437,7 +446,19 @@ async function run() {
   }
 }
 
-run().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+const ANSWERS_READY = 'app.plugins.plugins["bob-ledger-tools"]?.api?.answers && app.plugins.plugins["bob-navigation-hotkeys"]?.api?.proseField';
+
+function main(suite) {
+  run(suite).catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+
+if (require.main === module) {
+  main({
+    prefix: "bob-answer-card-e2e-", note: DEV, plugins: ["bob-ledger-tools", "bob-navigation-hotkeys"],
+    ready: ANSWERS_READY, scenarios,
+  });
+}
+module.exports = { ANSWERS_READY, CTRL, NOTE, hands, main, options, shared };

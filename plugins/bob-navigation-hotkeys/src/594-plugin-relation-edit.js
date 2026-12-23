@@ -794,12 +794,12 @@ class BobNavigationHotkeysRelationEditMixin {
       const cancelEffects = commitGate.cancelEffects;
       const closeEffects = commitGate.closeEffects;
       const mailCloseTargets = mailCloseTargetsFromCloseIdentities(
-        cancelledIdentities,
-        completedIdentities,
-        sourceWrites,
+        cancelledIdentities, completedIdentities, sourceWrites,
       );
       const mailClose = await confirmMailCloseForPlugin(this, mailCloseTargets);
       if (!mailClose.confirmed) return refuse("mail-close-kept-open");
+      const unfiled = cyclerApi?.questionCloseRefusal?.(mailCloseTargets);
+      if (unfiled) return refuse("answer-not-filed", unfiled);
       const dailyPrep = await this.prepareRelationCancelDailyCleanup(
         sourceWrites, cancelledIdentities, today,
       );

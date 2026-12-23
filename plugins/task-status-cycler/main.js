@@ -18,7 +18,7 @@ function isDoneArchivePath(path) {
   return false;
 }
 // ---- src/010-core.js ----
-const { MarkdownView, Modal, Notice, Plugin, setIcon, parseYaml } = require("obsidian");
+const { MarkdownView, Modal, Notice, Platform, Plugin, setIcon, parseYaml } = require("obsidian");
 const { EditorView } = require("@codemirror/view");
 
 const TASKS_COMMAND_PREFIX = "obsidian-tasks-plugin:set-status-symbol-to-";
@@ -19350,7 +19350,7 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
   // resolve to this line and must not have become ambiguous.
   try {
     if (task.blockId) {
-      if (key !== `${path}#^${task.blockId}`) {
+      if (key !== `${path}#^${task.blockId}` && offer.filedBlockId !== task.blockId) {
         return { valid: false, key, outcome, refusal: "changed_identity", display, status: statusSymbol };
       }
     } else {
@@ -19996,7 +19996,8 @@ class TaskStatusCyclerOfferCloseApplyMixin {
       const mail = await this.confirmCyclerMailCloseForOfferCloses(
         finalPlanned, liveNotes, providedNotes, fullContext,
       );
-      if (!mail || mail.confirmed !== true) return this.cyclerMailCloseEmptyOfferResult();
+      if (!mail || mail.confirmed !== true ||
+        !(await this.fileQuestionForOffers(mail.closes, finalPlanned, liveNotes))) return this.cyclerMailCloseEmptyOfferResult();
     }
     // Phase 2: guarded root writes (whole-note, editor-first).
     const writeFailures = [];
@@ -23241,7 +23242,7 @@ class TaskStatusCyclerPlugin extends Plugin {
     // Cross-plugin surface (plugins never import one another's `main.js`).
     // Keep the shape additive: bump `version` whenever a method is added.
     this.api = Object.freeze({
-      version: 7,
+      version: 8,
       recoverBlockedDependents: (closedIdentities, context) =>
         this.recoverBlockedDependents(closedIdentities, context),
       completeTaskAtCursor: (editor, options) => this.completeTaskAtCursor(editor, options),
@@ -23255,6 +23256,7 @@ class TaskStatusCyclerPlugin extends Plugin {
       applyOfferCloses: (options) => this.applyOfferCloses(options),
       captureReqCloseOwners: (identities, context) =>
         this.captureReqCloseOwners(identities, context),
+      questionCloseRefusal: (closes) => this.questionCloseRefusal(closes),
     });
 
     this.addCommand({
@@ -24634,7 +24636,7 @@ class TaskStatusCyclerReferencesMixin {
         view &&
         view.file &&
         view.file.path &&
-        view.editor &&
+        view.editor && !cyclerEditorIsHidden(view) &&
         typeof view.editor.getValue === "function"
       ) {
         editors.set(view.file.path, view.editor);
@@ -32588,7 +32590,9 @@ class TaskStatusCyclerAgentTodoReopenMixin {
   }
 
   // Everything a counted cycle asks before its first write: the mail it would
-  // archive, then the TODOs it would send. A no to either leaves every row alone.
+  // archive, the TODOs it would send, then the answer it has to file. A no to
+  // any of them leaves every row alone. Resolves to true, false, or how to
+  // start the cycle over (`fileQuestionForRange`).
   async confirmCycleRange(
     editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
   ) {
@@ -32598,18 +32602,22 @@ class TaskStatusCyclerAgentTodoReopenMixin {
     const mail = await this.confirmCyclerMailCloseRange(editor, activePath, rows, context);
     if (!mail || mail.confirmed !== true) return false;
     const text = lines.join("\n");
-    const pass = await this.askBeforeReopen(rows.map(({ taskStatus, nextSymbol, target }) => (target
-      ? todoGuardTargetRow(target, nextSymbol)
-      : todoGuardReopenRow(activePath, text, taskStatus, nextSymbol))), { openingKeys: TODO_GUARD_CYCLE_KEYS });
+    const pass = (context && context.reopenPass) ||
+      await this.askBeforeReopen(rows.map(({ taskStatus, nextSymbol, target }) => (target
+        ? todoGuardTargetRow(target, nextSymbol)
+        : todoGuardReopenRow(activePath, text, taskStatus, nextSymbol))), { openingKeys: TODO_GUARD_CYCLE_KEYS });
     if (!pass) return false;
-    if (pass === TODO_GUARD_NO_PASS) return true;
-    // The range writes by line number, so any other edit ends it.
-    if (this.getEditorLineTexts(editor).join("\n") !== text) {
-      new Notice(TODO_GUARD_REOPEN_STALE_NOTICE);
-      return false;
+    if (pass !== TODO_GUARD_NO_PASS) {
+      // The range writes by line number, so any other edit ends it.
+      if (this.getEditorLineTexts(editor).join("\n") !== text) {
+        new Notice(TODO_GUARD_REOPEN_STALE_NOTICE);
+        return false;
+      }
+      if (context) context.reopenPass = pass;
     }
-    if (context) context.reopenPass = pass;
-    return true;
+    const question = await this.askQuestionClose(mail.closes, { context, openingKeys: TODO_GUARD_CYCLE_KEYS });
+    if (!question || !question.filing) return Boolean(question);
+    return this.fileQuestionForRange(question, editor, activePath, [startLine, endLine], context);
   }
 
   // Whether the gesture's pass still covers the task on exactly this line.
@@ -32766,6 +32774,7 @@ class TaskStatusCyclerCycleSettleMixin {
       }
     }
     if (this.deferCycleReopen(editor, activePath, taskStatus, nextSymbol)) return true;
+    if (this.deferQuestionCycle(editor, activePath, taskStatus, nextSymbol)) return true;
     return this.applyCycledLocalTask(editor, activePath, taskStatus, nextSymbol);
   }
 
@@ -33684,7 +33693,7 @@ class TaskStatusCyclerCommandsMixin {
     return true;
   }
 
-  async cycleTaskStatusRange(editor, activeFile, direction, repeat) {
+  async cycleTaskStatusRange(editor, activeFile, direction, repeat, asked = null) {
     if (!editor || typeof editor.getCursor !== "function") {
       return false;
     }
@@ -33733,7 +33742,7 @@ class TaskStatusCyclerCommandsMixin {
       ? {
           editor,
           activePath,
-          originPath: activePath,
+          originPath: activePath, ...asked,
           reqCloseOwners: [],
           reqCloseRangeOwners: rangeReqCloseOwners,
         }
@@ -33805,7 +33814,7 @@ class TaskStatusCyclerCommandsMixin {
     const confirmed = await this.confirmCycleRange(
       editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
     );
-    if (!confirmed) return false;
+    if (confirmed !== true) return confirmed && this.cycleTaskStatusRange(editor, activeFile, direction, ...confirmed);
 
     for (let line = startLine; line <= endLine; line += 1) {
       if (isLaneSkippedRangeLine(line)) {
@@ -34474,7 +34483,7 @@ class TaskStatusCyclerCompletionMixin {
   async completeTaskAtCursor(editor, options = {}) {
     const recurring = await this.cyclerCompleteRecurringTaskAtCursor(editor, options);
     if (recurring) return recurring;
-    const taskStatus =
+    let taskStatus =
       editor && typeof editor.getCursor === "function"
         ? this.getActiveTaskStatus(editor)
         : null;
@@ -34507,16 +34516,19 @@ class TaskStatusCyclerCompletionMixin {
         ? this.app.workspace.getActiveFile()
         : null;
     const activePath = activeFile && activeFile.path;
-    const identity = closedTaskIdentity(activePath, taskStatus.lineText);
-    const reqCloseOwners = this.captureReqCloseOwnersAtEditorLine(
-      editor, activePath, taskStatus.line, taskStatus.lineText,
-    );
     const mail = await this.confirmCyclerMailCloseForEditorClose(
       editor, activePath, taskStatus, "x", options,
     );
     if (!mail || mail.confirmed !== true) {
       return { ok: false, reason: "mail-close-kept" };
     }
+    const question = await this.askQuestionClose(mail.closes);
+    taskStatus = question && await this.fileQuestionForRow(question, editor, activePath, taskStatus);
+    if (!taskStatus) return { ok: false, reason: "answer-not-filed" };
+    const identity = closedTaskIdentity(activePath, taskStatus.lineText);
+    const reqCloseOwners = this.captureReqCloseOwnersAtEditorLine(
+      editor, activePath, taskStatus.line, taskStatus.lineText,
+    );
     const closeSettleIdentity = this.closeSettleSnapshotForTaskStatus(taskStatus);
     const beforeLineCount = this.getEditorLineCount(editor);
 
@@ -34702,17 +34714,15 @@ class TaskStatusCyclerCompletionMixin {
     const closing = blockedRoot
       ? isCtrlEnterRootClosingStatus(taskStatus)
       : isTranscludedCompletionClosableStatus(taskStatus);
-    const localIdentity = closedTaskIdentity(activePath, taskStatus.lineText);
-    const reqCloseOwners = closing
-      ? this.captureReqCloseOwnersAtEditorLine(editor, activePath, taskStatus.line, taskStatus.lineText)
-      : [];
+    let question = null;
 
     if (closing) {
       const localTarget = this.cyclerMailCloseTargetFromEditor(
         editor, activePath, taskStatus,
         blockedRoot ? getNextCtrlEnterRootCloseSymbol(taskStatus) : getNextOpenDoneSymbol(taskStatus),
       );
-      const decision = cyclerMailCloseSyncDecision(this, localTarget ? [localTarget] : []);
+      let closes = localTarget ? [localTarget] : [];
+      const decision = cyclerMailCloseSyncDecision(this, closes);
       if (decision.kind === "block") {
         cyclerMailCloseNoticeFail();
         return false;
@@ -34722,17 +34732,27 @@ class TaskStatusCyclerCompletionMixin {
           editor, activePath, taskStatus, transclusionCandidate, options,
         );
         if (!mail || mail.confirmed !== true) return false;
+        closes = mail.closes;
       }
+      question = await this.askQuestionClose(closes, options);
+      if (!question) return false;
     }
 
     if (!(await this.prepareCtrlEnterTookClose(editor, activeFile, taskStatus, transclusionCandidate, options, closing))) return false;
-    if (!closing) {
+    if (closing) {
+      taskStatus = await this.fileQuestionForRow(question, editor, activePath, taskStatus);
+      if (!taskStatus) return false;
+    } else {
       const reopen = await this.askBeforeCheckboxReopen(editor, activePath, taskStatus, transclusionCandidate);
       if (!reopen) return false;
       taskStatus = reopen.taskStatus;
       options.reopenPass = reopen.pass;
     }
 
+    const localIdentity = closedTaskIdentity(activePath, taskStatus.lineText);
+    const reqCloseOwners = closing
+      ? this.captureReqCloseOwnersAtEditorLine(editor, activePath, taskStatus.line, taskStatus.lineText)
+      : [];
     const propagateSettleIdentity = closing
       ? this.closeSettleSnapshotForTaskStatus(taskStatus)
       : null;
@@ -34958,11 +34978,13 @@ class TaskStatusCyclerCompletionMixin {
       return false;
     }
 
-    if (cyclerMailCloseIsClose(sourceSymbol, nextSymbol)) {
+    if (nextSymbol === "x" || nextSymbol === "-") {
       const mail = await this.confirmCyclerMailCloseForResolvedClose(
         resolvedTarget, context, nextSymbol,
       );
       if (!mail || mail.confirmed !== true) return false;
+      const question = await this.askQuestionClose(mail.closes, { context, openingKeys: TODO_GUARD_CYCLE_KEYS });
+      if (!question || !(await this.fileQuestionForTarget(question, resolvedTarget, context))) return false;
     }
 
     const identity = nextSymbol === "x"
@@ -35386,8 +35408,12 @@ class TaskStatusCyclerCompletionLinksMixin {
     const mail = pomodoroTransclusion
       ? await this.confirmCyclerMailCloseForResolvedTree(resolvedTarget, targetContext)
       : await this.confirmCyclerMailCloseForResolvedClose(resolvedTarget, targetContext, "x");
-    if (!mail || mail.confirmed !== true ||
-      !(await this.prepareSelectedTaskLinkTook(candidate, resolvedTarget, context, targetContext, options))) {
+    const question = mail && mail.confirmed === true && await this.askQuestionClose(
+      mail.closes, { context: targetContext, openingKeys: TODO_GUARD_TOGGLE_KEYS },
+    );
+    if (!question ||
+      !(await this.prepareSelectedTaskLinkTook(candidate, resolvedTarget, context, targetContext, options)) ||
+      !(await this.fileQuestionForTarget(question, resolvedTarget, targetContext))) {
       return { resolved: true, changed: false };
     }
 
@@ -35978,7 +36004,7 @@ function cyclerTookCaptureViews(app, input, injected = {}) {
   const workspace = app && app.workspace;
   const candidates = [];
   const add = (view) => {
-    if (view && view.file && typeof view.file.path === "string") candidates.push(view);
+    if (view && view.file && typeof view.file.path === "string" && !cyclerEditorIsHidden(view)) candidates.push(view);
   };
   if (Array.isArray(injected.views)) injected.views.forEach(add);
   add(input && input.view);
@@ -37895,7 +37921,7 @@ class TaskStatusCyclerPomodoroMixin {
       return false;
     }
 
-    const cursor =
+    let cursor =
       editor && typeof editor.getCursor === "function"
         ? editor.getCursor()
         : { line: context.pomodoroLine, ch: 0 };
@@ -37912,6 +37938,17 @@ class TaskStatusCyclerPomodoroMixin {
       editor, sourcePath, context.pomodoroLine, earlyBullets, writeContext,
     );
     if (!mail || mail.confirmed !== true) return false;
+    const question = await this.askQuestionClose(mail.closes, { openingKeys: TODO_GUARD_TOGGLE_KEYS });
+    const filed = question && await this.fileQuestionAnswer(question);
+    const now = filed &&
+      this.questionLinesNow(question, filed, editor, sourcePath, [context.pomodoroLine, cursor.line]);
+    if (!now) return false;
+    if (filed.path) {
+      context = { ...context, pomodoroLine: now[0] };
+      cursor = { ...cursor, line: now[1] };
+      lines = this.getEditorLineTexts(editor);
+      section = findPomodorosSectionInLines(lines);
+    }
 
     // Event Task clock close (061-event-task-clock.js): rewrite bare plain
     // links to Event Tasks by the meeting clock before the normal flow, so
@@ -40776,7 +40813,9 @@ class TaskStatusCyclerMailCloseMixin {
   cyclerMailCloseTargetFromEditor(editor, path, taskStatus, after) {
     if (!taskStatus || !path) return null;
     let children = [];
+    let text = "";
     try {
+      text = this.getEditorSnapshotText(editor);
       const lines = this.getEditorLineTexts(editor);
       children = cyclerMailCloseChildrenAt(lines, taskStatus.line);
     } catch (_error) {
@@ -40784,6 +40823,7 @@ class TaskStatusCyclerMailCloseMixin {
     }
     return {
       path,
+      text,
       line: taskStatus.line + 1,
       lineText: String(taskStatus.lineText || ""),
       before: String(taskStatus.symbol || " "),
@@ -40809,6 +40849,7 @@ class TaskStatusCyclerMailCloseMixin {
       : " ";
     return {
       path: resolvedTarget.file.path,
+      text: String(resolvedTarget.sourceText || ""),
       line: resolvedTarget.line + 1,
       lineText: String(lineText || ""),
       before,
@@ -40879,6 +40920,8 @@ class TaskStatusCyclerMailCloseMixin {
     return targets;
   }
 
+  // The result's `closes` are the targets it covers. The question guard asks
+  // about the same ones next.
   async confirmCyclerMailCloseIfNeeded(targets, context, options = {}) {
     const token = context && typeof context.mailCloseConfirmed === "string"
       ? context.mailCloseConfirmed
@@ -40890,7 +40933,7 @@ class TaskStatusCyclerMailCloseMixin {
     if (result && result.confirmed === true && result.token && context && typeof context === "object") {
       context.mailCloseConfirmed = result.token;
     }
-    return result;
+    return result && { ...result, closes: targets };
   }
 
   maybeDeferCyclerMailCloseLocalCycle(editor, view, taskStatus, nextSymbol, direction) {
@@ -40927,10 +40970,10 @@ class TaskStatusCyclerMailCloseMixin {
     return true;
   }
 
-  // `rows` come from `cycleRangeRows`.
+  // `rows` come from `cycleRangeRows`. The guards skip what is no close to them.
   async confirmCyclerMailCloseRange(editor, activePath, rows, context) {
     const targets = rows
-      .filter(({ taskStatus, nextSymbol }) => cyclerMailCloseIsClose(taskStatus.symbol, nextSymbol))
+      .filter(({ nextSymbol }) => nextSymbol === "x" || nextSymbol === "-")
       .map(({ taskStatus, nextSymbol, target }) => (target
         ? this.cyclerMailCloseTargetFromResolved(target, nextSymbol)
         : this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, nextSymbol)))
@@ -40940,9 +40983,11 @@ class TaskStatusCyclerMailCloseMixin {
 
   async confirmCyclerMailCloseForEditorClose(editor, activePath, taskStatus, after, options = {}) {
     const target = this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, after);
-    return confirmCyclerMailClose(this, target ? [target] : [], {
+    const closes = target ? [target] : [];
+    const result = await confirmCyclerMailClose(this, closes, {
       context: options && options.context,
     });
+    return result && { ...result, closes };
   }
 
   async confirmCyclerMailCloseForCheckbox(editor, activePath, taskStatus, transclusionCandidate, options = {}) {
@@ -40975,7 +41020,7 @@ class TaskStatusCyclerMailCloseMixin {
     if (result && result.confirmed === true && result.token && options && typeof options === "object") {
       options.mailCloseConfirmed = result.token;
     }
-    return result;
+    return result && { ...result, closes: targets };
   }
 
   async confirmCyclerMailCloseForResolvedClose(resolvedTarget, context, after = "x") {
@@ -41048,17 +41093,19 @@ class TaskStatusCyclerMailCloseMixin {
       const after = row.outcome === "cancelled" ? "-" : "x";
       const before = String(row.status || " ").slice(0, 1);
       let children = [];
+      let text = "";
       try {
         const live = liveNotes && liveNotes.has && liveNotes.has(path)
           ? liveNotes.get(path)
           : (providedNotes && providedNotes.get && providedNotes.get(path));
         if (typeof live === "string") {
+          text = live;
           children = cyclerMailCloseChildrenAt(String(live).split(/\r?\n/), line);
         }
       } catch (_error) {
         children = [];
       }
-      targets.push({ path, line: line + 1, lineText, before, after, children });
+      targets.push({ path, text, line: line + 1, lineText, before, after, children });
     }
     return this.confirmCyclerMailCloseIfNeeded(targets, context);
   }
@@ -41179,6 +41226,7 @@ class TaskStatusCyclerMailCloseMixin {
       } catch (_error) {}
       return false;
     }
+    cyclerCatchUpHiddenEditor(view);
     let lineText = "";
     try { lineText = String(view.editor.getLine(line) || ""); } catch (_error) { return false; }
     const taskStatus = getTaskStatusForLine(lineText, line);
@@ -41186,8 +41234,10 @@ class TaskStatusCyclerMailCloseMixin {
     const after = getNextOpenDoneSymbol(taskStatus);
     if (!cyclerMailCloseIsClose(taskStatus.symbol, after)) return false;
     const target = this.cyclerMailCloseTargetFromEditor(view.editor, path, taskStatus, after);
-    const decision = cyclerMailCloseSyncDecision(this, target ? [target] : []);
-    if (decision.kind === "allow") return false;
+    const closes = target ? [target] : [];
+    const decision = cyclerMailCloseSyncDecision(this, closes);
+    // A question's click takes the same way: the toggle below asks about it.
+    if (decision.kind === "allow" && this.questionCloses(closes).questions.length === 0) return false;
     try {
       event.preventDefault();
       event.stopPropagation();
@@ -41203,21 +41253,29 @@ class TaskStatusCyclerMailCloseMixin {
       return true;
     }
     if (this.cyclerMailCloseClickPending === true) return true;
+    // One physical click arrives as several events, so it stays pending until
+    // its last card is answered.
     this.cyclerMailCloseClickPending = true;
-    void this.confirmCyclerMailClose(target ? [target] : []).then((result) => {
-      this.cyclerMailCloseClickPending = false;
+    void this.confirmCyclerMailClose(closes).then((result) => {
       if (!result || result.confirmed !== true) return;
-      try {
-        if (typeof view.editor.setCursor === "function") {
-          view.editor.setCursor({ line, ch: Math.min(3, lineText.length) });
-        }
-      } catch (_error) {}
-      const live = this.getActiveTaskStatus(view.editor);
-      if (!live || live.line !== line || live.lineText !== lineText) return;
-      return this.toggleActiveCheckboxOpenDoneAndPropagate(view.editor, file, live, {
-        mailCloseConfirmed: result.token,
+      return cyclerWithShownEditor(view, async () => {
+        let caret = null;
+        try {
+          if (typeof view.editor.setCursor === "function") {
+            caret = view.editor.getCursor();
+            view.editor.setCursor({ line, ch: Math.min(3, lineText.length) });
+          }
+        } catch (_error) {}
+        const live = this.getActiveTaskStatus(view.editor);
+        if (!live || live.line !== line || live.lineText !== lineText) return;
+        await this.toggleActiveCheckboxOpenDoneAndPropagate(view.editor, file, live, {
+          mailCloseConfirmed: result.token,
+        });
+        // The toggle works on the caret's line. A click that closed nothing
+        // leaves the caret where it was.
+        if (caret && view.editor.getLine(line) === lineText) view.editor.setCursor(caret);
       });
-    }).catch(() => {
+    }).catch(() => false).then(() => {
       this.cyclerMailCloseClickPending = false;
     });
     return true;
@@ -41341,6 +41399,9 @@ TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseLivePreviewLine = functi
       try {
         if (!cm || typeof cm.posAtDOM !== "function") continue;
         if (!cm.state || !cm.state.doc || typeof cm.state.doc.lineAt !== "function") continue;
+        // Reading view keeps a hidden editor, which places any checkbox outside
+        // it at the end of the note.
+        if (cm.dom && typeof cm.dom.contains === "function" && !cm.dom.contains(input)) continue;
         let pos = null;
         try {
           pos = cm.posAtDOM(input);
@@ -41363,6 +41424,34 @@ TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseLivePreviewLine = functi
     }
     return null;
   }
+
+// Reading view keeps its editor hidden. That editor falls behind the note, and
+// Obsidian never saves what it changes.
+function cyclerEditorIsHidden(view) {
+  return Boolean(view) && typeof view.getMode === "function" && view.getMode() === "preview";
+}
+
+function cyclerCatchUpHiddenEditor(view) {
+  if (!cyclerEditorIsHidden(view)) return;
+  const text = view.getViewData();
+  if (view.editor.getValue() !== text) view.editor.setValue(text);
+}
+
+// Runs an edit of the view's note. A pane in Reading view shows its editor
+// for as long as that takes.
+async function cyclerWithShownEditor(view, edit) {
+  if (!cyclerEditorIsHidden(view)) return edit();
+  const { mode } = view.getState();
+  const place = view.getEphemeralState();
+  const show = (shown) => view.setState({ ...view.getState(), mode: shown }, { history: false });
+  await show("source");
+  try {
+    return await edit();
+  } finally {
+    await show(mode);
+    view.setEphemeralState(place);
+  }
+}
 
 TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseReadingSectionInfo = function(view, el) {
     if (!view || !el) return null;
@@ -41454,6 +41543,286 @@ TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseViewForInput = function(
     } catch (_error) {}
     return this.cyclerMailCloseActiveMarkdownView();
   }
+// ---- src/188-question-close-guard.js ----
+// A question becomes Done only after its answer is filed (bob-cli
+// `docs/questions.md`, "Closing a question"). Every gesture that asks the mail
+// guard asks here next, about the same tasks, and files after its last card:
+//
+//   mail guard -> askQuestionClose -> Took card -> fileQuestion... -> the close
+//
+// A gesture that closes one task opens the Answer Card. One that closes
+// several is refused while any of them is an unfiled question. Ledger Tools
+// says what a question is and talks to bob (`api.answers`). bob writes the
+// note on disk, so after filing the gesture finds its task again.
+
+const QUESTION_CLOSE_ANSWERS_VERSION = 2;
+const QUESTION_CLOSE_SETTLE_MS = 5000;
+const QUESTION_CLOSE_POLL_MS = 20;
+// Nothing was asked, so there is nothing to file and nothing has moved.
+const QUESTION_CLOSE_NOTHING = Object.freeze({ filing: null, close: null });
+const QUESTION_CLOSE_MISSING_NOTICE =
+  "❓ Not closed — filing a question's answer needs an up-to-date Bob Ledger Tools";
+const QUESTION_CLOSE_MOVED_NOTICE =
+  "❓ The answer is filed, but its note changed before the task could close; close it again";
+const QUESTION_CLOSE_CANCELLED_NOTICE =
+  "❓ Not closed — reopen the question first; bob can't file the answer of a cancelled one";
+const QUESTION_CLOSE_MOBILE_NOTICE =
+  "❓ Closing without a filed answer; `bob questions check` lists it on the desktop";
+
+function questionCloseOnMobile() {
+  return Boolean(Platform) && Platform.isDesktopApp === false;
+}
+
+function questionCloseLines(text) {
+  return String(text).split(/\r?\n/);
+}
+
+// Without an up-to-date Ledger Tools every question stays open. This only has
+// to recognize one, by the type on the task or its note's default.
+function questionCloseGuess(app, { path, lineText }) {
+  const snapshot = sharedConfigSnapshotSafe();
+  const type = snapshot && snapshot.parsed && snapshot.parsed.questions && snapshot.parsed.questions.type;
+  if (typeof type !== "string" || isRecurringTaskLine(lineText) || getTrailingBlockId(lineText) === "prj") return null;
+  const own = /[[(]type::([^\])]*)[\])]/i.exec(lineText);
+  const file = app.vault.getAbstractFileByPath(path);
+  const cache = file && app.metadataCache.getFileCache(file);
+  const name = String(own ? own[1] : cache && cache.frontmatter && cache.frontmatter.task_type || "");
+  if (name.replace(/^\s*\[\[|\]\]\s*$/g, "").trim().toLowerCase() !== type.trim().toLowerCase()) return null;
+  return { title: mailCloseTaskText(lineText), filed: false };
+}
+
+// Names the questions that keep a whole gesture from closing anything.
+function questionCloseGroupNotice(unfiled) {
+  const names = unfiled.map(({ title }) => `“${title}”`).join(", ");
+  return `❓ Nothing closed — file ${unfiled.length > 1 ? "these answers" : "this answer"} first: ${names}`;
+}
+
+// Where a line of the note was, after filing. That adds an ID to the question
+// and lines beneath it, so nothing above the question ever moves.
+function questionCloseMapLine(before, after, question, line) {
+  if (line <= question) return line;
+  const moved = line + after.length - before.length;
+  if (after[moved] === before[line]) return moved;
+  return after[line] === before[line] ? line : null;
+}
+
+class TaskStatusCyclerQuestionCloseMixin {
+  questionCloseAnswers() {
+    const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+    const api = plugins && plugins["bob-ledger-tools"] && plugins["bob-ledger-tools"].api;
+    const answers = api && api.answers;
+    return answers && Number(answers.version) >= QUESTION_CLOSE_ANSWERS_VERSION ? answers : null;
+  }
+
+  // Which of the tasks that `closes` (mail guard targets) make Done are
+  // questions, and how many tasks that is. Cancelling asks nothing, but a
+  // cancelled task can become Done too: Alt+[ steps back to it.
+  questionCloses(closes) {
+    const done = new Map();
+    for (const close of Array.isArray(closes) ? closes : []) {
+      if (!/^x$/i.test(close.after) || /^x$/i.test(close.before)) continue;
+      if (!this.lineMatchesTasksGlobalFilter(close.lineText)) continue;
+      done.set(`${close.path}:${close.line}`, close);
+    }
+    const answers = this.questionCloseAnswers();
+    const questions = [];
+    for (const close of done.values()) {
+      const question = answers ? answers.question(close) : questionCloseGuess(this.app, close);
+      if (question) questions.push({ close, title: question.title, filed: question.filed });
+    }
+    return { tasks: done.size, questions };
+  }
+
+  // Resolves to what `fileQuestionAnswer` takes, or to null when every task
+  // stays as it is. Nothing is written. One gesture asks once: `context`
+  // remembers a yes for the writes that ask again.
+  async askQuestionClose(closes, { context = null, openingKeys } = {}) {
+    if (context && context.questionsAsked) return QUESTION_CLOSE_NOTHING;
+    const { tasks, questions } = this.questionCloses(closes);
+    if (questions.length === 0) return QUESTION_CLOSE_NOTHING;
+    let asked = null;
+    try {
+      asked = await this.askAboutQuestions(tasks, questions, openingKeys);
+    } catch (error) {
+      console.error("Could not ask for the question's answer", error);
+      new Notice("❓ Not closed — could not ask for the question's answer");
+    }
+    if (!asked) cyclerMailCloseReleaseWalk(this);
+    else if (context) context.questionsAsked = true;
+    return asked;
+  }
+
+  async askAboutQuestions(tasks, questions, openingKeys) {
+    const unfiled = questions.filter(({ filed }) => !filed);
+    if (questionCloseOnMobile()) {
+      // There is no bob to file with, and a task must stay closable.
+      if (unfiled.length > 0) new Notice(QUESTION_CLOSE_MOBILE_NOTICE);
+      return QUESTION_CLOSE_NOTHING;
+    }
+    const answers = this.questionCloseAnswers();
+    if (!answers) {
+      new Notice(QUESTION_CLOSE_MISSING_NOTICE);
+      return null;
+    }
+    if (tasks > 1) {
+      if (unfiled.length === 0) return QUESTION_CLOSE_NOTHING;
+      new Notice(questionCloseGroupNotice(unfiled));
+      return null;
+    }
+    const [{ close, title, filed }] = questions;
+    if (close.before === "-") {
+      if (filed) return QUESTION_CLOSE_NOTHING;
+      new Notice(QUESTION_CLOSE_CANCELLED_NOTICE);
+      return null;
+    }
+    const { task_key: locator } = this.reqCloseIdentityForTaskLine(close.text, close.path, close.line - 1);
+    const { filing, error } = await answers.open({ locator, title, note: close.path, openingKeys });
+    if (filing) return { filing, close };
+    if (error) new Notice(`❓ Not closed — ${error.message}`);
+    return null;
+  }
+
+  // Files what the card settled with. Resolves to the note bob wrote, as
+  // `path` and `text`, or to null when the tasks must stay open. `path` is
+  // null when there was nothing to file.
+  async fileQuestionAnswer({ filing }) {
+    if (!filing) return { path: null, text: null };
+    const { ok, error, question } = await this.questionCloseAnswers().finish(filing);
+    const text = ok ? await this.questionNoteSettled(question.note) : null;
+    if (text !== null) return { path: question.note, text };
+    if (ok) {
+      this.stopMovedQuestion();
+      return null;
+    }
+    if (error) new Notice(`❓ Not closed — ${error.message}`);
+    cyclerMailCloseReleaseWalk(this);
+    return null;
+  }
+
+  // The note's text once the vault and every editor on screen show what is on
+  // disk. Null when that does not happen in time.
+  async questionNoteSettled(path) {
+    const { vault, workspace } = this.app;
+    const plain = (text) => String(text).replace(/\r\n/g, "\n");
+    const until = Date.now() + QUESTION_CLOSE_SETTLE_MS;
+    for (;;) {
+      const file = vault.getAbstractFileByPath(path);
+      const text = await vault.read(file);
+      const leaves = typeof workspace.getLeavesOfType === "function" ? workspace.getLeavesOfType("markdown") : [];
+      const views = [workspace.getActiveViewOfType(MarkdownView), ...leaves.map((leaf) => leaf.view)];
+      const shown = views
+        .filter((view) => view && view.file && view.file.path === path && view.editor && !cyclerEditorIsHidden(view))
+        .map((view) => view.editor.getValue());
+      if ([await vault.cachedRead(file), ...shown].every((copy) => plain(copy) === plain(text))) return text;
+      if (Date.now() >= until) return null;
+      await new Promise((resolve) => setTimeout(resolve, QUESTION_CLOSE_POLL_MS));
+    }
+  }
+
+  // --- The task a gesture is about to close, after filing ----------------------
+
+  // Lines of the editor for `path` that were read before the ask, as they are
+  // now. Null when one of them cannot be found again.
+  questionLinesNow({ close }, filed, editor, path, lines) {
+    if (filed.path !== path) return lines;
+    const before = questionCloseLines(close.text);
+    const after = questionCloseLines(this.getEditorSnapshotText(editor));
+    const now = lines.map((line) => questionCloseMapLine(before, after, close.line - 1, line));
+    if (!now.includes(null)) return now;
+    this.stopMovedQuestion();
+    return null;
+  }
+
+  stopMovedQuestion() {
+    new Notice(QUESTION_CLOSE_MOVED_NOTICE);
+    cyclerMailCloseReleaseWalk(this);
+  }
+
+  // A row of the editor for `path`, which the cursor follows. Null when the
+  // gesture must stop.
+  async fileQuestionForRow(asked, editor, path, taskStatus) {
+    const filed = await this.fileQuestionAnswer(asked);
+    const now = filed && this.questionLinesNow(asked, filed, editor, path, [taskStatus.line]);
+    if (!now || filed.path !== path) return now && taskStatus;
+    const [line] = now;
+    const live = getTaskStatusForLine(editor.getLine(line), line);
+    if (!live || live.symbol !== taskStatus.symbol) {
+      this.stopMovedQuestion();
+      return null;
+    }
+    if (editor.getCursor().line !== line) editor.setCursor({ line, ch: 0 });
+    return live;
+  }
+
+  // A resolved link or embed, which is updated in place. False when the
+  // gesture must stop.
+  async fileQuestionForTarget(asked, target, context) {
+    const filed = await this.fileQuestionAnswer(asked);
+    if (!filed || filed.path !== target.file.path) return Boolean(filed);
+    const sourceText = await this.readTranscludedTargetSourceText(target.file, context);
+    const line = this.resolveLiveTranscludedCloseLine(sourceText, target.blockId, target.line);
+    const taskStatus = getTaskStatusForLine(getLineTextFromSourceText(sourceText, line), line);
+    Object.assign(target, { sourceText, line, taskStatus });
+    return true;
+  }
+
+  // The rows of a counted cycle, which starts over because filing moved the
+  // lines it had read: its count now, and what it need not ask again. False
+  // when the gesture must stop.
+  async fileQuestionForRange(asked, editor, path, range, context) {
+    const filed = await this.fileQuestionAnswer(asked);
+    const now = filed && this.questionLinesNow(asked, filed, editor, path, range);
+    if (!now) return false;
+    editor.setCursor({ line: now[0], ch: editor.getCursor().ch });
+    const { mailCloseConfirmed, reopenPass } = context;
+    return [now[1] - now[0], { questionsAsked: true, mailCloseConfirmed, reopenPass }];
+  }
+
+  // The rows of an offer pass that are about to be written, and the live note
+  // texts they are planned against. False when no offered task may close.
+  async fileQuestionForOffers(closes, rows, liveNotes) {
+    const asked = await this.askQuestionClose(closes, { openingKeys: ["Enter"] });
+    const filed = asked && await this.fileQuestionAnswer(asked);
+    if (!filed || !filed.path) return Boolean(filed);
+    const { path, line: question } = asked.close;
+    const before = questionCloseLines(asked.close.text);
+    const after = questionCloseLines(filed.text);
+    for (const row of rows.filter((entry) => entry.path === path)) {
+      const line = questionCloseMapLine(before, after, question - 1, row.line);
+      // The writer refuses a row that is no longer what the card showed.
+      if (line === null) continue;
+      const rawLine = after[line];
+      const added = rawLine.startsWith(row.expected) ? rawLine.slice(row.expected.length) : "";
+      const { offer } = row;
+      offer.task = { cardLine: row.line, cardRawLine: row.expected, ...offer.task, line, rawLine };
+      // The offer keeps its key, though the question may have a block ID now.
+      if (added) offer.filedBlockId = getTrailingBlockId(rawLine);
+      Object.assign(row, { line, expected: rawLine, beforeLine: rawLine, afterLine: row.afterLine + added });
+    }
+    liveNotes.set(path, filed.text);
+    return true;
+  }
+
+  // True when a cycle into Done asks first; it then closes the task after the
+  // answer is filed.
+  deferQuestionCycle(editor, path, taskStatus, nextSymbol) {
+    const target = this.cyclerMailCloseTargetFromEditor(editor, path, taskStatus, nextSymbol);
+    if (!target || this.questionCloses([target]).questions.length === 0) return false;
+    void this.askQuestionClose([target], { openingKeys: TODO_GUARD_CYCLE_KEYS })
+      .then((asked) => asked && this.fileQuestionForRow(asked, editor, path, taskStatus))
+      .then((live) => live && this.applyCycledLocalTask(editor, path, live, nextSymbol))
+      .catch((error) => console.error("Could not close the question", error));
+    return true;
+  }
+
+  // For writers that finish a task as a side effect, such as a relation: why
+  // they may not write, or null.
+  questionCloseRefusal(closes) {
+    const unfiled = this.questionCloses(closes).questions.filter(({ filed }) => !filed);
+    if (unfiled.length === 0 || questionCloseOnMobile()) return null;
+    return questionCloseGroupNotice(unfiled);
+  }
+}
 // ---- src/190-plugin-targets.js ----
 class TaskStatusCyclerTargetsMixin {
   getActiveLineTranscludedTaskTarget(editor, sourcePath) {
@@ -52348,6 +52717,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerEditorEditsMixin,
   TaskStatusCyclerTaskRecurCloseMixin,
   TaskStatusCyclerMailCloseMixin,
+  TaskStatusCyclerQuestionCloseMixin,
   TaskStatusCyclerTargetsMixin,
   TaskStatusCyclerBankGuardMixin,
   TaskStatusCyclerReqGuardMixin,

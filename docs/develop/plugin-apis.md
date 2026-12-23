@@ -127,7 +127,7 @@ now Notice, with the destination-name segment omitted.
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
 | `took` | 1 | Open the Took answer card from a provisional Today/ribbon model and merge Bob's `past_record` offer. Additive `snapshot()` returns today's daily path, day, and ledger text. |
-| `answers` | 1 | Confirm a question's answer on the Answer Card, then file it through bob: [Answer Card v1](#answer-card-v1). |
+| `answers` | 2 | Tell whether a task is a question with a filed answer, confirm the answer on the Answer Card, and file it through bob: [Answer Card v2](#answer-card-v2). |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
@@ -190,11 +190,17 @@ A failed recording keeps the close and offers Bob's `manual` draft if present.
 After navigation settles, only a returned `gap_note.offer` triggers
 `api.gapNotes.open({ offer })`.
 
-### Answer Card v1
+### Answer Card v2
 
 `api.answers` confirms a question's answer and files it. The two calls are separate so
-that a close can run its other cards between them. [Question tasks](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
+that a close can run its other cards between them. v2 adds `question` and `finish`. [Question tasks](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
 covers what the card shows and its keys.
+
+`question({ path, text, line })` says what a task is, without asking bob. `text` is the
+note's text and `line` counts from 1. It returns `null` for a task that is not a question,
+or `{ title, filed }`. `filed` is true when the question has one answer whose record link
+reaches a note in the question album. It is synchronous and never throws. A phone can't
+read Bob's config, so there the type named `QUESTION` counts, and so does any record.
 
 `open({ locator, title?, note?, error?, openingKeys? })` shows the card. It never writes.
 
@@ -219,6 +225,10 @@ The promise never rejects. It resolves one of:
 | `{ ok: true, action, changed, question, form }` | Bob filed the answer. `action` is `filed`, `updated`, or `unchanged` |
 | `{ ok: false, code, message }` | Bob refused or could not run. The typed text is kept, so `open` with this `message` as `error` shows it again |
 
+`finish(filing)` is `file` for a gesture that can't go back to its first card. After a
+failure it opens the Answer Card again with the reason, until the answer is filed or the
+card is cancelled. It resolves like a successful `file`, or like a cancelled `open`.
+
 `code` is one of [bob's error codes](https://bobs-org.github.io/questions/#filing-refusals),
 a code of the shared process runner, or one of these:
 
@@ -232,8 +242,8 @@ a code of the shared process runner, or one of these:
 Filing carries the digest of the answer the card showed. If the answer has changed
 since, bob refuses with `digest_mismatch` and writes nothing.
 
-Both calls save open editors of the question's note before bob reads it, and `file` also
-saves those of the notes bob will write. Bob writes the files itself, so an open editor
+`open` and `file` save open editors of the question's note before bob reads it, and `file`
+also saves those of the notes bob will write. Bob writes the files itself, so an open editor
 can hold the old text for a moment after `file` resolves. Read the note from disk, or
 wait for Obsidian to load the change, before you edit it.
 
@@ -991,7 +1001,7 @@ A request describes one gesture:
 
 ## Task Status Cycler
 
-`task-status-cycler.api` is version 7:
+`task-status-cycler.api` is version 8:
 
 - `recoverBlockedDependents(identities, context?)` runs the same
   dependent recovery as task completion without retiring references. It
@@ -1010,7 +1020,9 @@ A request describes one gesture:
   Task close returns `{ ok: false, reason: "mail-close-kept" }` after the
   Mail Close Card (nav `api.mailCloseGuard` v1); pass
   `options.context.mailCloseConfirmed` to skip a second prompt in the same
-  gesture. With `options.successorJumpTarget === "return"`, a compatible
+  gesture. A question whose answer was not filed returns
+  `{ ok: false, reason: "answer-not-filed" }`.
+  With `options.successorJumpTarget === "return"`, a compatible
   pinned successor is returned as `jump` for the walk owner to follow.
   `completeTaskLineText` still refuses recurring lines (`reason: "recurring"`);
   the write path for those rows is `commitClose` or `completeTaskAtCursor`.
@@ -1057,6 +1069,11 @@ A request describes one gesture:
   `finalizeClosedTasks` calls the requirement-only successor pass with an
   empty close list, so it does not plan recovery, retirement, or successor
   links for that owner.
+- `questionCloseRefusal(closes)` is for a writer that finishes tasks as a side effect,
+  such as a relation. It takes the targets of `api.mailCloseGuard` with the note's `text`
+  on each: `{ path, text, line, lineText, before, after }`, with `line` counted from 1. It
+  returns `null`, or a notice that names the questions whose answers must be filed first.
+  Write nothing in that case. Consumers feature-detect the method (v8).
 - `offerParkedSuccessors(identities, { slot, successorJumpTarget?, successorJumpBox? }?)`
   plans relation-only successor offers for Pending (`[/]`) tasks that have no
   live Task Link left on today's daily note. It presents the nav picker with

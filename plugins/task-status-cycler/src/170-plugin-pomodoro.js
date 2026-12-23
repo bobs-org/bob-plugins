@@ -287,7 +287,7 @@ class TaskStatusCyclerPomodoroMixin {
       return false;
     }
 
-    const cursor =
+    let cursor =
       editor && typeof editor.getCursor === "function"
         ? editor.getCursor()
         : { line: context.pomodoroLine, ch: 0 };
@@ -304,6 +304,17 @@ class TaskStatusCyclerPomodoroMixin {
       editor, sourcePath, context.pomodoroLine, earlyBullets, writeContext,
     );
     if (!mail || mail.confirmed !== true) return false;
+    const question = await this.askQuestionClose(mail.closes, { openingKeys: TODO_GUARD_TOGGLE_KEYS });
+    const filed = question && await this.fileQuestionAnswer(question);
+    const now = filed &&
+      this.questionLinesNow(question, filed, editor, sourcePath, [context.pomodoroLine, cursor.line]);
+    if (!now) return false;
+    if (filed.path) {
+      context = { ...context, pomodoroLine: now[0] };
+      cursor = { ...cursor, line: now[1] };
+      lines = this.getEditorLineTexts(editor);
+      section = findPomodorosSectionInLines(lines);
+    }
 
     // Event Task clock close (061-event-task-clock.js): rewrite bare plain
     // links to Event Tasks by the meeting clock before the normal flow, so

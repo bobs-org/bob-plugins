@@ -10410,7 +10410,7 @@ function mailCloseTargetsFromCloseIdentities(cancelled, completed, sourceWrites)
       const lineText = String(lines[index] || "");
       const before = getObsidianTaskCheckboxStatus(lineText);
       if (![" ", "*", "/", "?"].includes(before)) continue;
-      output.push({ path, line: index + 1, lineText, before, after });
+      output.push({ path, text: write.original, line: index + 1, lineText, before, after });
     }
   }
   return output;
@@ -141417,12 +141417,12 @@ class BobNavigationHotkeysRelationEditMixin {
       const cancelEffects = commitGate.cancelEffects;
       const closeEffects = commitGate.closeEffects;
       const mailCloseTargets = mailCloseTargetsFromCloseIdentities(
-        cancelledIdentities,
-        completedIdentities,
-        sourceWrites,
+        cancelledIdentities, completedIdentities, sourceWrites,
       );
       const mailClose = await confirmMailCloseForPlugin(this, mailCloseTargets);
       if (!mailClose.confirmed) return refuse("mail-close-kept-open");
+      const unfiled = cyclerApi?.questionCloseRefusal?.(mailCloseTargets);
+      if (unfiled) return refuse("answer-not-filed", unfiled);
       const dailyPrep = await this.prepareRelationCancelDailyCleanup(
         sourceWrites, cancelledIdentities, today,
       );

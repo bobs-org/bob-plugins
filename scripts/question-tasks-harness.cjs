@@ -11,7 +11,7 @@ process.on("exit", () => fs.rmSync(process.env.XDG_CONFIG_HOME, { recursive: tru
 const CONFIG = path.join(process.env.XDG_CONFIG_HOME, "bob", "config.yml");
 fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
 
-const { helpers, makePlugin } = require("./task-todos-harness.cjs");
+const { Platform, helpers, makePlugin } = require("./task-todos-harness.cjs");
 
 const TYPES = ["BUILD", "FIX", "MEET", "QUESTION", "READ", "WRITE"];
 const QUESTIONS = { type: "QUESTION", album: "question" };
@@ -52,6 +52,7 @@ function makeQuestionPlugin(notes = {}, options = {}) {
 }
 
 module.exports = {
+  Platform,
   helpers,
   QUESTIONS,
   setConfig,

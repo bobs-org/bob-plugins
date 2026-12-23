@@ -143,7 +143,7 @@ function successorOfferCloseValidateApplyRow(close, offer, expected, noteTexts, 
   // resolve to this line and must not have become ambiguous.
   try {
     if (task.blockId) {
-      if (key !== `${path}#^${task.blockId}`) {
+      if (key !== `${path}#^${task.blockId}` && offer.filedBlockId !== task.blockId) {
         return { valid: false, key, outcome, refusal: "changed_identity", display, status: statusSymbol };
       }
     } else {
@@ -789,7 +789,8 @@ class TaskStatusCyclerOfferCloseApplyMixin {
       const mail = await this.confirmCyclerMailCloseForOfferCloses(
         finalPlanned, liveNotes, providedNotes, fullContext,
       );
-      if (!mail || mail.confirmed !== true) return this.cyclerMailCloseEmptyOfferResult();
+      if (!mail || mail.confirmed !== true ||
+        !(await this.fileQuestionForOffers(mail.closes, finalPlanned, liveNotes))) return this.cyclerMailCloseEmptyOfferResult();
     }
     // Phase 2: guarded root writes (whole-note, editor-first).
     const writeFailures = [];

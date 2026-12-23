@@ -261,7 +261,7 @@ function mailCloseTargetsFromCloseIdentities(cancelled, completed, sourceWrites)
       const lineText = String(lines[index] || "");
       const before = getObsidianTaskCheckboxStatus(lineText);
       if (![" ", "*", "/", "?"].includes(before)) continue;
-      output.push({ path, line: index + 1, lineText, before, after });
+      output.push({ path, text: write.original, line: index + 1, lineText, before, after });
     }
   }
   return output;

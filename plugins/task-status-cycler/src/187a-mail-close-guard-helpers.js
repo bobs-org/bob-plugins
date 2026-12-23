@@ -115,6 +115,9 @@ TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseLivePreviewLine = functi
       try {
         if (!cm || typeof cm.posAtDOM !== "function") continue;
         if (!cm.state || !cm.state.doc || typeof cm.state.doc.lineAt !== "function") continue;
+        // Reading view keeps a hidden editor, which places any checkbox outside
+        // it at the end of the note.
+        if (cm.dom && typeof cm.dom.contains === "function" && !cm.dom.contains(input)) continue;
         let pos = null;
         try {
           pos = cm.posAtDOM(input);
@@ -137,6 +140,34 @@ TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseLivePreviewLine = functi
     }
     return null;
   }
+
+// Reading view keeps its editor hidden. That editor falls behind the note, and
+// Obsidian never saves what it changes.
+function cyclerEditorIsHidden(view) {
+  return Boolean(view) && typeof view.getMode === "function" && view.getMode() === "preview";
+}
+
+function cyclerCatchUpHiddenEditor(view) {
+  if (!cyclerEditorIsHidden(view)) return;
+  const text = view.getViewData();
+  if (view.editor.getValue() !== text) view.editor.setValue(text);
+}
+
+// Runs an edit of the view's note. A pane in Reading view shows its editor
+// for as long as that takes.
+async function cyclerWithShownEditor(view, edit) {
+  if (!cyclerEditorIsHidden(view)) return edit();
+  const { mode } = view.getState();
+  const place = view.getEphemeralState();
+  const show = (shown) => view.setState({ ...view.getState(), mode: shown }, { history: false });
+  await show("source");
+  try {
+    return await edit();
+  } finally {
+    await show(mode);
+    view.setEphemeralState(place);
+  }
+}
 
 TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseReadingSectionInfo = function(view, el) {
     if (!view || !el) return null;

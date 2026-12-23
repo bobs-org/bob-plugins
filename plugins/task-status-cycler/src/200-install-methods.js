@@ -56,6 +56,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerEditorEditsMixin,
   TaskStatusCyclerTaskRecurCloseMixin,
   TaskStatusCyclerMailCloseMixin,
+  TaskStatusCyclerQuestionCloseMixin,
   TaskStatusCyclerTargetsMixin,
   TaskStatusCyclerBankGuardMixin,
   TaskStatusCyclerReqGuardMixin,

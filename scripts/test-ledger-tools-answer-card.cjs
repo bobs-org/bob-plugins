@@ -513,7 +513,7 @@ test("file runs bob on the confirmed form and drops the draft only when it lande
   const { plugin, api, saved, runs } = makeApi(() => (ok
     ? { ...report, action: "filed", changed: true }
     : { ok: false, error: { code: "digest_mismatch", message: "the answer changed" } }));
-  assert.equal(api.version, 1);
+  assert.equal(api.version, 2);
   const request = { locator: "a/sase_bob.md#^pair", expect: DIGEST, topic: "gateway" };
   const filing = {
     locator: request.locator, request, question: { note: "a/sase_bob.md" },

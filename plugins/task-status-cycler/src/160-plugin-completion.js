@@ -314,7 +314,7 @@ class TaskStatusCyclerCompletionMixin {
   async completeTaskAtCursor(editor, options = {}) {
     const recurring = await this.cyclerCompleteRecurringTaskAtCursor(editor, options);
     if (recurring) return recurring;
-    const taskStatus =
+    let taskStatus =
       editor && typeof editor.getCursor === "function"
         ? this.getActiveTaskStatus(editor)
         : null;
@@ -347,16 +347,19 @@ class TaskStatusCyclerCompletionMixin {
         ? this.app.workspace.getActiveFile()
         : null;
     const activePath = activeFile && activeFile.path;
-    const identity = closedTaskIdentity(activePath, taskStatus.lineText);
-    const reqCloseOwners = this.captureReqCloseOwnersAtEditorLine(
-      editor, activePath, taskStatus.line, taskStatus.lineText,
-    );
     const mail = await this.confirmCyclerMailCloseForEditorClose(
       editor, activePath, taskStatus, "x", options,
     );
     if (!mail || mail.confirmed !== true) {
       return { ok: false, reason: "mail-close-kept" };
     }
+    const question = await this.askQuestionClose(mail.closes);
+    taskStatus = question && await this.fileQuestionForRow(question, editor, activePath, taskStatus);
+    if (!taskStatus) return { ok: false, reason: "answer-not-filed" };
+    const identity = closedTaskIdentity(activePath, taskStatus.lineText);
+    const reqCloseOwners = this.captureReqCloseOwnersAtEditorLine(
+      editor, activePath, taskStatus.line, taskStatus.lineText,
+    );
     const closeSettleIdentity = this.closeSettleSnapshotForTaskStatus(taskStatus);
     const beforeLineCount = this.getEditorLineCount(editor);
 
@@ -542,17 +545,15 @@ class TaskStatusCyclerCompletionMixin {
     const closing = blockedRoot
       ? isCtrlEnterRootClosingStatus(taskStatus)
       : isTranscludedCompletionClosableStatus(taskStatus);
-    const localIdentity = closedTaskIdentity(activePath, taskStatus.lineText);
-    const reqCloseOwners = closing
-      ? this.captureReqCloseOwnersAtEditorLine(editor, activePath, taskStatus.line, taskStatus.lineText)
-      : [];
+    let question = null;
 
     if (closing) {
       const localTarget = this.cyclerMailCloseTargetFromEditor(
         editor, activePath, taskStatus,
         blockedRoot ? getNextCtrlEnterRootCloseSymbol(taskStatus) : getNextOpenDoneSymbol(taskStatus),
       );
-      const decision = cyclerMailCloseSyncDecision(this, localTarget ? [localTarget] : []);
+      let closes = localTarget ? [localTarget] : [];
+      const decision = cyclerMailCloseSyncDecision(this, closes);
       if (decision.kind === "block") {
         cyclerMailCloseNoticeFail();
         return false;
@@ -562,17 +563,27 @@ class TaskStatusCyclerCompletionMixin {
           editor, activePath, taskStatus, transclusionCandidate, options,
         );
         if (!mail || mail.confirmed !== true) return false;
+        closes = mail.closes;
       }
+      question = await this.askQuestionClose(closes, options);
+      if (!question) return false;
     }
 
     if (!(await this.prepareCtrlEnterTookClose(editor, activeFile, taskStatus, transclusionCandidate, options, closing))) return false;
-    if (!closing) {
+    if (closing) {
+      taskStatus = await this.fileQuestionForRow(question, editor, activePath, taskStatus);
+      if (!taskStatus) return false;
+    } else {
       const reopen = await this.askBeforeCheckboxReopen(editor, activePath, taskStatus, transclusionCandidate);
       if (!reopen) return false;
       taskStatus = reopen.taskStatus;
       options.reopenPass = reopen.pass;
     }
 
+    const localIdentity = closedTaskIdentity(activePath, taskStatus.lineText);
+    const reqCloseOwners = closing
+      ? this.captureReqCloseOwnersAtEditorLine(editor, activePath, taskStatus.line, taskStatus.lineText)
+      : [];
     const propagateSettleIdentity = closing
       ? this.closeSettleSnapshotForTaskStatus(taskStatus)
       : null;
@@ -798,11 +809,13 @@ class TaskStatusCyclerCompletionMixin {
       return false;
     }
 
-    if (cyclerMailCloseIsClose(sourceSymbol, nextSymbol)) {
+    if (nextSymbol === "x" || nextSymbol === "-") {
       const mail = await this.confirmCyclerMailCloseForResolvedClose(
         resolvedTarget, context, nextSymbol,
       );
       if (!mail || mail.confirmed !== true) return false;
+      const question = await this.askQuestionClose(mail.closes, { context, openingKeys: TODO_GUARD_CYCLE_KEYS });
+      if (!question || !(await this.fileQuestionForTarget(question, resolvedTarget, context))) return false;
     }
 
     const identity = nextSymbol === "x"

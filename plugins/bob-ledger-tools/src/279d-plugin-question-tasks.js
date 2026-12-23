@@ -29,6 +29,11 @@ function questionTaskTypeKey(parsed) {
   return type;
 }
 
+// Mobile has neither the config nor bob.
+function questionTaskOnMobile() {
+  return typeof Platform !== "undefined" && Boolean(Platform) && Platform.isDesktopApp === false;
+}
+
 // Whether this kind of line may be a question at all. Recurring tasks, Event
 // Tasks, reading tasks, `^prj` lines and `#gtd` checklist rows keep their own
 // close rules whatever their type is.
@@ -56,7 +61,7 @@ class BobLedgerToolsQuestionTasksMixin {
   // A config that cannot be read right now keeps the last answer: half an
   // edit in the file must not expose a question to a retype.
   questionTaskConfiguredKey() {
-    if (typeof Platform !== "undefined" && Platform && Platform.isDesktopApp === false) return null;
+    if (questionTaskOnMobile()) return null;
     const snapshot = sharedConfigSnapshotSafe({ configPath: planConfigPath() });
     const status = snapshot ? snapshot.status : "unavailable";
     if (status === "ok") {

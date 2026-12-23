@@ -112,7 +112,7 @@ function cyclerTookCaptureViews(app, input, injected = {}) {
   const workspace = app && app.workspace;
   const candidates = [];
   const add = (view) => {
-    if (view && view.file && typeof view.file.path === "string") candidates.push(view);
+    if (view && view.file && typeof view.file.path === "string" && !cyclerEditorIsHidden(view)) candidates.push(view);
   };
   if (Array.isArray(injected.views)) injected.views.forEach(add);
   add(input && input.view);

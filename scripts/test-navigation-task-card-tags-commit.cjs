@@ -322,7 +322,7 @@ test("a late reply after Back is dropped", async () => {
 test("]s + #hide advances once; agent, unhide, clock, and no-ops stay", async () => {
   const { reviewOutcomeResolves: resolves } = helpers;
   const today = "2026-12-16";
-  const walkTiers = ["new", "projects", "pending", "next", "recurring", "tickler", "rotten"];
+  const walkTiers = ["gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten"];
   for (const tier of walkTiers) {
     assert.equal(
       resolves(tier, { kind: "tags", hideAdded: true }, today),

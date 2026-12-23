@@ -9,7 +9,7 @@ const { pathToFileURL } = require("node:url");
 
 const repoRoot = path.resolve(__dirname, "..");
 const pluginRoot = path.join(repoRoot, "plugins/bob-ledger-tools");
-const tiers = ["pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"];
+const tiers = ["pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"];
 
 function parseArgs(argv) {
   const args = { out: path.join("/tmp", "bob-review-footer-preview") };
@@ -145,8 +145,9 @@ function validateMatrix(entry) {
   const failures = [];
   const colors = tiers.map((tier) => entry.allTierColors[tier]);
   if (colors.some((color) => !color)) failures.push("the all-tier fixture is missing an ink");
-  if (new Set(colors).size !== tiers.length - 1) failures.push("the eight walk hues are not distinct with PRE/POST bookends");
+  if (new Set(colors).size !== tiers.length - 2) failures.push("the eight walk hues are not distinct besides PRE/POST and GMAIL/NEW");
   if (entry.allTierColors.post !== entry.allTierColors.pre) failures.push("POST does not share PRE's cyan ink");
+  if (entry.allTierColors.gmail !== entry.allTierColors.new) failures.push("GMAIL does not share NEW's red ink");
   for (const fixture of entry.fixtures) {
     if (fixture.overflow > 1) failures.push(`${fixture.id} overflows its host by ${fixture.overflow}px`);
     if (!fixture.prefixOk) failures.push(`${fixture.id} visible groups are not a walk-order prefix`);
@@ -258,9 +259,9 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: all nine groups, a typical morning, staged Monday PRE/POST rows, POST-first and ROTTEN-first walks, NEW, NEXT with quickRoll, ROTTEN, and TICK decay/cancel/legacy chips.",
+      "- Fixtures: all ten groups, a typical morning, staged Monday PRE/POST rows, POST-first and ROTTEN-first walks, NEW, NEXT with quickRoll, ROTTEN, and TICK decay/cancel/legacy chips.",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
-      "- Checks: AA contrast for group, current-tier, stage-detail, chip, and keycap inks; nine distinct group inks; chips on every tick-* fixture and none on next-roll; hint text matches the view; chips stay visible at every width; no host overflow; walk-order prefixes; and ellipsis only for a partial cut.",
+      "- Checks: AA contrast for group, current-tier, stage-detail, chip, and keycap inks; eight distinct group inks (POST shares PRE's, GMAIL shares NEW's); chips on every tick-* fixture and none on next-roll; hint text matches the view; chips stay visible at every width; no host overflow; walk-order prefixes; and ellipsis only for a partial cut.",
       "",
       "| Width | Theme | Visible groups | Context contrast | Worst group contrast | Overflow | Result | Screenshot |",
       "| ---: | --- | --- | ---: | ---: | ---: | --- | --- |",

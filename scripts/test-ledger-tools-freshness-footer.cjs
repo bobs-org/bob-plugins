@@ -159,7 +159,7 @@ function queueEntry(overrides = {}) {
 }
 
 const FOOTER_TIER_KEYS = [
-  "pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
+  "pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
 ];
 
 function makeFooterView(byTier, { current = null, quickRoll = null } = {}) {
@@ -924,6 +924,7 @@ test("footer paint hides the host and keeps a stable button", () => {
 test("groups paint as tier-keyed tokens and repaint without stale nodes", () => {
   const allTiers = {
     pre: 1,
+    gmail: 1,
     new: 1,
     projects: 1,
     pending: 1,
@@ -936,7 +937,7 @@ test("groups paint as tier-keyed tokens and repaint without stale nodes", () => 
   const view = makeFooterView(allTiers);
   assert.equal(
     view.groupsText,
-    "PRE 1 · NEW 1 · PROJECTS 1 · WIP 1 · NEXT 1 · RECUR 1 · TICKS 1 · ROTTEN 1 · POST 1",
+    "PRE 1 · GMAIL 1 · NEW 1 · PROJECTS 1 · WIP 1 · NEXT 1 · RECUR 1 · TICKS 1 · ROTTEN 1 · POST 1",
   );
   assert.equal(view.tooltip.split("\n")[1], view.groupsText);
   assert.equal(view.ariaLabel.includes(view.groupsText), true);
@@ -950,7 +951,7 @@ test("groups paint as tier-keyed tokens and repaint without stale nodes", () => 
   );
   assert.deepEqual(
     findChildren(el, "bob-freshness-group-label").map((node) => node.textContent),
-    ["PRE", "NEW", "PROJECTS", "WIP", "NEXT", "RECUR", "TICKS", "ROTTEN", "POST"],
+    ["PRE", "GMAIL", "NEW", "PROJECTS", "WIP", "NEXT", "RECUR", "TICKS", "ROTTEN", "POST"],
   );
 
   freshnessFooterPaint(el, makeFooterView({ new: 2, rotten: 3 }));

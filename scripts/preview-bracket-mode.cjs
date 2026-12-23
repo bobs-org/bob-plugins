@@ -229,7 +229,7 @@ function buildCases(helpers) {
   cases.push({ id: "t-dot-s", title: "t dot alone on mode s", html: renderIndicator(helpers, "s", { t: allDots.t }).html });
   cases.push({ id: "w-dot-s", title: "w dot alone on mode s", html: renderIndicator(helpers, "s", { w: allDots.w }).html });
   cases.push({ id: "sb-on-w", title: "mode w with s and b dots", html: renderIndicator(helpers, "w", { s: allDots.s, b: allDots.b }).html });
-  for (const tier of ["pre", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"]) {
+  for (const tier of ["pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"]) {
     cases.push({
       id: `ink-s-${tier}`,
       title: `mode s with ${tier} ink`,
@@ -602,7 +602,7 @@ async function main() {
           if (ink.contrast < 4.5) failures.push(`${theme}/${item.id}/${ink.type}:${ink.tier}: ink contrast ${ink.contrast.toFixed(2)}:1 is below 4.5:1`);
         }
       }
-      const requiredInkCases = ["pre", "new", "projects", "pending", "next", "recurring", "tickler"].map((tier) => `ink-s-${tier}`)
+      const requiredInkCases = ["pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler"].map((tier) => `ink-s-${tier}`)
         .concat(["ink-t-over", "ink-t-all-attention", "ink-w-over", "ink-b-waiting", "ink-s-all-attention"])
         .concat(MODES.flatMap((mode) => [1, 12, 100].map((count) => `count-${mode || "none"}-${count}`)));
       for (const id of requiredInkCases) {

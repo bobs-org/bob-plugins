@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
-  setup, cards, buttons, notices, PATH, flushAsyncActions,
+  setup, cards, heldKeys, buttons, notices, PATH, flushAsyncActions,
 } = require("./agent-todo-cycler-harness.cjs");
 
 const STALE = "The note changed before the task could be reopened; it stays closed";
@@ -173,6 +173,17 @@ test("Ctrl+Enter reopens a tagged task, and its side effects, only after a yes",
   assert.deepEqual(calls, [
     "takeBackCtrlEnterTookReceipt", "restoreReopenedTaskReferences", "consumeSuccessorReopenReceipt",
   ]);
+});
+
+// The gesture guard of Ctrl+Enter stops Enter's release on its way to the card,
+// so a card that waited for it could never be closed with Enter (bob-cli-13p.11).
+test("a card opened by Ctrl+Enter takes the next Enter as a no", async () => {
+  await press(setup(DONE, 1));
+  assert.deepEqual(heldKeys, [[]]);
+  await restore([refusal(REQUIRED, report("aaaaaaaaaaaa"))]);
+  assert.deepEqual(heldKeys, [[]]);
+  await cycle(setup(DONE, 1));
+  assert.deepEqual(heldKeys, [["alt", "[", "]"]]);
 });
 
 test("a task and the task embedded in it are one question", async () => {

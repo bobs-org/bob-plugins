@@ -70015,6 +70015,10 @@ function bobSpawnJson(args, decode, options = {}) {
       if (failure.error && typeof failure.error === "object" && !Array.isArray(failure.error)) {
         outcome.error = failure.error;
       }
+      // bob's question about TODOs: the caller shows it and sends its digest back.
+      if (failure.agentTodo && typeof failure.agentTodo === "object") {
+        outcome.agentTodo = failure.agentTodo;
+      }
       if (Array.isArray(failure.applied)) {
         outcome.applied = failure.applied;
       }

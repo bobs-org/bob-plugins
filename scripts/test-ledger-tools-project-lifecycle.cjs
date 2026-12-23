@@ -35,6 +35,27 @@ test("project lifecycle decoder preserves bob reports and maps refusals", () => 
   assert.equal(helpers.projectLifecycleDecodeHelp("Usage: bob projects list", "", 0).code, "unsupported");
 });
 
+test("a reopen that bob has to ask about reaches the caller with bob's report", async () => {
+  const asked = { digest: "ab12cd34ef56", title: "Reopen #agent task with 1 TODO?" };
+  const spawned = [];
+  const p = Object.assign(Object.create(LedgerToolsPlugin.prototype), {
+    projectLifecycleIsDesktop: () => true,
+    projectLifecycleSaveOpenMarkdownViews: async () => ({ ok: true }),
+    projectLifecycleSpawn: (args, decode = helpers.projectLifecycleDecodeReport) => helpers.bobSpawnJson(args, decode, {
+      resolveBobPath: () => ({ path: "/bin/bob", source: "candidate" }),
+      execFile: (_path, argv, _options, done) => {
+        spawned.push(argv);
+        done(Object.assign(new Error("exit 1"), { code: 1 }), JSON.stringify(report({
+          ok: false, refusal: { code: "agent_todo_confirmation_required", message: "confirm" }, agent_todo: asked,
+        })), "");
+      },
+    }),
+  });
+  const result = await p.projectLifecycleApi().reopen("Launch.md");
+  assert.deepEqual([result.ok, result.code, result.agentTodo], [false, "agent_todo_confirmation_required", asked]);
+  assert.equal(spawned.length, 1);
+});
+
 function plugin(spawn, app = { workspace: { iterateAllLeaves: (fn) => fn({ view: { getViewType: () => "markdown", save: async () => {} } }) } }) {
   return Object.assign(Object.create(helpers.BobLedgerToolsProjectLifecycleMixin.prototype), {
     projectLifecycleSpawn: spawn,

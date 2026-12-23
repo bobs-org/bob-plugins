@@ -32342,7 +32342,10 @@ const TODO_GUARD_REOPEN_STALE_NOTICE =
   "The note changed before the task could be reopened; it stays closed";
 // Keys that may still be down when the card opens.
 const TODO_GUARD_CYCLE_KEYS = Object.freeze(["Alt", "[", "]"]);
-const TODO_GUARD_TOGGLE_KEYS = Object.freeze(["Control", "Enter"]);
+// None for Ctrl+Enter: its gesture guard keeps the release of Enter from the
+// card, which would then wait for it and never take Enter as a no. The card
+// ignores the repeats of a held key anyway.
+const TODO_GUARD_TOGGLE_KEYS = Object.freeze([]);
 // What a gesture without a tagged reopen gets: nothing was asked.
 const TODO_GUARD_NO_PASS = Object.freeze({ guard: null, approval: null });
 

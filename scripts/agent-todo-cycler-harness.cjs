@@ -18,9 +18,12 @@ const DATE = helpers.formatLocalDate();
 // does to the note meanwhile. Buttons on notices are kept so a test can press
 // them.
 const cards = [];
+// The keys each card waits to see released before it takes them as an answer.
+const heldKeys = [];
 let answer = () => false;
 nav.helpers.AgentTodoCardModal.prototype.open = function open() {
   cards.push(this.review.copy.title);
+  heldKeys.push([...this.heldKeys]);
   const reply = answer();
   queueMicrotask(() => {
     const settle = this.onSettle;
@@ -41,6 +44,7 @@ function setup(source, line, {
   reply = false, withNav = true, api = () => ({}), path = PATH, files = {},
 } = {}) {
   cards.length = 0;
+  heldKeys.length = 0;
   notices.length = 0;
   buttons.length = 0;
   const text = Array.isArray(source) ? source.join("\n") : source;
@@ -96,6 +100,6 @@ function setup(source, line, {
 }
 
 module.exports = {
-  setup, cards, buttons, notices, ledger, PATH, DATE,
+  setup, cards, heldKeys, buttons, notices, ledger, PATH, DATE,
   flushAsyncActions, findPromptHeading, acceptPickerDestination,
 };

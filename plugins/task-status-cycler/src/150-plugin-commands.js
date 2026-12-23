@@ -625,8 +625,8 @@ class TaskStatusCyclerCommandsMixin {
     // Blocked will insert a Schedule Log entry. Recorded in snapshot
     // coordinates so editor writes for later lines in the range can be
     // mapped through the resulting offset before any of those insertions
-    // actually happen: a task's own entry lands inside its child block,
-    // which can sit below a nested child task the loop has not visited yet.
+    // actually happen: a task's own entry lands inside its child block, which
+    // can sit below an unvisited nested task. A negative one is a removed line.
     const todayDateString = this.getScheduleLogDateString();
     const rangeStampText = this.getTaskLogStamp();
     const insertionPositions = [];
@@ -641,12 +641,12 @@ class TaskStatusCyclerCommandsMixin {
     }
 
     const editorLineFor = (snapshotLine) => snapshotLine +
-      insertionPositions.filter((position) => position <= snapshotLine).length;
+      insertionPositions.reduce((shift, at) => shift + (Math.abs(at) <= snapshotLine ? Math.sign(at) : 0), 0);
 
-    const mail = await this.confirmCyclerMailCloseRange(
+    const confirmed = await this.confirmCycleRange(
       editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
     );
-    if (!mail || mail.confirmed !== true) return false;
+    if (!confirmed) return false;
 
     for (let line = startLine; line <= endLine; line += 1) {
       if (isLaneSkippedRangeLine(line)) {
@@ -683,11 +683,11 @@ class TaskStatusCyclerCommandsMixin {
         }
 
         const nextSymbol = this.getAdjacentSymbol(taskStatus.symbol, direction);
-        if (!nextSymbol) {
+        const mappedTaskStatus = line === startLine ? taskStatus : { ...taskStatus, line: editorLineFor(line) };
+        if (!nextSymbol || !this.editorReopenHolds(context, editor, mappedTaskStatus, nextSymbol)) {
           continue;
         }
 
-        const mappedTaskStatus = line === startLine ? taskStatus : { ...taskStatus, line: editorLineFor(line) };
         let wrote;
         const recurringCycle = isRecurringTaskLine(taskStatus.lineText)
           ? await this.cyclerRunRecurringRangeCycle(
@@ -696,7 +696,7 @@ class TaskStatusCyclerCommandsMixin {
             mappedTaskStatus,
             nextSymbol,
             line,
-            insertionPositions,
+            insertionPositions, context,
           )
           : null;
         if (recurringCycle && recurringCycle.handled) {

@@ -80,10 +80,12 @@ class TaskStatusCyclerTaskRecurCloseMixin {
       this.cyclerShowRecurringNotice(CYCLER_RECURRING_UNAVAILABLE, options);
       return { ok: false, code: "recurring_unavailable", message: CYCLER_RECURRING_UNAVAILABLE };
     }
+    const place = await this.recurringReopenPlace(editor, file, taskStatus, options);
+    if (!place) return { ok: false, code: "agent_todo_kept" };
     const result = await api.commitReopenReversal({
       editor,
       file,
-      line: taskStatus.line,
+      ...place,
       clock: this.cyclerRecurringCommitClock(),
     });
     if (!result || result.ok !== true) {
@@ -131,20 +133,20 @@ class TaskStatusCyclerTaskRecurCloseMixin {
   }
 
   async cyclerRunRecurringRangeCycle(
-    editor, file, taskStatus, nextSymbol, snapshotLine, insertionPositions,
+    editor, file, taskStatus, nextSymbol, snapshotLine, insertionPositions, context = null,
   ) {
     const beforeLineCount = this.getEditorLineCount(editor);
     const cycle = await this.cyclerRunRecurringCycle(
-      editor, file, taskStatus, nextSymbol, { deferFinalize: true },
+      editor, file, taskStatus, nextSymbol,
+      { deferFinalize: true, reopenPass: context && context.reopenPass },
     );
     if (!cycle || !cycle.handled) return { handled: false, wrote: false };
-    if (cycle.wrote && cycle.action === "done") {
-      // Recipe and chain rows can also move or be inserted; map by the full
-      // document delta, not only the closed row's new index.
-      const addedLines = Math.max(0, this.getEditorLineCount(editor) - beforeLineCount);
-      for (let extra = 0; extra < addedLines; extra += 1) {
-        insertionPositions.push(snapshotLine + 1);
-      }
+    if (cycle.wrote) {
+      // Recipe and chain rows can also move or be inserted, and a reopen takes
+      // the next occurrence away again; map by the full document delta, not
+      // only the row's new index.
+      const shift = this.getEditorLineCount(editor) - beforeLineCount;
+      insertionPositions.push(...Array(Math.abs(shift)).fill(Math.sign(shift) * (snapshotLine + 1)));
     }
     return { handled: true, wrote: cycle.wrote === true };
   }
@@ -157,7 +159,8 @@ class TaskStatusCyclerTaskRecurCloseMixin {
       ? context && context.editor
       : null;
     const cycle = await this.cyclerRunRecurringCycle(
-      editor, target.file, status, nextSymbol, { ...options, deferFinalize: true },
+      editor, target.file, status, nextSymbol,
+      { ...options, sourceText: target.sourceText, deferFinalize: true },
     );
     return { handled: cycle.handled === true, wrote: cycle.wrote === true };
   }

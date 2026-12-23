@@ -566,6 +566,12 @@ class TaskStatusCyclerCompletionMixin {
     }
 
     if (!(await this.prepareCtrlEnterTookClose(editor, activeFile, taskStatus, transclusionCandidate, options, closing))) return false;
+    if (!closing) {
+      const reopen = await this.askBeforeCheckboxReopen(editor, activePath, taskStatus, transclusionCandidate);
+      if (!reopen) return false;
+      taskStatus = reopen.taskStatus;
+      options.reopenPass = reopen.pass;
+    }
 
     const propagateSettleIdentity = closing
       ? this.closeSettleSnapshotForTaskStatus(taskStatus)
@@ -666,6 +672,7 @@ class TaskStatusCyclerCompletionMixin {
       ...(options && typeof options.mailCloseConfirmed === "string"
         ? { mailCloseConfirmed: options.mailCloseConfirmed }
         : {}),
+      reopenPass: options && options.reopenPass,
     };
     let resolvedTarget;
     try {
@@ -724,36 +731,6 @@ class TaskStatusCyclerCompletionMixin {
     }
 
     return this.reopenResolvedTranscludedTaskTarget(resolvedTarget, context);
-  }
-
-  async reopenResolvedTranscludedTaskTarget(resolvedTarget, context) {
-    if (!resolvedTarget || !resolvedTarget.file) {
-      return { resolved: false, changed: false };
-    }
-    if (!isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
-      return { resolved: true, changed: false };
-    }
-    if (isDoneArchivePath(resolvedTarget.file.path)) {
-      const archivedResult = await this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
-      if (archivedResult && archivedResult.changed) {
-        await this.showMovedDependentsReopenNotice(resolvedTarget, context);
-      }
-      return archivedResult;
-    }
-
-    const changed = await this.replaceResolvedTranscludedTaskLine(
-      resolvedTarget,
-      context,
-      " ",
-      { forcedStatusPredicate: isTranscludedReopenableStatus },
-    );
-    if (changed) {
-      const identity = { path: resolvedTarget.file.path, blockId: resolvedTarget.blockId };
-      if (context.ctrlEnterLink) await this.takeBackCtrlEnterTookReceipt(identity, identity.path);
-      await this.restoreReopenedTaskReferences([identity], context);
-      await this.showMovedDependentsReopenNotice(resolvedTarget, context);
-    }
-    return { resolved: true, changed };
   }
 
   async cycleResolvedTranscludedTaskLink(candidate, context, direction) {
@@ -847,6 +824,7 @@ class TaskStatusCyclerCompletionMixin {
         allowAnyStatus: true,
         settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
         settleNonEditor: true,
+        openingKeys: TODO_GUARD_CYCLE_KEYS,
       },
     );
 

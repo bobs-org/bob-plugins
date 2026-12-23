@@ -1,6 +1,6 @@
 // The question Bob asks before a gesture arms a task with TODOs
 // (bob-cli-13p.6): the shared wording and arming fixtures, what an approval
-// covers, the card's keys, and `api.agentTodoGuard` v1.
+// covers, the card's keys, and `api.agentTodoGuard` v2.
 "use strict";
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -224,6 +224,34 @@ test("tasks without a block ID are told apart by title and occurrence", async ()
   const { approval } = await answer;
   assert.equal(counted.verify(approval, request(1)), true);
   assert.equal(counted.verify(approval, request(3)), false);
+});
+
+test("a gesture that writes its tasks one at a time checks each against the whole answer", async () => {
+  const notes = (first, second, todo = "b") => [
+    `- [${first}] #task One #agent ^one`, "\t- TODO: a",
+    `- [${second}] #task Two #agent ^two`, `\t- TODO: ${todo}`, "",
+  ].join("\n");
+  const target = (line) => ({ before: { path: "w.md", line }, after: { path: "w.md", line } });
+  const reopen = (before, after, ...lines) => ({
+    gesture: "reopen", before: { "w.md": before }, after: { "w.md": after }, targets: lines.map(target),
+  });
+  const { card, answer } = await openCard(reopen(notes("x", "x"), notes(" ", " "), 1, 3));
+  pressKey(card, "y");
+  const { approval } = await answer;
+  const first = reopen(notes("x", "x"), notes(" ", "x"), 1);
+  assert.equal(counted.verify(approval, first), false, "one task is not the approved set");
+  assert.equal(counted.verify(approval, first, { partial: true }), true);
+  assert.equal(counted.verify(approval, reopen(notes(" ", "x"), notes(" ", " "), 3), { partial: true }), true);
+  assert.equal(
+    counted.verify(approval, reopen(notes(" ", "x", "c"), notes(" ", " ", "c"), 3), { partial: true }), false,
+  );
+  const single = await openCard(first);
+  pressKey(single.card, "y");
+  const { approval: one } = await single.answer;
+  for (const more of [reopen(notes("x", "x"), notes(" ", " "), 1, 3), reopen(notes("x", "x"), notes("x", " "), 3)]) {
+    assert.equal(counted.verify(one, more, { partial: true }), false, "a task nobody saw");
+  }
+  assert.equal(counted.version, 2);
 });
 
 test("only a plain y or a click on the affirmative button approves", async () => {

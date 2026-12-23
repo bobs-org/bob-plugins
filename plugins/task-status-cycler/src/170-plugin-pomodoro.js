@@ -552,6 +552,11 @@ class TaskStatusCyclerPomodoroMixin {
       activePath: sourcePath,
       originPath: sourcePath,
     };
+    const reopenPass = await this.askBeforePomodoroReopen(
+      editor, sourcePath, pomodoroStatus, candidates, targetContext,
+    );
+    if (!reopenPass) return false;
+    targetContext.reopenPass = reopenPass;
     const seen = new Set();
 
     for (const candidate of candidates) {
@@ -586,7 +591,10 @@ class TaskStatusCyclerPomodoroMixin {
       currentLineText,
       context.pomodoroLine,
     );
-    if (!isTranscludedReopenableStatus(currentPomodoroStatus)) {
+    if (
+      !isTranscludedReopenableStatus(currentPomodoroStatus) ||
+      !this.editorReopenHolds(targetContext, editor, currentPomodoroStatus, " ")
+    ) {
       return false;
     }
     const pomodoroIdentity = closedTaskIdentity(

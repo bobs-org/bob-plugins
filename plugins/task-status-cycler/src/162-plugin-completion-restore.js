@@ -46,8 +46,9 @@ function cyclerFirstLine(text) {
 // Pure `bob task restore` argv for one archived task: offline like the
 // plugins' other bob write calls, reopened, machine-readable. The source is
 // the archive path and the task rides `-b` without its leading `^`, per
-// `bob task restore --help`.
-function cyclerRestoreArchiveArgs(archivePath, blockId) {
+// `bob task restore --help`. `digest` is the approval of a TODO report that
+// an earlier run refused with.
+function cyclerRestoreArchiveArgs(archivePath, blockId, digest = null) {
   return [
     "task",
     "restore",
@@ -58,6 +59,7 @@ function cyclerRestoreArchiveArgs(archivePath, blockId) {
     String(archivePath || ""),
     "-b",
     String(blockId || "").replace(/^\^/, ""),
+    ...(digest ? ["-A", String(digest)] : []),
   ];
 }
 
@@ -109,6 +111,7 @@ function cyclerDecodeRestoreReport(stdout, stderr, blockId) {
           : `${label} reported an error.`,
       detail: cyclerFirstLine(stderr),
       error,
+      agentTodo: body.agent_todo || null,
     };
   }
   const moves = Array.isArray(body.moves) ? body.moves : [];
@@ -138,12 +141,43 @@ function cyclerDecodeRestoreReport(stdout, stderr, blockId) {
 }
 
 class TaskStatusCyclerCompletionRestoreMixin {
+  async reopenResolvedTranscludedTaskTarget(resolvedTarget, context) {
+    if (!resolvedTarget || !resolvedTarget.file) {
+      return { resolved: false, changed: false };
+    }
+    if (!isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
+      return { resolved: true, changed: false };
+    }
+    if (isDoneArchivePath(resolvedTarget.file.path)) {
+      const archivedResult = await this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
+      if (archivedResult && archivedResult.changed) {
+        await this.showMovedDependentsReopenNotice(resolvedTarget, context);
+      }
+      return archivedResult;
+    }
+
+    const changed = await this.replaceResolvedTranscludedTaskLine(
+      resolvedTarget,
+      context,
+      " ",
+      { forcedStatusPredicate: isTranscludedReopenableStatus },
+    );
+    if (changed) {
+      const identity = { path: resolvedTarget.file.path, blockId: resolvedTarget.blockId };
+      if (context.ctrlEnterLink) await this.takeBackCtrlEnterTookReceipt(identity, identity.path);
+      await this.restoreReopenedTaskReferences([identity], context);
+      await this.showMovedDependentsReopenNotice(resolvedTarget, context);
+    }
+    return { resolved: true, changed };
+  }
+
   // Archived-target reopen (done-archive phase plugins, plugin_reopen =
   // restore): an open task must never be left inside done/, so a done/
   // target is restored to its bound source with `bob task restore -r`
   // instead of being reopened in place. Callers unstrike the link on
   // `changed` exactly as they do for today's reopen. On failure the
-  // archived task stays closed and the Notice carries bob's message.
+  // archived task stays closed and the Notice carries bob's message. A tagged
+  // task with TODOs is reopened only after a yes to bob's report.
   async reopenArchivedTranscludedTaskTarget(resolvedTarget, context) {
     const archivePath = resolvedTarget.file.path;
     const blockId = String(resolvedTarget.blockId || "").replace(/^\^/, "");
@@ -155,7 +189,10 @@ class TaskStatusCyclerCompletionRestoreMixin {
     }
     let result = null;
     try {
-      result = await this.spawnBobTaskRestore(archivePath, blockId, context);
+      result = await this.reopenThroughBob(
+        (digest) => this.spawnBobTaskRestore(archivePath, blockId, context, digest),
+        TODO_GUARD_TOGGLE_KEYS,
+      );
     } catch (error) {
       result = {
         ok: false,
@@ -165,6 +202,7 @@ class TaskStatusCyclerCompletionRestoreMixin {
             : "bob task restore failed to run.",
       };
     }
+    if (result && result.kept) return { resolved: true, changed: false };
     if (!result || !result.ok) {
       new Notice(
         result && result.message
@@ -185,8 +223,8 @@ class TaskStatusCyclerCompletionRestoreMixin {
   // 236-plugin-stats-data.js. Like the plugins' other bob write calls this
   // passes `-o` (offline): it keeps the lock and the scoped local commit
   // while skipping both sync cycles. Never throws.
-  async spawnBobTaskRestore(archivePath, blockId, context) {
-    const args = cyclerRestoreArchiveArgs(archivePath, blockId);
+  async spawnBobTaskRestore(archivePath, blockId, context, digest = null) {
+    const args = cyclerRestoreArchiveArgs(archivePath, blockId, digest);
     let execFile =
       context && typeof context.bobExecFile === "function"
         ? context.bobExecFile

@@ -234,6 +234,18 @@ test("commitReopenReversal reverses a pristine spawn in one write", async () => 
   assert.doesNotMatch(editor.getValue(), /recurred from/);
 });
 
+test("a reopen that was shown to the user writes only that note", async () => {
+  const source = "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16] ^teeth\n";
+  const editor = new CommitEditor(source, { line: 0, ch: 4 });
+  const { api } = makeApi(makeVault({ [PATH]: source }));
+  const { closedLine: line } = await api.commitClose({ editor, file: { path: PATH }, line: 0, kind: "done", clock: CLOCK });
+  const shown = editor.getValue();
+  const reopen = (expected) => api.commitReopenReversal({ editor, file: { path: PATH }, line, clock: "2026-12-16T10:40", expected });
+  const refused = await reopen(shown.replace("teeth", "tooth"));
+  assert.deepEqual([refused.ok, refused.code, editor.getValue()], [false, "recurring_block_changed", shown]);
+  assert.equal((await reopen(shown)).state, "pristine", "a refusal is not remembered");
+});
+
 test("an edited spawn reopens N only and names the leftover occurrence", async () => {
   const source = "- [ ] #task Brush teeth [repeat:: every day] [due:: 2026-12-16] ^teeth\n";
   const editor = new CommitEditor(source, { line: 0, ch: 4 });

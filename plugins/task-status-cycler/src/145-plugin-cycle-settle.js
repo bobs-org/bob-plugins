@@ -21,6 +21,11 @@ class TaskStatusCyclerCycleSettleMixin {
         // Fall through to the local write on helper failure.
       }
     }
+    if (this.deferCycleReopen(editor, activePath, taskStatus, nextSymbol)) return true;
+    return this.applyCycledLocalTask(editor, activePath, taskStatus, nextSymbol);
+  }
+
+  applyCycledLocalTask(editor, cyclePath, taskStatus, nextSymbol) {
     let rescueSource = null;
     let rescueBlockId = null;
     try {
@@ -46,7 +51,7 @@ class TaskStatusCyclerCycleSettleMixin {
     });
     if (wrote && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL && nextSymbol !== "-") {
       this.applyBlockedStatusRetirementInEditor(editor, taskStatus.line, this.getTaskLogStamp());
-      void this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
+      void this.recoverProjectResidentsAfterPrjUnblock(editor, cyclePath);
     }
     // A cycle into Done joins the existing recover-and-link pass; a cycle into
     // Cancelled recovers only. Neither transition settles through the

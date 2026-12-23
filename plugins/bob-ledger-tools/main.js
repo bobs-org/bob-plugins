@@ -49820,6 +49820,10 @@ async function taskRecurCommitReopenReversal(plugin, api, request) {
     const path = taskRecurCommitResolvePath(req);
     const line = Number.isInteger(req.line) ? req.line : Number.isInteger(req.closedLine) ? req.closedLine : 0;
     const live = await taskRecurCommitReadContents(plugin, req, path);
+    // `expected` is the note a caller showed the user; reopen nothing else.
+    if (typeof req.expected === "string" && req.expected !== live) {
+      return taskRecurCommitFailure("recurring_block_changed", "the recurring task block changed before the write");
+    }
     const key = `reopen\u0000${taskRecurCommitBlockKey(path, live, line)}`;
     const swallowed = taskRecurCommitSwallow(plugin, key);
     if (swallowed) return swallowed;
@@ -61704,6 +61708,8 @@ function projectLifecycleDecodeReport(stdout, stderr) {
       detail: String(error.hint || refusal.hint || statsFirstLine(stderr) || ""),
       error: body.error,
       refusal: body.refusal,
+      // bob's report on a reopen that needs a yes; its digest goes back as `agentTodos`.
+      agentTodo: body.agent_todo || null,
     };
   }
   return { ok: true, report: body };
@@ -61738,6 +61744,7 @@ function projectLifecycleArgs(action, path, options = {}) {
     const args = ["projects", "reopen"];
     if (input.dryRun === true) args.push("-d");
     else args.push("-o");
+    if (input.agentTodos) args.push("-A", String(input.agentTodos));
     args.push("-f", "json", ...positionals);
     return args;
   }

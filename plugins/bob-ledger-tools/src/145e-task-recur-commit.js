@@ -378,6 +378,10 @@ async function taskRecurCommitReopenReversal(plugin, api, request) {
     const path = taskRecurCommitResolvePath(req);
     const line = Number.isInteger(req.line) ? req.line : Number.isInteger(req.closedLine) ? req.closedLine : 0;
     const live = await taskRecurCommitReadContents(plugin, req, path);
+    // `expected` is the note a caller showed the user; reopen nothing else.
+    if (typeof req.expected === "string" && req.expected !== live) {
+      return taskRecurCommitFailure("recurring_block_changed", "the recurring task block changed before the write");
+    }
     const key = `reopen\u0000${taskRecurCommitBlockKey(path, live, line)}`;
     const swallowed = taskRecurCommitSwallow(plugin, key);
     if (swallowed) return swallowed;

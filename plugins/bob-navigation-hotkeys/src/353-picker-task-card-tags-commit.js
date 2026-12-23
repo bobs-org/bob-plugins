@@ -428,7 +428,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
   // check, on a counted task or a clean one, sends the note back as changed.
   taskCardTagsTodosHold(splice, approval) {
     return taskCardTagsArmingEdits(splice.written).length === 0 ||
-      agentTodoVerify(this.app, approval, taskCardTagsTodoRequest([splice]), this.taskCardTodoReader());
+      agentTodoVerify(this.app, approval, taskCardTagsTodoRequest([splice]), { read: this.taskCardTodoReader() });
   }
 
   // What the draft would arm, for the footer. Unknown shows nothing.

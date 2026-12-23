@@ -213,7 +213,9 @@ class TaskStatusCyclerProjectLifecycleMixin {
       return { ok: false, code: (capability && capability.code) || "unsupported", capability, project, fallback: true };
     }
     try {
-      return await api.reopen(activePath);
+      return await this.reopenThroughBob((digest) => (digest
+        ? api.reopen(activePath, { agentTodos: digest })
+        : api.reopen(activePath)), TODO_GUARD_CYCLE_KEYS);
     } catch (_error) {
       return { ok: false, code: "failed", project };
     }
@@ -271,12 +273,17 @@ class TaskStatusCyclerProjectLifecycleMixin {
           cyclerShowNoticeText(cyclerFormatReopenNotice(result.report));
           return;
         }
+        if (result && result.kept) return;
         if (result && result.fallback) {
-          const wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
+          const live = await this.askBeforeLocalReopen(
+            editor, activePath, taskStatus, nextSymbol, { openingKeys: TODO_GUARD_CYCLE_KEYS },
+          );
+          if (!live) return;
+          const wrote = this.setActiveCheckboxStatus(editor, live.taskStatus, nextSymbol, {
             settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
           });
           if (wrote) {
-            const identity = this.taskSettleIdentityAtEditorLine(editor, taskStatus.line);
+            const identity = this.taskSettleIdentityAtEditorLine(editor, live.taskStatus.line);
             if (identity) this.scheduleTaskCycleSettle(editor, activePath, identity);
           }
           const project = (result && result.project) || cyclerProjectBasename(activePath);

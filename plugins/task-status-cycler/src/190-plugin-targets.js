@@ -254,53 +254,6 @@ class TaskStatusCyclerTargetsMixin {
     }
   }
 
-  async replaceResolvedTranscludedTaskLine(
-    resolvedTarget,
-    context,
-    forcedNextSymbol = null,
-    options = {},
-  ) {
-    // Delegated navigation boundary: a resolved target that is a bank row
-    // never takes a transcluded write.
-    if (this.cyclerBankTransclusionIsBank(resolvedTarget)) {
-      return false;
-    }
-    if (resolvedTarget && this.cyclerReqTargetIsReq(resolvedTarget.sourceText, resolvedTarget.line)) {
-      try {
-        const info = this.cyclerReqInfoForText(resolvedTarget.sourceText, resolvedTarget.line);
-        new Notice(info ? cyclerReqRefuse(info, "transclusion") : CYCLER_REQ_LANE_COPY);
-      } catch (error) {}
-      return false;
-    }
-    const mail = await this.confirmCyclerMailCloseForResolvedWrite(
-      resolvedTarget, context, forcedNextSymbol,
-    );
-    if (!mail || mail.confirmed !== true) return false;
-    const recurring = await this.cyclerRunRecurringTranscludedWrite(
-      resolvedTarget, context, forcedNextSymbol, options,
-    );
-    if (recurring.handled) return recurring.wrote;
-    // Write through the editor only when the resolved task lives in the active
-    // note; all other source notes are written through the vault.
-    if (this.fileMatchesPath(resolvedTarget.file, context && context.activePath)) {
-      const replacedInEditor = this.replaceResolvedTranscludedTaskLineInEditor(
-        resolvedTarget,
-        context && context.editor,
-        forcedNextSymbol,
-        options,
-      );
-      if (replacedInEditor) {
-        return true;
-      }
-    }
-
-    return this.replaceResolvedTranscludedTaskLineInVault(
-      resolvedTarget,
-      forcedNextSymbol,
-      options,
-    );
-  }
-
   replaceResolvedTranscludedTaskLineInEditor(
     resolvedTarget,
     editor,
@@ -326,6 +279,11 @@ class TaskStatusCyclerTargetsMixin {
         : options,
     );
     if (nextLineText === null || nextLineText === currentLineText) {
+      return false;
+    }
+    if (!this.targetReopenHolds(
+      resolvedTarget, options, this.getEditorSnapshotText(editor), resolvedTarget.line, currentLineText,
+    )) {
       return false;
     }
 
@@ -410,6 +368,9 @@ class TaskStatusCyclerTargetsMixin {
           : options,
       );
       if (nextLineText === null || nextLineText === currentLineText) {
+        return sourceText;
+      }
+      if (!this.targetReopenHolds(resolvedTarget, options, sourceText, liveLine, currentLineText)) {
         return sourceText;
       }
 

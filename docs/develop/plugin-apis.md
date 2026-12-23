@@ -131,6 +131,7 @@ now Notice, with the destination-name segment omitted.
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
+| `projectLifecycle` | 1 | Cancel, reopen, and settle projects through bob. A `reopen(path)` that bob refuses until someone confirms its TODOs carries the report as `agentTodo`: ask with [`confirmReport`](#agenttodoguard-v2), then call `reopen(path, { agentTodos: digest })`. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
 | `refReparent` | 1 | Reparent references: [Reference reparent v1](ref-reparent.md). |
 | `bank` | 2 | Fetch cached `bob bank list` / `report` JSON, subscribe mounts, and run guarded acknowledgment and Category card actions. |
@@ -361,7 +362,7 @@ using it. Rule and planner methods are pure and do not write notes:
 | `planReopenReversal(input)` | `{ state: "pristine", postimage }`, `{ state: "spawn_edited" }`, or `{ state: "no_spawn" }`; accepts `contents`, zero-based `closedLine`, and a gesture `at` or `clock`. |
 | `mintOccurrenceId(description, existingId, date, usedIds)` | A stable occurrence block ID, or `null` for an invalid date. |
 | `commitClose({ editor \| file, line, kind, reason, clock })` | Plans, settles, and writes one recurring close as one CM6 transaction (one undo) or a preimage-checked `vault.process`. Returns `{ ok: true, summary, notice }` or a handled `{ ok: false, code, message }`. Callers must not fall through to Tasks or a local `[x]` rewrite. Codes: `recurring_rule_unsupported`, `recurring_undated`, `recurring_not_open`, `recurring_block_changed`. A per-gesture guard keyed on the block preimage swallows repeats. An unsupported or undated refusal quotes the rule and names Task Card `r`. |
-| `commitReopenReversal({ editor \| file, line, clock })` | Reverses a pristine next occurrence in one write. An edited spawn reopens the closed row only and returns `code: "recurring_spawn_edited"` with a notice that the next occurrence was left alone. |
+| `commitReopenReversal({ editor \| file, line, clock, expected? })` | Reverses a pristine next occurrence in one write. With `expected`, the note text you showed the user, any other text is refused as `recurring_block_changed`. An edited spawn reopens the closed row only and returns `code: "recurring_spawn_edited"` with a notice that the next occurrence was left alone. |
 | `formatCloseNotice(summary, kind, clock)` | The one-line close notice (`Done · next tomorrow`, recipe and record suffixes, Skip/Stop variants). |
 
 `planClose` returns a complete note postimage without applying it. Managed
@@ -779,7 +780,7 @@ The root `bob-navigation-hotkeys.api` is version 3:
 | `notice` | 6 | Show the Unblocked card; v2 `keep_moving`, v3 `relation_successors`, v4 `offer_closes`, v5 a trailing `↗ “S”` jump line, v6 `req_outcomes`/`req_met`. |
 | `successors` | 5 | Ask which offered successor links to add; v2 accepts `keep_moving`, v3 accepts the `relation` group, v4 resolves verdict closes, and v5 stages a `Ctrl+J` jump pin. |
 | `mailCloseGuard` | 1 | Classify task close targets as Gmail Tasks and show the Mail Close Card before a navigation-owned close. |
-| `agentTodoGuard` | 1 | Ask before a write arms a task that has TODOs, and recheck at the write: [`agentTodoGuard` v1](#agenttodoguard-v1). |
+| `agentTodoGuard` | 2 | Ask before a write arms a task that has TODOs, and recheck at the write; v2 checks one write of a batch at a time: [`agentTodoGuard` v2](#agenttodoguard-v2). |
 | `parentPicker` | 1 | Restricted home picker as a choose-only API: `list(sourcePath, query?, limit?)` ranks homes through the Change parent model and `choose(sourcePath, { candidatePath? })` validates headlessly or opens the panel choose-only. Never writes; bob validates the committed `setting.set parent`. |
 | `taskSplit` | 2 | Carry one task requirement into its own task through `carryReq`; v2 asks once about several through `confirmCarries`. |
 | `blocks` | 1 | Open the reverse Blocks stage or remove a dependent. |
@@ -861,7 +862,7 @@ writes (`split_unavailable`) return typed refusals. It does not navigate or
 show a notice. Feature-detect `Number(api.taskSplit?.version) >= 1`.
 
 A carry that would arm an `#agent` task with TODOs opens the
-[TODO card](#agenttodoguard-v1) and refuses as `split_todos_kept` on a no. To
+[TODO card](#agenttodoguard-v2) and refuses as `split_todos_kept` on a no. To
 carry several requirements under one question, call v2's `confirmCarries` before
 the first write and hand each carry its own approval:
 
@@ -928,7 +929,7 @@ Ledger Tools sends `t` `{ tier: "over" }` only while the TODAY badge is red, and
 `a` the agent queue's `tier`, `label`, and `counts.tasks`.
 Feature-detect the required `walkMode.version` before using each family.
 
-### `agentTodoGuard` v1
+### `agentTodoGuard` v2
 
 `agentTodoGuard` asks before a write adds a live `#agent` tag to a task that has
 [TODOs](https://bobs-org.github.io/task-todos/#asks). Use it for any deliberate
@@ -970,7 +971,7 @@ A request describes one gesture:
 | --- | --- |
 | `check(request)` | The review at once, without a card: `ask`, `armedCount`, `total`, `tasks`, and `copy`. `null` if the request can't be read |
 | `confirm(request, { openingKeys?, recipe? })` | A promise of `{ confirmed, asked, approval }`. It opens the card only when a newly armed task has a TODO. Otherwise it is `confirmed` at once with `asked: false` |
-| `verify(approval, request)` | `true` when the approval still covers this write. Synchronous, so call it inside the editor transaction or the `vault.process` callback |
+| `verify(approval, request, { partial? })` | `true` when the approval still covers this write. Synchronous, so call it inside the editor transaction or the `vault.process` callback. With `partial: true` (version 2), the request may hold only some of the approved tasks in a note |
 | `confirmReport(report, { gesture?, openingKeys? })` | A promise of `{ confirmed, asked, digest }` for the `agent_todo` report of a `bob` dry run. Pass the `digest` to [`--agent-todos`](https://bobs-org.github.io/task-todos/#confirm) |
 
 - **Always call `verify`,** even when `asked` is `false`. A TODO can arrive between
@@ -979,7 +980,8 @@ A request describes one gesture:
 - Find each task's line again in the text you pass to `verify`. A line from the
   earlier text can point at another task.
 - An approval covers the tasks, titles, and markers the user saw, not their line
-  numbers. Verify each note of a batch on its own with the same approval.
+  numbers. Verify each note of a batch on its own with the same approval. If you
+  write the tasks of one note one at a time, pass `partial: true` for each write.
 - `openingKeys` names the keys that can open the card, so a key still held down
   doesn't answer it. `recipe: { before, after }` adds a recipe change to the card.
 - `possible: true` in a review means Bob Ledger Tools is missing or older. The

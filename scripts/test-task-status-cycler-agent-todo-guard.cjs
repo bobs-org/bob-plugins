@@ -5,89 +5,10 @@
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { Cm6MappingEditor } = require("./cm6-mapping-editor.cjs");
 const {
-  TaskStatusCyclerPlugin, helpers, notices, Notice, createInMemoryObsidianApp,
-  attachActiveMarkdownView, findPromptHeading, acceptPickerDestination, flushAsyncActions,
-  ledgerToolsHelpers: ledger,
-} = require("./task-status-cycler-harness.cjs");
-const nav = require("./navigation-hotkeys-harness.cjs");
-const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
-
-const PATH = "work.md";
-const DATE = helpers.formatLocalDate();
-
-// Every TODO card is answered by `answer()`, after whatever else it does to
-// the note meanwhile. Buttons on notices are kept so a test can press them.
-const cards = [];
-let answer = () => false;
-nav.helpers.AgentTodoCardModal.prototype.open = function open() {
-  cards.push(this.review.copy.title);
-  const reply = answer();
-  queueMicrotask(() => {
-    const settle = this.onSettle;
-    this.onSettle = null;
-    settle(reply);
-  });
-};
-const buttons = [];
-Notice.prototype.noticeEl = {
-  createEl: (_tag, { text }) => {
-    const button = { text, addEventListener: (_name, press) => { button.press = press; } };
-    buttons.push(button);
-    return button;
-  },
-};
-
-function setup(source, line, { reply = false, withNav = true, api = () => ({}) } = {}) {
-  cards.length = 0;
-  notices.length = 0;
-  buttons.length = 0;
-  const text = Array.isArray(source) ? source.join("\n") : source;
-  const harness = createInMemoryObsidianApp({ [PATH]: text, "inbox.md": "## Tasks\n" });
-  const editor = new Cm6MappingEditor(text, { line, ch: 4 });
-  editor.replaceRange = (replacement, from, to = from) =>
-    editor.transaction({ changes: [{ from, to, text: replacement }] });
-  const plugin = new TaskStatusCyclerPlugin();
-  for (const name of ["getCreatedDateString", "getCompletionDateString", "getScheduleLogDateString"]) {
-    plugin[name] = () => DATE;
-  }
-  plugin.centerEditorLineInView = () => true;
-  plugin.scheduleCenterEditorLineInView = () => {};
-  plugin.retireClosedTaskReferencesNow = async () => ({ retired: 0, failures: [] });
-  const { view } = attachActiveMarkdownView(plugin, harness, editor, PATH);
-  // Both plugins look for the view, each with its own MarkdownView.
-  Object.assign(harness.app.workspace, {
-    getActiveViewOfType: () => view,
-    iterateAllLeaves: (visit) => visit({ view }),
-    getLeavesOfType: (type) => (type === "markdown" ? [{ view }] : []),
-  });
-  harness.app.commands = { commands: {}, executeCommandById: () => false };
-  const plugins = harness.app.plugins.plugins;
-  const tools = Object.assign(new LedgerToolsPlugin(harness.app), { app: harness.app });
-  Object.assign(plugins["bob-ledger-tools"].api, {
-    taskTodos: { version: 1, scan: ledger.taskTodosScan }, taskSettle: tools.taskSettleApi(),
-  });
-  const keys = new nav.NavigationHotkeysPlugin();
-  keys.app = harness.app;
-  keys.isMarkdownFile = (file) => Boolean(file);
-  keys.getOpenMarkdownEditorForPath = (path) => (path === PATH ? editor : null);
-  keys.api = {
-    agentTodoGuard: nav.helpers.createAgentTodoGuardApi(keys),
-    taskSplit: nav.helpers.createTaskSplitApi(keys),
-  };
-  Object.assign(keys.api, api(keys.api));
-  if (withNav) plugins["bob-navigation-hotkeys"] = keys;
-  answer = typeof reply === "function" ? () => reply(editor) : () => reply;
-  return {
-    plugin, editor, view, plugins, keys,
-    text: () => editor.getValue(),
-    line: (needle) => editor.getValue().split("\n").find((entry) => entry.includes(needle)),
-    toggle: (additional = 0) => plugin.toggleActiveObsidianTask(
-      editor, plugin.getActiveObsidianTaskToggle(editor, additional), view,
-    ),
-  };
-}
+  setup, cards, buttons, notices, PATH,
+  flushAsyncActions, findPromptHeading, acceptPickerDestination,
+} = require("./agent-todo-cycler-harness.cjs");
 
 // Nested, so a conversion stays in place.
 const BULLET = ["- Hosting", "  - Pick a host #agent", "    - TODO: compare prices", "  - Later"];
@@ -169,7 +90,7 @@ test("the section picker waits under the card and stays open on a no", async () 
   assert.equal(note.text(), SECTIONS.join("\n"));
   assert.equal(note.plugin.demotionSectionPicker, picker);
 
-  answer = () => true;
+  note.answerWith(true);
   acceptPickerDestination(note.plugin, destination);
   await flushAsyncActions();
   assert.equal(note.plugin.demotionSectionPicker, null);

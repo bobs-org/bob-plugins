@@ -32318,15 +32318,424 @@ class TaskStatusCyclerAgentTodoGuardMixin {
     return write() ? "written" : "stale";
   }
 
-  showTodoGuardMissing(retry) {
-    const notice = new Notice(TODO_GUARD_MISSING_NOTICE, 0);
-    if (!notice.noticeEl || typeof notice.noticeEl.createEl !== "function") return;
+  // Stays up with a "Try again" button when the caller can repeat its write.
+  showTodoGuardMissing(retry = null) {
+    const notice = retry ? new Notice(TODO_GUARD_MISSING_NOTICE, 0) : new Notice(TODO_GUARD_MISSING_NOTICE);
+    if (!retry || !notice.noticeEl || typeof notice.noticeEl.createEl !== "function") return;
     const button = notice.noticeEl.createEl("button", { text: "Try again", cls: "bob-copy-chip" });
     button.type = "button";
     button.addEventListener("click", () => {
       if (typeof notice.hide === "function") notice.hide();
       retry();
     });
+  }
+}
+// ---- src/144b-plugin-agent-todo-reopen.js ----
+// Ask before a gesture reopens a closed #agent task that still has TODOs. A
+// closed task always counts zero, so the question is about the block as the
+// reopen would leave it. One gesture asks once: all of its rows go into one
+// review, a yes is a pass, and every write checks its own row against that
+// pass on the exact text it is about to change. A reopen that bob plans asks
+// with bob's own report instead.
+
+const TODO_GUARD_REOPEN_STALE_NOTICE =
+  "The note changed before the task could be reopened; it stays closed";
+// Keys that may still be down when the card opens.
+const TODO_GUARD_CYCLE_KEYS = Object.freeze(["Alt", "[", "]"]);
+const TODO_GUARD_TOGGLE_KEYS = Object.freeze(["Control", "Enter"]);
+// What a gesture without a tagged reopen gets: nothing was asked.
+const TODO_GUARD_NO_PASS = Object.freeze({ guard: null, approval: null });
+
+// One task that a gesture is about to reopen. `line` is zero-based in `text`.
+function todoGuardReopenRow(path, text, { line, lineText }, nextSymbol) {
+  return { path, text: String(text), line, lineText: String(lineText || ""), nextSymbol };
+}
+
+function todoGuardTargetRow(target, nextSymbol) {
+  const { file, sourceText, line, taskStatus } = target;
+  return todoGuardReopenRow(
+    file && file.path, sourceText, { line, lineText: taskStatus && taskStatus.lineText }, nextSymbol,
+  );
+}
+
+// Whether the row goes from closed to open with a tag on it. Everything else
+// (a close, a change between open lanes, an untagged task) is never asked about.
+function todoGuardReopens({ lineText, nextSymbol }) {
+  if (!nextSymbol || ["x", "-"].includes(nextSymbol) || !/#agent/i.test(lineText)) return false;
+  const status = getTaskStatusForLine(lineText);
+  return Boolean(status) && ["x", "-"].includes(status.symbol) && isProperObsidianTaskLine(lineText);
+}
+
+// The row in a later version of its note: where it was, or the only line that
+// still reads the same.
+function todoGuardFindLine(lines, { line, lineText }) {
+  if (lines[line] === lineText) return line;
+  const at = lines.indexOf(lineText);
+  return at === -1 || lines.indexOf(lineText, at + 1) !== -1 ? null : at;
+}
+
+class TaskStatusCyclerAgentTodoReopenMixin {
+  // A repeating task takes its steps back from the next occurrence, so its
+  // block after the reopen is not the one on the page. Null when there is
+  // nothing to take back.
+  todoGuardReversedBlock(lines, line) {
+    const api = this.resolveTaskRecurApi();
+    const plan = api && typeof api.planReopenReversal === "function"
+      ? api.planReopenReversal({
+        contents: lines.join("\n"), closedLine: line, clock: this.cyclerRecurringCommitClock(),
+      })
+      : null;
+    if (!plan || plan.state !== "pristine") return null;
+    const after = String(plan.postimage).split("\n");
+    const [root] = todoGuardNewTaskLines(lines, after);
+    const block = root === undefined ? null : getListItemBlockRange(after, root);
+    return block && after.slice(root, block.endLine + 1);
+  }
+
+  // The guard's request for these reopens, or null when a row is gone from its
+  // note. Rows are applied from the bottom up, so the lines above stay put.
+  todoGuardReopenRequest(rows) {
+    const request = { gesture: "reopen", before: {}, after: {}, targets: [] };
+    for (const path of new Set(rows.map((row) => row.path))) {
+      const own = rows.filter((row) => row.path === path);
+      const lines = own[0].text.split(/\r?\n/);
+      const at = own.map((row) => todoGuardFindLine(lines, row));
+      if (at.includes(null)) return null;
+      request.before[path] = lines.join("\n");
+      const targets = [];
+      for (const line of Array.from(new Set(at)).sort((left, right) => right - left)) {
+        const status = getTaskStatusForLine(lines[line], line);
+        const length = lines.length;
+        const block = isRecurringTaskLine(status.lineText) ? this.todoGuardReversedBlock(lines, line) : null;
+        if (block) {
+          lines.splice(line, getListItemBlockRange(lines, line).endLine - line + 1, ...block);
+        } else {
+          lines[line] = `${status.lineText.slice(0, status.statusStart)} ${status.lineText.slice(status.statusEnd)}`;
+        }
+        for (const target of targets) target.after.line += lines.length - length;
+        targets.push({ before: { path, line: line + 1 }, after: { path, line: line + 1 } });
+      }
+      request.after[path] = lines.join("\n");
+      request.targets.push(...targets);
+    }
+    return request;
+  }
+
+  // Asks once about every tagged row. Resolves to the pass that the writes
+  // need, or to null when nothing may be written.
+  async askBeforeReopen(rows, { openingKeys = TODO_GUARD_TOGGLE_KEYS } = {}) {
+    const tagged = rows.filter(todoGuardReopens);
+    if (tagged.length === 0) return TODO_GUARD_NO_PASS;
+    try {
+      const request = this.todoGuardReopenRequest(tagged);
+      if (!request) {
+        new Notice(TODO_GUARD_REOPEN_STALE_NOTICE);
+        return null;
+      }
+      const guard = this.agentTodoGuardApi();
+      if (guard) {
+        const { confirmed, approval } = await guard.confirm(request, { openingKeys });
+        return confirmed ? { guard, approval } : null;
+      }
+      if (!this.todoGuardRequestMayAsk(request)) return TODO_GUARD_NO_PASS;
+      this.showTodoGuardMissing();
+    } catch (error) {
+      console.error("Could not check the task for TODOs", error);
+      new Notice("Could not check the task for TODOs; it stays closed");
+    }
+    return null;
+  }
+
+  todoGuardRequestMayAsk({ after, targets }) {
+    return targets.some((target) => todoGuardMayAsk(after[target.after.path], target.after.line - 1));
+  }
+
+  // Whether a pass still covers one row of the text about to be written, with
+  // a notice when it does not.
+  reopenHolds(pass, row) {
+    if (row && !todoGuardReopens(row)) return true;
+    const request = row && this.todoGuardReopenRequest([row]);
+    if (request && (pass.guard
+      ? pass.guard.verify(pass.approval, request, { partial: true })
+      : !this.todoGuardRequestMayAsk(request))) return true;
+    new Notice(TODO_GUARD_REOPEN_STALE_NOTICE);
+    return false;
+  }
+
+  // The line of an asked row in `text`, or null once the pass does not cover it.
+  reopenLineNow(pass, row, text) {
+    const line = todoGuardFindLine(text.split(/\r?\n/), row);
+    return this.reopenHolds(pass, line === null ? null : { ...row, text, line }) ? line : null;
+  }
+
+  // --- Rows in the active editor ---------------------------------------------
+
+  // Asks about the task in this editor, and about `targets`, the embedded tasks
+  // that reopen with it. Resolves to the pass and the row as the editor has it
+  // now, or to null when nothing may be written.
+  async askBeforeLocalReopen(editor, path, taskStatus, nextSymbol, { targets = [], openingKeys } = {}) {
+    const row = todoGuardReopenRow(path, this.getEditorSnapshotText(editor), taskStatus, nextSymbol);
+    const pass = await this.askBeforeReopen(
+      [row, ...targets.map((target) => todoGuardTargetRow(target, " "))], { openingKeys },
+    );
+    if (!pass || !todoGuardReopens(row)) return pass && { pass, taskStatus };
+    const livePath = this.structureSettleEditorPath(editor, null);
+    const text = livePath && livePath !== path ? "" : this.getEditorSnapshotText(editor);
+    const line = this.reopenLineNow(pass, row, text);
+    if (line === null) return null;
+    // The settle of an earlier tap runs when the card takes the focus and can
+    // move the task away from the cursor, which is where Tasks writes.
+    const cursor = editor.getCursor();
+    if (!cursor || cursor.line !== line) editor.setCursor({ line, ch: 0 });
+    return { pass, taskStatus: getTaskStatusForLine(editor.getLine(line), line) };
+  }
+
+  // True when a cycled reopen has to ask first; it then writes after a yes. A
+  // reopen with nothing to ask about stays synchronous.
+  deferCycleReopen(editor, path, taskStatus, nextSymbol) {
+    const row = todoGuardReopenRow(path, this.getEditorSnapshotText(editor), taskStatus, nextSymbol);
+    if (!todoGuardReopens(row)) return false;
+    const request = this.todoGuardReopenRequest([row]);
+    const guard = this.agentTodoGuardApi();
+    const review = request && guard ? guard.check(request) : null;
+    if (guard ? review && !review.ask : request && !this.todoGuardRequestMayAsk(request)) return false;
+    void this.askBeforeLocalReopen(editor, path, taskStatus, nextSymbol, { openingKeys: TODO_GUARD_CYCLE_KEYS })
+      .then((live) => live && this.applyCycledLocalTask(editor, path, live.taskStatus, nextSymbol))
+      .catch((error) => console.error("Could not reopen the task", error));
+    return true;
+  }
+
+  // Ctrl+Enter on a closed task row reopens its embedded target with it.
+  async askBeforeCheckboxReopen(editor, path, taskStatus, candidate) {
+    const nextSymbol = getNextOpenDoneSymbol(taskStatus);
+    if (nextSymbol !== " ") return { pass: TODO_GUARD_NO_PASS, taskStatus };
+    const target = await this.resolveReopenableTarget(candidate, { editor, activePath: path, originPath: path });
+    return this.askBeforeLocalReopen(editor, path, taskStatus, nextSymbol, { targets: target ? [target] : [] });
+  }
+
+  // A reopened Pomodoro takes its closed linked tasks with it. Targets in the
+  // archive are left out: bob restores those and asks for itself.
+  async askBeforePomodoroReopen(editor, path, pomodoroStatus, candidates, context) {
+    const rows = [todoGuardReopenRow(path, this.getEditorSnapshotText(editor), pomodoroStatus, " ")];
+    for (const candidate of candidates) {
+      const target = await this.resolveReopenableTarget(candidate, context);
+      if (target && !isDoneArchivePath(target.file.path)) rows.push(todoGuardTargetRow(target, " "));
+    }
+    return this.askBeforeReopen(rows);
+  }
+
+  async resolveReopenableTarget(candidate, context) {
+    if (!candidate) return null;
+    try {
+      const target = await this.resolveTranscludedBlockTarget(
+        candidate, context, { taskStatusPredicate: isTranscludedReopenableStatus },
+      );
+      return target && target.file ? target : null;
+    } catch (_error) {
+      return null; // The write resolves it again, and skips it the same way.
+    }
+  }
+
+  // --- Counted cycles ----------------------------------------------------------
+
+  // Every row that a counted cycle is about to write: a task line of this note,
+  // or the `target` of an embed or a dependency link.
+  async cycleRangeRows(
+    activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
+  ) {
+    const rows = [];
+    for (let line = startLine; line <= endLine; line += 1) {
+      if (typeof isLaneSkippedRangeLine === "function" && isLaneSkippedRangeLine(line)) continue;
+      const lineText = String(lines[line] || "");
+      if (cyclerBankLineKind(activePath, lineText) !== null) continue;
+      const taskStatus = getTaskStatusForLine(lineText, line);
+      if (taskStatus) {
+        if (!isCyclableTaskStatus(taskStatus)) continue;
+        if (
+          taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL &&
+          isProjectBlockedResidentTaskInDocument(lines.join("\n"), activePath, line)
+        ) continue;
+        rows.push({ taskStatus, nextSymbol: this.getAdjacentSymbol(taskStatus.symbol, direction), target: null });
+        continue;
+      }
+      if (!context) continue;
+      const linkFromLine = isTaskLinkGestureLine(lineText)
+        ? getTaskBlockLinkTargetFromLine
+        : getTranscludedTaskTargetFromLine;
+      const link = linkFromLine(
+        lineText, activePath, editorLineFor(line), cursor && line === startLine ? cursor.ch : null,
+      );
+      if (!link) continue;
+      let target = null;
+      try {
+        target = await this.resolveTranscludedBlockTarget(
+          link, context, { taskStatusPredicate: isCyclableTaskStatus },
+        );
+      } catch (_error) {
+        target = null;
+      }
+      if (!target || !target.file) continue;
+      rows.push({
+        taskStatus: target.taskStatus,
+        nextSymbol: this.getAdjacentSymbol(target.taskStatus.symbol, direction),
+        target,
+      });
+    }
+    return rows;
+  }
+
+  // Everything a counted cycle asks before its first write: the mail it would
+  // archive, then the TODOs it would send. A no to either leaves every row alone.
+  async confirmCycleRange(
+    editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
+  ) {
+    const rows = await this.cycleRangeRows(
+      activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
+    );
+    const mail = await this.confirmCyclerMailCloseRange(editor, activePath, rows, context);
+    if (!mail || mail.confirmed !== true) return false;
+    const text = lines.join("\n");
+    const pass = await this.askBeforeReopen(rows.map(({ taskStatus, nextSymbol, target }) => (target
+      ? todoGuardTargetRow(target, nextSymbol)
+      : todoGuardReopenRow(activePath, text, taskStatus, nextSymbol))), { openingKeys: TODO_GUARD_CYCLE_KEYS });
+    if (!pass) return false;
+    if (pass === TODO_GUARD_NO_PASS) return true;
+    // The range writes by line number, so any other edit ends it.
+    if (this.getEditorLineTexts(editor).join("\n") !== text) {
+      new Notice(TODO_GUARD_REOPEN_STALE_NOTICE);
+      return false;
+    }
+    if (context) context.reopenPass = pass;
+    return true;
+  }
+
+  // Whether the gesture's pass still covers the task on exactly this line.
+  editorReopenHolds(context, editor, taskStatus, nextSymbol) {
+    const pass = context && context.reopenPass;
+    if (!pass || !todoGuardReopens({ lineText: taskStatus.lineText, nextSymbol })) return true;
+    return this.reopenHolds(pass, editor.getLine(taskStatus.line) !== taskStatus.lineText ? null : todoGuardReopenRow(
+      context.activePath, this.getEditorSnapshotText(editor), taskStatus, nextSymbol,
+    ));
+  }
+
+  // --- Linked, embedded and repeating tasks ------------------------------------
+
+  // Every status write to a linked or embedded task goes through here.
+  async replaceResolvedTranscludedTaskLine(
+    resolvedTarget,
+    context,
+    forcedNextSymbol = null,
+    options = {},
+  ) {
+    // Delegated navigation boundary: a resolved target that is a bank row
+    // never takes a transcluded write.
+    if (this.cyclerBankTransclusionIsBank(resolvedTarget)) {
+      return false;
+    }
+    if (resolvedTarget && this.cyclerReqTargetIsReq(resolvedTarget.sourceText, resolvedTarget.line)) {
+      try {
+        const info = this.cyclerReqInfoForText(resolvedTarget.sourceText, resolvedTarget.line);
+        new Notice(info ? cyclerReqRefuse(info, "transclusion") : CYCLER_REQ_LANE_COPY);
+      } catch (error) {}
+      return false;
+    }
+    const mail = await this.confirmCyclerMailCloseForResolvedWrite(
+      resolvedTarget, context, forcedNextSymbol,
+    );
+    if (!mail || mail.confirmed !== true) return false;
+    const row = todoGuardTargetRow(
+      resolvedTarget, forcedNextSymbol || getNextOpenDoneSymbol(resolvedTarget.taskStatus),
+    );
+    let write = options;
+    if (todoGuardReopens(row)) {
+      const reopenPass = (context && context.reopenPass) ||
+        await this.askBeforeReopen([row], { openingKeys: options.openingKeys });
+      if (!reopenPass) return false;
+      write = { ...options, reopenPass };
+    }
+    const recurring = await this.cyclerRunRecurringTranscludedWrite(
+      resolvedTarget, context, forcedNextSymbol, write,
+    );
+    if (recurring.handled) return recurring.wrote;
+    // Write through the editor only when the resolved task lives in the active
+    // note; all other source notes are written through the vault.
+    if (this.fileMatchesPath(resolvedTarget.file, context && context.activePath)) {
+      const editor = context && context.editor;
+      if (write.reopenPass && editor) this.followReopenedTarget(resolvedTarget, editor);
+      const replacedInEditor = this.replaceResolvedTranscludedTaskLineInEditor(
+        resolvedTarget,
+        editor,
+        forcedNextSymbol,
+        write,
+      );
+      // The vault copy can be older than an editor that no longer matches the
+      // answer, so a refused reopen ends here.
+      if (replacedInEditor || (write.reopenPass && editor)) {
+        return replacedInEditor;
+      }
+    }
+
+    return this.replaceResolvedTranscludedTaskLineInVault(
+      resolvedTarget,
+      forcedNextSymbol,
+      write,
+    );
+  }
+
+  // The settle of an earlier tap can move the target while the card is open.
+  followReopenedTarget(target, editor) {
+    const sourceText = this.getEditorSnapshotText(editor);
+    const line = this.resolveLiveTranscludedCloseLine(sourceText, target.blockId, target.line);
+    if (!Number.isInteger(line) || line === target.line) return;
+    Object.assign(target, { line, sourceText, taskStatus: { ...target.taskStatus, line } });
+  }
+
+  // The last check before a target's line is replaced in `text`.
+  targetReopenHolds(target, options, text, line, lineText) {
+    const pass = options && options.reopenPass;
+    return !pass || this.reopenHolds(
+      pass, todoGuardReopenRow(target.file.path, text, { line, lineText }, " "),
+    );
+  }
+
+  // Where a repeating task's reopen may write: its line and, for a tagged one,
+  // the exact note text the answer covers. Null when the task stays closed.
+  async recurringReopenPlace(editor, file, taskStatus, { sourceText, reopenPass, openingKeys } = {}) {
+    if (!todoGuardReopens({ lineText: taskStatus.lineText, nextSymbol: " " })) return { line: taskStatus.line };
+    const read = async () => (editor
+      ? this.getEditorSnapshotText(editor)
+      : typeof sourceText === "string" ? sourceText : String(await this.app.vault.read(file)));
+    const row = todoGuardReopenRow(file && file.path, await read(), taskStatus, " ");
+    const pass = reopenPass ||
+      await this.askBeforeReopen([row], { openingKeys: openingKeys || TODO_GUARD_CYCLE_KEYS });
+    if (!pass) return null;
+    const expected = editor ? this.getEditorSnapshotText(editor) : row.text;
+    const line = this.reopenLineNow(pass, row, expected);
+    return line === null ? null : { line, expected };
+  }
+
+  // --- Reopens that bob plans ----------------------------------------------------
+
+  // Runs `run(digest)`, first without a digest. When bob has to ask, it refuses
+  // with its report; the card shows that report, and only a yes runs bob again,
+  // with the report's digest. bob asks again if the task changed meanwhile.
+  // `kept` marks a result that needs no further notice.
+  async reopenThroughBob(run, openingKeys) {
+    let result = await run(null);
+    while (result && result.ok !== true && result.agentTodo) {
+      const guard = this.agentTodoGuardApi();
+      if (!guard) {
+        this.showTodoGuardMissing();
+        return { ...result, kept: true };
+      }
+      const { confirmed, asked, digest } = await guard.confirmReport(
+        result.agentTodo, { gesture: "reopen", openingKeys },
+      );
+      if (!asked) return result;
+      if (!confirmed) return { ...result, kept: true };
+      result = await run(digest);
+    }
+    return result;
   }
 }
 // ---- src/145-plugin-cycle-settle.js ----
@@ -32353,6 +32762,11 @@ class TaskStatusCyclerCycleSettleMixin {
         // Fall through to the local write on helper failure.
       }
     }
+    if (this.deferCycleReopen(editor, activePath, taskStatus, nextSymbol)) return true;
+    return this.applyCycledLocalTask(editor, activePath, taskStatus, nextSymbol);
+  }
+
+  applyCycledLocalTask(editor, cyclePath, taskStatus, nextSymbol) {
     let rescueSource = null;
     let rescueBlockId = null;
     try {
@@ -32378,7 +32792,7 @@ class TaskStatusCyclerCycleSettleMixin {
     });
     if (wrote && taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL && nextSymbol !== "-") {
       this.applyBlockedStatusRetirementInEditor(editor, taskStatus.line, this.getTaskLogStamp());
-      void this.recoverProjectResidentsAfterPrjUnblock(editor, activePath);
+      void this.recoverProjectResidentsAfterPrjUnblock(editor, cyclePath);
     }
     // A cycle into Done joins the existing recover-and-link pass; a cycle into
     // Cancelled recovers only. Neither transition settles through the
@@ -32636,7 +33050,9 @@ class TaskStatusCyclerProjectLifecycleMixin {
       return { ok: false, code: (capability && capability.code) || "unsupported", capability, project, fallback: true };
     }
     try {
-      return await api.reopen(activePath);
+      return await this.reopenThroughBob((digest) => (digest
+        ? api.reopen(activePath, { agentTodos: digest })
+        : api.reopen(activePath)), TODO_GUARD_CYCLE_KEYS);
     } catch (_error) {
       return { ok: false, code: "failed", project };
     }
@@ -32694,12 +33110,17 @@ class TaskStatusCyclerProjectLifecycleMixin {
           cyclerShowNoticeText(cyclerFormatReopenNotice(result.report));
           return;
         }
+        if (result && result.kept) return;
         if (result && result.fallback) {
-          const wrote = this.setActiveCheckboxStatus(editor, taskStatus, nextSymbol, {
+          const live = await this.askBeforeLocalReopen(
+            editor, activePath, taskStatus, nextSymbol, { openingKeys: TODO_GUARD_CYCLE_KEYS },
+          );
+          if (!live) return;
+          const wrote = this.setActiveCheckboxStatus(editor, live.taskStatus, nextSymbol, {
             settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
           });
           if (wrote) {
-            const identity = this.taskSettleIdentityAtEditorLine(editor, taskStatus.line);
+            const identity = this.taskSettleIdentityAtEditorLine(editor, live.taskStatus.line);
             if (identity) this.scheduleTaskCycleSettle(editor, activePath, identity);
           }
           const project = (result && result.project) || cyclerProjectBasename(activePath);
@@ -33360,8 +33781,8 @@ class TaskStatusCyclerCommandsMixin {
     // Blocked will insert a Schedule Log entry. Recorded in snapshot
     // coordinates so editor writes for later lines in the range can be
     // mapped through the resulting offset before any of those insertions
-    // actually happen: a task's own entry lands inside its child block,
-    // which can sit below a nested child task the loop has not visited yet.
+    // actually happen: a task's own entry lands inside its child block, which
+    // can sit below an unvisited nested task. A negative one is a removed line.
     const todayDateString = this.getScheduleLogDateString();
     const rangeStampText = this.getTaskLogStamp();
     const insertionPositions = [];
@@ -33376,12 +33797,12 @@ class TaskStatusCyclerCommandsMixin {
     }
 
     const editorLineFor = (snapshotLine) => snapshotLine +
-      insertionPositions.filter((position) => position <= snapshotLine).length;
+      insertionPositions.reduce((shift, at) => shift + (Math.abs(at) <= snapshotLine ? Math.sign(at) : 0), 0);
 
-    const mail = await this.confirmCyclerMailCloseRange(
+    const confirmed = await this.confirmCycleRange(
       editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
     );
-    if (!mail || mail.confirmed !== true) return false;
+    if (!confirmed) return false;
 
     for (let line = startLine; line <= endLine; line += 1) {
       if (isLaneSkippedRangeLine(line)) {
@@ -33418,11 +33839,11 @@ class TaskStatusCyclerCommandsMixin {
         }
 
         const nextSymbol = this.getAdjacentSymbol(taskStatus.symbol, direction);
-        if (!nextSymbol) {
+        const mappedTaskStatus = line === startLine ? taskStatus : { ...taskStatus, line: editorLineFor(line) };
+        if (!nextSymbol || !this.editorReopenHolds(context, editor, mappedTaskStatus, nextSymbol)) {
           continue;
         }
 
-        const mappedTaskStatus = line === startLine ? taskStatus : { ...taskStatus, line: editorLineFor(line) };
         let wrote;
         const recurringCycle = isRecurringTaskLine(taskStatus.lineText)
           ? await this.cyclerRunRecurringRangeCycle(
@@ -33431,7 +33852,7 @@ class TaskStatusCyclerCommandsMixin {
             mappedTaskStatus,
             nextSymbol,
             line,
-            insertionPositions,
+            insertionPositions, context,
           )
           : null;
         if (recurringCycle && recurringCycle.handled) {
@@ -34302,6 +34723,12 @@ class TaskStatusCyclerCompletionMixin {
     }
 
     if (!(await this.prepareCtrlEnterTookClose(editor, activeFile, taskStatus, transclusionCandidate, options, closing))) return false;
+    if (!closing) {
+      const reopen = await this.askBeforeCheckboxReopen(editor, activePath, taskStatus, transclusionCandidate);
+      if (!reopen) return false;
+      taskStatus = reopen.taskStatus;
+      options.reopenPass = reopen.pass;
+    }
 
     const propagateSettleIdentity = closing
       ? this.closeSettleSnapshotForTaskStatus(taskStatus)
@@ -34402,6 +34829,7 @@ class TaskStatusCyclerCompletionMixin {
       ...(options && typeof options.mailCloseConfirmed === "string"
         ? { mailCloseConfirmed: options.mailCloseConfirmed }
         : {}),
+      reopenPass: options && options.reopenPass,
     };
     let resolvedTarget;
     try {
@@ -34460,36 +34888,6 @@ class TaskStatusCyclerCompletionMixin {
     }
 
     return this.reopenResolvedTranscludedTaskTarget(resolvedTarget, context);
-  }
-
-  async reopenResolvedTranscludedTaskTarget(resolvedTarget, context) {
-    if (!resolvedTarget || !resolvedTarget.file) {
-      return { resolved: false, changed: false };
-    }
-    if (!isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
-      return { resolved: true, changed: false };
-    }
-    if (isDoneArchivePath(resolvedTarget.file.path)) {
-      const archivedResult = await this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
-      if (archivedResult && archivedResult.changed) {
-        await this.showMovedDependentsReopenNotice(resolvedTarget, context);
-      }
-      return archivedResult;
-    }
-
-    const changed = await this.replaceResolvedTranscludedTaskLine(
-      resolvedTarget,
-      context,
-      " ",
-      { forcedStatusPredicate: isTranscludedReopenableStatus },
-    );
-    if (changed) {
-      const identity = { path: resolvedTarget.file.path, blockId: resolvedTarget.blockId };
-      if (context.ctrlEnterLink) await this.takeBackCtrlEnterTookReceipt(identity, identity.path);
-      await this.restoreReopenedTaskReferences([identity], context);
-      await this.showMovedDependentsReopenNotice(resolvedTarget, context);
-    }
-    return { resolved: true, changed };
   }
 
   async cycleResolvedTranscludedTaskLink(candidate, context, direction) {
@@ -34583,6 +34981,7 @@ class TaskStatusCyclerCompletionMixin {
         allowAnyStatus: true,
         settlePolicy: TASK_SETTLE_WRITE_POLICY.deferred,
         settleNonEditor: true,
+        openingKeys: TODO_GUARD_CYCLE_KEYS,
       },
     );
 
@@ -35086,8 +35485,9 @@ function cyclerFirstLine(text) {
 // Pure `bob task restore` argv for one archived task: offline like the
 // plugins' other bob write calls, reopened, machine-readable. The source is
 // the archive path and the task rides `-b` without its leading `^`, per
-// `bob task restore --help`.
-function cyclerRestoreArchiveArgs(archivePath, blockId) {
+// `bob task restore --help`. `digest` is the approval of a TODO report that
+// an earlier run refused with.
+function cyclerRestoreArchiveArgs(archivePath, blockId, digest = null) {
   return [
     "task",
     "restore",
@@ -35098,6 +35498,7 @@ function cyclerRestoreArchiveArgs(archivePath, blockId) {
     String(archivePath || ""),
     "-b",
     String(blockId || "").replace(/^\^/, ""),
+    ...(digest ? ["-A", String(digest)] : []),
   ];
 }
 
@@ -35149,6 +35550,7 @@ function cyclerDecodeRestoreReport(stdout, stderr, blockId) {
           : `${label} reported an error.`,
       detail: cyclerFirstLine(stderr),
       error,
+      agentTodo: body.agent_todo || null,
     };
   }
   const moves = Array.isArray(body.moves) ? body.moves : [];
@@ -35178,12 +35580,43 @@ function cyclerDecodeRestoreReport(stdout, stderr, blockId) {
 }
 
 class TaskStatusCyclerCompletionRestoreMixin {
+  async reopenResolvedTranscludedTaskTarget(resolvedTarget, context) {
+    if (!resolvedTarget || !resolvedTarget.file) {
+      return { resolved: false, changed: false };
+    }
+    if (!isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
+      return { resolved: true, changed: false };
+    }
+    if (isDoneArchivePath(resolvedTarget.file.path)) {
+      const archivedResult = await this.reopenArchivedTranscludedTaskTarget(resolvedTarget, context);
+      if (archivedResult && archivedResult.changed) {
+        await this.showMovedDependentsReopenNotice(resolvedTarget, context);
+      }
+      return archivedResult;
+    }
+
+    const changed = await this.replaceResolvedTranscludedTaskLine(
+      resolvedTarget,
+      context,
+      " ",
+      { forcedStatusPredicate: isTranscludedReopenableStatus },
+    );
+    if (changed) {
+      const identity = { path: resolvedTarget.file.path, blockId: resolvedTarget.blockId };
+      if (context.ctrlEnterLink) await this.takeBackCtrlEnterTookReceipt(identity, identity.path);
+      await this.restoreReopenedTaskReferences([identity], context);
+      await this.showMovedDependentsReopenNotice(resolvedTarget, context);
+    }
+    return { resolved: true, changed };
+  }
+
   // Archived-target reopen (done-archive phase plugins, plugin_reopen =
   // restore): an open task must never be left inside done/, so a done/
   // target is restored to its bound source with `bob task restore -r`
   // instead of being reopened in place. Callers unstrike the link on
   // `changed` exactly as they do for today's reopen. On failure the
-  // archived task stays closed and the Notice carries bob's message.
+  // archived task stays closed and the Notice carries bob's message. A tagged
+  // task with TODOs is reopened only after a yes to bob's report.
   async reopenArchivedTranscludedTaskTarget(resolvedTarget, context) {
     const archivePath = resolvedTarget.file.path;
     const blockId = String(resolvedTarget.blockId || "").replace(/^\^/, "");
@@ -35195,7 +35628,10 @@ class TaskStatusCyclerCompletionRestoreMixin {
     }
     let result = null;
     try {
-      result = await this.spawnBobTaskRestore(archivePath, blockId, context);
+      result = await this.reopenThroughBob(
+        (digest) => this.spawnBobTaskRestore(archivePath, blockId, context, digest),
+        TODO_GUARD_TOGGLE_KEYS,
+      );
     } catch (error) {
       result = {
         ok: false,
@@ -35205,6 +35641,7 @@ class TaskStatusCyclerCompletionRestoreMixin {
             : "bob task restore failed to run.",
       };
     }
+    if (result && result.kept) return { resolved: true, changed: false };
     if (!result || !result.ok) {
       new Notice(
         result && result.message
@@ -35225,8 +35662,8 @@ class TaskStatusCyclerCompletionRestoreMixin {
   // 236-plugin-stats-data.js. Like the plugins' other bob write calls this
   // passes `-o` (offline): it keeps the lock and the scoped local commit
   // while skipping both sync cycles. Never throws.
-  async spawnBobTaskRestore(archivePath, blockId, context) {
-    const args = cyclerRestoreArchiveArgs(archivePath, blockId);
+  async spawnBobTaskRestore(archivePath, blockId, context, digest = null) {
+    const args = cyclerRestoreArchiveArgs(archivePath, blockId, digest);
     let execFile =
       context && typeof context.bobExecFile === "function"
         ? context.bobExecFile
@@ -37720,6 +38157,11 @@ class TaskStatusCyclerPomodoroMixin {
       activePath: sourcePath,
       originPath: sourcePath,
     };
+    const reopenPass = await this.askBeforePomodoroReopen(
+      editor, sourcePath, pomodoroStatus, candidates, targetContext,
+    );
+    if (!reopenPass) return false;
+    targetContext.reopenPass = reopenPass;
     const seen = new Set();
 
     for (const candidate of candidates) {
@@ -37754,7 +38196,10 @@ class TaskStatusCyclerPomodoroMixin {
       currentLineText,
       context.pomodoroLine,
     );
-    if (!isTranscludedReopenableStatus(currentPomodoroStatus)) {
+    if (
+      !isTranscludedReopenableStatus(currentPomodoroStatus) ||
+      !this.editorReopenHolds(targetContext, editor, currentPomodoroStatus, " ")
+    ) {
       return false;
     }
     const pomodoroIdentity = closedTaskIdentity(
@@ -39463,10 +39908,12 @@ class TaskStatusCyclerTaskRecurCloseMixin {
       this.cyclerShowRecurringNotice(CYCLER_RECURRING_UNAVAILABLE, options);
       return { ok: false, code: "recurring_unavailable", message: CYCLER_RECURRING_UNAVAILABLE };
     }
+    const place = await this.recurringReopenPlace(editor, file, taskStatus, options);
+    if (!place) return { ok: false, code: "agent_todo_kept" };
     const result = await api.commitReopenReversal({
       editor,
       file,
-      line: taskStatus.line,
+      ...place,
       clock: this.cyclerRecurringCommitClock(),
     });
     if (!result || result.ok !== true) {
@@ -39514,20 +39961,20 @@ class TaskStatusCyclerTaskRecurCloseMixin {
   }
 
   async cyclerRunRecurringRangeCycle(
-    editor, file, taskStatus, nextSymbol, snapshotLine, insertionPositions,
+    editor, file, taskStatus, nextSymbol, snapshotLine, insertionPositions, context = null,
   ) {
     const beforeLineCount = this.getEditorLineCount(editor);
     const cycle = await this.cyclerRunRecurringCycle(
-      editor, file, taskStatus, nextSymbol, { deferFinalize: true },
+      editor, file, taskStatus, nextSymbol,
+      { deferFinalize: true, reopenPass: context && context.reopenPass },
     );
     if (!cycle || !cycle.handled) return { handled: false, wrote: false };
-    if (cycle.wrote && cycle.action === "done") {
-      // Recipe and chain rows can also move or be inserted; map by the full
-      // document delta, not only the closed row's new index.
-      const addedLines = Math.max(0, this.getEditorLineCount(editor) - beforeLineCount);
-      for (let extra = 0; extra < addedLines; extra += 1) {
-        insertionPositions.push(snapshotLine + 1);
-      }
+    if (cycle.wrote) {
+      // Recipe and chain rows can also move or be inserted, and a reopen takes
+      // the next occurrence away again; map by the full document delta, not
+      // only the row's new index.
+      const shift = this.getEditorLineCount(editor) - beforeLineCount;
+      insertionPositions.push(...Array(Math.abs(shift)).fill(Math.sign(shift) * (snapshotLine + 1)));
     }
     return { handled: true, wrote: cycle.wrote === true };
   }
@@ -39540,7 +39987,8 @@ class TaskStatusCyclerTaskRecurCloseMixin {
       ? context && context.editor
       : null;
     const cycle = await this.cyclerRunRecurringCycle(
-      editor, target.file, status, nextSymbol, { ...options, deferFinalize: true },
+      editor, target.file, status, nextSymbol,
+      { ...options, sourceText: target.sourceText, deferFinalize: true },
     );
     return { handled: cycle.handled === true, wrote: cycle.wrote === true };
   }
@@ -40476,61 +40924,14 @@ class TaskStatusCyclerMailCloseMixin {
     return true;
   }
 
-  async collectCyclerMailCloseRangeTargets(
-    editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
-  ) {
-    const targets = [];
-    for (let line = startLine; line <= endLine; line += 1) {
-      if (typeof isLaneSkippedRangeLine === "function" && isLaneSkippedRangeLine(line)) continue;
-      const lineText = String(lines[line] || "");
-      if (cyclerBankLineKind(activePath, lineText) !== null) continue;
-      const taskStatus = getTaskStatusForLine(lineText, line);
-      if (taskStatus) {
-        if (!isCyclableTaskStatus(taskStatus)) continue;
-        if (
-          taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL &&
-          isProjectBlockedResidentTaskInDocument(lines.join("\n"), activePath, line)
-        ) continue;
-        const nextSymbol = this.getAdjacentSymbol(taskStatus.symbol, direction);
-        if (!cyclerMailCloseIsClose(taskStatus.symbol, nextSymbol)) continue;
-        const target = this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, nextSymbol);
-        if (target) targets.push(target);
-        continue;
-      }
-      if (!context) continue;
-      const target = isTaskLinkGestureLine(lineText)
-        ? getTaskBlockLinkTargetFromLine(
-            lineText, activePath, editorLineFor(line),
-            cursor && line === startLine ? cursor.ch : null,
-          )
-        : getTranscludedTaskTargetFromLine(
-            lineText, activePath, editorLineFor(line),
-            cursor && line === startLine ? cursor.ch : null,
-          );
-      if (!target) continue;
-      let resolvedTarget = null;
-      try {
-        resolvedTarget = await this.resolveTranscludedBlockTarget(
-          target, context, { taskStatusPredicate: isCyclableTaskStatus },
-        );
-      } catch (_error) {
-        resolvedTarget = null;
-      }
-      if (!resolvedTarget || !resolvedTarget.file) continue;
-      const targetNext = this.getAdjacentSymbol(resolvedTarget.taskStatus.symbol, direction);
-      if (!cyclerMailCloseIsClose(resolvedTarget.taskStatus.symbol, targetNext)) continue;
-      const mailTarget = this.cyclerMailCloseTargetFromResolved(resolvedTarget, targetNext);
-      if (mailTarget) targets.push(mailTarget);
-    }
-    return targets;
-  }
-
-  async confirmCyclerMailCloseRange(
-    editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
-  ) {
-    const targets = await this.collectCyclerMailCloseRangeTargets(
-      editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
-    );
+  // `rows` come from `cycleRangeRows`.
+  async confirmCyclerMailCloseRange(editor, activePath, rows, context) {
+    const targets = rows
+      .filter(({ taskStatus, nextSymbol }) => cyclerMailCloseIsClose(taskStatus.symbol, nextSymbol))
+      .map(({ taskStatus, nextSymbol, target }) => (target
+        ? this.cyclerMailCloseTargetFromResolved(target, nextSymbol)
+        : this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, nextSymbol)))
+      .filter(Boolean);
     return this.confirmCyclerMailCloseIfNeeded(targets, context);
   }
 
@@ -41307,53 +41708,6 @@ class TaskStatusCyclerTargetsMixin {
     }
   }
 
-  async replaceResolvedTranscludedTaskLine(
-    resolvedTarget,
-    context,
-    forcedNextSymbol = null,
-    options = {},
-  ) {
-    // Delegated navigation boundary: a resolved target that is a bank row
-    // never takes a transcluded write.
-    if (this.cyclerBankTransclusionIsBank(resolvedTarget)) {
-      return false;
-    }
-    if (resolvedTarget && this.cyclerReqTargetIsReq(resolvedTarget.sourceText, resolvedTarget.line)) {
-      try {
-        const info = this.cyclerReqInfoForText(resolvedTarget.sourceText, resolvedTarget.line);
-        new Notice(info ? cyclerReqRefuse(info, "transclusion") : CYCLER_REQ_LANE_COPY);
-      } catch (error) {}
-      return false;
-    }
-    const mail = await this.confirmCyclerMailCloseForResolvedWrite(
-      resolvedTarget, context, forcedNextSymbol,
-    );
-    if (!mail || mail.confirmed !== true) return false;
-    const recurring = await this.cyclerRunRecurringTranscludedWrite(
-      resolvedTarget, context, forcedNextSymbol, options,
-    );
-    if (recurring.handled) return recurring.wrote;
-    // Write through the editor only when the resolved task lives in the active
-    // note; all other source notes are written through the vault.
-    if (this.fileMatchesPath(resolvedTarget.file, context && context.activePath)) {
-      const replacedInEditor = this.replaceResolvedTranscludedTaskLineInEditor(
-        resolvedTarget,
-        context && context.editor,
-        forcedNextSymbol,
-        options,
-      );
-      if (replacedInEditor) {
-        return true;
-      }
-    }
-
-    return this.replaceResolvedTranscludedTaskLineInVault(
-      resolvedTarget,
-      forcedNextSymbol,
-      options,
-    );
-  }
-
   replaceResolvedTranscludedTaskLineInEditor(
     resolvedTarget,
     editor,
@@ -41379,6 +41733,11 @@ class TaskStatusCyclerTargetsMixin {
         : options,
     );
     if (nextLineText === null || nextLineText === currentLineText) {
+      return false;
+    }
+    if (!this.targetReopenHolds(
+      resolvedTarget, options, this.getEditorSnapshotText(editor), resolvedTarget.line, currentLineText,
+    )) {
       return false;
     }
 
@@ -41463,6 +41822,9 @@ class TaskStatusCyclerTargetsMixin {
           : options,
       );
       if (nextLineText === null || nextLineText === currentLineText) {
+        return sourceText;
+      }
+      if (!this.targetReopenHolds(resolvedTarget, options, sourceText, liveLine, currentLineText)) {
         return sourceText;
       }
 
@@ -51962,6 +52324,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerCloseSettleMixin,
   TaskStatusCyclerStructureSettleMixin,
   TaskStatusCyclerAgentTodoGuardMixin,
+  TaskStatusCyclerAgentTodoReopenMixin,
   TaskStatusCyclerCycleSettleMixin,
   TaskStatusCyclerProjectLifecycleMixin,
   TaskStatusCyclerCommandsMixin,

@@ -14,6 +14,7 @@ test("project lifecycle args select preview, cancel, reopen, and settle modes", 
   assert.deepEqual(helpers.projectLifecycleArgs("cancel", "--strange", { reason: "because -x" }), ["projects", "cancel", "-o", "-f", "json", "-r", "because -x", "--", "--strange"]);
   assert.deepEqual(helpers.projectLifecycleArgs("reopen", "p", { dryRun: true }), ["projects", "reopen", "-d", "-f", "json", "--", "p"]);
   assert.deepEqual(helpers.projectLifecycleArgs("reopen", "p"), ["projects", "reopen", "-o", "-f", "json", "--", "p"]);
+  assert.deepEqual(helpers.projectLifecycleArgs("reopen", "p", { agentTodos: "ab12cd34ef56" }), ["projects", "reopen", "-o", "-A", "ab12cd34ef56", "-f", "json", "--", "p"]);
   assert.deepEqual(helpers.projectLifecycleArgs("sync"), ["projects", "sync", "-o", "-f", "json"]);
   assert.equal(helpers.projectLifecycleArgs("preview", "  "), null);
 });
@@ -23,6 +24,11 @@ test("project lifecycle decoder preserves bob reports and maps refusals", () => 
   const refused = helpers.projectLifecycleDecodeReport(JSON.stringify(report({ ok: false, refusal: { code: "project_missing", message: "missing", hint: "choose another" } })), "");
   assert.equal(refused.code, "project_missing");
   assert.equal(refused.detail, "choose another");
+  assert.equal(refused.agentTodo, null);
+  const asked = { digest: "ab12cd34ef56", title: "Reopen #agent task with 1 TODO?" };
+  assert.deepEqual(helpers.projectLifecycleDecodeReport(JSON.stringify(report({
+    ok: false, refusal: { code: "agent_todo_confirmation_required", message: "confirm" }, agent_todo: asked,
+  })), "").agentTodo, asked, "the report a caller shows before it runs bob again");
   assert.equal(helpers.projectLifecycleDecodeReport("not json", "update bob").code, "unsupported");
   assert.equal(helpers.projectLifecycleDecodeReport(JSON.stringify(report({ schema_version: 2 })), "").code, "bad-version");
   assert.equal(helpers.projectLifecycleDecodeHelp("Usage: bob projects cancel", "", 0).ok, true);

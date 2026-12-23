@@ -75,6 +75,14 @@ test("restore argv is offline, reopened, JSON, with the archive source and -b id
   ]);
 });
 
+test("an approved TODO report adds its digest to the restore", () => {
+  const plain = helpers.cyclerRestoreArchiveArgs("done/work_done.md", "abc123");
+  assert.deepEqual(
+    helpers.cyclerRestoreArchiveArgs("done/work_done.md", "abc123", "ab12cd34ef56"),
+    [...plain, "-A", "ab12cd34ef56"],
+  );
+});
+
 test("decoder resolves the restored identity from the reported move", () => {
   const decoded = helpers.cyclerDecodeRestoreReport(
     successStdout(),

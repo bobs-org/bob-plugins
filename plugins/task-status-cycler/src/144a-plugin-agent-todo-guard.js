@@ -100,9 +100,10 @@ class TaskStatusCyclerAgentTodoGuardMixin {
     return write() ? "written" : "stale";
   }
 
-  showTodoGuardMissing(retry) {
-    const notice = new Notice(TODO_GUARD_MISSING_NOTICE, 0);
-    if (!notice.noticeEl || typeof notice.noticeEl.createEl !== "function") return;
+  // Stays up with a "Try again" button when the caller can repeat its write.
+  showTodoGuardMissing(retry = null) {
+    const notice = retry ? new Notice(TODO_GUARD_MISSING_NOTICE, 0) : new Notice(TODO_GUARD_MISSING_NOTICE);
+    if (!retry || !notice.noticeEl || typeof notice.noticeEl.createEl !== "function") return;
     const button = notice.noticeEl.createEl("button", { text: "Try again", cls: "bob-copy-chip" });
     button.type = "button";
     button.addEventListener("click", () => {

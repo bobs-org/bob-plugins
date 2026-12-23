@@ -292,10 +292,15 @@ function agentTodoReview(request, read) {
 }
 
 // Whether an approval still covers a write, note by note. A new, changed or
-// removed marker, another task, or a note nobody reviewed all say no.
-function agentTodoEvidenceHolds(approved, current) {
+// removed marker, another task, or a note nobody reviewed all say no. A gesture
+// that writes its tasks one at a time checks a `partial` set: every task has to
+// be one of the approved ones, and the others may still be waiting or done.
+function agentTodoEvidenceHolds(approved, current, partial = false) {
   for (const [path, rows] of current) {
-    if (approved.get(path) !== rows) return false;
+    if (approved.get(path) === rows) continue;
+    if (!partial) return false;
+    const covered = new Set(JSON.parse(approved.get(path) || "[]").map((row) => JSON.stringify(row)));
+    if (!JSON.parse(rows).every((row) => covered.has(JSON.stringify(row)))) return false;
   }
   return true;
 }

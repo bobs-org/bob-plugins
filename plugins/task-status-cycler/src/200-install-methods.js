@@ -35,6 +35,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerCloseSettleMixin,
   TaskStatusCyclerStructureSettleMixin,
   TaskStatusCyclerAgentTodoGuardMixin,
+  TaskStatusCyclerAgentTodoReopenMixin,
   TaskStatusCyclerCycleSettleMixin,
   TaskStatusCyclerProjectLifecycleMixin,
   TaskStatusCyclerCommandsMixin,

@@ -28,6 +28,8 @@ function projectLifecycleDecodeReport(stdout, stderr) {
       detail: String(error.hint || refusal.hint || statsFirstLine(stderr) || ""),
       error: body.error,
       refusal: body.refusal,
+      // bob's report on a reopen that needs a yes; its digest goes back as `agentTodos`.
+      agentTodo: body.agent_todo || null,
     };
   }
   return { ok: true, report: body };
@@ -62,6 +64,7 @@ function projectLifecycleArgs(action, path, options = {}) {
     const args = ["projects", "reopen"];
     if (input.dryRun === true) args.push("-d");
     else args.push("-o");
+    if (input.agentTodos) args.push("-A", String(input.agentTodos));
     args.push("-f", "json", ...positionals);
     return args;
   }

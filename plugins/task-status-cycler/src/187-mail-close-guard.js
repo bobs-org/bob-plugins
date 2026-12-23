@@ -535,61 +535,14 @@ class TaskStatusCyclerMailCloseMixin {
     return true;
   }
 
-  async collectCyclerMailCloseRangeTargets(
-    editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
-  ) {
-    const targets = [];
-    for (let line = startLine; line <= endLine; line += 1) {
-      if (typeof isLaneSkippedRangeLine === "function" && isLaneSkippedRangeLine(line)) continue;
-      const lineText = String(lines[line] || "");
-      if (cyclerBankLineKind(activePath, lineText) !== null) continue;
-      const taskStatus = getTaskStatusForLine(lineText, line);
-      if (taskStatus) {
-        if (!isCyclableTaskStatus(taskStatus)) continue;
-        if (
-          taskStatus.symbol === BLOCKED_TASK_STATUS_SYMBOL &&
-          isProjectBlockedResidentTaskInDocument(lines.join("\n"), activePath, line)
-        ) continue;
-        const nextSymbol = this.getAdjacentSymbol(taskStatus.symbol, direction);
-        if (!cyclerMailCloseIsClose(taskStatus.symbol, nextSymbol)) continue;
-        const target = this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, nextSymbol);
-        if (target) targets.push(target);
-        continue;
-      }
-      if (!context) continue;
-      const target = isTaskLinkGestureLine(lineText)
-        ? getTaskBlockLinkTargetFromLine(
-            lineText, activePath, editorLineFor(line),
-            cursor && line === startLine ? cursor.ch : null,
-          )
-        : getTranscludedTaskTargetFromLine(
-            lineText, activePath, editorLineFor(line),
-            cursor && line === startLine ? cursor.ch : null,
-          );
-      if (!target) continue;
-      let resolvedTarget = null;
-      try {
-        resolvedTarget = await this.resolveTranscludedBlockTarget(
-          target, context, { taskStatusPredicate: isCyclableTaskStatus },
-        );
-      } catch (_error) {
-        resolvedTarget = null;
-      }
-      if (!resolvedTarget || !resolvedTarget.file) continue;
-      const targetNext = this.getAdjacentSymbol(resolvedTarget.taskStatus.symbol, direction);
-      if (!cyclerMailCloseIsClose(resolvedTarget.taskStatus.symbol, targetNext)) continue;
-      const mailTarget = this.cyclerMailCloseTargetFromResolved(resolvedTarget, targetNext);
-      if (mailTarget) targets.push(mailTarget);
-    }
-    return targets;
-  }
-
-  async confirmCyclerMailCloseRange(
-    editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
-  ) {
-    const targets = await this.collectCyclerMailCloseRangeTargets(
-      editor, activePath, lines, startLine, endLine, direction, context, editorLineFor, cursor, isLaneSkippedRangeLine,
-    );
+  // `rows` come from `cycleRangeRows`.
+  async confirmCyclerMailCloseRange(editor, activePath, rows, context) {
+    const targets = rows
+      .filter(({ taskStatus, nextSymbol }) => cyclerMailCloseIsClose(taskStatus.symbol, nextSymbol))
+      .map(({ taskStatus, nextSymbol, target }) => (target
+        ? this.cyclerMailCloseTargetFromResolved(target, nextSymbol)
+        : this.cyclerMailCloseTargetFromEditor(editor, activePath, taskStatus, nextSymbol)))
+      .filter(Boolean);
     return this.confirmCyclerMailCloseIfNeeded(targets, context);
   }
 

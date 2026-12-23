@@ -1,4 +1,4 @@
-// `api.agentTodoGuard` v1: review, ask, then recheck inside the write. The
+// `api.agentTodoGuard` v2: review, ask, then recheck inside the write. The
 // order matters. `confirm` answers for the texts it was given; `verify` runs
 // synchronously on the exact bytes about to land and says whether that answer
 // still covers them.
@@ -61,12 +61,12 @@ async function agentTodoConfirm(app, request, options = {}) {
   return { confirmed: true, asked: true, approval: agentTodoApprove(review.evidence) };
 }
 
-function agentTodoVerify(app, approval, request, read) {
+function agentTodoVerify(app, approval, request, { read, partial } = {}) {
   try {
     const approved = approval ? AGENT_TODO_APPROVALS.get(approval) : null;
     if (!approved) return false;
     const { evidence } = agentTodoReview(request, read || agentTodoReaderForApp(app));
-    return agentTodoEvidenceHolds(approved, evidence);
+    return agentTodoEvidenceHolds(approved, evidence, partial === true);
   } catch (_error) {
     return false;
   }
@@ -75,7 +75,7 @@ function agentTodoVerify(app, approval, request, read) {
 function createAgentTodoGuardApi(plugin) {
   const appOf = () => (plugin && plugin.app) || null;
   return Object.freeze({
-    version: 1,
+    version: 2,
     check(request) {
       try {
         const { evidence: _evidence, ...review } = agentTodoReview(request, agentTodoReaderForApp(appOf()));
@@ -95,8 +95,9 @@ function createAgentTodoGuardApi(plugin) {
       const confirmed = await agentTodoAsk(appOf(), review, { openingKeys });
       return { confirmed, asked: true, digest: confirmed ? review.digest : null };
     },
-    verify(approval, request) {
-      return agentTodoVerify(appOf(), approval, request);
+    verify(approval, request, options) {
+      const { partial } = options || {};
+      return agentTodoVerify(appOf(), approval, request, { partial });
     },
   });
 }

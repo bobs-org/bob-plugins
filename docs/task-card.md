@@ -420,6 +420,35 @@ bullet, and the notice offers **Try again**.
 Moving a task that is already tagged, turning a task back into a bullet, and typing
 the tag or `#task` yourself never ask.
 
+### Reopening a tagged task {#reopening}
+
+A closed task shows no TODOs, but reopening it sends its `#agent` request again.
+[Task Status Cycler](task-status-cycler.md) opens the same card, with **Keep closed**
+and **Reopen anyway**, before a tagged task with a TODO leaves Done or Cancelled:
+
+| Gesture | What the card covers |
+| --- | --- |
+| `Alt+]` or `Alt+[`, also on a linked or embedded task | The task |
+| The same keys with a count | Every task the count reopens |
+| `Ctrl+Enter` on a task or its link | The task, and an embedded task that reopens with it |
+| `Ctrl+Enter` on a Done Pomodoro | Every closed task it reopens |
+
+Each gesture asks once. A no leaves every task closed, and so does a note that
+changes while the card is open. A linked task in another note is checked on its
+own: if only its TODOs changed, that task stays closed and the others reopen.
+
+A repeating task takes its steps back from the next occurrence when it reopens, so
+the card counts the TODOs in those steps too.
+
+Bob itself reopens [archived tasks](https://bobs-org.github.io/task-archive/#restore)
+and [cancelled projects](https://bobs-org.github.io/projects/#commands), so the card
+shows what Bob found. An archived task in a Pomodoro therefore gets its own card. If
+the task changes before Bob writes, the card comes back with the new TODOs. The other
+tasks that return with a project don't ask.
+
+Closing a task, moving it between open states, undo, and clicking a checkbox never
+ask. Without Bob Navigation Hotkeys, a tagged task that may have a TODO stays closed.
+
 [When Bob asks before arming](https://bobs-org.github.io/task-todos/#asks)
 has the full rules.
 

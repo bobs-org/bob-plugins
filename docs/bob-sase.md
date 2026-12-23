@@ -12,7 +12,7 @@ Bob SASE connects task-owned SASE blocks to the local language server in Obsidia
 | --- | --- |
 | Name | Bob SASE |
 | ID | `bob-sase` |
-| Version | 0.2.2 |
+| Version | 0.3.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Connect task-owned SASE blocks to the local SASE language server. |
@@ -82,6 +82,10 @@ card. Source mode always shows the original Markdown.
 | **Public** | The preview reports public output. |
 | **Launch gate** | Command substitution requires explicit confirmation before launch. |
 | Orange or red dot | The language server reported a warning or an error. Edit the block to see the underlines. |
+
+With Bob Ledger Tools enabled, an unfinished `TODO:` in the recipe gets the same
+[highlight](task-todo-marks.md) as elsewhere in the task, on the card and while
+you edit the block.
 
 The card checks the saved preview against the recipe text. While the
 preview is unavailable or out of date, a leading `+project` still appears.

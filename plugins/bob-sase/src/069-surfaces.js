@@ -1,3 +1,7 @@
+function saseLive(state) {
+  return editorLivePreviewField && state.field(editorLivePreviewField, false);
+}
+
 // Multi-line replacements must come from a direct decoration source. Give
 // these priority over Obsidian's own Live Preview code-block widget.
 function saseCardField(plugin, refresh) {
@@ -22,7 +26,6 @@ function saseCardField(plugin, refresh) {
     }
   }
 
-  const live = state => editorLivePreviewField && state.field(editorLivePreviewField, false);
   // Obsidian's own code preview starts at the marker. While the user is
   // editing the list prefix, leave just that prefix outside our replacement.
   const cardStart = (selection, fence) => {
@@ -36,14 +39,14 @@ function saseCardField(plugin, refresh) {
     return start;
   };
   const build = state => {
-    if (!live(state)) return Decoration.none;
+    if (!saseLive(state)) return Decoration.none;
     const path = saseEditorPath(state);
     const ranges = [];
     for (const fence of plugin.fences(state.doc)) {
       const start = cardStart(state.selection, fence);
       if (start == null) continue;
       ranges.push(Decoration.replace({
-        widget: new RecipeWidget(saseCardData(plugin, path, fence)),
+        widget: new RecipeWidget(saseCardData(plugin, path, fence, saseTodos(plugin, state.doc, fence))),
         block: true,
       }).range(start, fence.to));
     }
@@ -52,10 +55,10 @@ function saseCardField(plugin, refresh) {
   return StateField.define({
     create: build,
     update(value, tr) {
-      if (tr.docChanged || live(tr.startState) !== live(tr.state) || tr.effects.some(e => e.is(refresh))) {
+      if (tr.docChanged || saseLive(tr.startState) !== saseLive(tr.state) || tr.effects.some(e => e.is(refresh))) {
         return build(tr.state);
       }
-      if (tr.selection && live(tr.state) && plugin.fences(tr.newDoc).some(fence =>
+      if (tr.selection && saseLive(tr.state) && plugin.fences(tr.newDoc).some(fence =>
         cardStart(tr.startState.selection, fence) !== cardStart(tr.newSelection, fence))) return build(tr.state);
       return value;
     },
@@ -72,7 +75,7 @@ function saseReadingIndex(info) {
   const index = new Map();
   for (const fence of saseFences(info.text)) {
     const entry = base ? {
-      ...fence, ownerIndex: fence.ownerIndex + base, openIndex: fence.openIndex + base,
+      ...fence, base, ownerIndex: fence.ownerIndex + base, openIndex: fence.openIndex + base,
       closeIndex: fence.closeIndex + base,
     } : fence;
     index.set(entry.list ? entry.openIndex : entry.ownerIndex, entry);
@@ -108,7 +111,7 @@ function saseReadingCard(plugin, source, el, ctx) {
   }
   let previous;
   const paint = () => {
-    const data = saseCardData(plugin, ctx.sourcePath, fence);
+    const data = saseCardData(plugin, ctx.sourcePath, fence, saseTodos(plugin, info.text, fence, fence.base));
     if (saseSameCard(previous, data)) return;
     saseRenderCard(el, data);
     previous = data;

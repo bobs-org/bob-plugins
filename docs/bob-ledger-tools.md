@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.194.0 |
+| Version | 1.195.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -89,6 +89,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Toggle mail link marks | `toggle-mail-link-marks` | — |
 | Toggle root marks | `toggle-root-marks` | — |
 | Toggle snooze marks | `toggle-snooze-marks` | — |
+| Toggle task TODO marks | `toggle-task-todo-marks` | — |
 | Toggle task anatomy marks | `toggle-task-anatomy-marks` | — |
 | Toggle task date marks | `toggle-date-marks` | — |
 | Toggle task drawer marks | `toggle-task-drawer-marks` | — |
@@ -397,8 +398,8 @@ Marks are display-only; session toggles restore source rendering:
   `#hide` shows a grey eye-off. Tasks query results hide `#task`.
 - An exact `#agent` on a `#task` row shows a violet robot capsule labeled
   **agent** for [SASE dispatch](https://bobs-org.github.io/task-tag-marks/#agent-dispatch).
-  It fades on closed rows. Touch it with the cursor to edit the raw tag in
-  Live Preview. In Reading view, click it to search for `#agent`. **Toggle task
+  It fades on closed rows. In Live Preview the cursor reveals the raw tag.
+  In Reading view, click it to search for `#agent`. **Toggle task
   tag marks** restores native tags. The retired `#agent_plan` and
   `#agent_research` spellings are plain text; only `#agent` arms dispatch.
 - Requirements wear constant-width, owner-colored diamonds: hollow pending,
@@ -409,9 +410,9 @@ Marks are display-only; session toggles restore source rendering:
 - **Toggle task anatomy marks** defaults on. Only notes keep dots.
   Logs, links and wires wear glyphs. Logs are quieter and smaller than
   drawers. A direct `sase` fence under a task gets one `< >` mark on its
-  opener, bare or bulleted. Move the caret there to reveal the source.
-  With [Bob SASE](bob-sase.md) enabled, its recipe card supplies the
-  mark and reveals the full block for editing. Ledger Tools still marks
+  opener, bare or bulleted. The caret reveals the source.
+  With [Bob SASE](bob-sase.md), its recipe card supplies the
+  mark and reveals the block for editing. Ledger Tools still marks
   duplicate and unfinished openers. A named opener (`sase @apollo`) wears
   a `● apollo` pill in its configured hue after the mark; an armed task
   with no named machine wears a dim, borderless `● athena`, and an unknown
@@ -443,6 +444,8 @@ Marks are display-only; session toggles restore source rendering:
   comments and managed Depends-On, BLOCKS, LINKS, LINKED FROM and Sub-projects
   rows stay plain. Reduced motion disables swaps. **Toggle task link marks**
   restores plain links.
+- [Task TODO marks](task-todo-marks.md) highlight and count
+  unfinished task TODOs.
 - [Task link agent marks](agent-chips.md#task-link-agent-marks) add a quiet
   robot with a state pip after links to tasks with an active agent. Click opens
   the Agent Card; **Toggle agent chips** hides the marks.

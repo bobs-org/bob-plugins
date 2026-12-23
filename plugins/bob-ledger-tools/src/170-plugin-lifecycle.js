@@ -335,6 +335,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // report plus the effective-clock resolver for the Task Card Tags
       // stage. Additive: the top-level api stays v3.
       taskTags: this.taskTagsApi(),
+      // Task TODO detector (taskTodos namespace v1): per-task records for a
+      // note's text, or null when the scan failed. Additive: api stays v3.
+      taskTodos: this.taskTodosApi(),
       // Read-only phrase history from bob-cli plus a per-session write overlay.
       // Additive: the top-level api stays v3.
       logs: this.logHistoryApi(),

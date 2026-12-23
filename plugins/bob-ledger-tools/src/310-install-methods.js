@@ -141,6 +141,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskReqMarksMixin,
   BobLedgerToolsTaskDrawerMarksMixin,
   BobLedgerToolsTaskAnatomyMarksMixin,
+  BobLedgerToolsTaskTodosMixin,
+  BobLedgerToolsTaskTodosReadingMixin,
   BobLedgerToolsNoReplyPillsMixin,
   BobLedgerToolsTaskTagStageLabelsMixin,
   BobLedgerToolsTaskTagTypeMixin,

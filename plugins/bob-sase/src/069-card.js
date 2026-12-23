@@ -22,13 +22,13 @@ function saseCardBadges(fence, preview, diagnostics, machine = null) {
   };
 }
 
-function saseCardData(plugin, path, fence) {
+function saseCardData(plugin, path, fence, todos = []) {
   const document = saseDocument(plugin, path, fence);
   // `plugin.saseMachines` is the test injection point. Production refreshes
   // it in `scan`; until then (and in unit tests) the render path stays
   // require-free and shows no pill.
   return {
-    fence, tokens: document?.tokens, diagnostics: document?.diagnostics,
+    fence, todos, tokens: document?.tokens, diagnostics: document?.diagnostics,
     preview: plugin.documents?.previewFor(path, fence),
     machine: taskSaseMachinePillFor(
       fence.machine || null, taskSaseOwnerArmed(fence.owner), plugin?.saseMachines ?? null),
@@ -44,7 +44,7 @@ function saseSameCardMachine(a, b) {
 
 function saseSameCard(a, b) {
   if (!a || a.tokens !== b.tokens || a.diagnostics !== b.diagnostics || a.preview !== b.preview) return false;
-  if (!saseSameCardMachine(a.machine, b.machine)) return false;
+  if (!saseSameCardMachine(a.machine, b.machine) || !saseSameTodos(a.todos, b.todos)) return false;
   const prev = a.fence;
   const next = b.fence;
   // A new Text creates new fence objects, even for edits after this card.
@@ -80,7 +80,7 @@ function saseCardOffset(fence, row, x, y) {
   return saseOffset(fence, { line, character });
 }
 
-function saseCardBody(body, fence, tokens, visible) {
+function saseCardBody(body, fence, tokens, visible, todos = []) {
   const { Decoration } = require("@codemirror/view");
   const lines = fence.payloadLines.slice(0, visible);
   const ranges = saseTokenRanges(Decoration, { ...fence, payloadLines: lines }, tokens);
@@ -89,23 +89,25 @@ function saseCardBody(body, fence, tokens, visible) {
     const row = body.createDiv({ cls: "bob-sase-row" });
     row.dataset.saseRow = String(line);
     const start = fence.payloadStarts[line];
+    const marks = todos.filter(mark => mark.line === line);
     let column = 0;
     while (index < ranges.length && ranges[index].from < start + text.length) {
       const { from, to, value } = ranges[index++];
       if (from < start + column) continue;
-      if (from > start + column) row.append(text.slice(column, from - start));
-      const span = row.createSpan({ cls: value.spec.class, text: text.slice(from - start, to - start) });
+      if (from > start + column) saseAppendTodos(row, text.slice(column, from - start), column, marks);
+      const span = row.createSpan({ cls: value.spec.class });
+      saseAppendTodos(span, text.slice(from - start, to - start), from - start, marks);
       if (value.spec.attributes) span.setAttribute("style", value.spec.attributes.style);
       column = to - start;
     }
-    row.append(text.slice(column));
+    saseAppendTodos(row, text.slice(column), column, marks);
   }
 }
 
 // One renderer for Reading View and Live Preview. Only the latter has an
 // EditorView. Keep disclosure state local to this pane through async paints.
 function saseRenderCard(root, data, view) {
-  const { fence, tokens, diagnostics, preview } = data;
+  const { fence, tokens, diagnostics, preview, todos } = data;
   const badges = saseCardBadges(fence, preview, diagnostics);
   const expanded = root.querySelector(".bob-sase-toggle")?.getAttribute("aria-expanded") === "true";
   const fold = saseCardFold(fence, expanded);
@@ -155,7 +157,7 @@ function saseRenderCard(root, data, view) {
     card.classList.toggle("is-folded", visible < fold.count);
     card.classList.toggle("is-multiline", visible > 1);
     body.replaceChildren();
-    saseCardBody(body, fence, tokens, visible);
+    saseCardBody(body, fence, tokens, visible, todos);
     view?.requestMeasure();
   };
   if (fold.foldable) {

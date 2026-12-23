@@ -169,82 +169,87 @@ function taskReqOwnerName(line) {
 // boundaries follow the Rust recognizer.
 function taskReqForest(contents, preparedIndex) {
   try {
-    const lines = String(contents || "").split(/\r\n?|\n/);
-    const markdown = preparedIndex || taskMarkdownIndex(lines);
-    const owners = new Map();
-    const reqs = new Map();
-    const rows = [];
-    for (let index = 0; index < lines.length; index += 1) {
-      if (!markdown.live[index]) continue;
-      const item = taskReqListItem(lines[index]);
-      if (!item) continue;
-      const checkbox = taskReqParseCheckbox(item.body);
-      if (!checkbox) continue;
-      if (markdown.tasks.has(index)) {
-        owners.set(index, {
-          line: index + 1,
-          status: checkbox.mark === "x" || checkbox.mark === "X"
-            ? "done"
-            : checkbox.mark === "-"
-              ? "cancelled"
-              : "open",
-          text: lines[index],
-          name: taskReqOwnerName(lines[index]),
-        });
-        continue;
-      }
-      if (taskReqCarriesGlobalFilter(checkbox.rest) || taskReqIsStructuralContainer(lines[index])) continue;
-      const parentLine = markdown.parents[index];
-      if (parentLine === null) continue;
-      const parentReq = reqs.get(parentLine);
-      const owner = owners.get(parentLine) || (parentReq && owners.get(parentReq.ownerLine - 1));
-      if (!owner) continue;
-      let depth = 1;
-      let state = taskReqStateFor(checkbox.mark, owner.status);
-      let excludedBy = null;
-      let excludedBecause = null;
-      if (parentReq) {
-        depth = parentReq.depth + 1;
-        if (state !== "dropped" && state !== "carried") {
-          if (parentReq.state === "dropped" || parentReq.state === "carried" || parentReq.state === "excluded") {
-            state = "excluded";
-            excludedBy = parentReq.line;
-            excludedBecause = parentReq.state === "excluded" ? parentReq.excludedBecause : parentReq.state;
-          }
-        }
-      }
-      const cleaned = taskReqCleanText(checkbox.rest);
-      const req = {
-        line: index + 1,
-        lineIndex: index,
-        depth,
-        parent: parentReq ? parentReq.line : null,
-        parentIndex: parentReq ? parentReq.lineIndex : null,
-        owner: owner.line,
-        ownerLine: owner.line,
-        ownerText: owner.text,
-        ownerName: owner.name,
-        mark: checkbox.mark === " " ? "open" : checkbox.mark === "-" ? "dropped" : checkbox.mark === ">" ? "carried" : checkbox.mark === "x" || checkbox.mark === "X" ? "legacy-met" : "unknown",
-        markChar: checkbox.mark,
-        state,
-        text: cleaned.text,
-        anchor: cleaned.anchor,
-        depth_exceeded: depth > TASK_REQ_MAX_DEPTH,
-        excludedBy,
-        excludedBecause,
-        markerFrom: item.bodyFrom + item.body.indexOf("["),
-        markerTo: item.bodyFrom + checkbox.markerLength,
-        // The head line's valid req birth minute (`ReqNode::created_at`),
-        // judged by the req-instants twin; `text` keeps the field.
-        createdAt: reqBirthInText(checkbox.rest),
-      };
-      reqs.set(index, req);
-      rows.push(req);
-    }
-    return rows;
+    return taskReqForestRows(contents, preparedIndex);
   } catch (error) {
     return [];
   }
+}
+
+// `taskReqForest` for a caller that must see a failure instead of no rows.
+function taskReqForestRows(contents, preparedIndex) {
+  const lines = String(contents || "").split(/\r\n?|\n/);
+  const markdown = preparedIndex || taskMarkdownIndex(lines);
+  const owners = new Map();
+  const reqs = new Map();
+  const rows = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!markdown.live[index]) continue;
+    const item = taskReqListItem(lines[index]);
+    if (!item) continue;
+    const checkbox = taskReqParseCheckbox(item.body);
+    if (!checkbox) continue;
+    if (markdown.tasks.has(index)) {
+      owners.set(index, {
+        line: index + 1,
+        status: checkbox.mark === "x" || checkbox.mark === "X"
+          ? "done"
+          : checkbox.mark === "-"
+            ? "cancelled"
+            : "open",
+        text: lines[index],
+        name: taskReqOwnerName(lines[index]),
+      });
+      continue;
+    }
+    if (taskReqCarriesGlobalFilter(checkbox.rest) || taskReqIsStructuralContainer(lines[index])) continue;
+    const parentLine = markdown.parents[index];
+    if (parentLine === null) continue;
+    const parentReq = reqs.get(parentLine);
+    const owner = owners.get(parentLine) || (parentReq && owners.get(parentReq.ownerLine - 1));
+    if (!owner) continue;
+    let depth = 1;
+    let state = taskReqStateFor(checkbox.mark, owner.status);
+    let excludedBy = null;
+    let excludedBecause = null;
+    if (parentReq) {
+      depth = parentReq.depth + 1;
+      if (state !== "dropped" && state !== "carried") {
+        if (parentReq.state === "dropped" || parentReq.state === "carried" || parentReq.state === "excluded") {
+          state = "excluded";
+          excludedBy = parentReq.line;
+          excludedBecause = parentReq.state === "excluded" ? parentReq.excludedBecause : parentReq.state;
+        }
+      }
+    }
+    const cleaned = taskReqCleanText(checkbox.rest);
+    const req = {
+      line: index + 1,
+      lineIndex: index,
+      depth,
+      parent: parentReq ? parentReq.line : null,
+      parentIndex: parentReq ? parentReq.lineIndex : null,
+      owner: owner.line,
+      ownerLine: owner.line,
+      ownerText: owner.text,
+      ownerName: owner.name,
+      mark: checkbox.mark === " " ? "open" : checkbox.mark === "-" ? "dropped" : checkbox.mark === ">" ? "carried" : checkbox.mark === "x" || checkbox.mark === "X" ? "legacy-met" : "unknown",
+      markChar: checkbox.mark,
+      state,
+      text: cleaned.text,
+      anchor: cleaned.anchor,
+      depth_exceeded: depth > TASK_REQ_MAX_DEPTH,
+      excludedBy,
+      excludedBecause,
+      markerFrom: item.bodyFrom + item.body.indexOf("["),
+      markerTo: item.bodyFrom + checkbox.markerLength,
+      // The head line's valid req birth minute (`ReqNode::created_at`),
+      // judged by the req-instants twin; `text` keeps the field.
+      createdAt: reqBirthInText(checkbox.rest),
+    };
+    reqs.set(index, req);
+    rows.push(req);
+  }
+  return rows;
 }
 
 function taskReqInfoAtLine(contents, lineIndex) {

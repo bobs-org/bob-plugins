@@ -742,6 +742,9 @@ const EXPANDED_HOTSPOTS = [
   "createRelationChipExtension",
   "createNoReplyPillExtension",
   "createAgentChipsExtension",
+  // Ends at one text check per document version in a note without a TODO; the
+  // fast-path test below pins that.
+  "createTaskTodoMarkExtension",
   "createPomodoroHomeChipExtension",
   // Registered by setupBlockMarks in both workloads (timed before it was named).
   "createBlockMarkFoldExtension",
@@ -1961,6 +1964,72 @@ test("task-structure providers cache forests and update only dirty visible lines
     )),
     "leaving a bank row restores amount marks",
   );
+});
+
+// Local ceiling for the TODO marks alone in a 2,000-line note without a marker:
+// one substring check, beyond the text join every family shares.
+const TODO_FAST_PATH_BUDGET_MS = 0.25;
+
+test("task TODO marks cost one text check per document version in a note without a marker", () => {
+  const { lines } = buildDailyLines();
+  const helpers = LedgerToolsPlugin.helpers;
+  const ledger = new LedgerToolsPlugin(fakeApp());
+  ledger.setupTaskTodoMarks();
+  const [{ cls }] = ledger.extensions;
+  const mountOn = (noteLines) => {
+    const view = makeView(noteLines);
+    return { view, instances: instantiateAll([{ label: "todo", cls }], view) };
+  };
+  const plain = mountOn(lines);
+  const [{ instance }] = plain.instances;
+  assert.equal(decorationSize(instance.decorations), 0, "the fixture has no marker");
+
+  let checks = 0;
+  const includes = String.prototype.includes;
+  String.prototype.includes = function counted(needle, ...rest) {
+    if (needle === "TODO") checks += 1;
+    return includes.call(this, needle, ...rest);
+  };
+  try {
+    helpers.editorFactsTestCountersReset();
+    for (let i = 0; i < 6; i += 1) dispatchTyping(plain.instances, [], plain.view);
+    assert.equal(checks, 6, "one check per edited document");
+    for (let i = 0; i < 4; i += 1) {
+      dispatchCursor(plain.instances, [], plain.view);
+      dispatchSelection(plain.instances, [], plain.view);
+      dispatchViewport(plain.instances, [], plain.view);
+    }
+    assert.equal(checks, 6, "cursor and viewport updates check nothing");
+    const counters = helpers.editorFactsTestCountersSnapshot();
+    assert.equal(counters.fullTextMaterializations, 6, "one shared text join per document");
+    assert.equal(counters.commonLineScans, 0, "no line is read");
+  } finally {
+    String.prototype.includes = includes;
+  }
+
+  const measure = ({ view, instances }) => {
+    const { cpuSamples } = sampleCpuWork(() => () => {
+      for (let i = 0; i < BATCH_OPS; i += 1) dispatchTyping(instances, [], view);
+    }, { warmups: 3, samples: 7 });
+    return cpuSamples.map((sample) => sample / BATCH_OPS);
+  };
+  const join = { instance: { update: ({ state }) => helpers.editorDocumentFacts(state.doc).text().includes("\0") } };
+  const edit = Math.min(...measure({ view: makeView(lines), instances: [join] }));
+  const idle = measure({ view: plain.view, instances: [join, ...plain.instances] })
+    .map((sample) => Math.max(0, sample - edit));
+  const marked = mountOn(["- [ ] #task Owner", "\t- TODO: one", ...lines]);
+  const [{ instance: painted }] = marked.instances;
+  assert.equal(decorationSize(painted.decorations), 3, "the header, its body, and the pill");
+  // The anatomy marks already build the forest both families read.
+  const forest = { instance: { update: ({ state }) => helpers.taskAnatomyForestForDoc(state.doc) } };
+  const shared = Math.min(...measure({ view: makeView(marked.view._lines), instances: [forest] }));
+  const busy = Math.min(...measure({ view: marked.view, instances: [forest, ...marked.instances] })) - shared;
+  assert.equal(decorationSize(painted.decorations), 3, "edits elsewhere keep the marks");
+  console.log(
+    `[budgets] task TODO marks, ms/edit beyond the shared work: without a marker ${Math.min(...idle).toFixed(3)} ` +
+      `(budget ${TODO_FAST_PATH_BUDGET_MS}); with one ${busy.toFixed(3)}; shared text join ${edit.toFixed(3)}, forest ${(shared - edit).toFixed(3)}`,
+  );
+  assert.ok(isWithinCpuBudget(idle, TODO_FAST_PATH_BUDGET_MS), `fast path: ${idle.map((v) => v.toFixed(3)).join(", ")} ms/edit`);
 });
 
 test("task requirement incremental models match full rebuilds across safe, structural, and undo edits", () => {

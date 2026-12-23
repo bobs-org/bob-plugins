@@ -5115,6 +5115,126 @@ body:not(.bob-block-marks) .bob-dep-chip-box > .bob-block-mark {
 
 /* Blocked-reason marks (BM) paint: end. */
 
+/* Task TODO marks (docs/task-todo-marks.md): a bold navy-on-gold header, a
+   warm italic body, and the count pill where the task's title ends. Bob SASE
+   emits the same classes inside a recipe, so this block and its gate,
+   `body.bob-task-todo-marks`, cover both plugins. A theme sets
+   `--bob-todo-ink`, `--bob-todo-bg`, or `--bob-todo-body` anywhere. The marks
+   are inline and add no box, and the header is thickened with a stroke rather
+   than a bold face, so painting one never reflows its line. */
+body.bob-task-todo-marks .bob-todo-mark {
+  background-color: var(--bob-todo-bg, #ffd700);
+  color: var(--bob-todo-ink, #00005f);
+  -webkit-text-stroke: 0.035em currentColor;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  text-decoration: none;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+body.bob-task-todo-marks .bob-todo-body {
+  color: var(--bob-todo-body, #8a5200);
+  font-style: italic;
+}
+
+body.bob-task-todo-marks.theme-dark .bob-todo-body {
+  color: var(--bob-todo-body, #e8b765);
+}
+
+/* A closed task: muted ink, and only a hint of the marker. */
+body.bob-task-todo-marks .bob-todo-mark.is-faded {
+  background-color: color-mix(in srgb, var(--bob-todo-bg, #ffd700) 24%, transparent);
+  color: var(--text-muted);
+  -webkit-text-stroke: 0;
+}
+
+body.bob-task-todo-marks .bob-todo-body.is-faded {
+  color: var(--text-muted);
+}
+
+/* A tag inside a body stays a tag, and a selection or a search match wins. */
+body.bob-task-todo-marks .cm-hashtag .bob-todo-body {
+  color: inherit;
+  font-style: inherit;
+}
+
+body.bob-task-todo-marks :is(.bob-todo-mark, .bob-todo-body).is-selected,
+body.bob-task-todo-marks :is(.cm-searchMatch, .obsidian-search-match-highlight, .search-highlight) :is(.bob-todo-mark, .bob-todo-body) {
+  background-color: transparent;
+  color: inherit;
+}
+
+body.bob-task-todo-marks :is(.bob-todo-mark, .bob-todo-body)::selection {
+  background-color: var(--text-selection);
+  color: var(--text-normal);
+}
+
+body.bob-task-todo-marks .bob-todo-pill {
+  display: inline-block;
+  margin-inline-start: 0.4em;
+  padding: 0.05em 0.5em;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bob-todo-bg, #ffd700);
+  color: var(--bob-todo-ink, #00005f);
+  font-family: var(--font-interface);
+  font-size: 0.75em;
+  font-style: normal;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  white-space: nowrap;
+  text-decoration: none;
+  vertical-align: baseline;
+  user-select: none;
+  cursor: pointer;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* Armed: the word gains ⚠ and the pill a ring in the warning color, set off
+   by a gap so it reads against the gold. */
+body.bob-task-todo-marks .bob-todo-pill.is-armed {
+  margin-inline: 0.7em 0.2em;
+  outline: 2px solid var(--text-warning, var(--color-orange));
+  outline-offset: 1px;
+}
+
+body.bob-task-todo-marks .bob-todo-pill:hover {
+  filter: brightness(1.06);
+}
+
+.bob-todo-pill:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+body:not(.bob-task-todo-marks) .bob-todo-pill {
+  display: none;
+}
+
+@media (forced-colors: active) {
+  body.bob-task-todo-marks .bob-todo-mark {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+    -webkit-text-stroke: 0;
+  }
+  body.bob-task-todo-marks .bob-todo-mark.is-faded {
+    outline-color: GrayText;
+  }
+  body.bob-task-todo-marks .bob-todo-pill {
+    background: ButtonFace;
+    color: ButtonText;
+    outline: 1px solid ButtonText;
+    outline-offset: -1px;
+  }
+  body.bob-task-todo-marks .bob-todo-pill.is-armed {
+    outline-width: 2px;
+    outline-offset: 1px;
+  }
+}
+
 /* Daily Stats page block (bob-cli-6l page): `.bob-stats` root emitted by
    the `bob-stats` code block processor. Header range chips, tile row,
    table view, footer, and honest states. All text uses Obsidian text

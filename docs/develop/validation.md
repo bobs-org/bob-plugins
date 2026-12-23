@@ -387,6 +387,21 @@ BOB_BIN=$HOME/.cargo/bin/bob xvfb-run -a node --experimental-websocket \
   scripts/obsidian-prose-task-e2e.cjs -r /tmp/prose-task-walk.json -o /tmp/prose-task-shots
 ```
 
+## Task TODO marks e2e
+
+`scripts/obsidian-task-todos-e2e.cjs` checks the [marks](https://bobs-org.github.io/reference/plugins/task-todo-marks/)
+in an isolated vault: Live Preview and Reading view, the recipe card and raw
+fence, selection, the pill's jump out of a fold, and the toggle. It also checks
+that a mark moves no text and changes no line height. `--tasks` adds an
+installed Tasks plugin, which redraws task rows in Reading view, so run it both
+with and without. `--out` saves light, dark, and forced-colors screenshots.
+
+```bash
+xvfb-run -a node --experimental-websocket scripts/obsidian-task-todos-e2e.cjs \
+  --out /tmp/task-todos-look \
+  --tasks ~/bob/.obsidian/plugins/obsidian-tasks-plugin
+```
+
 ## Group-jump walkthrough
 
 `scripts/obsidian-group-jump-e2e.cjs` proves `[N` / `]N` in one owned Obsidian.

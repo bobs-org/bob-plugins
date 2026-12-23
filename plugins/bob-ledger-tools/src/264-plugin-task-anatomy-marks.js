@@ -577,7 +577,9 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   taskAnatomyReadingSectionLine(li, info, lines) {
     try {
       if (!info || !Array.isArray(lines)) return null;
-      const dataLine = Number(this.taskAnatomyReadAttr(li, "data-line"));
+      // A row Tasks is still building has no line yet, which is not line 0.
+      const attribute = this.taskAnatomyReadAttr(li, "data-line");
+      const dataLine = attribute === null || attribute === "" ? -1 : Number(attribute);
       if (!Number.isInteger(dataLine) || dataLine < 0) return null;
       const lineStart = Number.isInteger(info.lineStart) ? info.lineStart : 0;
       const lineEnd = Number.isInteger(info.lineEnd) ? info.lineEnd : lineStart + lines.length - 1;

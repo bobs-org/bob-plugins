@@ -98,6 +98,7 @@ function saseEditorExtensions(plugin) {
   });
 
   const recipes = saseCardField(plugin, refresh);
+  const todos = saseTodoField(plugin, refresh);
   const show = StateEffect.define();
   // A reply for another block can refresh this field. Keep the card until
   // its own document moves, changes route, or loses the connection.
@@ -129,8 +130,8 @@ function saseEditorExtensions(plugin) {
     hideOn: (tr, tooltip) => stale(tr, tooltip) || tr.effects.some(effect => effect.is(show)),
   });
   return {
-    highlights, recipes, refresh, show, card, popup: completion.popup, assist: completion.assist,
-    extension: [highlights, recipes, card, mouseHover, completion.extension, Prec.high(keymap.of([
+    highlights, recipes, todos, refresh, show, card, popup: completion.popup, assist: completion.assist,
+    extension: [highlights, recipes, todos, card, mouseHover, completion.extension, Prec.high(keymap.of([
       { key: "Escape", run: dismiss }, { key: "Ctrl-[", run: dismiss },
     ]))],
   };

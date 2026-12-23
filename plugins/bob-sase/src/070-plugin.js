@@ -89,6 +89,7 @@ class BobSasePlugin extends Plugin {
     this.registerEvent(workspace.on("editor-change", (editor, info) => {
       if (info?.file) this.schedule(info.file.path, editor);
     }));
+    this.registerEvent(workspace.on(SASE_TODOS_EVENT, () => this.schedulePaint(true)));
     this.registerEvent(vault.on("rename", () => this.refresh()));
     this.registerEvent(vault.on("modify", file => {
       if (this.documents?.notes.has(file.path)) this.schedule(file.path, null, true);
@@ -275,7 +276,7 @@ module.exports.helpers = {
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseToken, saseRequestFor, saseKeyChoice, saseReplyApplies, saseRows, saseQueries, saseNarrow, saseChoose,
   saseWindow, saseLabelParts, saseDocLines, saseKind,
-  saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
+  saseCardBadges, saseCardBody, saseSameCard, saseTodos, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
   taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

@@ -1034,6 +1034,7 @@ function saseEditorExtensions(plugin) {
   });
 
   const recipes = saseCardField(plugin, refresh);
+  const todos = saseTodoField(plugin, refresh);
   const show = StateEffect.define();
   // A reply for another block can refresh this field. Keep the card until
   // its own document moves, changes route, or loses the connection.
@@ -1065,8 +1066,8 @@ function saseEditorExtensions(plugin) {
     hideOn: (tr, tooltip) => stale(tr, tooltip) || tr.effects.some(effect => effect.is(show)),
   });
   return {
-    highlights, recipes, refresh, show, card, popup: completion.popup, assist: completion.assist,
-    extension: [highlights, recipes, card, mouseHover, completion.extension, Prec.high(keymap.of([
+    highlights, recipes, todos, refresh, show, card, popup: completion.popup, assist: completion.assist,
+    extension: [highlights, recipes, todos, card, mouseHover, completion.extension, Prec.high(keymap.of([
       { key: "Escape", run: dismiss }, { key: "Ctrl-[", run: dismiss },
     ]))],
   };
@@ -2270,13 +2271,13 @@ function saseCardBadges(fence, preview, diagnostics, machine = null) {
   };
 }
 
-function saseCardData(plugin, path, fence) {
+function saseCardData(plugin, path, fence, todos = []) {
   const document = saseDocument(plugin, path, fence);
   // `plugin.saseMachines` is the test injection point. Production refreshes
   // it in `scan`; until then (and in unit tests) the render path stays
   // require-free and shows no pill.
   return {
-    fence, tokens: document?.tokens, diagnostics: document?.diagnostics,
+    fence, todos, tokens: document?.tokens, diagnostics: document?.diagnostics,
     preview: plugin.documents?.previewFor(path, fence),
     machine: taskSaseMachinePillFor(
       fence.machine || null, taskSaseOwnerArmed(fence.owner), plugin?.saseMachines ?? null),
@@ -2292,7 +2293,7 @@ function saseSameCardMachine(a, b) {
 
 function saseSameCard(a, b) {
   if (!a || a.tokens !== b.tokens || a.diagnostics !== b.diagnostics || a.preview !== b.preview) return false;
-  if (!saseSameCardMachine(a.machine, b.machine)) return false;
+  if (!saseSameCardMachine(a.machine, b.machine) || !saseSameTodos(a.todos, b.todos)) return false;
   const prev = a.fence;
   const next = b.fence;
   // A new Text creates new fence objects, even for edits after this card.
@@ -2328,7 +2329,7 @@ function saseCardOffset(fence, row, x, y) {
   return saseOffset(fence, { line, character });
 }
 
-function saseCardBody(body, fence, tokens, visible) {
+function saseCardBody(body, fence, tokens, visible, todos = []) {
   const { Decoration } = require("@codemirror/view");
   const lines = fence.payloadLines.slice(0, visible);
   const ranges = saseTokenRanges(Decoration, { ...fence, payloadLines: lines }, tokens);
@@ -2337,23 +2338,25 @@ function saseCardBody(body, fence, tokens, visible) {
     const row = body.createDiv({ cls: "bob-sase-row" });
     row.dataset.saseRow = String(line);
     const start = fence.payloadStarts[line];
+    const marks = todos.filter(mark => mark.line === line);
     let column = 0;
     while (index < ranges.length && ranges[index].from < start + text.length) {
       const { from, to, value } = ranges[index++];
       if (from < start + column) continue;
-      if (from > start + column) row.append(text.slice(column, from - start));
-      const span = row.createSpan({ cls: value.spec.class, text: text.slice(from - start, to - start) });
+      if (from > start + column) saseAppendTodos(row, text.slice(column, from - start), column, marks);
+      const span = row.createSpan({ cls: value.spec.class });
+      saseAppendTodos(span, text.slice(from - start, to - start), from - start, marks);
       if (value.spec.attributes) span.setAttribute("style", value.spec.attributes.style);
       column = to - start;
     }
-    row.append(text.slice(column));
+    saseAppendTodos(row, text.slice(column), column, marks);
   }
 }
 
 // One renderer for Reading View and Live Preview. Only the latter has an
 // EditorView. Keep disclosure state local to this pane through async paints.
 function saseRenderCard(root, data, view) {
-  const { fence, tokens, diagnostics, preview } = data;
+  const { fence, tokens, diagnostics, preview, todos } = data;
   const badges = saseCardBadges(fence, preview, diagnostics);
   const expanded = root.querySelector(".bob-sase-toggle")?.getAttribute("aria-expanded") === "true";
   const fold = saseCardFold(fence, expanded);
@@ -2403,7 +2406,7 @@ function saseRenderCard(root, data, view) {
     card.classList.toggle("is-folded", visible < fold.count);
     card.classList.toggle("is-multiline", visible > 1);
     body.replaceChildren();
-    saseCardBody(body, fence, tokens, visible);
+    saseCardBody(body, fence, tokens, visible, todos);
     view?.requestMeasure();
   };
   if (fold.foldable) {
@@ -2430,7 +2433,121 @@ function saseRenderCard(root, data, view) {
     });
   }
 }
+// ---- src/069-todos.js ----
+// Task TODO marks inside a recipe (docs/task-todo-marks.md). bob-ledger-tools
+// owns the detector, the styles and the toggle: this asks its API which
+// payload text is a marker and emits its classes. Without that API, or when a
+// scan fails, a recipe paints exactly as before.
+const SASE_TODOS_EVENT = "bob-ledger-tools:task-todos-api";
+
+function saseTodosApi(plugin) {
+  const api = plugin.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.taskTodos;
+  return api?.version === 1 && typeof api.scan === "function" ? api : null;
+}
+
+// Every recipe marker of a note, by file line.
+function saseTodoLines(api, text) {
+  const lines = new Map();
+  for (const record of api.scan(text) || []) {
+    const suffix = record.closed ? " is-faded" : "";
+    for (const item of [...record.items, ...record.faded]) {
+      if (item.kind !== "sase-block") continue;
+      if (!lines.has(item.line)) lines.set(item.line, []);
+      lines.get(item.line).push(
+        { span: item.headerSpan, cls: "bob-todo-mark" + suffix },
+        ...item.paintSpans.map(span => ({ span, cls: "bob-todo-body" + suffix })),
+      );
+    }
+  }
+  return lines;
+}
+
+// The painted ranges of one fence, in order, as payload coordinates. `doc` is
+// the note the fence came from: an editor document or a string. Fences in a
+// Reading View section count file lines, so `base` takes them back.
+const saseTodoScans = new WeakMap();
+function saseTodos(plugin, doc, fence, base = 0) {
+  if (!fence.text.includes("TODO")) return [];
+  const api = saseTodosApi(plugin);
+  if (!api) return [];
+  try {
+    let scan = typeof doc === "string" ? null : saseTodoScans.get(doc);
+    if (scan?.api !== api) {
+      scan = { api, lines: saseTodoLines(api, doc.toString()) };
+      if (typeof doc !== "string") saseTodoScans.set(doc, scan);
+    }
+    return fence.payloadLines.flatMap((_text, line) =>
+      (scan.lines.get(fence.openIndex - base + line + 2) || []).map(({ span: [from, to], cls }) => ({
+        line, cls, from: from - fence.payloadOffsets[line], to: to - fence.payloadOffsets[line],
+      })));
+  } catch (_error) {
+    return [];
+  }
+}
+
+function saseSameTodos(a = [], b = []) {
+  return a.length === b.length && a.every((mark, i) =>
+    mark.line === b[i].line && mark.from === b[i].from && mark.to === b[i].to && mark.cls === b[i].cls);
+}
+
+// Append row text that starts at `column`, with its marks innermost so their
+// ink wins over a token's.
+function saseAppendTodos(parent, text, column, todos) {
+  let at = 0;
+  for (const { from, to, cls } of todos) {
+    const start = Math.max(at, from - column);
+    const end = Math.min(text.length, to - column);
+    if (start >= end) continue;
+    if (start > at) parent.append(text.slice(at, start));
+    parent.createSpan({ cls, text: text.slice(start, end) });
+    at = end;
+  }
+  if (at < text.length || !text) parent.append(text.slice(at));
+}
+
+// The same marks on the raw fence while it is edited. CodeMirror draws the
+// selection behind the text, so the selected part of a marker gives up its
+// colors.
+function saseTodoField(plugin, refresh) {
+  const { StateField, Prec } = require("@codemirror/state");
+  const { EditorView, Decoration } = require("@codemirror/view");
+  const selects = selection => selection.ranges.some(range => !range.empty);
+  const build = state => {
+    const marks = [];
+    for (const fence of saseLive(state) ? plugin.fences(state.doc) : []) {
+      for (const { line, from, to, cls } of saseTodos(plugin, state.doc, fence)) {
+        const start = fence.payloadStarts[line];
+        let at = start + from;
+        const add = (end, name) => {
+          if (end > at) marks.push(Decoration.mark({ class: name }).range(at, end));
+          at = Math.max(at, end);
+        };
+        for (const range of state.selection.ranges) {
+          if (range.empty || range.to <= at || range.from >= start + to) continue;
+          add(range.from, cls);
+          add(Math.min(range.to, start + to), cls + " is-selected");
+        }
+        add(start + to, cls);
+      }
+    }
+    return marks.length ? Decoration.set(marks, true) : Decoration.none;
+  };
+  return StateField.define({
+    create: build,
+    update(value, tr) {
+      const moved = tr.selection && value.size && (selects(tr.startState.selection) || selects(tr.newSelection));
+      const changed = tr.docChanged || moved || saseLive(tr.startState) !== saseLive(tr.state) ||
+        tr.effects.some(effect => effect.is(refresh));
+      return changed ? build(tr.state) : value;
+    },
+    provide: field => Prec.highest(EditorView.decorations.from(field)),
+  });
+}
 // ---- src/069-surfaces.js ----
+function saseLive(state) {
+  return editorLivePreviewField && state.field(editorLivePreviewField, false);
+}
+
 // Multi-line replacements must come from a direct decoration source. Give
 // these priority over Obsidian's own Live Preview code-block widget.
 function saseCardField(plugin, refresh) {
@@ -2455,7 +2572,6 @@ function saseCardField(plugin, refresh) {
     }
   }
 
-  const live = state => editorLivePreviewField && state.field(editorLivePreviewField, false);
   // Obsidian's own code preview starts at the marker. While the user is
   // editing the list prefix, leave just that prefix outside our replacement.
   const cardStart = (selection, fence) => {
@@ -2469,14 +2585,14 @@ function saseCardField(plugin, refresh) {
     return start;
   };
   const build = state => {
-    if (!live(state)) return Decoration.none;
+    if (!saseLive(state)) return Decoration.none;
     const path = saseEditorPath(state);
     const ranges = [];
     for (const fence of plugin.fences(state.doc)) {
       const start = cardStart(state.selection, fence);
       if (start == null) continue;
       ranges.push(Decoration.replace({
-        widget: new RecipeWidget(saseCardData(plugin, path, fence)),
+        widget: new RecipeWidget(saseCardData(plugin, path, fence, saseTodos(plugin, state.doc, fence))),
         block: true,
       }).range(start, fence.to));
     }
@@ -2485,10 +2601,10 @@ function saseCardField(plugin, refresh) {
   return StateField.define({
     create: build,
     update(value, tr) {
-      if (tr.docChanged || live(tr.startState) !== live(tr.state) || tr.effects.some(e => e.is(refresh))) {
+      if (tr.docChanged || saseLive(tr.startState) !== saseLive(tr.state) || tr.effects.some(e => e.is(refresh))) {
         return build(tr.state);
       }
-      if (tr.selection && live(tr.state) && plugin.fences(tr.newDoc).some(fence =>
+      if (tr.selection && saseLive(tr.state) && plugin.fences(tr.newDoc).some(fence =>
         cardStart(tr.startState.selection, fence) !== cardStart(tr.newSelection, fence))) return build(tr.state);
       return value;
     },
@@ -2505,7 +2621,7 @@ function saseReadingIndex(info) {
   const index = new Map();
   for (const fence of saseFences(info.text)) {
     const entry = base ? {
-      ...fence, ownerIndex: fence.ownerIndex + base, openIndex: fence.openIndex + base,
+      ...fence, base, ownerIndex: fence.ownerIndex + base, openIndex: fence.openIndex + base,
       closeIndex: fence.closeIndex + base,
     } : fence;
     index.set(entry.list ? entry.openIndex : entry.ownerIndex, entry);
@@ -2541,7 +2657,7 @@ function saseReadingCard(plugin, source, el, ctx) {
   }
   let previous;
   const paint = () => {
-    const data = saseCardData(plugin, ctx.sourcePath, fence);
+    const data = saseCardData(plugin, ctx.sourcePath, fence, saseTodos(plugin, info.text, fence, fence.base));
     if (saseSameCard(previous, data)) return;
     saseRenderCard(el, data);
     previous = data;
@@ -2892,6 +3008,7 @@ class BobSasePlugin extends Plugin {
     this.registerEvent(workspace.on("editor-change", (editor, info) => {
       if (info?.file) this.schedule(info.file.path, editor);
     }));
+    this.registerEvent(workspace.on(SASE_TODOS_EVENT, () => this.schedulePaint(true)));
     this.registerEvent(vault.on("rename", () => this.refresh()));
     this.registerEvent(vault.on("modify", file => {
       if (this.documents?.notes.has(file.path)) this.schedule(file.path, null, true);
@@ -3078,7 +3195,7 @@ module.exports.helpers = {
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseToken, saseRequestFor, saseKeyChoice, saseReplyApplies, saseRows, saseQueries, saseNarrow, saseChoose,
   saseWindow, saseLabelParts, saseDocLines, saseKind,
-  saseCardBadges, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
+  saseCardBadges, saseCardBody, saseSameCard, saseTodos, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
   taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

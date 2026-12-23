@@ -75,11 +75,17 @@ try {
   editorLivePreviewField = null;
 }
 let syntaxTree = null;
+let foldedRanges = null;
+let unfoldEffect = null;
 try {
   const languageMod = require("@codemirror/language");
   syntaxTree = (languageMod && languageMod.syntaxTree) || null;
+  foldedRanges = (languageMod && languageMod.foldedRanges) || null;
+  unfoldEffect = (languageMod && languageMod.unfoldEffect) || null;
 } catch (error) {
   syntaxTree = null;
+  foldedRanges = null;
+  unfoldEffect = null;
 }
 // Gateway HTTP transport (epic 5): Obsidian's `requestUrl`, null-safe in
 // Node test stubs. Injectable per call for tests. Never throws.
@@ -30137,82 +30143,87 @@ function taskReqOwnerName(line) {
 // boundaries follow the Rust recognizer.
 function taskReqForest(contents, preparedIndex) {
   try {
-    const lines = String(contents || "").split(/\r\n?|\n/);
-    const markdown = preparedIndex || taskMarkdownIndex(lines);
-    const owners = new Map();
-    const reqs = new Map();
-    const rows = [];
-    for (let index = 0; index < lines.length; index += 1) {
-      if (!markdown.live[index]) continue;
-      const item = taskReqListItem(lines[index]);
-      if (!item) continue;
-      const checkbox = taskReqParseCheckbox(item.body);
-      if (!checkbox) continue;
-      if (markdown.tasks.has(index)) {
-        owners.set(index, {
-          line: index + 1,
-          status: checkbox.mark === "x" || checkbox.mark === "X"
-            ? "done"
-            : checkbox.mark === "-"
-              ? "cancelled"
-              : "open",
-          text: lines[index],
-          name: taskReqOwnerName(lines[index]),
-        });
-        continue;
-      }
-      if (taskReqCarriesGlobalFilter(checkbox.rest) || taskReqIsStructuralContainer(lines[index])) continue;
-      const parentLine = markdown.parents[index];
-      if (parentLine === null) continue;
-      const parentReq = reqs.get(parentLine);
-      const owner = owners.get(parentLine) || (parentReq && owners.get(parentReq.ownerLine - 1));
-      if (!owner) continue;
-      let depth = 1;
-      let state = taskReqStateFor(checkbox.mark, owner.status);
-      let excludedBy = null;
-      let excludedBecause = null;
-      if (parentReq) {
-        depth = parentReq.depth + 1;
-        if (state !== "dropped" && state !== "carried") {
-          if (parentReq.state === "dropped" || parentReq.state === "carried" || parentReq.state === "excluded") {
-            state = "excluded";
-            excludedBy = parentReq.line;
-            excludedBecause = parentReq.state === "excluded" ? parentReq.excludedBecause : parentReq.state;
-          }
-        }
-      }
-      const cleaned = taskReqCleanText(checkbox.rest);
-      const req = {
-        line: index + 1,
-        lineIndex: index,
-        depth,
-        parent: parentReq ? parentReq.line : null,
-        parentIndex: parentReq ? parentReq.lineIndex : null,
-        owner: owner.line,
-        ownerLine: owner.line,
-        ownerText: owner.text,
-        ownerName: owner.name,
-        mark: checkbox.mark === " " ? "open" : checkbox.mark === "-" ? "dropped" : checkbox.mark === ">" ? "carried" : checkbox.mark === "x" || checkbox.mark === "X" ? "legacy-met" : "unknown",
-        markChar: checkbox.mark,
-        state,
-        text: cleaned.text,
-        anchor: cleaned.anchor,
-        depth_exceeded: depth > TASK_REQ_MAX_DEPTH,
-        excludedBy,
-        excludedBecause,
-        markerFrom: item.bodyFrom + item.body.indexOf("["),
-        markerTo: item.bodyFrom + checkbox.markerLength,
-        // The head line's valid req birth minute (`ReqNode::created_at`),
-        // judged by the req-instants twin; `text` keeps the field.
-        createdAt: reqBirthInText(checkbox.rest),
-      };
-      reqs.set(index, req);
-      rows.push(req);
-    }
-    return rows;
+    return taskReqForestRows(contents, preparedIndex);
   } catch (error) {
     return [];
   }
+}
+
+// `taskReqForest` for a caller that must see a failure instead of no rows.
+function taskReqForestRows(contents, preparedIndex) {
+  const lines = String(contents || "").split(/\r\n?|\n/);
+  const markdown = preparedIndex || taskMarkdownIndex(lines);
+  const owners = new Map();
+  const reqs = new Map();
+  const rows = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!markdown.live[index]) continue;
+    const item = taskReqListItem(lines[index]);
+    if (!item) continue;
+    const checkbox = taskReqParseCheckbox(item.body);
+    if (!checkbox) continue;
+    if (markdown.tasks.has(index)) {
+      owners.set(index, {
+        line: index + 1,
+        status: checkbox.mark === "x" || checkbox.mark === "X"
+          ? "done"
+          : checkbox.mark === "-"
+            ? "cancelled"
+            : "open",
+        text: lines[index],
+        name: taskReqOwnerName(lines[index]),
+      });
+      continue;
+    }
+    if (taskReqCarriesGlobalFilter(checkbox.rest) || taskReqIsStructuralContainer(lines[index])) continue;
+    const parentLine = markdown.parents[index];
+    if (parentLine === null) continue;
+    const parentReq = reqs.get(parentLine);
+    const owner = owners.get(parentLine) || (parentReq && owners.get(parentReq.ownerLine - 1));
+    if (!owner) continue;
+    let depth = 1;
+    let state = taskReqStateFor(checkbox.mark, owner.status);
+    let excludedBy = null;
+    let excludedBecause = null;
+    if (parentReq) {
+      depth = parentReq.depth + 1;
+      if (state !== "dropped" && state !== "carried") {
+        if (parentReq.state === "dropped" || parentReq.state === "carried" || parentReq.state === "excluded") {
+          state = "excluded";
+          excludedBy = parentReq.line;
+          excludedBecause = parentReq.state === "excluded" ? parentReq.excludedBecause : parentReq.state;
+        }
+      }
+    }
+    const cleaned = taskReqCleanText(checkbox.rest);
+    const req = {
+      line: index + 1,
+      lineIndex: index,
+      depth,
+      parent: parentReq ? parentReq.line : null,
+      parentIndex: parentReq ? parentReq.lineIndex : null,
+      owner: owner.line,
+      ownerLine: owner.line,
+      ownerText: owner.text,
+      ownerName: owner.name,
+      mark: checkbox.mark === " " ? "open" : checkbox.mark === "-" ? "dropped" : checkbox.mark === ">" ? "carried" : checkbox.mark === "x" || checkbox.mark === "X" ? "legacy-met" : "unknown",
+      markChar: checkbox.mark,
+      state,
+      text: cleaned.text,
+      anchor: cleaned.anchor,
+      depth_exceeded: depth > TASK_REQ_MAX_DEPTH,
+      excludedBy,
+      excludedBecause,
+      markerFrom: item.bodyFrom + item.body.indexOf("["),
+      markerTo: item.bodyFrom + checkbox.markerLength,
+      // The head line's valid req birth minute (`ReqNode::created_at`),
+      // judged by the req-instants twin; `text` keeps the field.
+      createdAt: reqBirthInText(checkbox.rest),
+    };
+    reqs.set(index, req);
+    rows.push(req);
+  }
+  return rows;
 }
 
 function taskReqInfoAtLine(contents, lineIndex) {
@@ -55109,6 +55120,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // report plus the effective-clock resolver for the Task Card Tags
       // stage. Additive: the top-level api stays v3.
       taskTags: this.taskTagsApi(),
+      // Task TODO detector (taskTodos namespace v1): per-task records for a
+      // note's text, or null when the scan failed. Additive: api stays v3.
+      taskTodos: this.taskTodosApi(),
       // Read-only phrase history from bob-cli plus a per-session write overlay.
       // Additive: the top-level api stays v3.
       logs: this.logHistoryApi(),
@@ -220164,29 +220178,51 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
 // taskSaseFences only exposes unambiguous, closed editor documents.
 function taskAnatomyForest(contents, options) {
   try {
-    const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
-    const source = String(contents == null ? "" : contents);
-    const texts = source.split(/\r\n?|\n/);
-    const markdown = taskMarkdownIndex(texts, globalFilter);
-    if (!markdown.tasks.size) return [];
-    const openers = new Map();
-    for (const candidates of markdown.saseByOwner.values()) {
-      for (const fence of candidates) openers.set(fence.openIndex, fence);
-    }
-    const reqLines = new Set(taskReqForest(source, markdown).map((node) => node.lineIndex));
-    const doc = { texts, markdown, reqLines, globalFilter, gmailFolder };
-    const rows = [];
-    for (let i = 0; i < texts.length; i += 1) {
-      // The opener itself is masked, and the bare form has no list marker.
-      const fence = openers.get(i);
-      if (!fence && (!markdown.live[i] || !taskReqListItem(texts[i]))) continue;
-      const row = taskAnatomyClassifyLine(doc, i, fence);
-      if (row) rows.push(row);
-    }
-    return rows;
+    return taskAnatomyNoteModel(contents, options).rows;
   } catch (error) {
     return [];
   }
+}
+
+// The forest beside the readers it was built from: the physical lines, their
+// Markdown index and the req forest. Unlike the forest this one throws, so a
+// reader that must tell "failed" from "nothing" (task TODOs) can.
+function taskAnatomyNoteModel(contents, options) {
+  const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
+  const source = String(contents == null ? "" : contents);
+  const texts = source.split(/\r\n?|\n/);
+  const markdown = taskMarkdownIndex(texts, globalFilter);
+  if (!markdown.tasks.size) return { texts, markdown, reqs: [], rows: [] };
+  const openers = new Map();
+  for (const candidates of markdown.saseByOwner.values()) {
+    for (const fence of candidates) openers.set(fence.openIndex, fence);
+  }
+  const reqs = taskReqForestRows(source, markdown);
+  const reqLines = new Set(reqs.map((node) => node.lineIndex));
+  const doc = { texts, markdown, reqLines, globalFilter, gmailFolder };
+  const rows = [];
+  for (let i = 0; i < texts.length; i += 1) {
+    // The opener itself is masked, and the bare form has no list marker.
+    const fence = openers.get(i);
+    if (!fence && (!markdown.live[i] || !taskReqListItem(texts[i]))) continue;
+    const row = taskAnatomyClassifyLine(doc, i, fence);
+    if (row) rows.push(row);
+  }
+  return { texts, markdown, reqs, rows };
+}
+
+// One note model per CodeMirror document, shared by the anatomy marks and the
+// TODO marks. Null when the note could not be read.
+function taskAnatomyNoteModelForDoc(doc, options) {
+  const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
+  return editorDocumentIndex(doc, `taskAnatomyNote:${globalFilter}\n${gmailFolder}`, (facts) => {
+    try {
+      const source = facts && typeof facts.text === "function" ? facts.text() : doc.toString();
+      return taskAnatomyNoteModel(source, { globalFilter, gmailFolder });
+    } catch (error) {
+      return null;
+    }
+  });
 }
 
 // Cached per CodeMirror document, behind a cheap task-filter prefilter like
@@ -220211,7 +220247,8 @@ function taskAnatomyForestForDoc(doc, options) {
         const indexed = editorDocumentIndex(doc, `taskAnatomyForest:${key}`, (facts) => {
           const source = facts && typeof facts.text === "function" ? facts.text() : "";
           if (globalFilter !== "" && !source.includes(globalFilter)) return [];
-          return taskAnatomyForest(source, { globalFilter, gmailFolder });
+          const note = taskAnatomyNoteModelForDoc(doc, { globalFilter, gmailFolder });
+          return note ? note.rows : [];
         });
         if (Array.isArray(indexed)) {
           TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows: indexed });
@@ -220229,6 +220266,1428 @@ function taskAnatomyForestForDoc(doc, options) {
     return rows;
   } catch (error) {
     return [];
+  }
+}
+// ---- src/264a-plugin-task-todos-mask.js ----
+// --- Task TODOs: inline exclusions for one physical line --------------------
+// Pure twin of bob-cli `src/native/task_todos/mask.rs` (contract
+// `docs/task-todos.md`). A TODO inside code, a comment, a link, a URL, an
+// inline field, or struck text is not a marker. A masked line keeps the raw
+// line beside a copy of the same length whose excluded characters are
+// overwritten, so every offset is an offset in the source. The passes and
+// their order are part of the contract: change them only with bob-cli's
+// vectors. Offsets here are UTF-16, the unit CodeMirror and the DOM use; the
+// vectors store UTF-8 bytes and the vector driver converts.
+
+const TASK_TODO_WORD = "TODO";
+// Excluded text that still reads as text: code, links, embeds, and URLs.
+const TASK_TODO_OPAQUE = "\u0000";
+// Excluded text nobody reads: comments, fields, and the block ID.
+const TASK_TODO_HIDDEN = "\u0001";
+// A backslash escape: ordinary text that opens and closes nothing.
+const TASK_TODO_INERT = "\u0002";
+const TASK_TODO_STRUCK = "\u0003";
+
+const TASK_TODO_HTML_OPEN = "<!--";
+const TASK_TODO_HTML_CLOSE = "-->";
+const TASK_TODO_PERCENT = "%%";
+const TASK_TODO_ESCAPE_RE = /^\\[!-/:-@[-`{-~]/;
+const TASK_TODO_BLANK_ENDS_RE = /^[\p{White_Space}\u0001]+|[\p{White_Space}\u0001]+$/gu;
+
+// The comment still open at the end of a line is its closing token, or null.
+function taskTodoCommentTouches(comment, line) {
+  return (
+    comment !== null ||
+    line.includes(TASK_TODO_PERCENT) ||
+    line.includes(TASK_TODO_HTML_OPEN)
+  );
+}
+
+// A stronger exclusion is never weakened, so a comment inside struck text
+// stays hidden.
+function taskTodoFill(masked, from, to, code) {
+  const kept = code === TASK_TODO_OPAQUE ? /[^\u0001\u0003]/g : /[^\u0001]/g;
+  masked.work =
+    masked.work.slice(0, from) +
+    masked.work.slice(from, to).replace(kept, code) +
+    masked.work.slice(to);
+}
+
+function taskTodoRunLength(text, at, character) {
+  let end = at;
+  while (text[end] === character) end += 1;
+  return end - at;
+}
+
+// The end of the next backtick run of exactly `width`, from `at`, or -1.
+function taskTodoCodeClose(text, at, width) {
+  let cursor = text.indexOf("`", at);
+  while (cursor !== -1) {
+    const run = taskTodoRunLength(text, cursor, "`");
+    if (run === width) return cursor + run;
+    cursor = text.indexOf("`", cursor + run);
+  }
+  return -1;
+}
+
+// Code spans and comments, whichever opens first, plus backslash escapes.
+// Only a comment continues on the next line: returns the one left open.
+function taskTodoMaskCodeAndComments(masked, comment) {
+  const { line } = masked;
+  let at = 0;
+  if (comment !== null) {
+    const end = line.indexOf(comment);
+    if (end === -1) {
+      taskTodoFill(masked, 0, line.length, TASK_TODO_HIDDEN);
+      return comment;
+    }
+    at = end + comment.length;
+    taskTodoFill(masked, 0, at, TASK_TODO_HIDDEN);
+  }
+  while (at < line.length) {
+    const character = line[at];
+    if (character === "\\" && TASK_TODO_ESCAPE_RE.test(line.slice(at, at + 2))) {
+      taskTodoFill(masked, at, at + 2, TASK_TODO_INERT);
+      at += 2;
+      continue;
+    }
+    if (character === "`") {
+      const run = taskTodoRunLength(line, at, "`");
+      const end = taskTodoCodeClose(line, at + run, run);
+      if (end === -1) {
+        at += run;
+      } else {
+        taskTodoFill(masked, at, end, TASK_TODO_OPAQUE);
+        at = end;
+      }
+      continue;
+    }
+    const open = line.startsWith(TASK_TODO_PERCENT, at)
+      ? TASK_TODO_PERCENT
+      : line.startsWith(TASK_TODO_HTML_OPEN, at)
+        ? TASK_TODO_HTML_OPEN
+        : null;
+    if (open === null) {
+      at += 1;
+      continue;
+    }
+    const close = open === TASK_TODO_PERCENT ? TASK_TODO_PERCENT : TASK_TODO_HTML_CLOSE;
+    const found = line.indexOf(close, at + open.length);
+    if (found === -1) {
+      taskTodoFill(masked, at, line.length, TASK_TODO_HIDDEN);
+      return close;
+    }
+    taskTodoFill(masked, at, found + close.length, TASK_TODO_HIDDEN);
+    at = found + close.length;
+  }
+  return null;
+}
+
+// `collect_done::trailing_block_id_in_line`: the last thing on the line, and
+// on its own. Returns its `^` offset and end, or null.
+function taskTodoTrailingBlockId(line) {
+  const end = line.replace(/\p{White_Space}+$/u, "").length;
+  const start = line.lastIndexOf("^", end - 1);
+  if (end === 0 || start === -1) return null;
+  if (!/^[A-Za-z0-9-]+$/.test(line.slice(start + 1, end))) return null;
+  if (start > 0 && !/\p{White_Space}/u.test(line[start - 1])) return null;
+  return { from: start, to: end, id: line.slice(start + 1, end) };
+}
+
+// `daily_headline::markdown_link_span`: labels may nest brackets, and
+// destinations may hold balanced parentheses and backslash escapes.
+function taskTodoMarkdownLink(text, start) {
+  const balanced = (from, open, close) => {
+    let depth = 0;
+    for (let at = from; at < text.length; at += 1) {
+      const character = text[at];
+      if (character === "\\") at += 1;
+      else if (character === open) depth += 1;
+      else if (character === close) {
+        if (depth === 0) return at;
+        depth -= 1;
+      }
+    }
+    return -1;
+  };
+  const labelEnd = balanced(start + 1, "[", "]");
+  if (labelEnd === -1 || text[labelEnd + 1] !== "(") return null;
+  const close = balanced(labelEnd + 2, "(", ")");
+  return close === -1 ? null : { labelEnd, end: close + 1 };
+}
+
+// An embed's `!` belongs to the embed.
+function taskTodoWithBang(masked, open) {
+  return open > 0 && masked.work[open - 1] === "!" ? open - 1 : open;
+}
+
+function taskTodoMaskLinks(masked) {
+  for (let at = 0; ; ) {
+    const open = masked.work.indexOf("[[", at);
+    const close = open === -1 ? -1 : masked.work.indexOf("]]", open + 2);
+    if (close === -1) break;
+    at = close + 2;
+    taskTodoFill(masked, taskTodoWithBang(masked, open), at, TASK_TODO_OPAQUE);
+  }
+  for (let at = 0; ; ) {
+    const open = masked.work.indexOf("[", at);
+    if (open === -1) break;
+    const link = taskTodoMarkdownLink(masked.work, open);
+    at = link ? link.end : open + 1;
+    if (link) taskTodoFill(masked, taskTodoWithBang(masked, open), at, TASK_TODO_OPAQUE);
+  }
+}
+
+// The end of the inline field that opens at `at` (`[key:: value]` or
+// `(key:: value)`, same-shape brackets balanced inside), or -1.
+function taskTodoFieldEnd(text, at) {
+  const open = text[at];
+  const close = open === "[" ? "]" : ")";
+  const key = /^[A-Za-z][A-Za-z0-9_-]*::/.exec(text.slice(at + 1));
+  if (!key) return -1;
+  let depth = 0;
+  for (let cursor = at + 1 + key[0].length; cursor < text.length; cursor += 1) {
+    if (text[cursor] === open) depth += 1;
+    else if (text[cursor] === close) {
+      if (depth === 0) return cursor + 1;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+function taskTodoMaskFields(masked) {
+  const opener = /[[(]/g;
+  for (let match = opener.exec(masked.work); match; match = opener.exec(masked.work)) {
+    const end = taskTodoFieldEnd(masked.work, match.index);
+    if (end === -1) continue;
+    taskTodoFill(masked, match.index, end, TASK_TODO_HIDDEN);
+    opener.lastIndex = end;
+  }
+}
+
+function taskTodoMaskStruck(masked) {
+  for (let at = 0; ; ) {
+    const open = masked.work.indexOf("~~", at);
+    const close = open === -1 ? -1 : masked.work.indexOf("~~", open + 2);
+    if (close === -1) return;
+    at = close + 2;
+    taskTodoFill(masked, open, at, TASK_TODO_STRUCK);
+  }
+}
+
+// `scheme://…` up to whitespace or an angle bracket.
+function taskTodoMaskUrls(masked) {
+  for (let at = 0; ; ) {
+    const colon = masked.work.indexOf("://", at);
+    if (colon === -1) return;
+    at = colon + 3;
+    let start = colon;
+    while (start > 0 && /[A-Za-z0-9+.-]/.test(masked.work[start - 1])) start -= 1;
+    if (!/[A-Za-z]/.test(masked.work[start])) continue;
+    const length = masked.work.slice(at).search(/[\p{White_Space}<>]/u);
+    const end = length === -1 ? masked.work.length : at + length;
+    taskTodoFill(masked, start, end, TASK_TODO_OPAQUE);
+    at = end;
+  }
+}
+
+// Mask `line`, carrying an open comment in, and out through `.comment`.
+// `anchored` lines may end in a block ID; recipe lines may not.
+function taskTodoMaskLine(line, comment, anchored) {
+  const masked = { line, work: line, comment: null };
+  masked.comment = taskTodoMaskCodeAndComments(masked, comment);
+  const block = anchored ? taskTodoTrailingBlockId(line) : null;
+  if (block) taskTodoFill(masked, block.from, block.to, TASK_TODO_HIDDEN);
+  taskTodoMaskLinks(masked);
+  taskTodoMaskFields(masked);
+  taskTodoMaskStruck(masked);
+  taskTodoMaskUrls(masked);
+  return masked;
+}
+
+// --- Markers on a masked line ----------------------------------------------
+
+// The end of `TODO` or `TODO(owner)` at `at`, whose word is unmasked, or -1.
+function taskTodoWordEnd(masked, at) {
+  const end = at + TASK_TODO_WORD.length;
+  if (masked.work[end] !== "(") return end;
+  const owner = end + 1;
+  const length = masked.line.slice(owner).search(/[()]/);
+  return length > 0 && masked.work[owner + length] === ")" ? owner + length + 1 : -1;
+}
+
+// Every header on the line, in order, as `[from, to]` ranges.
+function taskTodoHeaders(masked) {
+  const { line, work } = masked;
+  const found = [];
+  for (
+    let at = work.indexOf(TASK_TODO_WORD);
+    at !== -1;
+    at = work.indexOf(TASK_TODO_WORD, at + TASK_TODO_WORD.length)
+  ) {
+    const last = found[found.length - 1];
+    if (last && at < last[1]) continue;
+    if (/[\p{Alphabetic}\p{N}_#@]$/u.test(line.slice(Math.max(0, at - 2), at))) continue;
+    const colon = taskTodoWordEnd(masked, at);
+    if (colon === -1 || work[colon] !== ":" || line[colon + 1] === ":") continue;
+    found.push([at, colon + 1]);
+  }
+  return found;
+}
+
+// `[from, to]` without the whitespace and hidden text around it. An empty
+// result sits at the start of the range.
+function taskTodoTrim(masked, from, to) {
+  const text = masked.work.slice(from, to);
+  const ends = text.match(TASK_TODO_BLANK_ENDS_RE);
+  if (!ends) return [from, to];
+  if (ends[0].length === text.length) return [from, from];
+  const lead = text.startsWith(ends[0]) ? ends[0].length : 0;
+  const tail = ends.length > 1 || lead === 0 ? ends[ends.length - 1].length : 0;
+  return [from + lead, to - tail];
+}
+
+// The marker of a row whose whole text, from `from`, is `TODO` or
+// `TODO(owner)` with at most one closing `.`, `!`, `?`, or `…`.
+function taskTodoStub(masked, from) {
+  const [start, end] = taskTodoTrim(masked, from, masked.line.length);
+  if (!masked.work.slice(start, end).startsWith(TASK_TODO_WORD)) return null;
+  const wordEnd = taskTodoWordEnd(masked, start);
+  if (wordEnd === -1 || wordEnd > end) return null;
+  return /^[.!?…]?$/.test(masked.work.slice(wordEnd, end)) ? [start, wordEnd] : null;
+}
+
+// The unmasked runs of a range, each without surrounding whitespace.
+function taskTodoPaint(masked, from, to) {
+  const spans = [];
+  for (const run of masked.work.slice(from, to).matchAll(/[^\u0000\u0001\u0003]+/g)) {
+    const text = run[0].replace(/^\p{White_Space}+/u, "");
+    const start = from + run.index + run[0].length - text.length;
+    const length = text.replace(/\p{White_Space}+$/u, "").length;
+    if (length > 0) spans.push([start, start + length]);
+  }
+  return spans;
+}
+
+// --- Plain text ------------------------------------------------------------
+
+function taskTodoWikilinkDisplay(inner) {
+  const pipe = inner.indexOf("|");
+  if (pipe !== -1) return inner.slice(pipe + 1).trim();
+  const target = inner.split("#")[0];
+  return target.slice(target.lastIndexOf("/") + 1).trim();
+}
+
+function taskTodoWithoutMarkdownLinks(text) {
+  let out = "";
+  let cursor = 0;
+  for (;;) {
+    const start = text.indexOf("[", cursor);
+    if (start === -1) return out + text.slice(cursor);
+    if (/(?:^|[^\\])(?:\\\\)*\\$/.test(text.slice(0, start))) {
+      out += text.slice(cursor, start + 1);
+      cursor = start + 1;
+      continue;
+    }
+    const link = taskTodoMarkdownLink(text, start);
+    // A malformed link leaves itself and the remainder readable.
+    if (!link) return out + text.slice(cursor);
+    out += text.slice(cursor, start) + text.slice(start + 1, link.labelEnd);
+    cursor = link.end;
+  }
+}
+
+// `daily_headline::display_text`, then any `*` or `_` left at either end:
+// hidden and struck text dropped, links shown by their alias or name,
+// emphasis and code marks removed, whitespace collapsed.
+function taskTodoPlainText(masked, from, to) {
+  let kept = "";
+  for (let at = from; at < to; at += 1) {
+    const code = masked.work[at];
+    kept += code === TASK_TODO_HIDDEN || code === TASK_TODO_STRUCK ? " " : masked.line[at];
+  }
+  const text = kept.replace(/\[\[([\s\S]*?)\]\]/g, (_link, inner) => taskTodoWikilinkDisplay(inner));
+  return taskTodoWithoutMarkdownLinks(text)
+    .replace(/\*\*/g, "")
+    .replace(/__/g, "")
+    .replace(/~~/g, "")
+    .replace(/==/g, "")
+    .replace(/`/g, "")
+    .replace(/\p{White_Space}+/gu, " ")
+    .replace(/^[ *_]+|[ *_]+$/g, "");
+}
+
+// Cut `text` to `max` characters, ending in `…` when anything was cut.
+function taskTodoClip(text, max) {
+  const characters = Array.from(text);
+  if (characters.length <= max) return text;
+  return `${characters.slice(0, max - 1).join("").replace(/\p{White_Space}+$/u, "")}…`;
+}
+// ---- src/264a-plugin-task-todos-model.js ----
+// --- Task TODOs: one record per task ---------------------------------------
+// Pure twin of bob-cli `src/native/task_todos.rs`; the contract is
+// `docs/task-todos.md` and every TT and TR vector runs against this fragment.
+// It composes the note's existing readers through `taskAnatomyNoteModel`, so
+// ownership, roles, requirements and fences are decided once.
+//
+// A failed scan is `null`, never an empty result: a wrong zero would tell the
+// user a task is ready. Lines are one-based, like the task CLI. Spans are
+// half-open UTF-16 offsets into the raw line, without its line ending.
+
+const TASK_TODO_MAX_EXCERPT = 120;
+const TASK_TODO_AGENT_WARNING = "⚠️ AGENT:";
+const TASK_TODO_ROUTE_WARNING = "⚠️ **GMAIL ROUTE:**";
+const TASK_TODO_CLOSED = new Set(["x", "X", "-"]);
+
+// How a row's own text and the rows beneath it count. A live scope is its
+// kind's name; these three are the others.
+const TASK_TODO_DRAWER = "(drawer)"; // Its rows count, its name does not.
+const TASK_TODO_MET = "(met)"; // Only a pending requirement beneath counts.
+const TASK_TODO_DEAD = "(dead)"; // Nothing here counts, at any depth.
+
+function taskTodoLiveKind(scope) {
+  return scope === TASK_TODO_DRAWER || scope === TASK_TODO_MET || scope === TASK_TODO_DEAD
+    ? null
+    : scope;
+}
+
+function taskTodoBeneath(scope, kind) {
+  return scope === TASK_TODO_MET || scope === TASK_TODO_DEAD ? scope : kind;
+}
+
+function taskTodoReqScope(req) {
+  if (!req) return "req";
+  if (req.state === "dropped" || req.state === "carried" || req.state === "excluded") {
+    return TASK_TODO_DEAD;
+  }
+  // Under a done owner every open requirement is met too; those markers
+  // still draw faded. A tick is the requirement's own.
+  return req.state === "met" && req.mark === "legacy-met" ? TASK_TODO_MET : "req";
+}
+
+function taskTodoRowScope(model, index, row, parentScope) {
+  if (parentScope === TASK_TODO_DEAD) return TASK_TODO_DEAD;
+  const line = model.texts[index];
+  if (!row) {
+    // A quote is somebody else's words. Any other line without a role is a
+    // continuation line and reads as part of its row.
+    return model.markdown.live[index] ? parentScope : TASK_TODO_DEAD;
+  }
+  const item = taskReqListItem(line);
+  const body = item ? item.body : "";
+  switch (row.role) {
+    case "req":
+      return taskTodoReqScope(model.reqByLine.get(index));
+    case "drawer":
+      return TASK_TODO_DRAWER;
+    case "note":
+      return body.startsWith(TASK_TODO_AGENT_WARNING) || body.startsWith(TASK_TODO_ROUTE_WARNING)
+        ? TASK_TODO_DEAD
+        : taskTodoBeneath(parentScope, "note");
+    case "checklist": {
+      const checkbox = taskReqParseCheckbox(body);
+      return checkbox && TASK_TODO_CLOSED.has(checkbox.mark)
+        ? TASK_TODO_DEAD
+        : taskTodoBeneath(parentScope, "checklist");
+    }
+    default:
+      // Managed links, wires, and logs, with everything under them.
+      return TASK_TODO_DEAD;
+  }
+}
+
+// Offset of a row's text: past its bullet, checkbox, and note stamp.
+function taskTodoRowTextStart(line) {
+  const item = taskReqListItem(line);
+  const checkbox = item ? taskReqParseCheckbox(item.body) : null;
+  const text = checkbox ? checkbox.rest : item ? item.body : line;
+  return line.length - stripNoteStamp(text).length;
+}
+
+function taskTodoItem(masked, index, kind, header, end) {
+  const bodySpan = Object.freeze(taskTodoTrim(masked, header[1], end));
+  return Object.freeze({
+    kind,
+    line: index + 1,
+    header: masked.line.slice(header[0], header[1]),
+    headerSpan: Object.freeze(header),
+    bodySpan,
+    paintSpans: Object.freeze(taskTodoPaint(masked, bodySpan[0], bodySpan[1]).map(Object.freeze)),
+    body: masked.line.slice(bodySpan[0], bodySpan[1]),
+    excerpt: taskTodoClip(
+      taskTodoPlainText(masked, bodySpan[0], bodySpan[1]),
+      TASK_TODO_MAX_EXCERPT,
+    ),
+  });
+}
+
+// Every marker on one masked line. `stubFrom` is the start of the row's text
+// when the whole row may be a stub, else null.
+function taskTodoLineItems(masked, index, kind, stubFrom) {
+  const headers = taskTodoHeaders(masked);
+  if (!headers.length) {
+    const stub = stubFrom === null ? null : taskTodoStub(masked, stubFrom);
+    return stub ? [taskTodoItem(masked, index, kind, stub, stub[1])] : [];
+  }
+  return headers.map((header, at) => {
+    const next = headers[at + 1];
+    return taskTodoItem(masked, index, kind, header, next ? next[0] : masked.line.length);
+  });
+}
+
+// The one valid recipe a task owns, or null. Duplicate, unclosed, or
+// ambiguously indented candidates have no launch text to count.
+function taskTodoRecipe(markdown, owner) {
+  const candidates = markdown.saseByOwner.get(owner);
+  if (!candidates || candidates.length !== 1) return null;
+  const [fence] = candidates;
+  return fence.invalid || fence.ambiguousIndent || fence.closeIndex === null ? null : fence;
+}
+
+// Markers in a valid recipe's payload. The payload is opaque text with its
+// own comments; a code fence inside it is still a code sample. Raw lines keep
+// their indentation, so spans need no mapping back.
+function taskTodoRecipeItems(texts, fence) {
+  const payload = texts.slice(fence.openIndex + 1, fence.closeIndex);
+  if (!payload.some((line) => line.includes(TASK_TODO_WORD))) return [];
+  const nested = taskMarkdownIndex(
+    payload.map((line) => line.slice(taskFenceIndent(line, fence.contentColumn).offset)),
+    null,
+  ).fenced;
+  const items = [];
+  let comment = null;
+  payload.forEach((line, at) => {
+    if (nested.has(at)) return;
+    const masked = taskTodoMaskLine(line, comment, false);
+    comment = masked.comment;
+    items.push(...taskTodoLineItems(masked, fence.openIndex + 1 + at, "sase-block", null));
+  });
+  return items;
+}
+
+// `agent_tags::line_tags`: a live `#agent` on the task's own line. Code spans
+// and Markdown links hide a tag; near misses and retired spellings never arm.
+function taskTodoHasAgentTag(line) {
+  if (!/#agent/i.test(line)) return false;
+  let shown = "";
+  for (let at = 0; at < line.length; ) {
+    let end = -1;
+    if (line[at] === "`") {
+      const run = taskTodoRunLength(line, at, "`");
+      end = taskTodoCodeClose(line, at + run, run);
+    } else if (line[at] === "[") {
+      const link = /^\[[^\]]*\]\([^)]*\)/.exec(line.slice(at));
+      if (link) end = at + link[0].length;
+    }
+    if (end === -1) {
+      shown += line[at];
+      at += 1;
+    } else {
+      shown += " ".repeat(end - at);
+      at = end;
+    }
+  }
+  return /(?:^|\p{White_Space})#agent(?=$|[\p{White_Space}\])}:.,;!?])/iu.test(shown);
+}
+
+// Whether a write newly arms a task: it is armed afterwards, and before the
+// write it was absent (`null`), closed, or untagged.
+function taskTodoNewlyArms(before, after) {
+  return after === true && before !== true;
+}
+
+function taskTodoRecords(texts, markdown) {
+  const records = new Map();
+  for (const [index, task] of markdown.tasks) {
+    const block = taskTodoTrailingBlockId(texts[index]);
+    const closed = TASK_TODO_CLOSED.has(task.statusSymbol);
+    records.set(index, {
+      line: index + 1,
+      blockId: block ? block.id : null,
+      count: 0,
+      armed: !closed && taskTodoHasAgentTag(texts[index]),
+      closed,
+      items: [],
+      faded: [],
+    });
+  }
+  return records;
+}
+
+// One record per task, in document order, from a prepared note model.
+function taskTodosFromModel(model) {
+  const { texts, markdown } = model;
+  const records = taskTodoRecords(texts, markdown);
+  if (records.size && texts.some((line) => line.includes(TASK_TODO_WORD))) {
+    taskTodoCollect(model, records);
+  }
+  return Object.freeze(
+    Array.from(records.values(), (record) =>
+      Object.freeze({
+        ...record,
+        count: record.items.length,
+        items: Object.freeze(record.items),
+        faded: Object.freeze(record.faded),
+      }),
+    ),
+  );
+}
+
+function taskTodoCollect(note, records) {
+  const { texts, markdown } = note;
+  const model = {
+    texts,
+    markdown,
+    reqByLine: new Map(note.reqs.map((req) => [req.lineIndex, req])),
+  };
+  const rowByLine = new Map(note.rows.map((row) => [row.lineIndex, row]));
+  const resolved = new Map();
+  const add = (owner, items) => {
+    const record = records.get(owner);
+    if (record) (record.closed ? record.faded : record.items).push(...items);
+  };
+  let comment = null;
+  const frontmatterEnd = taskFenceFrontmatterEnd(texts);
+  for (let index = frontmatterEnd === null ? 0 : frontmatterEnd + 1; index < texts.length; index += 1) {
+    const line = texts[index];
+    const parentIndex = markdown.parents[index];
+    if (markdown.fenced.has(index)) {
+      // Only an opener has a parent. A fence neither opens nor closes a
+      // comment around it.
+      const fence = parentIndex === null ? null : taskTodoRecipe(markdown, parentIndex);
+      if (fence && fence.openIndex === index) {
+        add(parentIndex, taskTodoRecipeItems(texts, fence));
+      }
+      continue;
+    }
+    let row = null;
+    if (markdown.tasks.has(index)) {
+      // Every task starts over: a nested task never inherits its parent's
+      // state.
+      row = { owner: index, scope: "title", role: false };
+    } else {
+      const parent = parentIndex === null ? null : resolved.get(parentIndex);
+      if (parent) {
+        const role = rowByLine.get(index) || null;
+        row = {
+          owner: parent.owner,
+          scope: taskTodoRowScope(model, index, role, parent.scope),
+          role: role !== null,
+        };
+      }
+    }
+    if (row) resolved.set(index, row);
+    const kind = row ? taskTodoLiveKind(row.scope) : null;
+    const wanted = kind !== null && line.includes(TASK_TODO_WORD);
+    if (!wanted && !taskTodoCommentTouches(comment, line)) continue;
+    const masked = taskTodoMaskLine(line, comment, true);
+    comment = masked.comment;
+    if (wanted) {
+      add(
+        row.owner,
+        taskTodoLineItems(masked, index, kind, row.role ? taskTodoRowTextStart(line) : null),
+      );
+    }
+  }
+}
+
+// The records of a whole note, or null when the scan failed.
+function taskTodosScan(contents, options) {
+  try {
+    if (typeof contents !== "string") return null;
+    return taskTodosFromModel(taskAnatomyNoteModel(contents, options));
+  } catch (error) {
+    return null;
+  }
+}
+
+// The last text asked for. Reading view asks once per rendered section, and
+// every section of a note passes the same whole text.
+let taskTodosLastText = null;
+let taskTodosLastRecords = null;
+
+function taskTodosForText(text) {
+  if (typeof text !== "string") return null;
+  if (text !== taskTodosLastText) {
+    taskTodosLastRecords = taskTodosScan(text);
+    taskTodosLastText = taskTodosLastRecords ? text : null;
+  }
+  return taskTodosLastRecords;
+}
+
+// --- Document cache ---------------------------------------------------------
+
+const TASK_TODOS_NONE = Object.freeze([]);
+const TASK_TODOS_DOC_MODELS = new WeakMap();
+
+// What the marks draw: only tasks with a marker, or an empty list. A note
+// without the word costs one text check per document version and never
+// reaches the scanner; a failed scan draws nothing, because the marks make no
+// promise that a task has none.
+function taskTodosForDoc(doc) {
+  try {
+    if (doc === null || doc === undefined) return TASK_TODOS_NONE;
+    const canCache = typeof doc === "object";
+    if (canCache && TASK_TODOS_DOC_MODELS.has(doc)) return TASK_TODOS_DOC_MODELS.get(doc);
+    const text = canCache
+      ? editorDocumentIndex(doc, "text", (facts) => (facts ? facts.text() : doc.toString()))
+      : doc;
+    let found = TASK_TODOS_NONE;
+    if (text.includes(TASK_TODO_WORD)) {
+      const note = canCache ? taskAnatomyNoteModelForDoc(doc) : taskAnatomyNoteModel(doc);
+      if (note) {
+        found = taskTodosFromModel(note).filter(
+          (record) => record.items.length || record.faded.length,
+        );
+      }
+    }
+    if (canCache) TASK_TODOS_DOC_MODELS.set(doc, found);
+    return found;
+  } catch (error) {
+    return TASK_TODOS_NONE;
+  }
+}
+// ---- src/264a-plugin-task-todos-marks.js ----
+// --- Task TODO marks: Live Preview, the task-line pill, and the API ---------
+// `BobLedgerToolsTaskTodosMixin`, installed in `310-install-methods.js`.
+// A marker is painted with `Decoration.mark`, never a replacement, so the
+// caret, Vim motions, search and copy see the source. The pill sits where the
+// task's title ends. Everything is display-only and gated by one body class,
+// which also covers the marks Bob SASE paints inside a recipe. Reading view
+// lives in `264a-plugin-task-todos-reading.js`.
+
+const TASK_TODO_GATE_CLASS = "bob-task-todo-marks";
+const TASK_TODO_MARK_CLASS = "bob-todo-mark";
+const TASK_TODO_BODY_CLASS = "bob-todo-body";
+const TASK_TODO_PILL_CLASS = "bob-todo-pill";
+// Before the agent chip and the metadata chips that follow the title.
+const TASK_TODO_PILL_SIDE = 1;
+const TASK_TODO_TOOLTIP_ITEMS = 3;
+// Bob SASE paints recipe markers from `api.taskTodos`; this tells it that the
+// API appeared or went away.
+const TASK_TODOS_API_EVENT = "bob-ledger-tools:task-todos-api";
+
+// The painted ranges of one record's items on one line, in order, as
+// `{ from, to, className }` with line-relative offsets.
+function taskTodoLineRanges(items, faded) {
+  const ranges = [];
+  const suffix = faded ? " is-faded" : "";
+  for (const item of items) {
+    ranges.push({
+      from: item.headerSpan[0],
+      to: item.headerSpan[1],
+      className: TASK_TODO_MARK_CLASS + suffix,
+    });
+    for (const [from, to] of item.paintSpans) {
+      ranges.push({ from, to, className: TASK_TODO_BODY_CLASS + suffix });
+    }
+  }
+  return ranges;
+}
+
+// Split ranges at the selection. CodeMirror draws the selection behind the
+// text, so a marker's own background would cover it: the selected part is
+// marked `is-selected` and gives its colors up.
+function taskTodoSplitSelected(ranges, selected) {
+  if (!selected.length) return ranges;
+  const out = [];
+  for (const range of ranges) {
+    let at = range.from;
+    for (const { from, to } of selected) {
+      const start = Math.max(at, from);
+      const end = Math.min(range.to, to);
+      if (start >= end) continue;
+      if (start > at) out.push({ ...range, from: at, to: start });
+      out.push({ from: start, to: end, className: `${range.className} is-selected` });
+      at = end;
+    }
+    if (at < range.to) out.push({ ...range, from: at });
+  }
+  return out;
+}
+
+// Offset where a task's title ends: before its trailing agent links, tags,
+// fields, comments and block ID, and never left of the `#task` token.
+function taskTodoTitleEnd(line) {
+  const floor = freshnessScanFloor(line) ?? 0;
+  const { work } = taskTodoMaskLine(line, null, true);
+  const agentLinks = agentLinkTokens(line);
+  let end = line.length;
+  for (;;) {
+    end = taskTodoTrim({ work }, 0, end)[1];
+    const link = agentLinks.find((token) => token.end === end);
+    const tag = link ? null : /(?:^|\p{White_Space})(#(?!\d+$)[^\p{White_Space}#]+)$/u.exec(work.slice(0, end));
+    const start = link ? link.start : tag ? end - tag[1].length : -1;
+    if (start < floor) break;
+    end = start;
+  }
+  return Math.max(end, floor);
+}
+
+// What the pill says, or null when there is nothing to say. The label always
+// carries the word; the tooltip lists up to three excerpts.
+function taskTodoPillModel(record) {
+  if (!record || record.closed || !record.count) return null;
+  const { count, armed, items } = record;
+  const noun = count === 1 ? "TODO" : "TODOs";
+  const lines = [armed ? `#agent task with ${count} ${noun}` : `${count} ${noun}`];
+  for (const item of items.slice(0, TASK_TODO_TOOLTIP_ITEMS)) {
+    lines.push(`${item.header} ${item.excerpt}`.trim());
+  }
+  if (count > TASK_TODO_TOOLTIP_ITEMS) lines.push(`+${count - TASK_TODO_TOOLTIP_ITEMS} more`);
+  return {
+    text: `${armed ? "⚠ " : ""}TODO ${count}`,
+    armed,
+    tooltip: lines.join("\n").replace(/::/g, ":"),
+  };
+}
+
+function paintTaskTodoPill(host, model) {
+  host.setAttribute("class", TASK_TODO_PILL_CLASS + (model.armed ? " is-armed" : ""));
+  host.setAttribute("aria-label", model.tooltip);
+  if (host.textContent !== model.text) host.textContent = model.text;
+}
+
+// `jump()` moves to the task's first marker. The pill never takes the caret
+// or the focus on its own.
+function buildTaskTodoPill(doc, model, jump) {
+  const host = doc.createElement("span");
+  host.setAttribute("role", "button");
+  host.setAttribute("tabindex", "0");
+  host.setAttribute("contenteditable", "false");
+  host.setAttribute("data-tooltip-position", "top");
+  paintTaskTodoPill(host, model);
+  const activate = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    jump(host);
+  };
+  host.addEventListener("mousedown", (event) => event.preventDefault());
+  host.addEventListener("click", activate);
+  host.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === "Enter" || event.key === " ") activate(event);
+  });
+  return host;
+}
+
+let TaskTodoPillWidget = null;
+if (typeof WidgetType === "function") {
+  TaskTodoPillWidget = class extends WidgetType {
+    constructor(model) {
+      super();
+      this.model = model;
+    }
+
+    eq(other) {
+      return (
+        other instanceof TaskTodoPillWidget &&
+        other.model.text === this.model.text &&
+        other.model.tooltip === this.model.tooltip
+      );
+    }
+
+    // The widget keeps no position: an edit above moves the task, and the
+    // unchanged pill is reused.
+    toDOM(view) {
+      const doc = (view && view.dom && view.dom.ownerDocument) || document;
+      return buildTaskTodoPill(doc, this.model, (host) => taskTodoJumpInEditor(view, host));
+    }
+
+    ignoreEvent() {
+      return true;
+    }
+  };
+}
+
+// Unfold whatever hides the first marker of the pill's task, then put the
+// cursor on it. Sibling folds stay closed.
+function taskTodoJumpInEditor(view, host) {
+  try {
+    const { state } = view;
+    const taskLine = state.doc.lineAt(view.posAtDOM(host));
+    const record = taskTodosForDoc(state.doc).find((entry) => entry.line === taskLine.number);
+    const item = record && record.items[0];
+    if (!item) return false;
+    const target = state.doc.line(item.line).from + item.headerSpan[0];
+    const effects = [];
+    if (foldedRanges && unfoldEffect) {
+      foldedRanges(state).between(taskLine.from, Math.max(target, taskLine.to), (from, to) => {
+        const onTask = from >= taskLine.from && from <= taskLine.to;
+        if (onTask || (from <= target && to >= target)) effects.push(unfoldEffect.of({ from, to }));
+      });
+    }
+    view.dispatch({ effects, selection: { anchor: target }, scrollIntoView: true, userEvent: "select" });
+    view.focus();
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+class BobLedgerToolsTaskTodosMixin {
+  setupTaskTodoMarks() {
+    try {
+      this.taskTodoMarksActive = true;
+      this.taskTodoMarksEnabled = true;
+      this.taskTodoMarksEpoch = (this.taskTodoMarksEpoch || 0) + 1;
+      this.applyMarkGateClass(TASK_TODO_GATE_CLASS, true);
+      this.registerMarkGatePopoutSync(TASK_TODO_GATE_CLASS, () => this.taskTodoMarksEnabled);
+      if (typeof this.addCommand === "function") {
+        this.addCommand({
+          id: "toggle-task-todo-marks",
+          name: "Toggle task TODO marks",
+          callback: () => this.toggleTaskTodoMarks(),
+        });
+      }
+      const extension = this.createTaskTodoMarkExtension();
+      if (extension && typeof this.registerEditorExtension === "function") {
+        this.registerEditorExtension(extension);
+      }
+      this.setupTaskTodoReading();
+      if (typeof this.register === "function") this.register(() => this.teardownTaskTodoMarks());
+      void this.loadTaskTodoMarksSetting();
+      this.announceTaskTodosApi();
+    } catch (error) {
+      // TODO marks never break plugin startup.
+    }
+  }
+
+  teardownTaskTodoMarks() {
+    this.taskTodoMarksActive = false;
+    this.applyTaskTodoMarks(false);
+    this.teardownTaskTodoReading();
+    this.announceTaskTodosApi();
+  }
+
+  applyTaskTodoMarks(enabled) {
+    this.taskTodoMarksEnabled = enabled;
+    this.taskTodoMarksEpoch = (this.taskTodoMarksEpoch || 0) + 1;
+    this.applyMarkGateClass(TASK_TODO_GATE_CLASS, enabled);
+    this.refreshTaskTagMarkEditors();
+  }
+
+  async loadTaskTodoMarksSetting() {
+    const epoch = this.taskTodoMarksEpoch;
+    try {
+      const stored = await this.loadLedgerToolsPluginData();
+      // A toggle or an unload while the data loaded is newer than the data.
+      if (!this.taskTodoMarksActive || this.taskTodoMarksEpoch !== epoch) return;
+      if (stored && stored.taskTodoMarks === false) this.applyTaskTodoMarks(false);
+    } catch (error) {
+      // The default is on.
+    }
+  }
+
+  async toggleTaskTodoMarks() {
+    const enabled = !this.taskTodoMarksEnabled;
+    this.applyTaskTodoMarks(enabled);
+    try {
+      new Notice(enabled ? "Task TODO marks on" : "Task TODO marks off");
+    } catch (error) {
+      // The notice is best-effort.
+    }
+    try {
+      await this.saveLedgerToolsPluginDataPatch({ taskTodoMarks: enabled });
+    } catch (error) {
+      // The visible setting still applies if Obsidian cannot persist data.
+    }
+    return enabled;
+  }
+
+  // `api.taskTodos` v1 (docs/develop/plugin-apis.md). A scan reads only the
+  // text it is given and does not depend on the marks toggle.
+  taskTodosApi() {
+    return Object.freeze({
+      version: 1,
+      scan: (text) => taskTodosForText(text),
+    });
+  }
+
+  // At startup every plugin loads before the first pane, so only a plugin
+  // switched on or off later leaves painted recipes behind.
+  announceTaskTodosApi() {
+    try {
+      if (!this.app.workspace.layoutReady) return;
+      this.app.workspace.trigger(TASK_TODOS_API_EVENT);
+    } catch (error) {
+      // Bob SASE also repaints with its next edit.
+    }
+  }
+
+  // --- Live Preview ----------------------------------------------------------
+
+  createTaskTodoMarkExtension() {
+    if (
+      !ViewPlugin || !Decoration || !TaskTodoPillWidget ||
+      !editorInfoField || !editorLivePreviewField || typeof Prec.highest !== "function"
+    ) {
+      return null;
+    }
+    const plugin = this;
+    const build = (view, options) => plugin.buildTaskTodoDecorations(view, options);
+    const TaskTodoMarks = class {
+      constructor(view) {
+        this.rebuild(view);
+      }
+
+      // The common case is a note with nothing to paint: it holds no
+      // decorations, and every update ends at the check below.
+      rebuild(view) {
+        this.records = plugin.taskTodoVisibleRecords(view.state);
+        this.selectionKey = taskTodoSelectionKey(view.state, this.records);
+        this.decorations = this.records.length ? build(view) : Decoration.none;
+        this.visibleSpans = editorVisibleLineSpans(view.state.doc, view.visibleRanges);
+        this.syntaxTree = editorSyntaxTree(view, view.state);
+      }
+
+      update(update) {
+        try {
+          const records = plugin.taskTodoVisibleRecords(update.state);
+          if (!records.length || !this.records.length) {
+            if (records.length || this.records.length) this.rebuild(update.view);
+            return;
+          }
+          const selectionKey = taskTodoSelectionKey(update.state, records);
+          const selectionMoved = selectionKey !== this.selectionKey;
+          this.records = records;
+          this.selectionKey = selectionKey;
+          const refresh = ensureTaskTagMarksRefresh();
+          if (
+            !selectionMoved && !update.docChanged && !update.viewportChanged &&
+            !editorUpdateNeedsFullRender(update, refresh)
+          ) {
+            return;
+          }
+          this.decorations = updateIncrementalEditorDecorations(plugin, this.decorations, update, this, {
+            build,
+            selectionSensitive: true,
+            // A comment or a parent row can change what a distant line counts.
+            rebuildVisibleOnDocChange: true,
+            refreshEffect: refresh,
+          });
+        } catch (error) {
+          // Keep the last valid decoration set if a refresh fails.
+        }
+      }
+    };
+    return Prec.highest(
+      ViewPlugin.fromClass(TaskTodoMarks, { decorations: (value) => value.decorations }),
+    );
+  }
+
+  taskTodoVisibleRecords(state) {
+    return this.taskTodoMarksEnabled ? taskTodosForDoc(state.doc) : TASK_TODOS_NONE;
+  }
+
+  buildTaskTodoDecorations(view, options = {}) {
+    if (!this.taskTodoMarksEnabled || !view.state.field(editorLivePreviewField)) return Decoration.none;
+    const { doc } = view.state;
+    const byLine = taskTodosByLine(doc);
+    if (!byLine.size) return Decoration.none;
+    const ranges = [];
+    for (const line of editorLinesForDecorations(view, options.updateToken, options.lineNumbers)) {
+      const entry = byLine.get(line.number);
+      if (!entry) continue;
+      const selected = taskTodoSelectedRanges(view.state, line.from, line.to).map((range) => ({
+        from: range.from - line.from,
+        to: range.to - line.from,
+      }));
+      for (const { from, to, className } of taskTodoSplitSelected(entry.ranges, selected)) {
+        ranges.push(Decoration.mark({ class: className }).range(line.from + from, line.from + to));
+      }
+      const model = taskTodoPillModel(entry.task);
+      if (model) {
+        const widget = new TaskTodoPillWidget(model);
+        ranges.push(
+          Decoration.widget({ widget, side: TASK_TODO_PILL_SIDE }).range(
+            line.from + taskTodoTitleEnd(line.text),
+          ),
+        );
+      }
+    }
+    if (Array.isArray(options.additions)) options.additions.push(...ranges);
+    return Decoration.set(ranges, true);
+  }
+}
+
+// Non-empty selection ranges inside `[from, to]`, clipped to it.
+function taskTodoSelectedRanges(state, from, to) {
+  return state.selection.ranges
+    .map((range) => ({ from: Math.max(range.from, from), to: Math.min(range.to, to) }))
+    .filter((range) => range.from < range.to);
+}
+
+// Changes only when a selection starts, moves or ends over the note, so a
+// plain cursor move repaints nothing.
+function taskTodoSelectionKey(state, records) {
+  if (!records.length) return "";
+  return taskTodoSelectedRanges(state, 0, state.doc.length)
+    .map((range) => `${range.from}-${range.to}`)
+    .join();
+}
+
+// Per document version: line number → its painted ranges, and its task's
+// record when the line is a task with a count. Recipe markers belong to Bob
+// SASE, which also paints them while the card is closed.
+const TASK_TODOS_LINE_MODELS = new WeakMap();
+
+function taskTodosByLine(doc) {
+  const cached = TASK_TODOS_LINE_MODELS.get(doc);
+  if (cached) return cached;
+  const byLine = new Map();
+  const entryAt = (line) => {
+    if (!byLine.has(line)) byLine.set(line, { task: null, ranges: [] });
+    return byLine.get(line);
+  };
+  for (const record of taskTodosForDoc(doc)) {
+    if (record.count) entryAt(record.line).task = record;
+    for (const item of [...record.items, ...record.faded]) {
+      if (item.kind === "sase-block") continue;
+      entryAt(item.line).ranges.push(...taskTodoLineRanges([item], record.closed));
+    }
+  }
+  TASK_TODOS_LINE_MODELS.set(doc, byLine);
+  return byLine;
+}
+// ---- src/264a-plugin-task-todos-reading.js ----
+// --- Task TODO marks: Reading view -------------------------------------------
+// Reading view gets the classes Live Preview uses. The detector's spans are
+// source offsets, so each rendered text node of a row is first aligned with
+// the row's source, and only aligned characters are wrapped. Nothing searches
+// the rendered text for a marker: text that does not align stays plain, while
+// the pill still shows the true count.
+
+// Elements whose text is not the row's own words: nested rows and code
+// blocks, controls, and chips other mark families add.
+const TASK_TODO_READING_SKIP_TAGS = new Set([
+  "UL", "OL", "PRE", "TABLE", "BLOCKQUOTE", "BUTTON", "INPUT", "SVG", "SCRIPT", "STYLE",
+]);
+const TASK_TODO_READING_SKIP_CLASS_RE =
+  /(?:^|\s)(?:list-bullet|(?:list-)?collapse-indicator|bob-todo-pill)(?:\s|$)/;
+const TASK_TODO_READING_INLINE_TAGS = new Set([
+  "A", "B", "CODE", "DEL", "EM", "I", "MARK", "S", "STRONG", "U",
+]);
+// Source text that renders as nothing, or as something other than itself.
+const TASK_TODO_READING_SYNTAX_RE =
+  /[\p{White_Space}*_~=`\\<>$[\]^]|<\/?[A-Za-z][^>]*>|\$[^$]+\$|\[\^[^\]]+\]|#[^\p{White_Space}#]+/gu;
+const TASK_TODO_ENTITY_RE = /^&(?:#\d+|#[xX][\dA-Fa-f]+|[A-Za-z][A-Za-z\d]*);/;
+
+// A row's source as it renders: its text after the checkbox, then its
+// continuation lines without their indentation, joined with newlines.
+// `starts` maps a line back: one-based line → where its text begins, in this
+// string and in the raw line.
+function taskTodoReadingSource(lines, lineIndex) {
+  const first = lines[lineIndex];
+  const item = taskReqListItem(first);
+  if (!item) return null;
+  const checkbox = taskReqParseCheckbox(item.body);
+  const starts = new Map();
+  let text = "";
+  let work = "";
+  let comment = null;
+  const add = (line, index, offset) => {
+    const masked = taskTodoMaskLine(line, comment, true);
+    comment = masked.comment;
+    if (text) {
+      text += "\n";
+      work += "\n";
+    }
+    starts.set(index + 1, { at: text.length, offset });
+    text += line.slice(offset);
+    work += masked.work.slice(offset);
+  };
+  add(first, lineIndex, checkbox ? first.length - checkbox.rest.length : item.bodyFrom);
+  for (let index = lineIndex + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (taskReqListItem(line) || taskFenceMarker(line)) break;
+    add(line, index, taskFenceIndent(line).offset);
+  }
+  const skip = new Uint8Array(text.length);
+  for (let at = 0; at < work.length; at += 1) {
+    if (work[at] < "\u0004" && work[at] !== TASK_TODO_INERT) skip[at] = 1;
+  }
+  for (const match of work.matchAll(TASK_TODO_READING_SYNTAX_RE)) {
+    skip.fill(1, match.index, match.index + match[0].length);
+  }
+  return { text, work, starts, skip };
+}
+
+// Source offsets of each UTF-16 unit of `rendered`, read from `at`, or null
+// when the texts differ. Whitespace collapses, a backslash escape loses its
+// backslash, an entity is one character, and comments and fields vanish.
+function taskTodoReadingMatch(source, at, rendered) {
+  const { text, work } = source;
+  const map = new Array(rendered.length);
+  let from = at;
+  let index = 0;
+  while (index < rendered.length) {
+    if (/\p{White_Space}/u.test(rendered[index])) {
+      map[index] = from;
+      index += 1;
+      if (index === rendered.length || !/\p{White_Space}/u.test(rendered[index])) {
+        while (from < text.length && /\p{White_Space}/u.test(text[from])) from += 1;
+      }
+      continue;
+    }
+    const entity = text[from] === "&" ? TASK_TODO_ENTITY_RE.exec(text.slice(from)) : null;
+    if (entity && !rendered.startsWith(entity[0], index)) {
+      const units = rendered.codePointAt(index) > 0xffff ? 2 : 1;
+      map.fill(from, index, index + units);
+      index += units;
+      from += entity[0].length;
+    } else if (text[from] === rendered[index]) {
+      map[index] = from;
+      index += 1;
+      from += 1;
+    } else if (text[from] === "\\" || work[from] === TASK_TODO_HIDDEN) {
+      from += 1;
+    } else {
+      return null;
+    }
+  }
+  return { map, end: from };
+}
+
+// Align text nodes with the source in order. Only syntax and excluded text
+// may lie between two nodes; a node that does not fit is someone else's text
+// and moves nothing.
+function taskTodoReadingAlign(source, nodes) {
+  const aligned = [];
+  let cursor = 0;
+  for (const node of nodes) {
+    const value = String(node.nodeValue || "");
+    if (!value.trim()) continue;
+    for (let at = cursor; at <= source.text.length; at += 1) {
+      const match = taskTodoReadingMatch(source, at, value);
+      if (match) {
+        aligned.push({ node, map: match.map });
+        cursor = match.end;
+        break;
+      }
+      if (!source.skip[at]) break;
+    }
+  }
+  return aligned;
+}
+
+// The row's own text nodes, in document order.
+function taskTodoReadingTextNodes(li) {
+  const nodes = [];
+  const visit = (parent) => {
+    for (const node of Array.from(parent.childNodes || [])) {
+      if (node.nodeType === 3) {
+        nodes.push(node);
+      } else if (
+        node.nodeType === 1 &&
+        !TASK_TODO_READING_SKIP_TAGS.has(String(node.tagName).toUpperCase()) &&
+        !TASK_TODO_READING_SKIP_CLASS_RE.test(node.getAttribute("class") || "")
+      ) {
+        visit(node);
+      }
+    }
+  };
+  visit(li);
+  return nodes;
+}
+
+// `node[from, to)` as its own text node.
+function taskTodoReadingSplit(node, from, to) {
+  if (to < node.nodeValue.length) node.splitText(to);
+  return from > 0 ? node.splitText(from) : node;
+}
+
+// Wrap `ranges` (offsets into the row's source) in one aligned node. Tags
+// and links keep their own look.
+function taskTodoReadingWrap(entry, ranges, spans) {
+  const { node, map } = entry;
+  for (let up = node.parentNode; up && up.nodeType === 1; up = up.parentNode) {
+    const tag = String(up.tagName).toUpperCase();
+    if (tag === "A") return;
+    if (tag === "LI") break;
+  }
+  for (const range of ranges.slice().reverse()) {
+    let from = map.findIndex((at) => at >= range.from && at < range.to);
+    if (from === -1) continue;
+    let to = map.length;
+    while (to > from && map[to - 1] >= range.to) to -= 1;
+    const text = node.nodeValue;
+    while (from < to && /\s/.test(text[from])) from += 1;
+    while (to > from && /\s/.test(text[to - 1])) to -= 1;
+    if (from === to) continue;
+    const target = taskTodoReadingSplit(node, from, to);
+    const span = node.ownerDocument.createElement("span");
+    span.setAttribute("class", range.className);
+    target.parentNode.insertBefore(span, target);
+    span.appendChild(target);
+    spans.push(span);
+  }
+}
+
+// Insert the pill where the title ends: after the last title text, outside
+// any inline element that ends there.
+function taskTodoReadingPlacePill(li, aligned, titleEnd, pill) {
+  let last = null;
+  for (const entry of aligned) {
+    if (entry.map[0] < titleEnd) last = entry;
+  }
+  if (!last) {
+    const box = Array.from(li.childNodes).find((node) => String(node.tagName).toUpperCase() === "INPUT");
+    li.insertBefore(pill, box ? box.nextSibling : li.firstChild);
+    return;
+  }
+  let node = last.node;
+  let cut = last.map.length;
+  while (cut > 0 && last.map[cut - 1] >= titleEnd) cut -= 1;
+  if (cut < node.nodeValue.length) node.splitText(cut);
+  while (
+    node.parentNode !== li &&
+    TASK_TODO_READING_INLINE_TAGS.has(String(node.parentNode.tagName).toUpperCase())
+  ) {
+    node = node.parentNode;
+  }
+  node.parentNode.insertBefore(pill, node.nextSibling);
+}
+
+class BobLedgerToolsTaskTodosReadingMixin {
+  setupTaskTodoReading() {
+    this.taskTodoReadingRows = new WeakMap();
+    if (typeof this.registerMarkdownPostProcessor === "function") {
+      // After Tasks, before the families that turn metadata into chips.
+      this.registerMarkdownPostProcessor((el, ctx) => this.renderTaskTodosIn(el, ctx), 44);
+    }
+  }
+
+  // The pills have no style without the plugin. Wrapped text needs no undo.
+  teardownTaskTodoReading() {
+    for (const doc of this.markGateDocuments()) {
+      for (const pill of Array.from(doc.querySelectorAll?.(`.${TASK_TODO_PILL_CLASS}`) || [])) {
+        if (pill.closest?.(".cm-editor")) continue;
+        pill.remove();
+      }
+    }
+  }
+
+  renderTaskTodosIn(el, ctx) {
+    try {
+      if (!el || !ctx || typeof ctx.getSectionInfo !== "function") return;
+      // A folded recipe card shows one line, so its text proves nothing.
+      const text = String(el.textContent || "");
+      if (!text.includes(TASK_TODO_WORD) && !el.querySelector(".bob-sase-card")) return;
+      this.sweepTaskTodoReading(el, ctx);
+      // Tasks swaps its rows in later, and again on every checkbox click.
+      if (typeof MutationObserver !== "function" || typeof ctx.addChild !== "function") return;
+      const observer = new MutationObserver((changes) => {
+        const row = (node) => node.nodeType === 1 && (node.tagName === "LI" || node.querySelector("li"));
+        if (changes.some((change) => Array.from(change.addedNodes).some(row))) {
+          this.sweepTaskTodoReading(el, ctx);
+        }
+      });
+      observer.observe(el, { childList: true, subtree: true });
+      const child = new MarkdownRenderChild(el);
+      child.register(() => observer.disconnect());
+      ctx.addChild(child);
+    } catch (error) {
+      // A mark never breaks Reading view.
+    }
+  }
+
+  // Paint every row of a section. Rows that already show their markers are
+  // left alone, so repeated sweeps settle.
+  sweepTaskTodoReading(el, ctx) {
+    if (!this.taskTodoMarksActive) return;
+    let info = null;
+    try {
+      info = ctx.getSectionInfo(el);
+    } catch (error) {
+      info = null;
+    }
+    const records = info && taskTodosForText(info.text);
+    if (!records) return;
+    const byLine = new Map();
+    const entryAt = (line) => {
+      if (!byLine.has(line)) byLine.set(line, { task: null, items: [] });
+      return byLine.get(line);
+    };
+    for (const record of records) {
+      if (!record.items.length && !record.faded.length) continue;
+      entryAt(record.line).task = record;
+      for (const item of [...record.items, ...record.faded]) {
+        if (item.kind !== "sase-block") entryAt(item.line).items.push({ item, faded: record.closed });
+      }
+    }
+    if (!byLine.size) return;
+    const lines = info.text.split(/\r?\n/);
+    for (const li of this.taskAnatomyRenderedRows(el)) {
+      if (String(li.tagName).toUpperCase() !== "LI") continue;
+      try {
+        const mapped = this.taskAnatomyReadingSectionLine(li, info, lines);
+        if (mapped) this.paintTaskTodoReadingRow(li, lines, mapped.lineIndex, byLine);
+      } catch (error) {
+        continue;
+      }
+    }
+  }
+
+  paintTaskTodoReadingRow(li, lines, lineIndex, byLine) {
+    const known = this.taskTodoReadingRows.get(li);
+    if (known && known.source === lines[lineIndex]) return;
+    const source = taskTodoReadingSource(lines, lineIndex);
+    if (!source) return;
+    const ranges = [];
+    for (const [line, { at, offset }] of source.starts) {
+      const entry = byLine.get(line);
+      if (!entry) continue;
+      for (const { item, faded } of entry.items) {
+        for (const range of taskTodoLineRanges([item], faded)) {
+          ranges.push({ ...range, from: at + range.from - offset, to: at + range.to - offset });
+        }
+      }
+    }
+    const own = byLine.get(lineIndex + 1);
+    const task = own ? own.task : null;
+    const model = taskTodoPillModel(task);
+    if (!ranges.length && !model) return;
+    const row = { source: lines[lineIndex], task: Boolean(task), spans: [] };
+    const nodes = taskTodoReadingTextNodes(li);
+    if (model) {
+      const pill = buildTaskTodoPill(li.ownerDocument, model, () => this.jumpToTaskTodoInReading(li));
+      const { at, offset } = source.starts.get(lineIndex + 1);
+      const titleEnd = at + taskTodoTitleEnd(lines[lineIndex]) - offset;
+      taskTodoReadingPlacePill(li, taskTodoReadingAlign(source, nodes), titleEnd, pill);
+    }
+    // The pill may have split a node, so align again.
+    for (const entry of taskTodoReadingAlign(source, model ? taskTodoReadingTextNodes(li) : nodes)) {
+      taskTodoReadingWrap(entry, ranges, row.spans);
+    }
+    this.taskTodoReadingRows.set(li, row);
+  }
+
+  // Open whatever hides the task's first rendered marker, then show it. A
+  // nested task's markers are its own.
+  jumpToTaskTodoInReading(li) {
+    try {
+      const rowOf = (node) => node.parentNode && node.parentNode.closest("li");
+      const mark = Array.from(li.querySelectorAll(`.${TASK_TODO_MARK_CLASS}`)).find((candidate) => {
+        let row = rowOf(candidate);
+        while (row && row !== li && !this.taskTodoReadingRows.get(row)?.task) row = rowOf(row);
+        return row === li;
+      });
+      for (let row = mark && rowOf(mark); row; row = row === li ? null : rowOf(row)) {
+        if (!row.classList.contains("is-collapsed")) continue;
+        const toggle = Array.from(row.children).find((child) =>
+          /collapse-indicator/.test(child.getAttribute("class") || ""),
+        );
+        if (toggle) toggle.click();
+        else row.classList.remove("is-collapsed");
+      }
+      const target = mark || li.querySelector(".bob-sase-card") || li;
+      target.scrollIntoView({ block: "center" });
+      return true;
+    } catch (error) {
+      return false;
+    }
   }
 }
 // ---- src/264-plugin-task-drawer-marks.js ----
@@ -221269,7 +222728,9 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   taskAnatomyReadingSectionLine(li, info, lines) {
     try {
       if (!info || !Array.isArray(lines)) return null;
-      const dataLine = Number(this.taskAnatomyReadAttr(li, "data-line"));
+      // A row Tasks is still building has no line yet, which is not line 0.
+      const attribute = this.taskAnatomyReadAttr(li, "data-line");
+      const dataLine = attribute === null || attribute === "" ? -1 : Number(attribute);
       if (!Number.isInteger(dataLine) || dataLine < 0) return null;
       const lineStart = Number.isInteger(info.lineStart) ? info.lineStart : 0;
       const lineEnd = Number.isInteger(info.lineEnd) ? info.lineEnd : lineStart + lines.length - 1;
@@ -262475,6 +263936,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
     this.setupTaskReqMarks();
     this.setupTaskDrawerMarks();
     this.setupTaskAnatomyMarks();
+    this.setupTaskTodoMarks();
     this.setupPriorityMarks();
     this.setupDateMarks();
     this.setupProgressMarks();
@@ -302737,6 +304199,8 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskReqMarksMixin,
   BobLedgerToolsTaskDrawerMarksMixin,
   BobLedgerToolsTaskAnatomyMarksMixin,
+  BobLedgerToolsTaskTodosMixin,
+  BobLedgerToolsTaskTodosReadingMixin,
   BobLedgerToolsNoReplyPillsMixin,
   BobLedgerToolsTaskTagStageLabelsMixin,
   BobLedgerToolsTaskTagTypeMixin,
@@ -306377,6 +307841,30 @@ try {
       BOB_LINK_LABEL_EMOJI_RE,
       dependencyChipLabelFill,
       dependencyReadingInsertLabel,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/351a-exports-task-todos.js ----
+// Task TODO detector and mark helpers, exported beside the anatomy surface.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      TASK_TODO_MAX_EXCERPT,
+      TASK_TODOS_API_EVENT,
+      taskTodoMaskLine,
+      taskTodoHeaders,
+      taskTodoHasAgentTag,
+      taskTodoNewlyArms,
+      taskTodosScan,
+      taskTodosForDoc,
+      taskTodoTitleEnd,
+      taskTodoPillModel,
+      taskTodoSplitSelected,
+      taskTodoJumpInEditor,
+      BobLedgerToolsTaskTodosMixin,
+      BobLedgerToolsTaskTodosReadingMixin,
     });
   }
 } catch (error) {

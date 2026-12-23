@@ -412,29 +412,51 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
 // taskSaseFences only exposes unambiguous, closed editor documents.
 function taskAnatomyForest(contents, options) {
   try {
-    const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
-    const source = String(contents == null ? "" : contents);
-    const texts = source.split(/\r\n?|\n/);
-    const markdown = taskMarkdownIndex(texts, globalFilter);
-    if (!markdown.tasks.size) return [];
-    const openers = new Map();
-    for (const candidates of markdown.saseByOwner.values()) {
-      for (const fence of candidates) openers.set(fence.openIndex, fence);
-    }
-    const reqLines = new Set(taskReqForest(source, markdown).map((node) => node.lineIndex));
-    const doc = { texts, markdown, reqLines, globalFilter, gmailFolder };
-    const rows = [];
-    for (let i = 0; i < texts.length; i += 1) {
-      // The opener itself is masked, and the bare form has no list marker.
-      const fence = openers.get(i);
-      if (!fence && (!markdown.live[i] || !taskReqListItem(texts[i]))) continue;
-      const row = taskAnatomyClassifyLine(doc, i, fence);
-      if (row) rows.push(row);
-    }
-    return rows;
+    return taskAnatomyNoteModel(contents, options).rows;
   } catch (error) {
     return [];
   }
+}
+
+// The forest beside the readers it was built from: the physical lines, their
+// Markdown index and the req forest. Unlike the forest this one throws, so a
+// reader that must tell "failed" from "nothing" (task TODOs) can.
+function taskAnatomyNoteModel(contents, options) {
+  const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
+  const source = String(contents == null ? "" : contents);
+  const texts = source.split(/\r\n?|\n/);
+  const markdown = taskMarkdownIndex(texts, globalFilter);
+  if (!markdown.tasks.size) return { texts, markdown, reqs: [], rows: [] };
+  const openers = new Map();
+  for (const candidates of markdown.saseByOwner.values()) {
+    for (const fence of candidates) openers.set(fence.openIndex, fence);
+  }
+  const reqs = taskReqForestRows(source, markdown);
+  const reqLines = new Set(reqs.map((node) => node.lineIndex));
+  const doc = { texts, markdown, reqLines, globalFilter, gmailFolder };
+  const rows = [];
+  for (let i = 0; i < texts.length; i += 1) {
+    // The opener itself is masked, and the bare form has no list marker.
+    const fence = openers.get(i);
+    if (!fence && (!markdown.live[i] || !taskReqListItem(texts[i]))) continue;
+    const row = taskAnatomyClassifyLine(doc, i, fence);
+    if (row) rows.push(row);
+  }
+  return { texts, markdown, reqs, rows };
+}
+
+// One note model per CodeMirror document, shared by the anatomy marks and the
+// TODO marks. Null when the note could not be read.
+function taskAnatomyNoteModelForDoc(doc, options) {
+  const { globalFilter, gmailFolder } = taskAnatomyOptions(options);
+  return editorDocumentIndex(doc, `taskAnatomyNote:${globalFilter}\n${gmailFolder}`, (facts) => {
+    try {
+      const source = facts && typeof facts.text === "function" ? facts.text() : doc.toString();
+      return taskAnatomyNoteModel(source, { globalFilter, gmailFolder });
+    } catch (error) {
+      return null;
+    }
+  });
 }
 
 // Cached per CodeMirror document, behind a cheap task-filter prefilter like
@@ -459,7 +481,8 @@ function taskAnatomyForestForDoc(doc, options) {
         const indexed = editorDocumentIndex(doc, `taskAnatomyForest:${key}`, (facts) => {
           const source = facts && typeof facts.text === "function" ? facts.text() : "";
           if (globalFilter !== "" && !source.includes(globalFilter)) return [];
-          return taskAnatomyForest(source, { globalFilter, gmailFolder });
+          const note = taskAnatomyNoteModelForDoc(doc, { globalFilter, gmailFolder });
+          return note ? note.rows : [];
         });
         if (Array.isArray(indexed)) {
           TASK_ANATOMY_DOC_MODELS.set(doc, { key, rows: indexed });

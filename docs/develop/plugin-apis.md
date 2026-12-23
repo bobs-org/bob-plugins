@@ -138,6 +138,7 @@ now Notice, with the destination-name segment omitted.
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
 | `snapshots` | 1 | Serve the cached `bob snapshots list` history of every note, keep and print versions through `bob snapshots keep`, and run Bob Prose's `bob prose snapshot` writes: [`snapshots` v1](#snapshots-v1). |
 | `taskTags` | 1 | Serve the cached `bob tags` catalog and the effective-clock resolver: [`taskTags` v1](#tasktags-v1). |
+| `taskTodos` | 1 | Find the unfinished TODOs of every task in a note's text: [`taskTodos` v1](#tasktodos-v1). |
 
 `api.gapNotes` (namespace version 2) never throws. `open({ offer } |
 { date, pin })` resolves `{ ok }`; `offerForLine(line)` resolves
@@ -614,6 +615,58 @@ wraps the `taskEffectiveOffClock` resolver and returns
 where `sourceName` names the declaring note when the clock is inherited.
 The vault never parses `capture.tags`: the plugin renders only what bob
 reports.
+
+### `taskTodos` v1
+
+`taskTodos` finds the [unfinished TODOs](https://bobs-org.github.io/task-todos/)
+in a note's text. `scan(text)` is synchronous, reads only the text you pass,
+and never throws. The **Toggle task TODO marks** setting doesn't affect it.
+Pass the whole note, because parents, fences, and comments above a line decide
+whether it counts.
+
+`scan` returns one record per task, in document order:
+
+| Record field | Meaning |
+| --- | --- |
+| `line` | One-based line of the task in `text` |
+| `blockId` | The task's block ID without `^`, or `null` |
+| `count` | Number of TODOs. Always `0` for a closed task |
+| `armed` | Whether the task is open and its own line carries a live `#agent` tag |
+| `closed` | Whether the task is done or cancelled |
+| `items` | The counted TODOs, in document order. Empty for a closed task |
+| `faded` | The TODOs of a closed task. Empty for an open one |
+
+| Item field | Meaning |
+| --- | --- |
+| `kind` | `title`, `req`, `note`, `checklist`, or `sase-block` |
+| `line` | One-based line of the TODO in `text` |
+| `header` | The marker as written, such as `TODO:` or `TODO(bryan):` |
+| `headerSpan` | `[from, to]` of the header |
+| `bodySpan` | `[from, to]` of the text that belongs to it |
+| `paintSpans` | The `[from, to]` parts of the body to color |
+| `body` | The whole body as written |
+| `excerpt` | The body as plain text, at most 120 characters |
+
+Spans are half-open offsets from the start of the item's own line, in UTF-16
+code units: the units of JavaScript strings and CodeMirror positions. The
+bob-cli vectors use UTF-8 bytes. A recipe line keeps its indentation, so its
+offsets need no mapping either.
+
+Keep these results apart:
+
+| Result | Meaning |
+| --- | --- |
+| `[]` | The scan worked, and the text has no tasks |
+| Every `count` is `0` | The scan worked, and no task has an unfinished TODO |
+| `null` | The scan failed, so the count is unknown. Show nothing, never `0` |
+
+Records, items, and spans are frozen. Every task has a record, including the
+ones with a count of `0`. The last text scanned is remembered, so repeated
+calls with the same string are cheap.
+
+Turning Ledger Tools on or off while Obsidian is running triggers the workspace
+event `bob-ledger-tools:task-todos-api`, so another plugin can repaint. It
+doesn't fire at startup, when plugins load before any pane.
 
 ## Bob Navigation Hotkeys
 

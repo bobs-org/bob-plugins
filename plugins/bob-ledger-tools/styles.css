@@ -11429,6 +11429,11 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   color: var(--text-muted);
 }
 
+.bob-agent-gateway-problem {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-error);
+}
+
 .bob-agent-gateway-meta {
   font-family: var(--font-monospace);
 }

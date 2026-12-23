@@ -459,6 +459,12 @@ branch (`POST /api/v1/actions/gate/{id}` or
 `POST /api/v1/actions/question/{id}/answer`) with the original gate ID,
 canonical gate version, and a per-attempt idempotency key.
 
+For a plan or epic gate, the card also downloads the plan under review, always
+after the gate, and reads the plan's decisions from its properties. An answer
+sends a value for every decision. If the decisions cannot be read, or their
+count differs from the gate's own note, the card refuses to approve the plan and
+says to approve it in SASE. The plan stays in memory only.
+
 Pairing is per device and per gateway. Run `sase mobile gateway pair` on the
 machine, then run **Pair SASE gateway** in Obsidian. It lists each machine as
 **Paired**, **Not paired**, or **No gateway URL**. Choose **Pair**, paste
@@ -480,17 +486,27 @@ The bearer tokens live only in Obsidian device-local storage
 `data.json`, `~/.config/bob/config.yml`, the ledger, or audit logs.
 **Clear SASE gateway pairing** removes every pairing from the device.
 
-All five safety cases render before any answer button is enabled:
+Every safety case renders before any answer button is enabled:
 
 - stale or edited gate (`410 gone_stale`) — "Gate changed or expired"
 - already answered elsewhere (`409 conflict_already_handled`) —
   "Already answered · waiting for harvest"
-- disconnected or timed out — "Gateway disconnected · answer in SASE or
-  Telegram", plus Retry
+- disconnected — "Gateway disconnected · answer in SASE or Telegram", plus
+  Retry
+- any other error from the gateway — "Gateway had a problem", plus Retry, which
+  checks the gate first
 - unpaired or expired session (`401`/`403`) — "Gateway not paired" or
   "Gateway session expired — pair again", plus Pair
 - double-tap — the first tap locks every answer button until the request
   settles; a retried tap reuses its idempotency key server-side
+
+If SASE refuses an answer (`400`), the card shows SASE's reason and the buttons
+stay active. An approval can take a minute or more: after 10 seconds the card
+says "SASE is still working. You can close this card.", and it waits up to three
+minutes. If no reply comes, it checks the gate once and shows "Answered" or
+brings the buttons back. Closing the card does not cancel the answer; a notice
+then says how it ended. Typed feedback stays until its answer succeeds or you
+choose **Cancel**, but closing the card before sending discards it.
 
 Messages name the machine, such as "apollo gateway disconnected". Telegram
 carries only the default machine's gates, so for any other machine the card

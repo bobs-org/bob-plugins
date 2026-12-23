@@ -42,6 +42,10 @@ const AGENT_GATEWAY_QUESTION_KINDS = Object.freeze([
 ]);
 const AGENT_GATEWAY_GET_TIMEOUT_MS = 5000;
 const AGENT_GATEWAY_POST_TIMEOUT_MS = 10000;
+// SASE replies only after the approval's own work, which often takes longer
+// than ten seconds. The card says so after `SLOW` and waits up to `ANSWER`.
+const AGENT_GATEWAY_ANSWER_TIMEOUT_MS = 180000;
+const AGENT_GATEWAY_SLOW_ANSWER_MS = 10000;
 const AGENT_GATEWAY_FEEDBACK_MAX = 2000;
 const AGENT_GATEWAY_ID_MAX = 128;
 const AGENT_GATEWAY_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -51,6 +55,7 @@ const AGENT_GATEWAY_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const AGENT_GATEWAY_VIEW_STATES = Object.freeze([
   "loading",
   "disconnected",
+  "problem",
   "unconfigured",
   "unpaired",
   "unauthorized",
@@ -372,6 +377,32 @@ function agentGatewayDisconnectedView(target) {
   return { state: "disconnected", headline: agentGatewayLabel(target) + " disconnected", detail: agentGatewayAnswerIn(target), options: [], retry: true };
 }
 
+const AGENT_GATEWAY_ANSWERED_VIEW = Object.freeze({
+  state: "answered",
+  headline: "Answered",
+  detail: "Waiting for harvest.",
+  options: Object.freeze([]),
+  retry: false,
+});
+
+function agentGatewaySubmittingView(slow) {
+  return {
+    state: "submitting",
+    headline: "Answering…",
+    detail: slow ? "SASE is still working. You can close this card." : "",
+    options: [],
+    retry: false,
+  };
+}
+
+// SASE's own words when it refuses an answer but leaves the gate open (`400`),
+// without the wire prefix. "" for every other reply.
+function agentGatewayRefusal(status, body, secrets) {
+  if (status !== 400 || (body && body.code === "unsupported_action")) return "";
+  const message = body && typeof body.message === "string" ? body.message.replace(/^invalid action request:\s*/i, "") : "";
+  return agentGatewaySafeText(agentGatewayRedact(message, secrets), 300) || "SASE refused this answer.";
+}
+
 // Redact bearer tokens and pairing codes from any message before it reaches
 // a Notice, error, tooltip, or DOM attribute. `secrets` is an array of
 // strings to scrub; over-long or empty entries are ignored. Never throws.
@@ -437,8 +468,9 @@ function agentGatewayFeedbackRequired(option) {
   }
 }
 
-// Deterministic POST body for `POST /api/v1/actions/gate/{id}`.
-function agentGatewayGateActionBody(detail, option, feedback) {
+// Deterministic POST body for `POST /api/v1/actions/gate/{id}`. `optionInputs`
+// (`{ optionId: { field: value } }`) joins the body only when there is one.
+function agentGatewayGateActionBody(detail, option, feedback, optionInputs) {
   try {
     const clean = typeof feedback === "string" ? feedback : "";
     const length = Array.from(clean).length;
@@ -457,6 +489,7 @@ function agentGatewayGateActionBody(detail, option, feedback) {
       expected_gate_id: detail.gateId,
       expected_version: detail.gateVersion,
       idempotency_key: detail.idempotencyKey || agentGatewayNewIdempotencyKey(),
+      ...(optionInputs ? { option_inputs: optionInputs } : {}),
     });
   } catch (_error) {
     return null;
@@ -648,7 +681,7 @@ function agentGatewayViewFromResponse(status, body, context) {
       headline: String(headline || ""),
       detail: String(detail || ""),
       options: Object.freeze([]),
-      retry: state === "disconnected" || state === "stale",
+      retry: state === "disconnected" || state === "problem" || state === "stale",
       ...(extra && typeof extra === "object" ? extra : {}),
     });
     if (ctx.paired !== true) {
@@ -677,7 +710,7 @@ function agentGatewayViewFromResponse(status, body, context) {
       return fail("fallback", "This gate" + needs, answerIn);
     }
     if (typeof status === "number" && (status < 200 || status >= 300)) {
-      return fail("disconnected", label + " disconnected", answerIn);
+      return fail("problem", label + " had a problem", "Retry checks the gate first, or answer in " + agentGatewayElsewhere(ctx.target) + ".");
     }
     if (!body || typeof body !== "object") {
       return fail("disconnected", label + " disconnected", answerIn);

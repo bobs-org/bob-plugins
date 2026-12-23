@@ -1,7 +1,8 @@
 // --- Agent Card gateway answers: transport, pairing, and card wiring -------
 // Epic 5 (`plugins-card-gateway`). RequestUrl transport with bounded timeouts,
 // device-local-only credential storage (never `saveData`, never vault files),
-// Pair/Clear SASE gateway commands (the pair modal is `271n`), and the Agent
+// Pair/Clear SASE gateway commands (the pair modal is `271n`, the plan
+// download is `271ma`), and the Agent
 // Card gate section, which talks only to the gateway of the machine that owns
 // the note, with all
 // five safety cases, single-flight fetch, double-tap lock, and mobile
@@ -11,7 +12,29 @@ const AGENT_GATEWAY_SECTION_CLASS = "bob-agent-gateway";
 const AGENT_GATEWAY_ACTION_ATTR = "data-bob-gateway-action";
 const AGENT_GATEWAY_OPTION_ATTR = "data-bob-gateway-option";
 
+// Typed feedback, kept in memory until its answer succeeds or the reviewer
+// cancels it. Reading the box before every repaint is what keeps it.
+function agentGatewayKeepDraft(modal) {
+  const { gateFeedbackEl: input, gateFeedbackOption: option, gateFeedbackView: view } = modal;
+  if (!input || !option || !view || typeof input.value !== "string") return;
+  if (input.value) modal.gateDraft = { gateId: view.gateId, optionId: option.id, text: input.value };
+  else if (modal.gateDraft && modal.gateDraft.optionId === option.id) modal.gateDraft = null;
+}
+
+// The draft for this gate, including one whose answer failed after its card
+// was closed.
+function agentGatewayDraftFor(modal, view) {
+  const plugin = modal.agentCardPlugin;
+  const unsent = plugin && plugin.agentGatewayUnsentDraft;
+  if (!modal.gateDraft && unsent && unsent.gateId === view.gateId) {
+    modal.gateDraft = unsent;
+    plugin.agentGatewayUnsentDraft = null;
+  }
+  return modal.gateDraft && modal.gateDraft.gateId === view.gateId ? modal.gateDraft : null;
+}
+
 function agentGatewayClearFeedbackInput(modal) {
+  agentGatewayKeepDraft(modal);
   try {
     if (modal.gateFeedbackEl && typeof modal.gateFeedbackEl.value === "string") {
       modal.gateFeedbackEl.value = "";
@@ -78,11 +101,11 @@ function agentGatewayStorageAdapter(app) {
   return Object.freeze({ load, save, clear });
 }
 
-// One bounded JSON request through `requestUrl` with clean timer cleanup.
-// Resolves `{ status, body }` where body is parsed JSON or null; rejects on
-// network failure or timeout (caller renders `disconnected`). Never logs the
-// token: the Authorization header is built here and never surfaced.
-function agentGatewayRequestJson(transport, request) {
+// One bounded request through `requestUrl` with clean timer cleanup. Resolves
+// what `read(response, status)` returns; rejects on network failure or timeout
+// (caller renders `disconnected`). Never logs the token: the Authorization
+// header is built here and never surfaced.
+function agentGatewayRequest(transport, request, read) {
   const timeoutMs = request && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0
     ? request.timeoutMs
     : AGENT_GATEWAY_POST_TIMEOUT_MS;
@@ -99,7 +122,7 @@ function agentGatewayRequestJson(transport, request) {
         try { timer.unref(); } catch (_error) {}
       }
     } catch (_error) {}
-    const headers = { Accept: "application/json" };
+    const headers = { Accept: request && request.accept || "application/json" };
     if (request && request.token) headers.Authorization = "Bearer " + request.token;
     let payload;
     try {
@@ -120,28 +143,16 @@ function agentGatewayRequestJson(transport, request) {
       .then(() => transport(payload))
       .then((response) => {
         if (settled) return;
+        const result = read(response, response && Number.isFinite(response.status) ? response.status : 0);
         settled = true;
         if (timer) clearTimeout(timer);
-        const status = response && Number.isFinite(response.status) ? response.status : 0;
-        let body = null;
-        try {
-          if (response && response.json !== undefined && response.json !== null && typeof response.json === "object") {
-            body = response.json;
-          } else if (response && typeof response.text === "string" && response.text) {
-            body = JSON.parse(response.text);
-          } else if (typeof response === "object" && response !== null) {
-            body = response;
-          }
-        } catch (_error) {
-          body = null;
-        }
-        resolve({ status, body });
+        resolve(result);
       })
       .catch((error) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        const secrets = [];
+        const secrets = request && Array.isArray(request.secrets) ? request.secrets.slice() : [];
         if (request && typeof request.token === "string") secrets.push(request.token);
         if (request && request.body && typeof request.body === "object" && typeof request.body.code === "string") {
           secrets.push(request.body.code);
@@ -154,6 +165,25 @@ function agentGatewayRequestJson(transport, request) {
       });
   });
   return attempt;
+}
+
+// A JSON request: resolves `{ status, body }` where body is parsed JSON or null.
+function agentGatewayRequestJson(transport, request) {
+  return agentGatewayRequest(transport, request, (response, status) => {
+    let body = null;
+    try {
+      if (response && response.json !== undefined && response.json !== null && typeof response.json === "object") {
+        body = response.json;
+      } else if (response && typeof response.text === "string" && response.text) {
+        body = JSON.parse(response.text);
+      } else if (typeof response === "object" && response !== null) {
+        body = response;
+      }
+    } catch (_error) {
+      body = null;
+    }
+    return { status, body };
+  });
 }
 
 class BobLedgerToolsAgentGatewayMixin {
@@ -377,10 +407,13 @@ class BobLedgerToolsAgentGatewayMixin {
     }
   }
 
-  // Submit one gate answer to `options.target`'s gateway. Returns `{ ok, view }` where `view` is the next
-  // classifier state (`answered` on 2xx, `already_answered` on 409, `stale`
-  // on 410). Buttons lock before this runs (double-tap guard). Never writes
-  // any vault file. Never throws.
+  // Submit one answer to `options.target`'s gateway. `options.plan` is the plan
+  // on screen and `options.values` its decision values (`{ id: value }`).
+  // Returns `{ ok, view, problem }`. `view` is the next classifier state:
+  // `answered` on success, or the caller's own `view` when the gate is still
+  // answerable, with `problem` saying why this answer did not go through.
+  // Buttons lock before this runs (double-tap guard). Never writes any vault
+  // file. Never throws.
   async agentGatewaySubmitAnswer(view, option, feedback, options = {}) {
     try {
       if (!view || view.state !== "ready" || !option) return { ok: false, view };
@@ -389,19 +422,13 @@ class BobLedgerToolsAgentGatewayMixin {
       if (!path || !agentGatewayIsPairedCredential(credential)) return { ok: false, view };
       const transport = agentGatewayTransport(options);
       if (typeof transport !== "function") return { ok: false, view };
+      const identity = { gateId: view.gateId, gateVersion: view.gateVersion, idempotencyKey: agentGatewayNewIdempotencyKey() };
+      const planned = agentPlanOptionInputs(options.plan, view, option, options.values);
+      if (planned.problem) return { ok: false, view, problem: planned.problem };
       const body = view.kind === "question"
-        ? agentGatewayQuestionActionBody(
-          { gateId: view.gateId, gateVersion: view.gateVersion, idempotencyKey: agentGatewayNewIdempotencyKey() },
-          option,
-          feedback,
-        )
-        : agentGatewayGateActionBody(
-          { gateId: view.gateId, gateVersion: view.gateVersion, idempotencyKey: agentGatewayNewIdempotencyKey() },
-          option,
-          feedback,
-        );
+        ? agentGatewayQuestionActionBody(identity, option, feedback)
+        : agentGatewayGateActionBody(identity, option, feedback, planned.inputs);
       if (!body) return { ok: false, view };
-      const contextGateId = view.notificationId || view.gateId;
       let response = null;
       try {
         response = await agentGatewayRequestJson(transport, {
@@ -409,31 +436,36 @@ class BobLedgerToolsAgentGatewayMixin {
           method: "POST",
           token: credential.token,
           body,
-          timeoutMs: options.timeoutMs || AGENT_GATEWAY_POST_TIMEOUT_MS,
+          timeoutMs: options.timeoutMs || AGENT_GATEWAY_ANSWER_TIMEOUT_MS,
         });
-      } catch (error) {
-        const redacted = typeof agentGatewayRedact === "function"
-          ? agentGatewayRedact(error && error.message ? error.message : "", [credential.token])
-          : "";
-        return {
-          ok: false,
-          view: agentGatewayViewFromResponse(0, redacted ? { detail: redacted } : null, { gateId: contextGateId, paired: true, target: options.target }),
-        };
+      } catch (_error) {
+        return await this.agentGatewayCheckAnswer(view, options);
       }
-      const status = response ? response.status : 0;
-      if (status >= 200 && status < 300) {
-        return {
-          ok: true,
-          view: Object.freeze({ state: "answered", headline: "Answered", detail: "Waiting for harvest.", options: Object.freeze([]), retry: false }),
-        };
-      }
+      if (response.status >= 200 && response.status < 300) return { ok: true, view: AGENT_GATEWAY_ANSWERED_VIEW };
+      const refusal = agentGatewayRefusal(response.status, response.body, [credential.token]);
+      if (refusal) return { ok: false, view, problem: refusal };
       return {
         ok: false,
-        view: agentGatewayViewFromResponse(status, response ? response.body : null, { gateId: contextGateId, paired: true, target: options.target }),
+        view: agentGatewayViewFromResponse(response.status, response.body, { gateId: view.notificationId || view.gateId, paired: true, target: options.target }),
       };
     } catch (_error) {
       return { ok: false, view };
     }
+  }
+
+  // An answer that ended without a reply may still have been accepted: SASE
+  // marks the gate handled first and does the slow work after. So ask the gate,
+  // once.
+  async agentGatewayCheckAnswer(view, options) {
+    const gateId = view.notificationId || view.gateId;
+    const response = await this.agentGatewayFetchDetail(gateId, { ...options, timeoutMs: undefined });
+    if (!response) return { ok: false, view: agentGatewayDisconnectedView(options.target) };
+    const now = agentGatewayViewFromResponse(response.status, response.body, { gateId, paired: true, target: options.target });
+    if (now.state === "already_answered") return { ok: true, view: AGENT_GATEWAY_ANSWERED_VIEW };
+    if (now.state !== "ready") return { ok: false, view: now };
+    return now.gateId === view.gateId && now.gateVersion === view.gateVersion
+      ? { ok: false, view, problem: "SASE sent no reply, and the gate is still open. Try again." }
+      : { ok: false, view: agentGatewayViewFromResponse(410, null, { gateId, paired: true, target: options.target }) };
   }
 }
 
@@ -502,6 +534,11 @@ AgentCardModal.prototype.agentGatewaySectionEl = function () {    try {
 AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plugin = this.agentCardPlugin;
     const model = this.model;
     if (this.closed || !plugin || !model || !model.gateId) return false;
+    // An answer in flight paints its own result, so a rebuilt card waits for it.
+    if (this.gateSubmitInFlight) {
+      this.agentGatewayPaintView(agentGatewaySubmittingView(this.gateSubmitSlow), "");
+      return false;
+    }
     agentGatewayDiscardPendingFeedback(this);
     this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
     const seq = (this.gateRequestSeq || 0) + 1;
@@ -528,24 +565,33 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
     }
     const view = agentGatewayViewFromResponse(response.status, response.body, { gateId: model.gateId, paired: true, target });
     this.agentGatewayPaintView(view, "");
+    this.gatePlanLoad = this.agentPlanRefresh(response, seq);
     return true;
 };
 
 // Paint one classifier state. Only `ready` enables answer buttons; every
-  // other state is text plus at most one safe button. Never throws.
-AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    try {
+  // other state is text plus at most one safe button. `problem` says why the
+  // last answer did not go through. Unsent feedback for the same gate comes
+  // back with its form open. Never throws.
+AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, problem) {    try {
       const section = this.agentGatewaySectionEl();
       if (!section) return false;
       const nextView = view && typeof view === "object" ? view : null;
       const previousView = this.gateView;
       const pending = this.gatePendingOption;
-      const preservePending = Boolean(
+      let preservePending = Boolean(
         nextView && nextView === previousView && nextView.state === "ready" &&
         pending && pending.view === nextView && Array.isArray(nextView.options) &&
         nextView.options.includes(pending.option)
       );
       if (!preservePending) agentGatewayDiscardPendingFeedback(this);
       else agentGatewayClearFeedbackInput(this);
+      const draft = nextView && nextView.state === "ready" ? agentGatewayDraftFor(this, nextView) : null;
+      if (draft && !preservePending) {
+        const option = nextView.options.find((entry) => entry.id === draft.optionId && entry.feedbackMode === "required");
+        if (option) this.gatePendingOption = { view: nextView, option };
+        preservePending = Boolean(option);
+      }
       this.gateView = nextView;
       this.gateRenderedSelections = new WeakMap();
       const doc = this.agentCardDoc();
@@ -560,6 +606,7 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    
       if (this.gateView && this.gateView.detail) {
         body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-detail", this.gateView.detail));
       }
+      if (problem) body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-problem", problem));
       const buttons = body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-actions"));
       const addButton = (action, label, cta, option, optionIndex) => {
         const button = buttons.appendChild(agentCardEl(doc, "button", "bob-agent-gateway-button" + (cta ? " mod-cta" : ""), label));
@@ -590,7 +637,8 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    
             area.setAttribute("rows", "3");
             area.setAttribute("maxlength", String(AGENT_GATEWAY_FEEDBACK_MAX));
             area.setAttribute("aria-label", "Feedback for selected answer");
-            if (typeof feedback === "string" && feedback) area.value = feedback;
+            const text = feedback || (draft && draft.optionId === pendingOption.id ? draft.text : "");
+            if (typeof text === "string" && text) area.value = text;
             label.appendChild(area);
             this.gateFeedbackEl = area;
             this.gateFeedbackOption = pendingOption;
@@ -650,6 +698,7 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
       }
       if (action === "gateway-cancel") {
         agentGatewayDiscardPendingFeedback(this);
+        this.gateDraft = null;
         if (this.gateView) this.agentGatewayPaintView(this.gateView, "");
         return true;
       }
@@ -698,26 +747,45 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
       try { new Notice("Feedback is required for this option."); } catch (_error) {}
       return false;
     }
+    return this.agentGatewaySend(view, option, feedback);
+};
+
+// Send one chosen answer: lock, show progress, then paint the outcome. The
+// plan's decisions go with it, at `values` or their defaults. Closing the card
+// does not cancel the answer, so its outcome is then a notice. Never throws.
+AgentCardModal.prototype.agentGatewaySend = async function (view, option, feedback, values) {
+    const plugin = this.agentCardPlugin;
+    if (!plugin || this.gateSubmitInFlight || this.closed) return false;
     this.gateSubmitInFlight = true;
-    this.agentGatewayPaintView({ state: "submitting", headline: "Answering…", detail: "", options: [], retry: false }, "");
+    this.gateSubmitSlow = false;
+    this.agentGatewayPaintView(agentGatewaySubmittingView(false), "");
+    const slow = setTimeout(() => {
+      if (this.closed || !this.gateSubmitInFlight) return;
+      this.gateSubmitSlow = true;
+      this.agentGatewayPaintView(agentGatewaySubmittingView(true), "");
+    }, AGENT_GATEWAY_SLOW_ANSWER_MS);
     let result = null;
     try {
-      result = await plugin.agentGatewaySubmitAnswer(view, option, feedback, { target: this.gateTarget });
+      result = await plugin.agentGatewaySubmitAnswer(view, option, feedback, { target: this.gateTarget, plan: this.gatePlan, values });
     } catch (_error) {
       result = null;
     }
-    if (this.closed) return false;
+    clearTimeout(slow);
+    const answered = Boolean(result && result.ok);
+    const nextView = (result && result.view) || agentGatewayDisconnectedView(this.gateTarget);
+    if (answered) this.gateDraft = null;
+    if (this.closed) {
+      if (!answered) plugin.agentGatewayUnsentDraft = this.gateDraft;
+      const reason = (result && result.problem) || nextView.headline + ".";
+      try {
+        new Notice(answered ? "Answered. Waiting for harvest." : "Your answer did not go through. " + reason + " Open the card to check.");
+      } catch (_error) {}
+      return answered;
+    }
     this.gateSubmitInFlight = false;
-    agentGatewayDiscardPendingFeedback(this);
-    if (result && result.ok) {
-      this.agentGatewayPaintView(result.view, "");
+    this.agentGatewayPaintView(nextView, "", result && result.problem);
+    if (answered) {
       try { new Notice("Answered. Waiting for harvest."); } catch (_error) {}
-      return true;
     }
-    if (result && result.view) {
-      this.agentGatewayPaintView(result.view, "");
-      return false;
-    }
-    this.agentGatewayPaintView(agentGatewayDisconnectedView(this.gateTarget), "");
-    return false;
+    return answered;
 };

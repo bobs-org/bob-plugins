@@ -514,7 +514,7 @@ test("GW-view-4: every safety case classifies before any button enables", () => 
   const paired = { gateId: "notif-1", paired: true };
   assert.equal(h.agentGatewayViewFromResponse(0, null, paired).state, "disconnected");
   assert.equal(h.agentGatewayViewFromResponse(200, null, paired).state, "disconnected", "bad JSON is disconnected");
-  assert.equal(h.agentGatewayViewFromResponse(500, {}, paired).state, "disconnected");
+  assert.equal(h.agentGatewayViewFromResponse(500, {}, paired).state, "problem", "a reply is never an outage");
   assert.equal(h.agentGatewayViewFromResponse(200, {}, { gateId: "notif-1", paired: false }).state, "unpaired");
   assert.equal(h.agentGatewayViewFromResponse(401, {}, paired).state, "unauthorized");
   assert.equal(h.agentGatewayViewFromResponse(403, {}, paired).state, "unauthorized");
@@ -1113,12 +1113,16 @@ test("GW-modal-8b: feedback stays with its live branch through cancel, switch, a
   const refreshed = await openCapturedGatewayModal(body);
   await refreshed.modal.agentGatewayAnswer(gatewayActionButtons(refreshed.modal, "option")[0], "gateway-option");
   const refreshArea = refreshed.modal.gateFeedbackEl;
-  refreshArea.value = "discarded on refresh";
+  refreshArea.value = "kept across a refresh";
   await refreshed.modal.agentGatewayRefresh();
-  assert.equal(refreshArea.value, "", "refresh erases the old textarea draft");
-  assert.equal(refreshed.modal.gateFeedbackEl, null);
-  assert.equal(refreshed.modal.gatePendingOption, null);
+  assert.equal(refreshArea.value, "", "refresh erases the old textarea");
+  assert.ok(refreshed.modal.gateFeedbackEl !== refreshArea);
+  assert.equal(refreshed.modal.gateFeedbackEl.value, "kept across a refresh", "the same gate gets its text back");
+  assert.equal(refreshed.modal.gatePendingOption.option.id, "reject");
   assert.equal(refreshed.posts.length, 0);
+  refreshed.modal.agentGatewayOnClick({ target: gatewayActionButtons(refreshed.modal, "cancel")[0] });
+  await refreshed.modal.agentGatewayRefresh();
+  assert.ok(refreshed.modal.gateFeedbackEl === null, "a cancelled draft does not come back");
   refreshed.modal.close();
 
   const closed = await openCapturedGatewayModal(body);
@@ -1332,7 +1336,7 @@ test("GW-machine-13: a machine without its own pairing or URL sends nothing and 
   }
 
   // Trouble on a paired machine names it, and never points at Telegram.
-  for (const [status, text] of [[500, /apollo gateway disconnectedAnswer in SASE on apollo\./], [401, /apollo gateway session expired — pair again/]]) {
+  for (const [status, text] of [[500, /apollo gateway had a problemRetry checks the gate first, or answer in SASE on apollo\./], [401, /apollo gateway session expired — pair again/]]) {
     const { app, plugin } = machinePlugin(configFor({ writer: "athena", machines: MACHINE_ROWS }), {
       gateways: [credentialAt(APOLLO_URL, "token-apollo")], respond: () => ({ status, json: {} }),
     });

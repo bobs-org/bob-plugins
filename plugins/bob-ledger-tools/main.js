@@ -40732,6 +40732,10 @@ const AGENT_GATEWAY_QUESTION_KINDS = Object.freeze([
 ]);
 const AGENT_GATEWAY_GET_TIMEOUT_MS = 5000;
 const AGENT_GATEWAY_POST_TIMEOUT_MS = 10000;
+// SASE replies only after the approval's own work, which often takes longer
+// than ten seconds. The card says so after `SLOW` and waits up to `ANSWER`.
+const AGENT_GATEWAY_ANSWER_TIMEOUT_MS = 180000;
+const AGENT_GATEWAY_SLOW_ANSWER_MS = 10000;
 const AGENT_GATEWAY_FEEDBACK_MAX = 2000;
 const AGENT_GATEWAY_ID_MAX = 128;
 const AGENT_GATEWAY_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -40741,6 +40745,7 @@ const AGENT_GATEWAY_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const AGENT_GATEWAY_VIEW_STATES = Object.freeze([
   "loading",
   "disconnected",
+  "problem",
   "unconfigured",
   "unpaired",
   "unauthorized",
@@ -41062,6 +41067,32 @@ function agentGatewayDisconnectedView(target) {
   return { state: "disconnected", headline: agentGatewayLabel(target) + " disconnected", detail: agentGatewayAnswerIn(target), options: [], retry: true };
 }
 
+const AGENT_GATEWAY_ANSWERED_VIEW = Object.freeze({
+  state: "answered",
+  headline: "Answered",
+  detail: "Waiting for harvest.",
+  options: Object.freeze([]),
+  retry: false,
+});
+
+function agentGatewaySubmittingView(slow) {
+  return {
+    state: "submitting",
+    headline: "Answering…",
+    detail: slow ? "SASE is still working. You can close this card." : "",
+    options: [],
+    retry: false,
+  };
+}
+
+// SASE's own words when it refuses an answer but leaves the gate open (`400`),
+// without the wire prefix. "" for every other reply.
+function agentGatewayRefusal(status, body, secrets) {
+  if (status !== 400 || (body && body.code === "unsupported_action")) return "";
+  const message = body && typeof body.message === "string" ? body.message.replace(/^invalid action request:\s*/i, "") : "";
+  return agentGatewaySafeText(agentGatewayRedact(message, secrets), 300) || "SASE refused this answer.";
+}
+
 // Redact bearer tokens and pairing codes from any message before it reaches
 // a Notice, error, tooltip, or DOM attribute. `secrets` is an array of
 // strings to scrub; over-long or empty entries are ignored. Never throws.
@@ -41127,8 +41158,9 @@ function agentGatewayFeedbackRequired(option) {
   }
 }
 
-// Deterministic POST body for `POST /api/v1/actions/gate/{id}`.
-function agentGatewayGateActionBody(detail, option, feedback) {
+// Deterministic POST body for `POST /api/v1/actions/gate/{id}`. `optionInputs`
+// (`{ optionId: { field: value } }`) joins the body only when there is one.
+function agentGatewayGateActionBody(detail, option, feedback, optionInputs) {
   try {
     const clean = typeof feedback === "string" ? feedback : "";
     const length = Array.from(clean).length;
@@ -41147,6 +41179,7 @@ function agentGatewayGateActionBody(detail, option, feedback) {
       expected_gate_id: detail.gateId,
       expected_version: detail.gateVersion,
       idempotency_key: detail.idempotencyKey || agentGatewayNewIdempotencyKey(),
+      ...(optionInputs ? { option_inputs: optionInputs } : {}),
     });
   } catch (_error) {
     return null;
@@ -41338,7 +41371,7 @@ function agentGatewayViewFromResponse(status, body, context) {
       headline: String(headline || ""),
       detail: String(detail || ""),
       options: Object.freeze([]),
-      retry: state === "disconnected" || state === "stale",
+      retry: state === "disconnected" || state === "problem" || state === "stale",
       ...(extra && typeof extra === "object" ? extra : {}),
     });
     if (ctx.paired !== true) {
@@ -41367,7 +41400,7 @@ function agentGatewayViewFromResponse(status, body, context) {
       return fail("fallback", "This gate" + needs, answerIn);
     }
     if (typeof status === "number" && (status < 200 || status >= 300)) {
-      return fail("disconnected", label + " disconnected", answerIn);
+      return fail("problem", label + " had a problem", "Retry checks the gate first, or answer in " + agentGatewayElsewhere(ctx.target) + ".");
     }
     if (!body || typeof body !== "object") {
       return fail("disconnected", label + " disconnected", answerIn);
@@ -41545,6 +41578,241 @@ function agentGatewayAnswerPath(view, option) {
   } catch (_error) {
     return null;
   }
+}
+// ---- src/142oa-agent-plan-model.js ----
+// --- Agent Card plan under review: pure model ------------------------------
+// Finds the one plan a gate reply carries, parses its decisions with SASE's
+// own rules, and builds the decision values an answer sends. Pure: no network,
+// no vault. The download and the card wiring live in
+// `271ma-plugin-agent-plan-load.js`.
+//
+// Plan text and tokens stay in memory: never in a DOM attribute, notice, log,
+// saved setting, or vault file.
+
+const AGENT_PLAN_KINDS = Object.freeze(["plan_approval", "epic_approval"]);
+const AGENT_PLAN_MAX_BYTES = 1024 * 1024;
+const AGENT_PLAN_DECISION_PREFIX = "decision_";
+// The options SASE accepts decision values on. Reject must carry none.
+const AGENT_PLAN_VALUE_OPTIONS = Object.freeze(["approve", "commit", "feedback"]);
+const AGENT_PLAN_APPROVE_OPTIONS = Object.freeze(["approve", "commit"]);
+
+const AGENT_PLAN_PROBLEMS = Object.freeze({
+  changed: "This plan changed. Reload it before you answer.",
+  unreadable: "This plan's decisions can't be read here. Approve in SASE.",
+  invalid: "Pick a listed value for every decision.",
+});
+
+// SASE's decision grammar (`sase_core::plan::decisions::grammar`).
+const AGENT_PLAN_DECISION_LIMIT = 5;
+const AGENT_PLAN_RESERVED_IDS = Object.freeze([
+  "approve", "commit", "reject", "feedback", "coder_prompt", "coder_model", "wait", "epic_launch_mode", "capacity",
+]);
+const AGENT_PLAN_YAML_WORDS = Object.freeze(["y", "n", "yes", "no", "on", "off", "true", "false", "null"]);
+const AGENT_PLAN_DECISION_FIELDS = Object.freeze([
+  "ask", "choices", "default", "why", "memory", "requested", "corrects", "answer",
+]);
+
+function agentPlanBaseName(value) {
+  return typeof value === "string" ? value.trim().split(/[\\/]/).pop() : "";
+}
+
+// The gate's own "2 decisions · 🧠 1" note as `{ total, memory }`. No such note
+// means no decisions; one written another way is null, which matches no plan.
+function agentPlanCounts(notes) {
+  const rest = (Array.isArray(notes) ? notes.slice(1) : []).filter((note) => typeof note === "string");
+  for (const note of rest) {
+    const match = /^(\d{1,3}) decisions? · 🧠 (\d{1,3})$/u.exec(note.trim());
+    if (match) return Object.freeze({ total: Number(match[1]), memory: Number(match[2]) });
+  }
+  return rest.some((note) => /\bdecisions?\b/i.test(note)) ? null : Object.freeze({ total: 0, memory: 0 });
+}
+
+// What one gate reply offers to read, whether or not the gate can be answered
+// here. Null means the gate has nothing for the reader. `state` is `ready`,
+// `too_large`, or `unavailable` (a plan to read in SASE).
+//
+// A plan or epic gate needs exactly one downloadable Markdown file named
+// `plan.md`; its display name comes from the first note, because the
+// attachment's own name is a path on the agent's machine. Any other gate needs
+// exactly one downloadable Markdown file, and never has decisions.
+function agentPlanSource(body, gateId) {
+  const action = body && typeof body === "object" && body.action && typeof body.action === "object" ? body.action : null;
+  const kind = action && typeof action.kind === "string" ? action.kind.trim() : "";
+  if (!AGENT_GATEWAY_GATE_KINDS.includes(kind)) return null;
+  const notificationId = (action.identity && action.identity.notification_id) || (body.notification && body.notification.id) || "";
+  if (gateId && notificationId && notificationId !== gateId) return null;
+  const isPlan = AGENT_PLAN_KINDS.includes(kind);
+  const files = (Array.isArray(body.attachments) ? body.attachments : []).filter((file) =>
+    file && file.kind === "markdown" && file.downloadable === true && typeof file.token === "string" && file.token &&
+    (!isPlan || agentPlanBaseName(file.display_name) === "plan.md"));
+  if (!isPlan && files.length !== 1) return null;
+  const file = files.length === 1 ? files[0] : null;
+  const ready = isPlan && Array.isArray(body.notes) ? /^(Tale|Epic|Legend) ready for review: (.+)$/.exec(String(body.notes[0] || "").trim()) : null;
+  const rawName = isPlan ? (ready ? ready[2] : "") : agentPlanBaseName(file.display_name);
+  const byteSize = file && Number.isSafeInteger(file.byte_size) && file.byte_size >= 0 ? file.byte_size : null;
+  return Object.freeze({
+    state: !file ? "unavailable" : byteSize !== null && byteSize > AGENT_PLAN_MAX_BYTES ? "too_large" : "ready",
+    isPlan,
+    name: agentGatewaySafeText(agentPlanBaseName(rawName), 160) || (isPlan ? "plan.md" : "attachment.md"),
+    tier: ready ? ready[1].toLowerCase() : "",
+    counts: isPlan ? agentPlanCounts(body.notes) : Object.freeze({ total: 0, memory: 0 }),
+    byteSize,
+    gateId: typeof action.gate_id === "string" ? action.gate_id : "",
+    gateVersion: typeof action.gate_version === "string" ? action.gate_version : "",
+    token: file ? file.token : "",
+  });
+}
+
+// SASE's frontmatter rule: `---` alone on the first line and again to close.
+// `properties` is null when the text has no closed block.
+function agentPlanSplit(text) {
+  const source = String(text ?? "");
+  const match = /^---\r?\n(?:([\s\S]*?)\n)??---\r?(?:\n|$)/.exec(source);
+  return match
+    ? { properties: match[1] || "", body: source.slice(match[0].length) }
+    : { properties: null, body: source };
+}
+
+function agentPlanIsMapping(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function agentPlanIdOk(id, max) {
+  return /^[a-z][a-z0-9_]*$/.test(id) && id.length <= max && !AGENT_PLAN_YAML_WORDS.includes(id);
+}
+
+// One trimmed line of `min` to `max` characters, or null.
+function agentPlanLine(value, max, min = 1) {
+  if (typeof value !== "string") return null;
+  const line = value.trim();
+  const length = Array.from(line).length;
+  return length >= min && length <= max && !/[\r\n]/.test(line) ? line : null;
+}
+
+function agentPlanSelectorOk(value) {
+  const selector = agentPlanLine(value, Infinity);
+  if (selector === null) return false;
+  const cut = selector.indexOf(":");
+  if (cut !== -1 && (!selector.slice(0, cut).trim() || !selector.slice(cut + 1).trim())) return false;
+  return !/^\/|\/$|\/\//.test(selector);
+}
+
+// One decision, or null when any of SASE's rules fails.
+function agentPlanDecision(id, entry) {
+  if (!agentPlanIdOk(id, 32) || AGENT_PLAN_RESERVED_IDS.includes(id) || !agentPlanIsMapping(entry)) return null;
+  const has = (field) => Object.prototype.hasOwnProperty.call(entry, field);
+  if (Object.keys(entry).some((field) => !AGENT_PLAN_DECISION_FIELDS.includes(field))) return null;
+  const ask = agentPlanLine(entry.ask, 120);
+  if (ask === null) return null;
+
+  const isChoice = has("choices");
+  const choices = [];
+  if (isChoice) {
+    if (!agentPlanIsMapping(entry.choices)) return null;
+    for (const [key, value] of Object.entries(entry.choices)) {
+      const label = agentPlanLine(value, 100);
+      if (!agentPlanIdOk(key, 24) || label === null) return null;
+      choices.push(Object.freeze({ key, label }));
+    }
+    if (choices.length < 2 || choices.length > 5) return null;
+  }
+  const valueOk = (value) => (isChoice ? choices.some((choice) => choice.key === value) : typeof value === "boolean");
+  if (!valueOk(entry.default) || (has("answer") && !valueOk(entry.answer))) return null;
+
+  const isMemory = has("memory");
+  const why = has("why") ? agentPlanLine(entry.why, 100) : "";
+  if (why === null || (isMemory && has("why"))) return null;
+  if (isMemory && (isChoice || !Array.isArray(entry.memory) || !entry.memory.length || !entry.memory.every(agentPlanSelectorOk))) return null;
+
+  // A memory change quotes the user's request or the claim it corrects.
+  const quoteField = has("requested") ? "requested" : has("corrects") ? "corrects" : "";
+  const quote = quoteField ? agentPlanLine(entry[quoteField], 300, 3) : "";
+  if (quote === null || (quoteField && !isMemory) || (has("requested") && has("corrects"))) return null;
+  if (isMemory && entry.default === true && !quoteField) return null;
+
+  return Object.freeze({
+    id,
+    kind: isChoice ? "choice" : "toggle",
+    ask,
+    why,
+    choices: Object.freeze(choices),
+    defaultValue: entry.default,
+    memory: isMemory ? Object.freeze(entry.memory.map((selector) => selector.trim())) : null,
+    quote: quoteField ? Object.freeze({ kind: quoteField, text: quote }) : null,
+  });
+}
+
+// A plan's decisions in author order, or null when any part does not parse.
+function agentPlanDecisions(data) {
+  if (!agentPlanIsMapping(data)) return null;
+  if (!Object.prototype.hasOwnProperty.call(data, "decisions")) return Object.freeze([]);
+  if (!agentPlanIsMapping(data.decisions)) return null;
+  const decisions = Object.entries(data.decisions).map(([id, entry]) => agentPlanDecision(id, entry));
+  return decisions.length <= AGENT_PLAN_DECISION_LIMIT && decisions.every(Boolean) ? Object.freeze(decisions) : null;
+}
+
+// The plan a card holds. The download token stops here. `readable` is false
+// when the decisions do not parse or do not match the gate's own count.
+function agentPlanFrom(source, state, details) {
+  const { token: _token, ...facts } = source;
+  return Object.freeze({
+    ...facts,
+    reason: "",
+    text: "",
+    properties: null,
+    body: "",
+    data: null,
+    decisions: Object.freeze([]),
+    readable: false,
+    ...details,
+    state,
+  });
+}
+
+function agentPlanParse(source, text, parser) {
+  const { properties, body } = agentPlanSplit(text);
+  let data = null;
+  try {
+    const parsed = properties !== null && typeof parser === "function" ? parser(properties) : null;
+    if (agentPlanIsMapping(parsed)) data = parsed;
+  } catch (_error) {
+    // Properties that are not YAML leave the plan readable but not approvable.
+  }
+  const parts = { text, properties, body, data };
+  if (!source.isPlan) return agentPlanFrom(source, "ready", { ...parts, readable: true });
+  const decisions = agentPlanDecisions(data);
+  const matches = Boolean(decisions && source.counts && decisions.length === source.counts.total &&
+    decisions.filter((decision) => decision.memory).length === source.counts.memory);
+  return agentPlanFrom(source, "ready", { ...parts, readable: matches, decisions: matches ? decisions : Object.freeze([]) });
+}
+
+function agentPlanDefaultValues(plan) {
+  return Object.fromEntries(((plan && plan.decisions) || []).map((decision) => [decision.id, decision.defaultValue]));
+}
+
+// The decision values one answer sends: `{ inputs, problem }`. `inputs` is the
+// request's `option_inputs`, or null when the answer carries none. `values`
+// (`{ id: value }`) fills in over the defaults, and every value is sent even
+// when all are defaults. `problem` says why the answer must not be sent.
+function agentPlanOptionInputs(plan, view, option, values) {
+  const refuse = (key) => Object.freeze({ inputs: null, problem: AGENT_PLAN_PROBLEMS[key] });
+  const none = Object.freeze({ inputs: null, problem: "" });
+  if (!plan) return none;
+  if (plan.gateId !== view.gateId || plan.gateVersion !== view.gateVersion) return refuse("changed");
+  if (!plan.isPlan || plan.state !== "ready") return none;
+  const selected = option.selectedOptionIds || [option.id];
+  if (!plan.readable) return selected.some((id) => AGENT_PLAN_APPROVE_OPTIONS.includes(id)) ? refuse("unreadable") : none;
+  const targets = selected.filter((id) => AGENT_PLAN_VALUE_OPTIONS.includes(id));
+  if (!plan.decisions.length || !targets.length) return none;
+  const chosen = { ...agentPlanDefaultValues(plan), ...(values || {}) };
+  const fields = {};
+  for (const decision of plan.decisions) {
+    const value = chosen[decision.id];
+    const ok = decision.kind === "choice" ? decision.choices.some((choice) => choice.key === value) : typeof value === "boolean";
+    if (!ok) return refuse("invalid");
+    fields[AGENT_PLAN_DECISION_PREFIX + decision.id] = value;
+  }
+  return Object.freeze({ inputs: Object.fromEntries(targets.map((id) => [id, { ...fields }])), problem: "" });
 }
 // ---- src/142p-agent-machines.js ----
 // --- Agent machines: which machine a dispatch run is assigned to ------------
@@ -238413,7 +238681,11 @@ class AgentCardModal extends AgentCardModalBase {
     this.metadataChangeRef = null;
     this.gateRequestSeq = 0;
     this.gateSubmitInFlight = false;
+    this.gateSubmitSlow = false;
     this.gateView = null;
+    this.gatePlan = null;
+    this.gatePlanLoad = null;
+    this.gateDraft = null;
     this.gateTarget = null;
     this.gatePendingOption = null;
     this.gateFeedbackEl = null;
@@ -239079,7 +239351,8 @@ class BobLedgerToolsAgentCardMixin {
 // --- Agent Card gateway answers: transport, pairing, and card wiring -------
 // Epic 5 (`plugins-card-gateway`). RequestUrl transport with bounded timeouts,
 // device-local-only credential storage (never `saveData`, never vault files),
-// Pair/Clear SASE gateway commands (the pair modal is `271n`), and the Agent
+// Pair/Clear SASE gateway commands (the pair modal is `271n`, the plan
+// download is `271ma`), and the Agent
 // Card gate section, which talks only to the gateway of the machine that owns
 // the note, with all
 // five safety cases, single-flight fetch, double-tap lock, and mobile
@@ -239089,7 +239362,29 @@ const AGENT_GATEWAY_SECTION_CLASS = "bob-agent-gateway";
 const AGENT_GATEWAY_ACTION_ATTR = "data-bob-gateway-action";
 const AGENT_GATEWAY_OPTION_ATTR = "data-bob-gateway-option";
 
+// Typed feedback, kept in memory until its answer succeeds or the reviewer
+// cancels it. Reading the box before every repaint is what keeps it.
+function agentGatewayKeepDraft(modal) {
+  const { gateFeedbackEl: input, gateFeedbackOption: option, gateFeedbackView: view } = modal;
+  if (!input || !option || !view || typeof input.value !== "string") return;
+  if (input.value) modal.gateDraft = { gateId: view.gateId, optionId: option.id, text: input.value };
+  else if (modal.gateDraft && modal.gateDraft.optionId === option.id) modal.gateDraft = null;
+}
+
+// The draft for this gate, including one whose answer failed after its card
+// was closed.
+function agentGatewayDraftFor(modal, view) {
+  const plugin = modal.agentCardPlugin;
+  const unsent = plugin && plugin.agentGatewayUnsentDraft;
+  if (!modal.gateDraft && unsent && unsent.gateId === view.gateId) {
+    modal.gateDraft = unsent;
+    plugin.agentGatewayUnsentDraft = null;
+  }
+  return modal.gateDraft && modal.gateDraft.gateId === view.gateId ? modal.gateDraft : null;
+}
+
 function agentGatewayClearFeedbackInput(modal) {
+  agentGatewayKeepDraft(modal);
   try {
     if (modal.gateFeedbackEl && typeof modal.gateFeedbackEl.value === "string") {
       modal.gateFeedbackEl.value = "";
@@ -239156,11 +239451,11 @@ function agentGatewayStorageAdapter(app) {
   return Object.freeze({ load, save, clear });
 }
 
-// One bounded JSON request through `requestUrl` with clean timer cleanup.
-// Resolves `{ status, body }` where body is parsed JSON or null; rejects on
-// network failure or timeout (caller renders `disconnected`). Never logs the
-// token: the Authorization header is built here and never surfaced.
-function agentGatewayRequestJson(transport, request) {
+// One bounded request through `requestUrl` with clean timer cleanup. Resolves
+// what `read(response, status)` returns; rejects on network failure or timeout
+// (caller renders `disconnected`). Never logs the token: the Authorization
+// header is built here and never surfaced.
+function agentGatewayRequest(transport, request, read) {
   const timeoutMs = request && Number.isFinite(request.timeoutMs) && request.timeoutMs > 0
     ? request.timeoutMs
     : AGENT_GATEWAY_POST_TIMEOUT_MS;
@@ -239177,7 +239472,7 @@ function agentGatewayRequestJson(transport, request) {
         try { timer.unref(); } catch (_error) {}
       }
     } catch (_error) {}
-    const headers = { Accept: "application/json" };
+    const headers = { Accept: request && request.accept || "application/json" };
     if (request && request.token) headers.Authorization = "Bearer " + request.token;
     let payload;
     try {
@@ -239198,28 +239493,16 @@ function agentGatewayRequestJson(transport, request) {
       .then(() => transport(payload))
       .then((response) => {
         if (settled) return;
+        const result = read(response, response && Number.isFinite(response.status) ? response.status : 0);
         settled = true;
         if (timer) clearTimeout(timer);
-        const status = response && Number.isFinite(response.status) ? response.status : 0;
-        let body = null;
-        try {
-          if (response && response.json !== undefined && response.json !== null && typeof response.json === "object") {
-            body = response.json;
-          } else if (response && typeof response.text === "string" && response.text) {
-            body = JSON.parse(response.text);
-          } else if (typeof response === "object" && response !== null) {
-            body = response;
-          }
-        } catch (_error) {
-          body = null;
-        }
-        resolve({ status, body });
+        resolve(result);
       })
       .catch((error) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        const secrets = [];
+        const secrets = request && Array.isArray(request.secrets) ? request.secrets.slice() : [];
         if (request && typeof request.token === "string") secrets.push(request.token);
         if (request && request.body && typeof request.body === "object" && typeof request.body.code === "string") {
           secrets.push(request.body.code);
@@ -239232,6 +239515,25 @@ function agentGatewayRequestJson(transport, request) {
       });
   });
   return attempt;
+}
+
+// A JSON request: resolves `{ status, body }` where body is parsed JSON or null.
+function agentGatewayRequestJson(transport, request) {
+  return agentGatewayRequest(transport, request, (response, status) => {
+    let body = null;
+    try {
+      if (response && response.json !== undefined && response.json !== null && typeof response.json === "object") {
+        body = response.json;
+      } else if (response && typeof response.text === "string" && response.text) {
+        body = JSON.parse(response.text);
+      } else if (typeof response === "object" && response !== null) {
+        body = response;
+      }
+    } catch (_error) {
+      body = null;
+    }
+    return { status, body };
+  });
 }
 
 class BobLedgerToolsAgentGatewayMixin {
@@ -239455,10 +239757,13 @@ class BobLedgerToolsAgentGatewayMixin {
     }
   }
 
-  // Submit one gate answer to `options.target`'s gateway. Returns `{ ok, view }` where `view` is the next
-  // classifier state (`answered` on 2xx, `already_answered` on 409, `stale`
-  // on 410). Buttons lock before this runs (double-tap guard). Never writes
-  // any vault file. Never throws.
+  // Submit one answer to `options.target`'s gateway. `options.plan` is the plan
+  // on screen and `options.values` its decision values (`{ id: value }`).
+  // Returns `{ ok, view, problem }`. `view` is the next classifier state:
+  // `answered` on success, or the caller's own `view` when the gate is still
+  // answerable, with `problem` saying why this answer did not go through.
+  // Buttons lock before this runs (double-tap guard). Never writes any vault
+  // file. Never throws.
   async agentGatewaySubmitAnswer(view, option, feedback, options = {}) {
     try {
       if (!view || view.state !== "ready" || !option) return { ok: false, view };
@@ -239467,19 +239772,13 @@ class BobLedgerToolsAgentGatewayMixin {
       if (!path || !agentGatewayIsPairedCredential(credential)) return { ok: false, view };
       const transport = agentGatewayTransport(options);
       if (typeof transport !== "function") return { ok: false, view };
+      const identity = { gateId: view.gateId, gateVersion: view.gateVersion, idempotencyKey: agentGatewayNewIdempotencyKey() };
+      const planned = agentPlanOptionInputs(options.plan, view, option, options.values);
+      if (planned.problem) return { ok: false, view, problem: planned.problem };
       const body = view.kind === "question"
-        ? agentGatewayQuestionActionBody(
-          { gateId: view.gateId, gateVersion: view.gateVersion, idempotencyKey: agentGatewayNewIdempotencyKey() },
-          option,
-          feedback,
-        )
-        : agentGatewayGateActionBody(
-          { gateId: view.gateId, gateVersion: view.gateVersion, idempotencyKey: agentGatewayNewIdempotencyKey() },
-          option,
-          feedback,
-        );
+        ? agentGatewayQuestionActionBody(identity, option, feedback)
+        : agentGatewayGateActionBody(identity, option, feedback, planned.inputs);
       if (!body) return { ok: false, view };
-      const contextGateId = view.notificationId || view.gateId;
       let response = null;
       try {
         response = await agentGatewayRequestJson(transport, {
@@ -239487,31 +239786,36 @@ class BobLedgerToolsAgentGatewayMixin {
           method: "POST",
           token: credential.token,
           body,
-          timeoutMs: options.timeoutMs || AGENT_GATEWAY_POST_TIMEOUT_MS,
+          timeoutMs: options.timeoutMs || AGENT_GATEWAY_ANSWER_TIMEOUT_MS,
         });
-      } catch (error) {
-        const redacted = typeof agentGatewayRedact === "function"
-          ? agentGatewayRedact(error && error.message ? error.message : "", [credential.token])
-          : "";
-        return {
-          ok: false,
-          view: agentGatewayViewFromResponse(0, redacted ? { detail: redacted } : null, { gateId: contextGateId, paired: true, target: options.target }),
-        };
+      } catch (_error) {
+        return await this.agentGatewayCheckAnswer(view, options);
       }
-      const status = response ? response.status : 0;
-      if (status >= 200 && status < 300) {
-        return {
-          ok: true,
-          view: Object.freeze({ state: "answered", headline: "Answered", detail: "Waiting for harvest.", options: Object.freeze([]), retry: false }),
-        };
-      }
+      if (response.status >= 200 && response.status < 300) return { ok: true, view: AGENT_GATEWAY_ANSWERED_VIEW };
+      const refusal = agentGatewayRefusal(response.status, response.body, [credential.token]);
+      if (refusal) return { ok: false, view, problem: refusal };
       return {
         ok: false,
-        view: agentGatewayViewFromResponse(status, response ? response.body : null, { gateId: contextGateId, paired: true, target: options.target }),
+        view: agentGatewayViewFromResponse(response.status, response.body, { gateId: view.notificationId || view.gateId, paired: true, target: options.target }),
       };
     } catch (_error) {
       return { ok: false, view };
     }
+  }
+
+  // An answer that ended without a reply may still have been accepted: SASE
+  // marks the gate handled first and does the slow work after. So ask the gate,
+  // once.
+  async agentGatewayCheckAnswer(view, options) {
+    const gateId = view.notificationId || view.gateId;
+    const response = await this.agentGatewayFetchDetail(gateId, { ...options, timeoutMs: undefined });
+    if (!response) return { ok: false, view: agentGatewayDisconnectedView(options.target) };
+    const now = agentGatewayViewFromResponse(response.status, response.body, { gateId, paired: true, target: options.target });
+    if (now.state === "already_answered") return { ok: true, view: AGENT_GATEWAY_ANSWERED_VIEW };
+    if (now.state !== "ready") return { ok: false, view: now };
+    return now.gateId === view.gateId && now.gateVersion === view.gateVersion
+      ? { ok: false, view, problem: "SASE sent no reply, and the gate is still open. Try again." }
+      : { ok: false, view: agentGatewayViewFromResponse(410, null, { gateId, paired: true, target: options.target }) };
   }
 }
 
@@ -239580,6 +239884,11 @@ AgentCardModal.prototype.agentGatewaySectionEl = function () {    try {
 AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plugin = this.agentCardPlugin;
     const model = this.model;
     if (this.closed || !plugin || !model || !model.gateId) return false;
+    // An answer in flight paints its own result, so a rebuilt card waits for it.
+    if (this.gateSubmitInFlight) {
+      this.agentGatewayPaintView(agentGatewaySubmittingView(this.gateSubmitSlow), "");
+      return false;
+    }
     agentGatewayDiscardPendingFeedback(this);
     this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
     const seq = (this.gateRequestSeq || 0) + 1;
@@ -239606,24 +239915,33 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
     }
     const view = agentGatewayViewFromResponse(response.status, response.body, { gateId: model.gateId, paired: true, target });
     this.agentGatewayPaintView(view, "");
+    this.gatePlanLoad = this.agentPlanRefresh(response, seq);
     return true;
 };
 
 // Paint one classifier state. Only `ready` enables answer buttons; every
-  // other state is text plus at most one safe button. Never throws.
-AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    try {
+  // other state is text plus at most one safe button. `problem` says why the
+  // last answer did not go through. Unsent feedback for the same gate comes
+  // back with its form open. Never throws.
+AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, problem) {    try {
       const section = this.agentGatewaySectionEl();
       if (!section) return false;
       const nextView = view && typeof view === "object" ? view : null;
       const previousView = this.gateView;
       const pending = this.gatePendingOption;
-      const preservePending = Boolean(
+      let preservePending = Boolean(
         nextView && nextView === previousView && nextView.state === "ready" &&
         pending && pending.view === nextView && Array.isArray(nextView.options) &&
         nextView.options.includes(pending.option)
       );
       if (!preservePending) agentGatewayDiscardPendingFeedback(this);
       else agentGatewayClearFeedbackInput(this);
+      const draft = nextView && nextView.state === "ready" ? agentGatewayDraftFor(this, nextView) : null;
+      if (draft && !preservePending) {
+        const option = nextView.options.find((entry) => entry.id === draft.optionId && entry.feedbackMode === "required");
+        if (option) this.gatePendingOption = { view: nextView, option };
+        preservePending = Boolean(option);
+      }
       this.gateView = nextView;
       this.gateRenderedSelections = new WeakMap();
       const doc = this.agentCardDoc();
@@ -239638,6 +239956,7 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    
       if (this.gateView && this.gateView.detail) {
         body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-detail", this.gateView.detail));
       }
+      if (problem) body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-problem", problem));
       const buttons = body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-actions"));
       const addButton = (action, label, cta, option, optionIndex) => {
         const button = buttons.appendChild(agentCardEl(doc, "button", "bob-agent-gateway-button" + (cta ? " mod-cta" : ""), label));
@@ -239668,7 +239987,8 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback) {    
             area.setAttribute("rows", "3");
             area.setAttribute("maxlength", String(AGENT_GATEWAY_FEEDBACK_MAX));
             area.setAttribute("aria-label", "Feedback for selected answer");
-            if (typeof feedback === "string" && feedback) area.value = feedback;
+            const text = feedback || (draft && draft.optionId === pendingOption.id ? draft.text : "");
+            if (typeof text === "string" && text) area.value = text;
             label.appendChild(area);
             this.gateFeedbackEl = area;
             this.gateFeedbackOption = pendingOption;
@@ -239728,6 +240048,7 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
       }
       if (action === "gateway-cancel") {
         agentGatewayDiscardPendingFeedback(this);
+        this.gateDraft = null;
         if (this.gateView) this.agentGatewayPaintView(this.gateView, "");
         return true;
       }
@@ -239776,28 +240097,156 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
       try { new Notice("Feedback is required for this option."); } catch (_error) {}
       return false;
     }
+    return this.agentGatewaySend(view, option, feedback);
+};
+
+// Send one chosen answer: lock, show progress, then paint the outcome. The
+// plan's decisions go with it, at `values` or their defaults. Closing the card
+// does not cancel the answer, so its outcome is then a notice. Never throws.
+AgentCardModal.prototype.agentGatewaySend = async function (view, option, feedback, values) {
+    const plugin = this.agentCardPlugin;
+    if (!plugin || this.gateSubmitInFlight || this.closed) return false;
     this.gateSubmitInFlight = true;
-    this.agentGatewayPaintView({ state: "submitting", headline: "Answering…", detail: "", options: [], retry: false }, "");
+    this.gateSubmitSlow = false;
+    this.agentGatewayPaintView(agentGatewaySubmittingView(false), "");
+    const slow = setTimeout(() => {
+      if (this.closed || !this.gateSubmitInFlight) return;
+      this.gateSubmitSlow = true;
+      this.agentGatewayPaintView(agentGatewaySubmittingView(true), "");
+    }, AGENT_GATEWAY_SLOW_ANSWER_MS);
     let result = null;
     try {
-      result = await plugin.agentGatewaySubmitAnswer(view, option, feedback, { target: this.gateTarget });
+      result = await plugin.agentGatewaySubmitAnswer(view, option, feedback, { target: this.gateTarget, plan: this.gatePlan, values });
     } catch (_error) {
       result = null;
     }
-    if (this.closed) return false;
+    clearTimeout(slow);
+    const answered = Boolean(result && result.ok);
+    const nextView = (result && result.view) || agentGatewayDisconnectedView(this.gateTarget);
+    if (answered) this.gateDraft = null;
+    if (this.closed) {
+      if (!answered) plugin.agentGatewayUnsentDraft = this.gateDraft;
+      const reason = (result && result.problem) || nextView.headline + ".";
+      try {
+        new Notice(answered ? "Answered. Waiting for harvest." : "Your answer did not go through. " + reason + " Open the card to check.");
+      } catch (_error) {}
+      return answered;
+    }
     this.gateSubmitInFlight = false;
-    agentGatewayDiscardPendingFeedback(this);
-    if (result && result.ok) {
-      this.agentGatewayPaintView(result.view, "");
+    this.agentGatewayPaintView(nextView, "", result && result.problem);
+    if (answered) {
       try { new Notice("Answered. Waiting for harvest."); } catch (_error) {}
-      return true;
     }
-    if (result && result.view) {
-      this.agentGatewayPaintView(result.view, "");
-      return false;
+    return answered;
+};
+// ---- src/271ma-plugin-agent-plan-load.js ----
+// --- Agent Card plan under review: download and card wiring ----------------
+// Downloads the plan a gate carries, always after the gate itself, so an
+// answer is pinned to the version on screen. Desktop only: mobile sends
+// nothing. The text and tokens stay in memory.
+
+// One bounded text download with the JSON client's timeout and redaction.
+// Resolves `{ status, text, body, reason }`: `text` is strict UTF-8 of at most
+// `maxBytes`, or null with a `reason`; `body` is the parsed error reply.
+function agentGatewayRequestText(transport, request) {
+  return agentGatewayRequest(transport, { ...request, accept: "text/markdown, text/plain" }, (response, status) => {
+    const result = { status, text: null, body: null, reason: "failed" };
+    if (status < 200 || status >= 300) {
+      try { result.body = JSON.parse(response.text); } catch (_error) {}
+      return result;
     }
-    this.agentGatewayPaintView(agentGatewayDisconnectedView(this.gateTarget), "");
-    return false;
+    const bytes = response.arrayBuffer;
+    if (!bytes || !Number.isInteger(bytes.byteLength)) return result;
+    if (bytes.byteLength > request.maxBytes) return { ...result, reason: "too_large" };
+    try {
+      return { ...result, text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), reason: "" };
+    } catch (_error) {
+      return { ...result, reason: "not_text" };
+    }
+  });
+}
+
+class BobLedgerToolsAgentPlanLoadMixin {
+  // Download one `agentPlanSource`. `reason` is "" on success, or `changed`
+  // when a fresh gate reply may help: the file changed or its token expired.
+  async agentPlanDownload(source, options = {}) {
+    const fail = (reason) => ({ text: null, reason });
+    const credential = options.credential !== undefined ? options.credential : this.agentGatewayCredential(options.target);
+    const transport = agentGatewayTransport(options);
+    if (!agentGatewayIsPairedCredential(credential) || typeof transport !== "function") return fail("unpaired");
+    try {
+      const reply = await agentGatewayRequestText(transport, {
+        url: credential.url + "/api/v1/attachments/" + encodeURIComponent(source.token),
+        method: "GET",
+        token: credential.token,
+        secrets: [source.token],
+        timeoutMs: options.timeoutMs || AGENT_GATEWAY_GET_TIMEOUT_MS,
+        maxBytes: AGENT_PLAN_MAX_BYTES,
+      });
+      if (reply.text !== null) return { text: reply.text, reason: "" };
+      const code = reply.body && reply.body.code;
+      const stale = (reply.status === 400 && code === "invalid_request") || reply.status === 410;
+      return fail(stale ? "changed" : reply.reason);
+    } catch (_error) {
+      return fail("offline");
+    }
+  }
+
+  // The plan for one gate: `{ response, plan }`. `options.response` is a gate
+  // reply the caller already has; without one the gate is fetched first. When
+  // the download says the file changed, both are fetched once more, and
+  // `response` is then the newer reply the card must answer with. `plan` is
+  // null when the gate has nothing to read. Null on mobile, with no request.
+  async agentPlanLoad(gateId, options = {}) {
+    if (agentGatewayIsMobile(options)) return null;
+    let response = options.response || null;
+    let plan = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt || !response) {
+        const fresh = await this.agentGatewayFetchDetail(gateId, options);
+        if (!fresh) break;
+        response = fresh;
+      }
+      const source = response.status >= 200 && response.status < 300 ? agentPlanSource(response.body, gateId) : null;
+      if (!source) break;
+      if (source.state !== "ready") {
+        plan = agentPlanFrom(source, source.state);
+        break;
+      }
+      const file = await this.agentPlanDownload(source, options);
+      if (file.text !== null) {
+        plan = agentPlanParse(source, file.text, options.parseYaml || parseYaml);
+        break;
+      }
+      plan = agentPlanFrom(source, file.reason === "too_large" ? "too_large" : "failed", { reason: file.reason });
+      if (file.reason !== "changed") break;
+    }
+    return { response, plan };
+  }
+}
+
+// Load the plan behind the gate the card just painted. The card holds it in
+// `gatePlan`; a newer gate reply replaces the painted one, so the answer keeps
+// the version that was read.
+AgentCardModal.prototype.agentPlanRefresh = async function (response, seq) {
+  const plugin = this.agentCardPlugin;
+  if (!plugin || typeof plugin.agentPlanLoad !== "function") return false;
+  const target = this.gateTarget;
+  let loaded = null;
+  try {
+    loaded = await plugin.agentPlanLoad(this.model.gateId, { target, response });
+  } catch (_error) {
+    loaded = null;
+  }
+  if (this.closed || seq !== this.gateRequestSeq || !loaded) return false;
+  this.gatePlan = loaded.plan;
+  if (loaded.response !== response && !this.gateSubmitInFlight) {
+    this.agentGatewayPaintView(
+      agentGatewayViewFromResponse(loaded.response.status, loaded.response.body, { gateId: this.model.gateId, paired: true, target }),
+      "",
+    );
+  }
+  return true;
 };
 // ---- src/271n-plugin-agent-gateway-pair.js ----
 // --- Pair SASE gateway: machine list and pairing form ----------------------
@@ -306995,6 +307444,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAgentChipsReadingMixin,
   BobLedgerToolsAgentCardMixin,
   BobLedgerToolsAgentGatewayMixin,
+  BobLedgerToolsAgentPlanLoadMixin,
   BobLedgerToolsKeepMovingMarksMixin,
   BobLedgerToolsKeepMovingMarksReadingMixin,
   BobLedgerToolsDependencyRenderMixin,
@@ -311484,6 +311934,8 @@ try {
       AGENT_GATEWAY_QUESTION_KINDS,
       AGENT_GATEWAY_GET_TIMEOUT_MS,
       AGENT_GATEWAY_POST_TIMEOUT_MS,
+      AGENT_GATEWAY_ANSWER_TIMEOUT_MS,
+      AGENT_GATEWAY_SLOW_ANSWER_MS,
       AGENT_GATEWAY_FEEDBACK_MAX,
       AGENT_GATEWAY_ID_MAX,
       AGENT_GATEWAY_ID_RE,
@@ -311523,8 +311975,20 @@ try {
       agentGatewayIsPairedCredential,
       agentGatewayStorageAdapter,
       agentGatewayRequestJson,
+      agentGatewayRequestText,
+      agentGatewayRefusal,
+      AGENT_PLAN_MAX_BYTES,
+      AGENT_PLAN_PROBLEMS,
+      agentPlanCounts,
+      agentPlanSource,
+      agentPlanSplit,
+      agentPlanDecisions,
+      agentPlanParse,
+      agentPlanDefaultValues,
+      agentPlanOptionInputs,
       AgentGatewayPairModal,
       BobLedgerToolsAgentGatewayMixin,
+      BobLedgerToolsAgentPlanLoadMixin,
     });
   }
 } catch (error) {

@@ -245,7 +245,11 @@ class AgentCardModal extends AgentCardModalBase {
     this.metadataChangeRef = null;
     this.gateRequestSeq = 0;
     this.gateSubmitInFlight = false;
+    this.gateSubmitSlow = false;
     this.gateView = null;
+    this.gatePlan = null;
+    this.gatePlanLoad = null;
+    this.gateDraft = null;
     this.gateTarget = null;
     this.gatePendingOption = null;
     this.gateFeedbackEl = null;

@@ -70,6 +70,7 @@
   "142-plugin-task-settle.js",
   "143-plugin-close-settle.js",
   "144-plugin-structure-settle.js",
+  "144a-plugin-agent-todo-guard.js",
   "145-plugin-cycle-settle.js",
   "146-plugin-project-lifecycle.js",
   "150-plugin-commands.js",

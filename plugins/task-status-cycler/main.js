@@ -32170,18 +32170,6 @@ class TaskStatusCyclerStructureSettleMixin {
     return this.applyObsidianTaskReplacePlanUnsettled(editor, plan);
   }
 
-  applyObsidianTaskReplacePlan(editor, plan, view = null) {
-    return this.applySettledObsidianTaskPlan(editor, plan, view);
-  }
-
-  applyObsidianTaskMovePlan(editor, plan, view = null) {
-    return this.applySettledObsidianTaskPlan(editor, plan, view);
-  }
-
-  applyObsidianTaskReplaceLinesPlan(editor, plan, view = null) {
-    return this.applySettledObsidianTaskPlan(editor, plan, view);
-  }
-
   applyObsidianTaskReplacePlanUnsettled(editor, plan) {
     editor.replaceRange(
       plan.lineText,
@@ -32225,6 +32213,120 @@ class TaskStatusCyclerStructureSettleMixin {
       editor.setCursor({ line, ch });
     }
     return true;
+  }
+}
+// ---- src/144a-plugin-agent-todo-guard.js ----
+// Ask before a gesture turns authored text into an #agent task that still has
+// TODOs. The rule, the card and its wording belong to Bob Navigation Hotkeys
+// (`api.agentTodoGuard`); this fragment says what a conversion is about to
+// write, and holds the write back until the answer. The conversion planners
+// stay pure and synchronous.
+
+const TODO_GUARD_STALE_NOTICE = "The note changed while the card was open; nothing was converted";
+const TODO_GUARD_MISSING_NOTICE =
+  "This #agent task may have TODOs, and Bob Navigation Hotkeys is not ready to ask about them. Nothing changed.";
+// Used only without that plugin: a tag and the word, each on its own.
+const TODO_GUARD_TAG_RE = /(?<![\p{L}\p{N}_/#@-])#agent(?![\p{L}\p{N}_/-])/iu;
+const TODO_GUARD_WORD_RE = /(?<![\p{L}\p{N}_#@-])TODO(?![\p{L}\p{N}_-])/u;
+
+// The task lines of `after` that `before` does not have, when they carry the
+// tag: exactly the ones a conversion just wrote. A task that only moves keeps
+// its line, so it never counts, and neither does a demotion.
+function todoGuardNewTaskLines(before, after) {
+  const unmatched = new Map();
+  for (const line of before) unmatched.set(line, (unmatched.get(line) || 0) + 1);
+  const made = [];
+  after.forEach((line, index) => {
+    const left = unmatched.get(line) || 0;
+    if (left > 0) unmatched.set(line, left - 1);
+    else if (/#agent/i.test(line) && isProperObsidianTaskLine(line)) made.push(index);
+  });
+  return made;
+}
+
+function todoGuardPromotionRequest(path, before, after) {
+  const made = todoGuardNewTaskLines(before.split(/\r?\n/), after.split(/\r?\n/));
+  return made.length === 0 ? null : {
+    gesture: "promote",
+    before: { [path]: before },
+    after: { [path]: after },
+    targets: made.map((index) => ({ before: null, after: { path, line: index + 1 } })),
+  };
+}
+
+// A rough stand-in for the guard, for the one case where it cannot answer.
+function todoGuardMayAsk(text, lineIndex) {
+  const lines = String(text || "").split(/\r?\n/);
+  if (!TODO_GUARD_TAG_RE.test(lines[lineIndex] || "")) return false;
+  const block = getListItemBlockRange(lines, lineIndex);
+  return lines.slice(lineIndex, (block ? block.endLine : lineIndex) + 1)
+    .some((line) => TODO_GUARD_WORD_RE.test(line));
+}
+
+class TaskStatusCyclerAgentTodoGuardMixin {
+  agentTodoGuardApi() {
+    try {
+      const guard = this.app.plugins.plugins["bob-navigation-hotkeys"].api.agentTodoGuard;
+      return guard && Number(guard.version) >= 1 ? guard : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  // Runs `write` now when the conversion to `contents` arms nothing with
+  // TODOs, and returns what it returns. Otherwise returns true, for a gesture
+  // that was handled, and writes only after a yes on a note that is still the
+  // same. `options.onAsk()` and `options.onAnswer("kept" | "stale" |
+  // "written")` let a picker stay open around the card.
+  writeAfterTodoCheck(editor, view, contents, write, options = {}) {
+    const snapshot = this.captureDemotionPickerSnapshot(editor, view, null);
+    const request = todoGuardPromotionRequest(
+      this.structureSettleEditorPath(editor, view) || "", snapshot.documentText, contents,
+    );
+    if (!request) return write();
+    const guard = this.agentTodoGuardApi();
+    if (!guard) {
+      if (!request.targets.some(({ after }) => todoGuardMayAsk(contents, after.line - 1))) return write();
+      this.showTodoGuardMissing(() => {
+        if (this.isDemotionPickerSnapshotFresh(snapshot)) {
+          this.writeAfterTodoCheck(editor, view, contents, write, options);
+        } else {
+          new Notice("The note changed; run the shortcut again");
+        }
+      });
+      return true;
+    }
+    const review = guard.check(request);
+    if (review && !review.ask) return write();
+    if (options.onAsk) options.onAsk();
+    void this.askTodoGuard(guard, request, snapshot, write)
+      .catch((error) => {
+        console.error("Could not ask about the task's TODOs", error);
+        return "kept";
+      })
+      .then((answer) => {
+        if (answer === "stale") new Notice(TODO_GUARD_STALE_NOTICE);
+        if (options.onAnswer) options.onAnswer(answer);
+      });
+    return true;
+  }
+
+  async askTodoGuard(guard, request, snapshot, write) {
+    const { confirmed, approval } = await guard.confirm(request);
+    if (!confirmed) return "kept";
+    if (!this.isDemotionPickerSnapshotFresh(snapshot) || !guard.verify(approval, request)) return "stale";
+    return write() ? "written" : "stale";
+  }
+
+  showTodoGuardMissing(retry) {
+    const notice = new Notice(TODO_GUARD_MISSING_NOTICE, 0);
+    if (!notice.noticeEl || typeof notice.noticeEl.createEl !== "function") return;
+    const button = notice.noticeEl.createEl("button", { text: "Try again", cls: "bob-copy-chip" });
+    button.type = "button";
+    button.addEventListener("click", () => {
+      if (typeof notice.hide === "function") notice.hide();
+      retry();
+    });
   }
 }
 // ---- src/145-plugin-cycle-settle.js ----
@@ -38304,20 +38406,23 @@ class TaskStatusCyclerEditorEditsMixin {
       return false;
     }
 
-    editor.replaceRange(
-      checkboxToggle.lineText,
-      { line: checkboxToggle.line, ch: 0 },
-      { line: checkboxToggle.line, ch: checkboxToggle.sourceLineText.length },
-    );
-
-    if (typeof editor.setCursor === "function") {
-      editor.setCursor({
-        line: checkboxToggle.line,
-        ch: getTaskCheckboxMarkerCursorCh(checkboxToggle.cursorCh, checkboxToggle),
-      });
-    }
-
-    return true;
+    // A checkbox makes a `#task` bullet a task, so this can promote one too.
+    const lines = this.getEditorLineArray(editor);
+    lines[checkboxToggle.line] = checkboxToggle.lineText;
+    return this.writeAfterTodoCheck(editor, null, lines.join("\n"), () => {
+      editor.replaceRange(
+        checkboxToggle.lineText,
+        { line: checkboxToggle.line, ch: 0 },
+        { line: checkboxToggle.line, ch: checkboxToggle.sourceLineText.length },
+      );
+      if (typeof editor.setCursor === "function") {
+        editor.setCursor({
+          line: checkboxToggle.line,
+          ch: getTaskCheckboxMarkerCursorCh(checkboxToggle.cursorCh, checkboxToggle),
+        });
+      }
+      return true;
+    });
   }
 
   toggleActiveObsidianTask(
@@ -38338,15 +38443,9 @@ class TaskStatusCyclerEditorEditsMixin {
       return true;
     }
 
-    if (plan.mode === "move") {
-      return this.applyObsidianTaskMovePlan(editor, plan, view);
-    }
-
-    if (plan.mode === "replaceLines") {
-      return this.applyObsidianTaskReplaceLinesPlan(editor, plan, view);
-    }
-
-    return this.applyObsidianTaskReplacePlan(editor, plan, view);
+    const { contents } = this.plannedObsidianTaskContents(editor, plan);
+    return this.writeAfterTodoCheck(editor, view, contents, () =>
+      this.applySettledObsidianTaskPlan(editor, plan, view));
   }
 
   getEditorSnapshotText(editor) {
@@ -38420,6 +38519,7 @@ class TaskStatusCyclerEditorEditsMixin {
     }
 
     modal.submitting = true;
+    let asking = false;
     try {
       const snapshot = modal.snapshot;
       if (!this.isDemotionPickerSnapshotFresh(snapshot)) {
@@ -38438,18 +38538,26 @@ class TaskStatusCyclerEditorEditsMixin {
         return false;
       }
 
-      const applied = this.applyObsidianTaskMovePlan(
-        snapshot.editor,
-        movePlan,
-        snapshot.view,
-      );
-      if (applied) {
-        modal.completed = true;
-        modal.close();
-      }
-      return applied;
+      const { editor, view } = snapshot;
+      const { contents } = this.plannedObsidianTaskContents(editor, movePlan);
+      return this.writeAfterTodoCheck(editor, view, contents, () => {
+        const applied = this.applySettledObsidianTaskPlan(editor, movePlan, view);
+        if (applied) {
+          modal.completed = true;
+          modal.close();
+        }
+        return applied;
+      }, {
+        // The picker waits under the card, and a no goes back to it.
+        onAsk: () => { asking = true; },
+        onAnswer: (answer) => {
+          modal.submitting = false;
+          if (answer === "stale") modal.close();
+          if (answer === "kept") focusElementSoon(modal.inputEl);
+        },
+      });
     } finally {
-      modal.submitting = false;
+      if (!asking) modal.submitting = false;
     }
   }
 
@@ -46657,7 +46765,11 @@ function planReqCloseWrites(options) {
 // choice as successful, and never delete the only surviving copy after a
 // partial write. One composed restore list (earliest before → final after)
 // feeds the navigation guarded Undo adapter. Managed Done call sites stay
-// with `close_wiring`.
+// with `close_wiring`. Carries that would arm #agent tasks with TODOs are
+// asked about together before the first write.
+
+const REQ_CLOSE_WRITE_TODOS_UNASKED =
+  "it may have TODOs, and Bob Navigation Hotkeys cannot ask about them. Update it, then split the requirement with Ctrl+Shift+T";
 
 function reqCloseWriteDefaultSha256(text) {
   try {
@@ -46732,6 +46844,35 @@ async function reqCloseWritePersistDrop(plugin, path, before, after, context) {
     return writeOfferCloseNoteText(plugin, path, before, after, context || {});
   }
   return { ok: false, reason: "note cannot be updated safely" };
+}
+
+// What `carryReq` needs to carry one chosen row out of `contents`: its line,
+// with the digests that refuse it once the note has moved on. Null when the
+// row is no longer there.
+function reqCloseWriteCarryRequest(contents, frozen, resolved, sha256Hex) {
+  const { row } = resolved;
+  const node = frozen && typeof contents === "string"
+    ? reqCloseWriteFindPending(contents, frozen, row.key, row.path, row.depth, row.text, sha256Hex)
+    : null;
+  return node && {
+    notePath: row.owner_path,
+    line: node.line,
+    expectedLine: reqCloseWriteLineDigest(reqCloseWriteLineText(contents, node.lineIndex), sha256Hex),
+    expectedOwnerPreimage: reqCloseWriteOwnerBlock(contents, frozen),
+  };
+}
+
+// A chosen row that was not written: the user declined, or `message` says
+// what went wrong. It is neither applied nor met, so the receipt says so.
+function reqCloseWriteKept(resolved, message) {
+  const { row } = resolved;
+  const text = `${reqCloseQuoted(row.text)} was not ${resolved.verdict === "drop" ? "dropped" : "carried"}`;
+  return {
+    row_key: row.key,
+    text: row.text,
+    verdict: "kept",
+    receipt: message ? `⚠ ${text}: ${message}` : text,
+  };
 }
 
 class TaskStatusCyclerReqCloseApplyMixin {
@@ -46840,8 +46981,6 @@ class TaskStatusCyclerReqCloseApplyMixin {
       });
     }
 
-    const original = new Map(liveNotes);
-    const working = new Map(liveNotes);
     const outcomes = [];
     const failures = [];
     const pending = [];
@@ -46855,48 +46994,45 @@ class TaskStatusCyclerReqCloseApplyMixin {
       .slice()
       .sort(reqCloseWriteSortBottomToTop);
 
-    for (const resolved of carries) {
-      const frozen = frozenByKey.get(resolved.row.owner_key);
-      const ownerPath = resolved.row.owner_path;
-      const current = working.get(ownerPath);
-      if (!frozen || typeof current !== "string") {
-        failures.push({
-          key: resolved.row.key,
-          code: "req_close_stale",
-          message: "stale requirement pick",
-          path: ownerPath,
-        });
-        continue;
+    // One question for every carry, before the first one is written. A no
+    // skips them all: the task is closed already, and its drops still apply.
+    const todos = await this.confirmReqCloseCarryTodos({
+      carries, frozenByKey, notes: liveNotes, taskSplit, sha256Hex, today,
+    });
+    if (todos.asked && todos.confirmed) {
+      // The card may have been open for a while. Go on from the notes as they
+      // are now, and only if the chosen requirements are still the same.
+      for (const path of [...liveNotes.keys()]) {
+        cache.delete(path);
+        const live = await reqCloseWriteReadNote(this, path, context, new Map());
+        if (typeof live === "string") liveNotes.set(path, live);
       }
-      const node = reqCloseWriteFindPending(
-        current,
-        frozen,
-        resolved.row.key,
-        resolved.row.path,
-        resolved.row.depth,
-        resolved.row.text,
-        sha256Hex,
+      const still = reqCloseWritePreflightExpected(
+        liveNotes, owners, verdicts, input.expectedNotes, input.expectedOwnerPostimages,
       );
-      if (!node) {
+      if (!still.ok) return still;
+    }
+    const original = new Map(liveNotes);
+    const working = new Map(liveNotes);
+
+    for (const [index, resolved] of (todos.confirmed ? carries : []).entries()) {
+      const ownerPath = resolved.row.owner_path;
+      const refused = todos.refused[index];
+      const request = refused ? null : reqCloseWriteCarryRequest(
+        working.get(ownerPath), frozenByKey.get(resolved.row.owner_key), resolved, sha256Hex,
+      );
+      if (!request) {
         failures.push({
           key: resolved.row.key,
-          code: "req_close_stale",
-          message: "stale requirement pick",
+          code: refused ? "split_unavailable" : "req_close_stale",
+          message: refused || "stale requirement pick",
           path: ownerPath,
         });
         continue;
       }
-      const expectedLine = reqCloseWriteLineDigest(reqCloseWriteLineText(current, node.lineIndex), sha256Hex);
-      const expectedOwnerPreimage = reqCloseWriteOwnerBlock(current, frozen);
       let result = null;
       try {
-        result = await carryReq({
-          notePath: ownerPath,
-          line: node.line,
-          expectedLine,
-          expectedOwnerPreimage,
-          today,
-        });
+        result = await carryReq({ ...request, today, ...todos.approvalFor(index) });
       } catch (_error) {
         result = reqCloseWriteRefusal("split_unavailable", "Task split is unavailable");
       }
@@ -46944,7 +47080,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         moves: Array.isArray(moveMap.moves)
           ? moveMap.moves.map((entry) => ({ from: Number(entry.from) || 0, to: Number(entry.to) || 0 }))
           : [],
-        source_line: node.line,
+        source_line: request.line,
       };
       outcomes.push(outcome);
       pending.push({
@@ -47043,18 +47179,62 @@ class TaskStatusCyclerReqCloseApplyMixin {
       after: working.get(path),
       created: !original.has(path),
     })).filter((entry) => entry.before !== entry.after));
+    const failureByKey = new Map(failures.map((failure) => [failure.key, failure]));
+    const kept = [...carries, ...drops]
+      .filter((entry) => !outcomes.some((row) => row.row_key === entry.row.key))
+      .map((entry) => {
+        const failure = failureByKey.get(entry.row.key);
+        return reqCloseWriteKept(entry, failure && (
+          failure.code === "req_close_stale" ? "the requirement changed" : failure.message));
+      });
     return {
       ok: failures.length === 0,
-      req_outcomes: outcomes,
+      req_outcomes: [...outcomes, ...kept],
       outcomes,
-      met: reqCloseWriteMetReceipts(owners, verdicts.filter((entry) => (
-        outcomes.some((row) => row.row_key === entry.row.key) || !reqCloseTakesBranch(entry.verdict)
-      ))),
+      kept,
+      met: reqCloseWriteMetReceipts(owners, verdicts),
       postimages: reqCloseWriteDiffPostimages(original, working),
       restores,
       notes: reqCloseWriteFilesObject(working),
       failures: failures.length > 0 ? failures : null,
       jump: selection.jump || null,
+    };
+  }
+
+  // Resolves to `{ confirmed, asked, refused, approvalFor }`. Each carry is
+  // approved for the task it will make, so a TODO that shows up in between
+  // stops that carry. A Bob Navigation Hotkeys that cannot ask refuses only
+  // the carries that may have something to ask about.
+  async confirmReqCloseCarryTodos({ carries, frozenByKey, notes, taskSplit, sha256Hex, today }) {
+    const requestIn = (texts, resolved) => reqCloseWriteCarryRequest(
+      texts[resolved.row.owner_path], frozenByKey.get(resolved.row.owner_key), resolved, sha256Hex,
+    );
+    const files = reqCloseWriteFilesObject(notes);
+    if (carries.length === 0 || !taskSplit || typeof taskSplit.confirmCarries !== "function") {
+      return {
+        confirmed: true,
+        asked: false,
+        refused: carries.map((resolved) => {
+          const request = requestIn(files, resolved);
+          return request && todoGuardMayAsk(files[request.notePath], request.line - 1)
+            ? REQ_CLOSE_WRITE_TODOS_UNASKED
+            : null;
+        }),
+        approvalFor: () => ({}),
+      };
+    }
+    const { confirmed, asked, approvals } = await taskSplit.confirmCarries({
+      notes: files,
+      carries: carries.map((resolved) => (texts) => {
+        const request = requestIn(texts, resolved);
+        return request && { ...request, today };
+      }),
+    });
+    return {
+      confirmed,
+      asked,
+      refused: [],
+      approvalFor: (index) => ({ approval: approvals[index] || null }),
     };
   }
 }
@@ -48413,7 +48593,9 @@ class TaskStatusCyclerReqCloseIntegrationMixin {
       context: options.context || {},
       cache: new Map(),
     });
-    if (result && result.ok === false) {
+    // A code refuses the whole card. Without one, some rows were written and
+    // the rest say why not in their own receipts.
+    if (result && result.ok === false && result.code) {
       const requestedOwners = new Set();
       for (const request of requests) {
         const key = reqCloseOwnerKeyForSelector(owners, request.selector);
@@ -48446,7 +48628,9 @@ class TaskStatusCyclerReqCloseIntegrationMixin {
         closing,
       };
     }
-    return { ...result, reqJump: reqJump ? jumpKey : null, index, completed, closing };
+    return {
+      ...result, failures: null, reqJump: reqJump ? jumpKey : null, index, completed, closing,
+    };
   }
 
   async finishManagedReqPullIn(options = {}) {
@@ -48611,7 +48795,7 @@ class TaskStatusCyclerReqCloseIntegrationMixin {
     return {
       ...result,
       outcomes,
-      req_outcomes: outcomes,
+      req_outcomes: [...outcomes, ...(result.kept || [])],
       notes: Object.fromEntries(persisted.notes || notes),
       restores: reqCloseIntegrationComposeRestores([
         ...(result.restores || []),
@@ -51777,6 +51961,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerTaskSettleMixin,
   TaskStatusCyclerCloseSettleMixin,
   TaskStatusCyclerStructureSettleMixin,
+  TaskStatusCyclerAgentTodoGuardMixin,
   TaskStatusCyclerCycleSettleMixin,
   TaskStatusCyclerProjectLifecycleMixin,
   TaskStatusCyclerCommandsMixin,

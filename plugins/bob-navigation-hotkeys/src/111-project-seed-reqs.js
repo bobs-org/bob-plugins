@@ -161,6 +161,7 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, ins
     const hasContent = lines.some((line) => line.trim() !== "");
     return Object.freeze({
       taskLines: Object.freeze([]),
+      bornTaskIndexes: Object.freeze([]),
       sections: Object.freeze([]),
       managedLogLines: Object.freeze([]),
       lossless: !hasContent,
@@ -187,6 +188,9 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, ins
   const reqNodeForChildLine = (childLineIndex) => forestBySyntheticLine.get(childLineIndex + 1) || null;
 
   const taskLines = [];
+  // Which `taskLines` are requirements that become tasks here. A nested
+  // `#task` row was one already and only moves.
+  const bornTaskIndexes = [];
   const sectionEntries = [];
   const sectionEntryByTitle = new Map();
   const managedLogLines = [];
@@ -545,6 +549,7 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, ins
         continue;
       }
       const subtree = classifyPromotedSubtree(start, end);
+      bornTaskIndexes.push(taskLines.length);
       taskLines.push(taskLine);
       if (!subtree.directUnits || subtree.directUnits.length === 0) {
         for (let index = start + 1; index < end; index += 1) {
@@ -721,6 +726,7 @@ function buildProjectSeedFromChildBulletsReqs(childLines, createdDateString, ins
 
   return Object.freeze({
     taskLines: Object.freeze(taskLines),
+    bornTaskIndexes: Object.freeze(bornTaskIndexes),
     sections: Object.freeze(
       sectionEntries.map((entry) =>
         Object.freeze({

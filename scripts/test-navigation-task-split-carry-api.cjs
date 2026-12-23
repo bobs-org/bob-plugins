@@ -1,4 +1,4 @@
-// `api.taskSplit` v1: `carryReq` plans one requirement carry, persists
+// `api.taskSplit` v2: `carryReq` plans one requirement carry, persists
 // every postimage destination-first, and refuses stale/missing targets.
 // The pure planner (`taskSplitPlanCarryReq`), the SHA-256 twin, and the
 // guarded persistence are pinned here; the command route owns its own
@@ -405,7 +405,7 @@ test("reqkey selection carries through planSplitBullets", () => {
 
 test("createTaskSplitApi answers unavailable without a plugin", async () => {
   const api = helpers.createTaskSplitApi(null);
-  assert.equal(api.version, 1);
+  assert.equal(api.version, 2);
   const result = await api.carryReq({ notePath: "db.md", line: 2 });
   assert.equal(result.ok, false);
   assert.equal(result.code, "split_unavailable");

@@ -4,7 +4,11 @@
 // choice as successful, and never delete the only surviving copy after a
 // partial write. One composed restore list (earliest before → final after)
 // feeds the navigation guarded Undo adapter. Managed Done call sites stay
-// with `close_wiring`.
+// with `close_wiring`. Carries that would arm #agent tasks with TODOs are
+// asked about together before the first write.
+
+const REQ_CLOSE_WRITE_TODOS_UNASKED =
+  "it may have TODOs, and Bob Navigation Hotkeys cannot ask about them. Update it, then split the requirement with Ctrl+Shift+T";
 
 function reqCloseWriteDefaultSha256(text) {
   try {
@@ -79,6 +83,35 @@ async function reqCloseWritePersistDrop(plugin, path, before, after, context) {
     return writeOfferCloseNoteText(plugin, path, before, after, context || {});
   }
   return { ok: false, reason: "note cannot be updated safely" };
+}
+
+// What `carryReq` needs to carry one chosen row out of `contents`: its line,
+// with the digests that refuse it once the note has moved on. Null when the
+// row is no longer there.
+function reqCloseWriteCarryRequest(contents, frozen, resolved, sha256Hex) {
+  const { row } = resolved;
+  const node = frozen && typeof contents === "string"
+    ? reqCloseWriteFindPending(contents, frozen, row.key, row.path, row.depth, row.text, sha256Hex)
+    : null;
+  return node && {
+    notePath: row.owner_path,
+    line: node.line,
+    expectedLine: reqCloseWriteLineDigest(reqCloseWriteLineText(contents, node.lineIndex), sha256Hex),
+    expectedOwnerPreimage: reqCloseWriteOwnerBlock(contents, frozen),
+  };
+}
+
+// A chosen row that was not written: the user declined, or `message` says
+// what went wrong. It is neither applied nor met, so the receipt says so.
+function reqCloseWriteKept(resolved, message) {
+  const { row } = resolved;
+  const text = `${reqCloseQuoted(row.text)} was not ${resolved.verdict === "drop" ? "dropped" : "carried"}`;
+  return {
+    row_key: row.key,
+    text: row.text,
+    verdict: "kept",
+    receipt: message ? `⚠ ${text}: ${message}` : text,
+  };
 }
 
 class TaskStatusCyclerReqCloseApplyMixin {
@@ -187,8 +220,6 @@ class TaskStatusCyclerReqCloseApplyMixin {
       });
     }
 
-    const original = new Map(liveNotes);
-    const working = new Map(liveNotes);
     const outcomes = [];
     const failures = [];
     const pending = [];
@@ -202,48 +233,45 @@ class TaskStatusCyclerReqCloseApplyMixin {
       .slice()
       .sort(reqCloseWriteSortBottomToTop);
 
-    for (const resolved of carries) {
-      const frozen = frozenByKey.get(resolved.row.owner_key);
-      const ownerPath = resolved.row.owner_path;
-      const current = working.get(ownerPath);
-      if (!frozen || typeof current !== "string") {
-        failures.push({
-          key: resolved.row.key,
-          code: "req_close_stale",
-          message: "stale requirement pick",
-          path: ownerPath,
-        });
-        continue;
+    // One question for every carry, before the first one is written. A no
+    // skips them all: the task is closed already, and its drops still apply.
+    const todos = await this.confirmReqCloseCarryTodos({
+      carries, frozenByKey, notes: liveNotes, taskSplit, sha256Hex, today,
+    });
+    if (todos.asked && todos.confirmed) {
+      // The card may have been open for a while. Go on from the notes as they
+      // are now, and only if the chosen requirements are still the same.
+      for (const path of [...liveNotes.keys()]) {
+        cache.delete(path);
+        const live = await reqCloseWriteReadNote(this, path, context, new Map());
+        if (typeof live === "string") liveNotes.set(path, live);
       }
-      const node = reqCloseWriteFindPending(
-        current,
-        frozen,
-        resolved.row.key,
-        resolved.row.path,
-        resolved.row.depth,
-        resolved.row.text,
-        sha256Hex,
+      const still = reqCloseWritePreflightExpected(
+        liveNotes, owners, verdicts, input.expectedNotes, input.expectedOwnerPostimages,
       );
-      if (!node) {
+      if (!still.ok) return still;
+    }
+    const original = new Map(liveNotes);
+    const working = new Map(liveNotes);
+
+    for (const [index, resolved] of (todos.confirmed ? carries : []).entries()) {
+      const ownerPath = resolved.row.owner_path;
+      const refused = todos.refused[index];
+      const request = refused ? null : reqCloseWriteCarryRequest(
+        working.get(ownerPath), frozenByKey.get(resolved.row.owner_key), resolved, sha256Hex,
+      );
+      if (!request) {
         failures.push({
           key: resolved.row.key,
-          code: "req_close_stale",
-          message: "stale requirement pick",
+          code: refused ? "split_unavailable" : "req_close_stale",
+          message: refused || "stale requirement pick",
           path: ownerPath,
         });
         continue;
       }
-      const expectedLine = reqCloseWriteLineDigest(reqCloseWriteLineText(current, node.lineIndex), sha256Hex);
-      const expectedOwnerPreimage = reqCloseWriteOwnerBlock(current, frozen);
       let result = null;
       try {
-        result = await carryReq({
-          notePath: ownerPath,
-          line: node.line,
-          expectedLine,
-          expectedOwnerPreimage,
-          today,
-        });
+        result = await carryReq({ ...request, today, ...todos.approvalFor(index) });
       } catch (_error) {
         result = reqCloseWriteRefusal("split_unavailable", "Task split is unavailable");
       }
@@ -291,7 +319,7 @@ class TaskStatusCyclerReqCloseApplyMixin {
         moves: Array.isArray(moveMap.moves)
           ? moveMap.moves.map((entry) => ({ from: Number(entry.from) || 0, to: Number(entry.to) || 0 }))
           : [],
-        source_line: node.line,
+        source_line: request.line,
       };
       outcomes.push(outcome);
       pending.push({
@@ -390,18 +418,62 @@ class TaskStatusCyclerReqCloseApplyMixin {
       after: working.get(path),
       created: !original.has(path),
     })).filter((entry) => entry.before !== entry.after));
+    const failureByKey = new Map(failures.map((failure) => [failure.key, failure]));
+    const kept = [...carries, ...drops]
+      .filter((entry) => !outcomes.some((row) => row.row_key === entry.row.key))
+      .map((entry) => {
+        const failure = failureByKey.get(entry.row.key);
+        return reqCloseWriteKept(entry, failure && (
+          failure.code === "req_close_stale" ? "the requirement changed" : failure.message));
+      });
     return {
       ok: failures.length === 0,
-      req_outcomes: outcomes,
+      req_outcomes: [...outcomes, ...kept],
       outcomes,
-      met: reqCloseWriteMetReceipts(owners, verdicts.filter((entry) => (
-        outcomes.some((row) => row.row_key === entry.row.key) || !reqCloseTakesBranch(entry.verdict)
-      ))),
+      kept,
+      met: reqCloseWriteMetReceipts(owners, verdicts),
       postimages: reqCloseWriteDiffPostimages(original, working),
       restores,
       notes: reqCloseWriteFilesObject(working),
       failures: failures.length > 0 ? failures : null,
       jump: selection.jump || null,
+    };
+  }
+
+  // Resolves to `{ confirmed, asked, refused, approvalFor }`. Each carry is
+  // approved for the task it will make, so a TODO that shows up in between
+  // stops that carry. A Bob Navigation Hotkeys that cannot ask refuses only
+  // the carries that may have something to ask about.
+  async confirmReqCloseCarryTodos({ carries, frozenByKey, notes, taskSplit, sha256Hex, today }) {
+    const requestIn = (texts, resolved) => reqCloseWriteCarryRequest(
+      texts[resolved.row.owner_path], frozenByKey.get(resolved.row.owner_key), resolved, sha256Hex,
+    );
+    const files = reqCloseWriteFilesObject(notes);
+    if (carries.length === 0 || !taskSplit || typeof taskSplit.confirmCarries !== "function") {
+      return {
+        confirmed: true,
+        asked: false,
+        refused: carries.map((resolved) => {
+          const request = requestIn(files, resolved);
+          return request && todoGuardMayAsk(files[request.notePath], request.line - 1)
+            ? REQ_CLOSE_WRITE_TODOS_UNASKED
+            : null;
+        }),
+        approvalFor: () => ({}),
+      };
+    }
+    const { confirmed, asked, approvals } = await taskSplit.confirmCarries({
+      notes: files,
+      carries: carries.map((resolved) => (texts) => {
+        const request = requestIn(texts, resolved);
+        return request && { ...request, today };
+      }),
+    });
+    return {
+      confirmed,
+      asked,
+      refused: [],
+      approvalFor: (index) => ({ approval: approvals[index] || null }),
     };
   }
 }

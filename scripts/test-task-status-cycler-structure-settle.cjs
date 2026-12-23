@@ -298,7 +298,7 @@ test("stale preimage after a picker snapshot abandons the move", () => {
     cursorLine: 5,
     cursorCh: 12,
   };
-  assert.equal(ctx.plugin.applyObsidianTaskReplacePlan(ctx.editor, plan, ctx.view), false);
+  assert.equal(ctx.plugin.applySettledObsidianTaskPlan(ctx.editor, plan, ctx.view), false);
 });
 
 test("empty O abandon stays byte-identical with the provider loaded", () => {

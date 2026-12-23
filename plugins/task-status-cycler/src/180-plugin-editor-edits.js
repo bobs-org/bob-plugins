@@ -17,20 +17,23 @@ class TaskStatusCyclerEditorEditsMixin {
       return false;
     }
 
-    editor.replaceRange(
-      checkboxToggle.lineText,
-      { line: checkboxToggle.line, ch: 0 },
-      { line: checkboxToggle.line, ch: checkboxToggle.sourceLineText.length },
-    );
-
-    if (typeof editor.setCursor === "function") {
-      editor.setCursor({
-        line: checkboxToggle.line,
-        ch: getTaskCheckboxMarkerCursorCh(checkboxToggle.cursorCh, checkboxToggle),
-      });
-    }
-
-    return true;
+    // A checkbox makes a `#task` bullet a task, so this can promote one too.
+    const lines = this.getEditorLineArray(editor);
+    lines[checkboxToggle.line] = checkboxToggle.lineText;
+    return this.writeAfterTodoCheck(editor, null, lines.join("\n"), () => {
+      editor.replaceRange(
+        checkboxToggle.lineText,
+        { line: checkboxToggle.line, ch: 0 },
+        { line: checkboxToggle.line, ch: checkboxToggle.sourceLineText.length },
+      );
+      if (typeof editor.setCursor === "function") {
+        editor.setCursor({
+          line: checkboxToggle.line,
+          ch: getTaskCheckboxMarkerCursorCh(checkboxToggle.cursorCh, checkboxToggle),
+        });
+      }
+      return true;
+    });
   }
 
   toggleActiveObsidianTask(
@@ -51,15 +54,9 @@ class TaskStatusCyclerEditorEditsMixin {
       return true;
     }
 
-    if (plan.mode === "move") {
-      return this.applyObsidianTaskMovePlan(editor, plan, view);
-    }
-
-    if (plan.mode === "replaceLines") {
-      return this.applyObsidianTaskReplaceLinesPlan(editor, plan, view);
-    }
-
-    return this.applyObsidianTaskReplacePlan(editor, plan, view);
+    const { contents } = this.plannedObsidianTaskContents(editor, plan);
+    return this.writeAfterTodoCheck(editor, view, contents, () =>
+      this.applySettledObsidianTaskPlan(editor, plan, view));
   }
 
   getEditorSnapshotText(editor) {
@@ -133,6 +130,7 @@ class TaskStatusCyclerEditorEditsMixin {
     }
 
     modal.submitting = true;
+    let asking = false;
     try {
       const snapshot = modal.snapshot;
       if (!this.isDemotionPickerSnapshotFresh(snapshot)) {
@@ -151,18 +149,26 @@ class TaskStatusCyclerEditorEditsMixin {
         return false;
       }
 
-      const applied = this.applyObsidianTaskMovePlan(
-        snapshot.editor,
-        movePlan,
-        snapshot.view,
-      );
-      if (applied) {
-        modal.completed = true;
-        modal.close();
-      }
-      return applied;
+      const { editor, view } = snapshot;
+      const { contents } = this.plannedObsidianTaskContents(editor, movePlan);
+      return this.writeAfterTodoCheck(editor, view, contents, () => {
+        const applied = this.applySettledObsidianTaskPlan(editor, movePlan, view);
+        if (applied) {
+          modal.completed = true;
+          modal.close();
+        }
+        return applied;
+      }, {
+        // The picker waits under the card, and a no goes back to it.
+        onAsk: () => { asking = true; },
+        onAnswer: (answer) => {
+          modal.submitting = false;
+          if (answer === "stale") modal.close();
+          if (answer === "kept") focusElementSoon(modal.inputEl);
+        },
+      });
     } finally {
-      modal.submitting = false;
+      if (!asking) modal.submitting = false;
     }
   }
 

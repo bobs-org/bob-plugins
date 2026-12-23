@@ -68,11 +68,13 @@ class BobNavigationHotkeysProjectPromotionMixin {
     let convertedChildTaskLines = [];
     let convertedChildSections = [];
     let convertedManagedLogLines = [];
+    let promotedChildren = null;
     let childConversionLossy = false;
     const hasChildContent = sourceChildLines.some((line) => String(line || "").trim() !== "");
     if (hasChildContent) {
       const conversion = buildProjectSeedFromChildBullets(sourceChildLines, createdDate, clock);
       if (conversion.lossless && (conversion.taskLines.length > 0 || conversion.sections.length > 0 || conversion.managedLogLines.length > 0)) {
+        promotedChildren = conversion;
         convertedChildTaskLines = conversion.taskLines;
         convertedChildSections = conversion.sections;
         convertedManagedLogLines = conversion.managedLogLines;
@@ -120,6 +122,10 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice("Could not save source note");
       return false;
     }
+    // Last question before the first write: a declined card creates nothing.
+    if (promotedChildren && !(await confirmProjectPromotionTodos(
+      this, promotedChildren, { editor, view, basename: projectBasename },
+    ))) return false;
     try {
       await view.save();
     } catch (error) {

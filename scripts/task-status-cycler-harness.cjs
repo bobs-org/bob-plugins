@@ -500,6 +500,7 @@ module.exports = {
   MarkdownView,
   TestModal,
   notices,
+  Notice: obsidianStub.Notice,
   createTestDomNode,
   createInMemoryObsidianApp,
   getEmbeddedTarget,

@@ -389,6 +389,37 @@ what was skipped.
 Without Bob Ledger Tools, Bob can't count TODOs. It then looks for the word
 `TODO` in capitals and says `possible TODOs`, without a number.
 
+### Text that is already tagged {#tagged-text}
+
+A bullet or requirement that says `#agent` becomes a live request once it is a
+task. These gestures open the same card when a task they make is tagged and has a
+TODO, on its own line or below it:
+
+| Gesture | Any key but `y` |
+| --- | --- |
+| `Ctrl+Shift+T` on a bullet: one, counted, visual, or from [its picker](bob-navigation-hotkeys.md#task-splitting) | **Don't split** |
+| `Ctrl+Shift+T` on a requirement | **Don't carry** |
+| **Carry** on the [requirement close card](task-status-cycler.md#requirement-close-card) | **Don't carry** |
+| `Ctrl+Shift+]` on a bullet, also counted | **Don't promote** |
+| `Ctrl+]` on a `#task` bullet, which adds its checkbox | **Don't promote** |
+| **Create project note from task**, when requirements become project tasks | **Don't promote** |
+
+A gesture asks once, however many tasks it makes, and a no writes nothing. The
+section picker stays open under the card, and no project note is created. If the
+note changes while the card is open, nothing is written and a notice says so.
+
+On the requirement close card, the task is closed before Bob asks and stays closed.
+A no skips every carry, still applies the drops, and the receipt lists each
+requirement that `was not carried`. If a requirement's TODOs change before its
+carry is written, only that carry stops, and the receipt says why.
+
+`Ctrl+Shift+]` and `Ctrl+]` belong to Task Status Cycler and need Bob Navigation
+Hotkeys for the card. Without it, a tagged bullet that may have a TODO stays a
+bullet, and the notice offers **Try again**.
+
+Moving a task that is already tagged, turning a task back into a bullet, and typing
+the tag or `#task` yourself never ask.
+
 [When Bob asks before arming](https://bobs-org.github.io/task-todos/#asks)
 has the full rules.
 

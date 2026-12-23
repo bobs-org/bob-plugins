@@ -256,7 +256,9 @@ class TaskStatusCyclerReqCloseIntegrationMixin {
       context: options.context || {},
       cache: new Map(),
     });
-    if (result && result.ok === false) {
+    // A code refuses the whole card. Without one, some rows were written and
+    // the rest say why not in their own receipts.
+    if (result && result.ok === false && result.code) {
       const requestedOwners = new Set();
       for (const request of requests) {
         const key = reqCloseOwnerKeyForSelector(owners, request.selector);
@@ -289,7 +291,9 @@ class TaskStatusCyclerReqCloseIntegrationMixin {
         closing,
       };
     }
-    return { ...result, reqJump: reqJump ? jumpKey : null, index, completed, closing };
+    return {
+      ...result, failures: null, reqJump: reqJump ? jumpKey : null, index, completed, closing,
+    };
   }
 
   async finishManagedReqPullIn(options = {}) {
@@ -454,7 +458,7 @@ class TaskStatusCyclerReqCloseIntegrationMixin {
     return {
       ...result,
       outcomes,
-      req_outcomes: outcomes,
+      req_outcomes: [...outcomes, ...(result.kept || [])],
       notes: Object.fromEntries(persisted.notes || notes),
       restores: reqCloseIntegrationComposeRestores([
         ...(result.restores || []),

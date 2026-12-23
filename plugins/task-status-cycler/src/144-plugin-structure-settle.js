@@ -118,18 +118,6 @@ class TaskStatusCyclerStructureSettleMixin {
     return this.applyObsidianTaskReplacePlanUnsettled(editor, plan);
   }
 
-  applyObsidianTaskReplacePlan(editor, plan, view = null) {
-    return this.applySettledObsidianTaskPlan(editor, plan, view);
-  }
-
-  applyObsidianTaskMovePlan(editor, plan, view = null) {
-    return this.applySettledObsidianTaskPlan(editor, plan, view);
-  }
-
-  applyObsidianTaskReplaceLinesPlan(editor, plan, view = null) {
-    return this.applySettledObsidianTaskPlan(editor, plan, view);
-  }
-
   applyObsidianTaskReplacePlanUnsettled(editor, plan) {
     editor.replaceRange(
       plan.lineText,

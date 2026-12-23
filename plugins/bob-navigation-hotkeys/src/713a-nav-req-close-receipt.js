@@ -19,7 +19,7 @@ buildUnblockedNoticeModel = function buildUnblockedNoticeModelWithReqClose(model
   const source = model && typeof model === "object" ? model : {};
   const outcomes = reqCloseNoticeList(source.req_outcomes || source.reqOutcomes)
     .map((row) => Object.freeze({
-      verdict: row.verdict === "drop" || row.verdict === "carry" || row.verdict === "carry_pulled"
+      verdict: ["drop", "carry", "carry_pulled", "kept"].includes(row.verdict)
         ? row.verdict
         : "met",
       receipt: reqCloseNoticeReceipt(row),

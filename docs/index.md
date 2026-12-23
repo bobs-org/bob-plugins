@@ -25,14 +25,14 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 | [Bob Emoji](bob-emoji.md) | 0.2.0 | 1.8.7 | No |
 | [Bob Ledger Tools](bob-ledger-tools.md) | 1.197.0 | 1.8.7 | No |
 | [Bob Mail](bob-mail.md) | 0.3.1 | 1.8.7 | Yes |
-| [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.124.0 | 1.8.7 | No |
+| [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.125.0 | 1.8.7 | No |
 | [Bob Project Tasks](bob-project-tasks.md) | 1.2.2 | 1.8.7 | No |
 | [Bob Prose](bob-articles.md) | 0.6.6 | 1.8.7 | No |
 | [Bob SASE](bob-sase.md) | 0.3.0 | 1.8.7 | No |
 | [Bob Snippets](bob-snippets.md) | 0.2.0 | 1.8.7 | Yes |
 | [Bob Vim Surround](bob-vim-surround.md) | 1.5.2 | 1.8.7 | No |
 | [Bob Vim Yank Flash](bob-vim-yank-flash.md) | 0.1.1 | 1.8.7 | No |
-| [Task Status Cycler](task-status-cycler.md) | 1.69.0 | 1.8.7 | No |
+| [Task Status Cycler](task-status-cycler.md) | 1.70.0 | 1.8.7 | No |
 <!-- END GENERATED: inventory -->
 
 ## Shared reference topics

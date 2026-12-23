@@ -130,6 +130,21 @@ function agentTodoLines(text) {
   return String(text == null ? "" : text).split(/\r\n?|\n/);
 }
 
+// The request for a write that makes tasks out of authored text. `tasks` are
+// their `{ path, line }` in `after`. Null when none of them has a live tag, so
+// an ordinary split, carry or promotion counts nothing.
+function agentTodoMadeRequest(gesture, before, after, tasks) {
+  const lines = new Map();
+  const lineAt = ({ path, line }) => {
+    if (!lines.has(path)) lines.set(path, agentTodoLines(after[path]));
+    return lines.get(path)[line - 1];
+  };
+  const targets = (Array.isArray(tasks) ? tasks : [])
+    .filter((task) => agentTodoLineHasTag(lineAt(task)))
+    .map(({ path, line }) => ({ before: null, after: { path, line } }));
+  return targets.length > 0 ? { gesture, before, after, targets } : null;
+}
+
 // Ledger Tools' records, in the shape the review reads.
 function agentTodoCountedTasks(text, records) {
   const lines = agentTodoLines(text);

@@ -733,7 +733,7 @@ The root `bob-navigation-hotkeys.api` is version 3:
 | `mailCloseGuard` | 1 | Classify task close targets as Gmail Tasks and show the Mail Close Card before a navigation-owned close. |
 | `agentTodoGuard` | 1 | Ask before a write arms a task that has TODOs, and recheck at the write: [`agentTodoGuard` v1](#agenttodoguard-v1). |
 | `parentPicker` | 1 | Restricted home picker as a choose-only API: `list(sourcePath, query?, limit?)` ranks homes through the Change parent model and `choose(sourcePath, { candidatePath? })` validates headlessly or opens the panel choose-only. Never writes; bob validates the committed `setting.set parent`. |
-| `taskSplit` | 1 | Carry one task requirement into its own task through `carryReq`. |
+| `taskSplit` | 2 | Carry one task requirement into its own task through `carryReq`; v2 asks once about several through `confirmCarries`. |
 | `blocks` | 1 | Open the reverse Blocks stage or remove a dependent. |
 | `relations` | 0 | Remove a LINKS edge (`removeLink`). `openStage` opens the Links direction; the reverse direction settles `{ ok: false }` until both stage directions ship. |
 | `highlightsCue` | 1 | Synchronous `claimsCursor(state)` and the cue `field` so Gmail yields whenever ⌘↵ would open or explain Highlights. |
@@ -811,6 +811,28 @@ and exact owner preimage refuse stale requests as `split_stale_ref`; missing
 owners (`split_owner_missing`), non-requirements (`not_a_req`), and unavailable
 writes (`split_unavailable`) return typed refusals. It does not navigate or
 show a notice. Feature-detect `Number(api.taskSplit?.version) >= 1`.
+
+A carry that would arm an `#agent` task with TODOs opens the
+[TODO card](#agenttodoguard-v1) and refuses as `split_todos_kept` on a no. To
+carry several requirements under one question, call v2's `confirmCarries` before
+the first write and hand each carry its own approval:
+
+```js
+const { confirmed, approvals } = await api.taskSplit.confirmCarries({
+  notes, // The current text of each note, by path.
+  // In write order. Each gets the notes as the carries before it leave them.
+  carries: rows.map((row) => (texts) => requestFor(row, texts)),
+});
+if (confirmed) for (const [index, row] of rows.entries()) {
+  await api.taskSplit.carryReq({ ...requestFor(row, await readNotes()), approval: approvals[index] });
+}
+```
+
+A callback returns the request it will pass to `carryReq`, or `null` when its
+requirement is gone. `confirmCarries` writes nothing, never rejects, and resolves
+`{ confirmed, asked, approvals }`. An approval is `null` for a carry that arms
+nothing. A carry with an `approval` key never opens a card: one whose TODOs the
+approval does not cover refuses as `split_todos_changed`.
 
 `blocks.openStage(ref)` and `blocks.removeDependent(ownerRef, target)` settle
 to result objects. `relations.removeLink(sourceRef, targetRef)` removes the
@@ -892,7 +914,7 @@ A request describes one gesture:
 
 | Field | Value |
 | --- | --- |
-| `gesture` | `arm`, or `reopen` when the write reopens a closed task. It picks the [card wording](https://bobs-org.github.io/task-todos/#wording) |
+| `gesture` | `arm`; `reopen` when the write reopens a closed task; or `split`, `carry`, or `promote` when it makes a task out of text that has the tag. It picks the [card wording](https://bobs-org.github.io/task-todos/#wording) |
 | `before`, `after` | The complete text of each note by path, as it is and as the write leaves it |
 | `targets` | One `{ before, after }` per task, each side `{ path, line }` or `null`. `line` is one-based. `before` is `null` for a new task, and the paths differ for a move |
 

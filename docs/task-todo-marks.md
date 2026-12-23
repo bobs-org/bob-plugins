@@ -74,7 +74,8 @@ the count. In Live Preview, a click puts the cursor next to the link, and
 ## Before you arm a task
 
 Adding `#agent` from the [Task Card](task-card.md#todo-card) to a task that has
-TODOs opens a card that lists them and asks first. This works with the marks
+TODOs opens a card that lists them and asks first. So does [making a task of text
+that is already tagged](task-card.md#tagged-text). This works with the marks
 turned off too.
 
 ## In a SASE recipe

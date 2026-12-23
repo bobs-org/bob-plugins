@@ -1,15 +1,73 @@
-// Guarded task-split persistence and the `api.taskSplit` v1 namespace.
+// Guarded task-split persistence and the `api.taskSplit` v2 namespace.
 // Extracted from `653-plugin-task-split.js` so the ordinary split gesture
 // and the requirement-carry API share one write path: the destination note
 // first, then any other changed note, then the source stub, with preimage
 // guards on every write, rollback of applied writes, and recovery copies
 // when a created note cannot be safely removed. The API itself never
 // navigates and never shows its own Undo notice; callers own those.
+//
+// Text that already carries `#agent` becomes a live request the moment it is
+// a task. Every path here asks before that arms a task with TODOs, and the
+// writer refuses a plan whose approval does not cover it.
+
+const TASK_SPLIT_TODOS_CHANGED = "The task's TODOs changed; nothing was split";
+
+// Every new task of a plan that a live tag would arm. A requirement keeps its
+// own word on the card; a mixed selection is a split.
+function taskSplitTodoRequest(plan, before) {
+  const tasks = (plan && Array.isArray(plan.tasks) && plan.tasks) || [];
+  const carried = tasks.every((task) => task.req_depth !== undefined && task.req_depth !== null);
+  return agentTodoMadeRequest(
+    carried ? "carry" : "split", before, { ...before, ...plan.files }, tasks,
+  );
+}
 
 class BobNavigationHotkeysTaskSplitPersistMixin {
+  // `{ confirmed, approval }`. `before` holds the notes the plan was made
+  // from; a card can stay open for a while, so they are read again after it.
+  async confirmTaskSplitTodos(plan, before, options = {}) {
+    const request = taskSplitTodoRequest(plan, before);
+    if (!request) {
+      return { confirmed: true, approval: null };
+    }
+    const { confirmed, asked, approval } = await agentTodoConfirm(this.app, request);
+    if (confirmed && asked && !(await this.taskSplitNotesHold(before, options))) {
+      new Notice("The note changed while the card was open; nothing was split");
+      return { confirmed: false, approval: null };
+    }
+    return { confirmed, approval };
+  }
+
+  async taskSplitNotesHold(before, { sourcePath, sourceEditor } = {}) {
+    try {
+      const { vault } = this.app;
+      for (const [path, text] of Object.entries(before)) {
+        const editor = path === sourcePath && sourceEditor
+          ? sourceEditor
+          : this.getOpenMarkdownEditorForPath(path);
+        const live = editor && typeof editor.getValue === "function"
+          ? editor.getValue()
+          : await vault.cachedRead(vault.getAbstractFileByPath(path));
+        if (String(live || "") !== text) {
+          return false;
+        }
+      }
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  // Runs on the text that is about to land, whether or not a card was shown.
+  taskSplitTodosHold(plan, before, approval) {
+    const request = taskSplitTodoRequest(plan, before);
+    return !request || agentTodoVerify(this.app, approval, request);
+  }
+
   // Persist every postimage of a task-split plan. `context` carries the
   // source path, its open editor (when any), and the plan-time `before`
-  // contents keyed by path. Returns `{ok: true, written, restores}` or a
+  // contents keyed by path; `todoApproval` covers the plan's new `#agent`
+  // tasks. Returns `{ok: true, written, restores}` or a
   // typed `{ok: false, code, message, failedPaths?}` refusal. `restores`
   // holds exact before/after snapshots plus `created` flags for every
   // changed file, so a later Undo can restore the whole batch.
@@ -81,6 +139,9 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
           message: "Split destination changed; nothing was written",
         };
       }
+    }
+    if (!this.taskSplitTodosHold(plan, before, input.todoApproval)) {
+      return taskSplitError("split_todos_changed", TASK_SPLIT_TODOS_CHANGED);
     }
     const written = [];
     try {
@@ -275,7 +336,126 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
     }
   }
 
-  // `api.taskSplit` v1 implementation: carry the requirement at the 1-based
+  // Ctrl+Shift+T on a requirement head: carry through `api.taskSplit`
+  // with one notice, one landing, and exactly one Ctrl+O history record.
+  // The API owns planning and guarded persistence; this command owns the
+  // notice and the navigation.
+  async splitRequirementCarry(editor, sourceFile, sourceContent, cursor) {
+    const liveLines = taskSplitLines(String(sourceContent || ""));
+    const expectedLine = taskSplitLineDigest(
+      taskSplitStripEnding(liveLines[cursor.line] || ""),
+    );
+    let result;
+    try {
+      result = await this.taskSplitCarryReq({
+        notePath: sourceFile.path,
+        line: cursor.line + 1,
+        expectedLine,
+      });
+    } catch (error) {
+      new Notice("Split failed to apply");
+      return false;
+    }
+    if (!result || result.ok !== true) {
+      // A declined card is its own answer.
+      if (!result || result.code !== "split_todos_kept") {
+        new Notice((result && result.message) || "Split failed to apply");
+      }
+      return false;
+    }
+    const landingLine = Math.max(0, (result.task.line || 1) - 1);
+    if (result.task.path !== sourceFile.path) {
+      this.showGuardedUndoNotice(
+        result.notice || "Split requirement into task",
+        (result.restores || []).map((restore) => ({
+          path: restore.path,
+          file:
+            (this.app &&
+              this.app.vault &&
+              typeof this.app.vault.getAbstractFileByPath === "function" &&
+              this.app.vault.getAbstractFileByPath(restore.path)) ||
+            null,
+          before: restore.before,
+          after: restore.after,
+          created: restore.created === true,
+        })),
+        {
+          actionLabel: "Undo split",
+          successMessage: "Undid split",
+          failureLabel: "Could not undo split",
+        },
+      );
+    } else {
+      try {
+        if (editor && typeof editor.setCursor === "function") {
+          editor.setCursor(landingLine, 0);
+        }
+      } catch (_cursorError) {
+        // Landing the cursor is a nicety; the write already landed.
+      }
+      new Notice(result.notice || "Split requirement into task");
+    }
+    try {
+      if (typeof this.ensureVimJumpHistory === "function") {
+        this.ensureVimJumpHistory();
+      }
+      recordVimJumpTransition(
+        this.vimJumpHistory,
+        {
+          path: sourceFile.path,
+          line: cursor.line,
+          ch: cursor.ch || 0,
+        },
+        { path: result.task.path, line: landingLine, ch: 0 },
+      );
+    } catch (_jumpError) {
+      // Navigation still succeeds if jump history is unavailable.
+    }
+    if (result.task.path === sourceFile.path) {
+      return true;
+    }
+    let opened = false;
+    try {
+      const destinationFile = this.app.vault.getAbstractFileByPath(
+        result.task.path,
+      );
+      if (
+        destinationFile &&
+        typeof this.openMarkdownFileWithLeafReuse === "function"
+      ) {
+        opened = await this.openMarkdownFileWithLeafReuse(
+          destinationFile,
+          null,
+        );
+      }
+    } catch (_openError) {
+      opened = false;
+    }
+    if (opened) {
+      try {
+        const destinationView = this.getActiveMarkdownView();
+        const destinationEditor =
+          destinationView &&
+          destinationView.file &&
+          destinationView.file.path === result.task.path
+            ? destinationView.editor
+            : null;
+        if (
+          destinationEditor &&
+          typeof destinationEditor.setCursor === "function"
+        ) {
+          destinationEditor.setCursor(landingLine, 0);
+        }
+      } catch (_cursorError) {
+        // The task landed; placing the cursor is a nicety after opening.
+      }
+    } else {
+      new Notice(`Split completed in ${result.task.path}`);
+    }
+    return true;
+  }
+
+  // `api.taskSplit.carryReq`: carry the requirement at the 1-based
   // `line` of `notePath` into its own task. `expectedLine` is the digest of
   // the req line the caller saw; `expectedOwnerPreimage` is the exact
   // owner-block text the caller saw. Both refuse as `split_stale_ref` when
@@ -288,8 +468,119 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
   // `created` flags for every changed file. The result never navigates and
   // never shows an Undo notice: the standalone command owns its
   // notice/navigation, and the close card owns the batch receipt.
+  //
+  // A carry that would arm a task with TODOs asks first, and a declined card
+  // refuses as `split_todos_kept`. A caller that already asked for several
+  // carries at once passes the matching `approval` from `confirmCarries`:
+  // then no card opens, and a carry it does not cover refuses as
+  // `split_todos_changed`.
   async taskSplitCarryReq(request) {
     const input = request && typeof request === "object" ? request : {};
+    const planning = await this.planTaskSplitCarryReq(input);
+    if (!planning.ok) {
+      return planning;
+    }
+    const { planned, files, sourceEditor, today } = planning;
+    const todoRequest = Object.hasOwn(input, "approval")
+      ? null
+      : taskSplitTodoRequest(planned.plan, files);
+    if (todoRequest) {
+      const todos = await agentTodoConfirm(this.app, todoRequest);
+      if (!todos.confirmed) {
+        return taskSplitError("split_todos_kept", "The requirement stays; its TODOs are still open");
+      }
+      // Plan again from the note as it is now. The line's digest refuses a
+      // requirement that moved, and the writer refuses TODOs that changed.
+      const line = taskSplitLines(files[String(input.notePath)])[Math.floor(Number(input.line)) - 1];
+      return this.taskSplitCarryReq({
+        ...input,
+        expectedLine: input.expectedLine || taskSplitLineDigest(taskSplitStripEnding(line)),
+        approval: todos.approval,
+      });
+    }
+    const persisted = await this.persistTaskSplitPostimages(planned.plan, {
+      sourcePath: String(input.notePath),
+      sourceEditor,
+      before: files,
+      today,
+      moveMap: planned.moveMap,
+      todoApproval: input.approval,
+    });
+    if (!persisted.ok) {
+      return persisted;
+    }
+    return {
+      ok: true,
+      task: persisted.anchor
+        ? {
+            ...planned.task,
+            path: persisted.anchor.path,
+            line: persisted.anchor.line,
+            blockId: persisted.anchor.blockId,
+          }
+        : planned.task,
+      moveMap: persisted.moveMap || planned.moveMap,
+      restores: persisted.restores,
+      notice: planned.plan.notice,
+      cursor: persisted.anchor
+        ? { path: persisted.anchor.path, line: persisted.anchor.line }
+        : planned.plan.cursor,
+    };
+  }
+
+  // `api.taskSplit.confirmCarries`: one question for every carry of a close
+  // card, before the first of them is written. Each entry of `carries` gets
+  // the notes as the carries before it leave them and returns the request it
+  // will pass to `carryReq`, or null when its requirement is gone. Returns
+  // `{ confirmed, asked, approvals }`: one approval per carry, bound to the
+  // task that carry makes, so each write is checked against its own plan.
+  async taskSplitConfirmCarries(request) {
+    const input = request && typeof request === "object" ? request : {};
+    const before = { ...(input.notes || {}) };
+    let notes = { ...before };
+    const steps = [];
+    for (const describe of Array.isArray(input.carries) ? input.carries : []) {
+      const carry = describe({ ...notes });
+      const planning = carry ? await this.planTaskSplitCarryReq(carry, notes) : null;
+      if (!planning || !planning.ok) {
+        // Its own write reports why, and an unapproved carry arms nothing.
+        steps.push(null);
+        continue;
+      }
+      const { planned: { plan, task }, files, today } = planning;
+      steps.push({ task, request: taskSplitTodoRequest(plan, files) });
+      const settled = prepareNavSettledChangeMap(this, new Map(
+        Object.entries(plan.files).map(([path, after]) => [path, { before: files[path] || "", after }]),
+      ), { today });
+      notes = { ...files };
+      for (const [path, text] of Object.entries(files)) {
+        if (!Object.hasOwn(before, path)) before[path] = text;
+      }
+      for (const [path, change] of settled) notes[path] = change.after;
+    }
+    const arming = steps.filter((step) => step && step.request);
+    const all = agentTodoMadeRequest("carry", before, notes, arming.map(({ task }) => ({
+      path: task.path,
+      line: taskSplitLocateLine(notes[task.path], task.blockId) + 1,
+    })));
+    const read = agentTodoReaderForApp(this.app);
+    const { confirmed, asked } = all
+      ? await agentTodoConfirm(this.app, all, { read })
+      : { confirmed: true, asked: false };
+    return {
+      confirmed,
+      asked,
+      approvals: confirmed
+        ? steps.map((step) => (step && step.request
+          ? agentTodoApprove(agentTodoReview(step.request, read).evidence)
+          : null))
+        : [],
+    };
+  }
+
+  // Plans one carry without writing. `notes` holds texts that stand in for
+  // the vault: what earlier carries of the same card will have left.
+  async planTaskSplitCarryReq(input, notes = {}) {
     const notePath = String(input.notePath || "");
     const line = Math.floor(Number(input.line || 0));
     if (!notePath || !Number.isInteger(line) || line < 1) {
@@ -301,17 +592,19 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
     }
     // Editor-first live text: the open editor is fresher than the vault.
     let sourceEditor = null;
-    let source = null;
-    try {
-      sourceEditor =
-        typeof this.getOpenMarkdownEditorForPath === "function"
-          ? this.getOpenMarkdownEditorForPath(notePath)
-          : null;
-      if (sourceEditor && typeof sourceEditor.getValue === "function") {
-        source = String(sourceEditor.getValue() || "");
+    let source = Object.hasOwn(notes, notePath) ? notes[notePath] : null;
+    if (source === null) {
+      try {
+        sourceEditor =
+          typeof this.getOpenMarkdownEditorForPath === "function"
+            ? this.getOpenMarkdownEditorForPath(notePath)
+            : null;
+        if (sourceEditor && typeof sourceEditor.getValue === "function") {
+          source = String(sourceEditor.getValue() || "");
+        }
+      } catch (_error) {
+        sourceEditor = null;
       }
-    } catch (_error) {
-      sourceEditor = null;
     }
     const vault = this.app && this.app.vault;
     if (source === null) {
@@ -357,7 +650,7 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
     // Destination pre-read for placement: a daily-note owner carries into
     // its root note (or the inbox), so that note must be in the plan's
     // files map. A missing destination is created at persist time.
-    const files = { [notePath]: source };
+    const files = { ...notes, [notePath]: source };
     try {
       const probeLines = taskSplitLines(source);
       const probeStripped = probeLines.map((entry) =>
@@ -443,41 +736,24 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
     if (!planned.ok) {
       return planned;
     }
-    const persisted = await this.persistTaskSplitPostimages(planned.plan, {
-      sourcePath: notePath,
-      sourceEditor,
-      before: files,
-      today,
-      moveMap: planned.moveMap,
-    });
-    if (!persisted.ok) {
-      return persisted;
-    }
-    return {
-      ok: true,
-      task: persisted.anchor
-        ? {
-            ...planned.task,
-            path: persisted.anchor.path,
-            line: persisted.anchor.line,
-            blockId: persisted.anchor.blockId,
-          }
-        : planned.task,
-      moveMap: persisted.moveMap || planned.moveMap,
-      restores: persisted.restores,
-      notice: planned.plan.notice,
-      cursor: persisted.anchor
-        ? { path: persisted.anchor.path, line: persisted.anchor.line }
-        : planned.plan.cursor,
-    };
+    return { ok: true, planned, files, sourceEditor, today };
   }
 }
 
-// `api.taskSplit` v1 (`docs/develop/plugin-apis.md`): one guarded
-// requirement carry. Never throws; a missing plugin answers `unavailable`.
+// `api.taskSplit` v2 (`docs/develop/plugin-apis.md`): one guarded
+// requirement carry, and since v2 one question for several. Never throws; a
+// missing plugin answers `unavailable`.
 function createTaskSplitApi(plugin) {
   return Object.freeze({
-    version: 1,
+    version: 2,
+    async confirmCarries(request) {
+      try {
+        return await plugin.taskSplitConfirmCarries(request);
+      } catch (error) {
+        console.error("[bob-navigation-hotkeys] carry TODO check failed", error);
+        return { confirmed: false, asked: false, approvals: [] };
+      }
+    },
     carryReq(request) {
       try {
         if (

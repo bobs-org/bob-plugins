@@ -517,6 +517,7 @@ function bankFlagDecodeResponse(stdout, stderr) {
         (typeof body.error === "string" && body.error) ||
         `${BANK_FLAG_COMMAND_LABEL} failed.`,
       detail: typeof statsFirstLine === "function" ? statsFirstLine(stderr) : "",
+      agentTodo: bankFlagAgentTodo(body.agent_todo),
     };
   }
   if (body.ok !== true || !body.task || typeof body.task !== "object") {

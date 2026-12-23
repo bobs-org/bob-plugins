@@ -1666,7 +1666,7 @@ function flagFixture({ month = MONTH_TEXT, line = 6, reloadMs = 0, bob = null } 
     [MONTH_PATH]: month,
   }, { activeView: view });
   const { app, files, leaves } = made;
-  const fx = { ...made, editor, view, saves: 0, requests: [], opens: [], reloadMs };
+  const fx = { ...made, editor, view, saves: 0, requests: [], digests: [], opens: [], reloadMs };
   const disk = (path) => files.get(path).content;
   view.save = async () => {
     fx.saves += 1;
@@ -1705,11 +1705,19 @@ function flagFixture({ month = MONTH_TEXT, line = 6, reloadMs = 0, bob = null } 
     fx.opens.push({ path, line: at, skipPendingSave: options.skipPendingSave });
     return true;
   };
-  plugin.bankSpawnBankCommand = async (_args, _decoder, _label, options) => {
+  plugin.bankSpawnBankCommand = async (args, decoder, _label, options) => {
     const request = JSON.parse(options.stdin);
     fx.requests.push(request);
+    fx.digests.push(args.includes("-A") ? args[args.indexOf("-A") + 1] : null);
     if (bob) await bob(fx);
     if (fx.refusal) return { ok: false, message: fx.refusal };
+    const given = fx.digests.at(-1);
+    if (fx.agentTodo && given !== fx.agentTodo.digest) {
+      const code = `agent_todo_confirmation_${given ? "mismatch" : "required"}`;
+      return decoder(JSON.stringify({
+        ok: false, schema_version: 1, error: { code, message: `bob: ${code}` }, agent_todo: fx.agentTodo,
+      }), "");
+    }
     const before = { "cash.md": disk("cash.md"), [MONTH_PATH]: disk(MONTH_PATH) };
     const rows = before[MONTH_PATH].split("\n");
     for (const row of request.rows) {
@@ -1989,6 +1997,162 @@ test("a busy card shows progress and ignores keys, clicks, dismissal, and late r
   fx.plugin.teardownBankFlagging();
   assert.equal(modal.closed, true);
   finish();
+});
+
+// ---------------------------------------------------------------------------
+// The question before a flag arms an #agent task with TODOs
+// ---------------------------------------------------------------------------
+function agentTodoReport(digest, excerpt = "TODO: which card?") {
+  return {
+    digest, total: 1, armed_count: 1, title: "Arm #agent with 1 TODO?", subtitle: "cash.md · Call the bank",
+    consequence: "Arming keeps the TODO in the task.", confirm: "bob bank flag …",
+    tasks: [{ path: "cash.md", line: 6, block_id: "flag-aaaabbbb", title: "Call the bank", count: 1, excerpts: [excerpt] }],
+  };
+}
+
+// A Flag Card whose write bob asks about. `answers` are the answers in order;
+// each may be a function that runs while the question is open.
+function askingFixture(answers, options = {}) {
+  const fx = flagFixture(options);
+  fx.agentTodo = agentTodoReport("aaaaaaaaaaaa");
+  fx.asked = [];
+  if (answers) {
+    fx.app.plugins.plugins["bob-navigation-hotkeys"].api.agentTodoGuard = {
+      version: 2,
+      confirmReport: async (report, { gesture, openingKeys }) => {
+        fx.asked.push({ digest: report.digest, gesture, openingKeys, busy: fx.plugin.bankFlagModal.busy });
+        const answer = answers.shift();
+        const confirmed = typeof answer === "function" ? await answer(fx) : answer;
+        return { confirmed, asked: true, digest: confirmed ? report.digest : null };
+      },
+    };
+  }
+  fx.plugin.bankFlagOpenModal(fx.editor, fx.view);
+  fx.modal = fx.plugin.bankFlagModal;
+  fx.modal.titleInputEl.value = "Call the bank #agent TODO: which card?";
+  fx.modal.titleInputEl.dispatchEvent({ type: "input" });
+  fx.modal.noteInputEl.value = "both charges";
+  fx.modal.noteInputEl.dispatchEvent({ type: "input" });
+  fx.modal.titleInputEl.focus();
+  fx.modal.titleInputEl.setSelectionRange(4, 4);
+  fx.releaseKey = (key) => {
+    for (const fn of (fx.doc.listeners.get("keyup") || []).slice()) fn({ type: "keyup", key });
+  };
+  return fx;
+}
+
+function assertStillFilled(fx) {
+  const { modal } = fx;
+  assert.equal(modal.closed, false);
+  assert.equal(modal.busy, false);
+  assert.equal(modal.titleInputEl.value, "Call the bank #agent TODO: which card?");
+  assert.equal(modal.noteInputEl.value, "both charges");
+  assert.equal(fx.doc.activeElement, modal.titleInputEl);
+  assert.equal(modal.titleInputEl.selectionStart, 4);
+  assert.equal(modal.contentEl.querySelector(".bob-bank-flag-error"), null);
+  assert.equal(fx.disk("cash.md"), CASH_TEXT);
+  assert.equal(fx.disk(MONTH_PATH), MONTH_TEXT);
+}
+
+test("a yes to the TODO question flags with bob's digest and the same envelope", async () => {
+  const fx = askingFixture([true]);
+  pressKey(fx.modal, "Enter");
+  await until(() => fx.modal.closed, "the write");
+  assert.deepEqual(fx.asked, [{ digest: "aaaaaaaaaaaa", gesture: "arm", openingKeys: ["Enter"], busy: true }]);
+  assert.deepEqual(fx.digests, [null, "aaaaaaaaaaaa"]);
+  assert.deepEqual(fx.requests[1], fx.requests[0]);
+  assert.equal(fx.requests[1].expect, `sha256:${sha256(CASH_TEXT)}`);
+  assert.match(fx.disk("cash.md"), /\^flag-aaaabbbb/);
+  assert.ok(fx.notice(/Flagged 1 row/));
+  assert.deepEqual(fx.doc.listeners.get("keyup"), []);
+  fx.plugin.teardownBankFlagging();
+});
+
+test("a no to the TODO question writes nothing and leaves the Flag Card as it was", async () => {
+  const fx = askingFixture([false, true]);
+  pressKey(fx.modal, "Enter");
+  await until(() => !fx.modal.busy, "the answer");
+  assertStillFilled(fx);
+  assert.deepEqual(fx.digests, [null]);
+  assert.equal(StubNotice.instances.length, 0);
+  // The card still works, and asks afresh.
+  pressKey(fx.modal, "Enter");
+  await until(() => fx.modal.closed, "the write");
+  assert.deepEqual(fx.digests, [null, null, "aaaaaaaaaaaa"]);
+  fx.plugin.teardownBankFlagging();
+});
+
+test("TODOs that changed under the question are asked about again", async () => {
+  const change = (fx) => {
+    fx.agentTodo = agentTodoReport("bbbbbbbbbbbb", "TODO: which branch?");
+    return true;
+  };
+  for (const [last, digests] of [
+    [true, [null, "aaaaaaaaaaaa", "bbbbbbbbbbbb"]],
+    [false, [null, "aaaaaaaaaaaa"]],
+  ]) {
+    const fx = askingFixture([change, last]);
+    pressKey(fx.modal, "Enter");
+    await until(() => !fx.modal.busy, "the second answer");
+    assert.deepEqual(fx.asked.map((ask) => ask.digest), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
+    assert.deepEqual(fx.digests, digests);
+    if (last) assert.equal(fx.modal.closed, true);
+    else assertStillFilled(fx);
+    fx.plugin.teardownBankFlagging();
+  }
+});
+
+test("without the guard nothing is flagged, and a notice says why", async () => {
+  const fx = askingFixture(null);
+  pressKey(fx.modal, "Enter");
+  await until(() => !fx.modal.busy, "the refusal");
+  assertStillFilled(fx);
+  assert.deepEqual(fx.digests, [null]);
+  assert.ok(fx.notice(/Bob Navigation Hotkeys is not ready to ask.*Nothing was flagged/));
+  fx.plugin.teardownBankFlagging();
+});
+
+test("only a key that is still down is held back from the TODO question", async () => {
+  // Enter came back up while bob was planning.
+  const released = askingFixture([false], { bob: (fx) => fx.releaseKey("Enter") });
+  pressKey(released.modal, "Enter");
+  await until(() => !released.modal.busy, "the answer");
+  assert.deepEqual(released.asked[0].openingKeys, []);
+  released.plugin.teardownBankFlagging();
+
+  const clicked = askingFixture([false]);
+  clicked.modal.submitBtnEl.click();
+  await until(() => !clicked.modal.busy, "the answer");
+  assert.deepEqual(clicked.asked[0].openingKeys, []);
+  clicked.plugin.teardownBankFlagging();
+});
+
+test("bob's own refusals and reports the card could not show stay plain errors", async () => {
+  // The note changed while the question was open: `expect` no longer matches.
+  const fx = askingFixture([(fixture) => {
+    fixture.refusal = "cash.md changed since the request was prepared";
+    return true;
+  }]);
+  pressKey(fx.modal, "Enter");
+  await until(() => !fx.modal.busy, "the stale refusal");
+  assert.equal(
+    fx.modal.contentEl.querySelector(".bob-bank-flag-error").textContent,
+    "cash.md changed since the request was prepared",
+  );
+  assert.equal(fx.disk("cash.md"), CASH_TEXT);
+  fx.plugin.teardownBankFlagging();
+
+  const good = agentTodoReport("0123456789ab");
+  assert.equal(H.bankFlagAgentTodo(good), good);
+  for (const bad of [
+    undefined, null, "yes", [], {}, { ...good, digest: "short" }, { ...good, digest: 12 },
+    { ...good, title: "" }, { ...good, tasks: null },
+  ]) {
+    assert.equal(H.bankFlagAgentTodo(bad), null);
+    const body = { ok: false, schema_version: 1, error: { code: "x", message: "bob said no" }, agent_todo: bad };
+    const decoded = H.bankFlagDecodeResponse(JSON.stringify(body), "");
+    assert.deepEqual([decoded.message, decoded.agentTodo], ["bob said no", null]);
+  }
 });
 
 test("Shift+Enter, Open task, and Open existing leave the Category Card", async () => {

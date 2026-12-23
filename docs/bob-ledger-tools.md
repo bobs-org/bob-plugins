@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.200.0 |
+| Version | 1.201.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -136,7 +136,7 @@ italic `— note` captions.
 price drift, usage, still-charging, or after-cancel state. Click Manage or
 modifier-click the record; ghost 🔁 inserts `[[subscriptions/<stem>|🔁]]` in
 one transaction, and `⟳ subscription?` opens Category. Tooltips use the latest
-charge (older output said `charged <row date>`); a focus ring appears, and
+charge (formerly `charged <row date>`); a focus ring appears, and
 plugin-off still shows 🔁.
 
 Live Preview (off the cursor line), Reading view, and Queue Cards also paint
@@ -153,14 +153,15 @@ v3 `claimRowFlag`) opens the **Bank Flag Card** over marked rows or the cursor
 row: `+ New task` / `↳ Add to existing · N` (`Ctrl+Tab`), `cash`/`kelly`/recent
 homes/`Other…`, `[[` completion, overlap warnings, `Enter` (stay) /
 `Shift+Enter` (jump; `<C-o>` returns), `Esc`/`Ctrl+[`/`q`, verified `[Undo]`. The title starts focused; late replies and failures keep focus and
-typing; input is ignored during writes.
+typing; writes ignore input. New `#agent` requests with TODOs
+[ask first](https://bobs-org.github.io/task-todos/#asks).
 
 In Category Card, `!` marks, `Alt+F` flags, and `Enter` at walk end hands off
 marked rows. `⚑ flagged` means a bare mark or an open or missing inquiry. After a
-flag or Undo it awaits the note's reload, closing with a warning after 1.5 s.
+flag or Undo it awaits the note's reload, warning and closing after 1.5 s.
 
 The **bank card** owns `bank.md`'s top (`[🏦] BANK · Cash` kicker, `Bank` title,
-`summary` subtitle) and hides `# 🏦 Bank`. Setup stays closed; attention shows in the closed header. `--` or `-1` toggles the Setup [cabinet](cabinets.md). Expanded foot shows `parent`,
+`summary` subtitle) and hides `# 🏦 Bank`. Setup stays closed; its header shows attention. `--` or `-1` toggles the Setup [cabinet](cabinets.md). Expanded foot shows `parent`,
 `summary`, `bank`, and `created`; fences, categories, and modals have none.
 **⊞ Setup**, **Edit bank setup**, Vim `=`, and Command Mode open the editor;
 `↗ YAML` handles invalid, missing, unsupported, or mobile states. It uses the

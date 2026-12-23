@@ -404,6 +404,30 @@ xvfb-run -a node --experimental-websocket scripts/obsidian-task-todos-e2e.cjs \
   --tasks ~/bob/.obsidian/plugins/obsidian-tasks-plugin
 ```
 
+## Agent TODO question e2e
+
+`scripts/obsidian-agent-todos-e2e.cjs` checks when Bob
+[asks about a task's TODOs](https://bobs-org.github.io/task-todos/#asks), with real
+keys in an isolated vault. Unit tests stub the lifecycle API and cannot see a key that
+is still held down when the card opens.
+
+| Group | What it proves |
+| --- | --- |
+| `gestures` | Each promotion, split, carry, and reopen asks once. Enter declines, `y` approves, and a TODO that changed under the card voids the answer |
+| `flow` | One task's pill follows an unsaved edit through its note, links, chip, and ledger row |
+| `bob` | An archived task asks with bob's report. The Bank Flag Card does too, and declining leaves it open as typed |
+| `prj` | The tagged `^prj` of a cancelled project asks before it reopens |
+
+`BOB_BIN` names a bob whose `bob bank flag` has `--agent-todos`; `gestures` and `flow` run
+without it. `--only GROUP` runs one group, and `-r` saves a report. With
+`BOB_TODO_CARD_SHOTS=DIR` it also saves light, dark, and forced-colors screenshots. It
+starts its own `xvfb-run`, and bob keeps its state and lock in a scratch directory.
+
+```bash
+BOB_BIN=/path/to/bob node --experimental-websocket \
+  scripts/obsidian-agent-todos-e2e.cjs -r /tmp/agent-todos.json
+```
+
 ## Task anatomy e2e
 
 `scripts/obsidian-task-anatomy-e2e.cjs` checks the marks of a task's rows in light and

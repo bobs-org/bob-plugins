@@ -28,6 +28,7 @@ try {
       bankFlagCountedRows,
       bankFlagBuildEnvelope,
       bankFlagDecodeResponse,
+      bankFlagAgentTodo,
       bankFlagSha256Hex,
       bankFlagBuildUndoPlan,
       bankFlagDefaultHomeFromFrontmatter,

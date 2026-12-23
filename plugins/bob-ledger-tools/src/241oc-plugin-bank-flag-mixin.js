@@ -633,15 +633,18 @@ class BobLedgerToolsBankFlagMixin {
       append: payload.append,
       expect: destImage && destImage.sha256 ? `sha256:${destImage.sha256}` : null,
     });
-    const decoded = await this.bankSpawnBankCommand(
-      ["bank", "flag", "-i", "-", "-f", "json"],
+    // Every run gets the same envelope, so its `expect` still guards the note.
+    const stdin = JSON.stringify(envelope);
+    const decoded = await this.bankFlagAskingAboutTodos((digest) => this.bankSpawnBankCommand(
+      ["bank", "flag", "-i", "-", "-f", "json", ...(digest ? ["-A", digest] : [])],
       bankFlagDecodeResponse,
       BANK_FLAG_COMMAND_LABEL,
-      { ...(options.spawnOptions || {}), stdin: JSON.stringify(envelope) },
-    );
+      { ...(options.spawnOptions || {}), stdin },
+    ), payload.heldKeys);
     if (!decoded || decoded.ok !== true || !decoded.report) {
       return {
         ok: false,
+        kept: Boolean(decoded && decoded.kept),
         code: (decoded && decoded.code) || "bob-error",
         message: (decoded && decoded.message) || "Could not flag bank rows.",
       };

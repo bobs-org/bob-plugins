@@ -548,7 +548,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
     if (event.key === "Enter" && !event.ctrlKey && !event.altKey && !event.metaKey) {
       bobCardConsume(event);
       // A held Enter that just picked a home must not also flag.
-      if (event.repeat !== true) void this.submit(event.shiftKey === true);
+      if (event.repeat !== true) void this.submit(event.shiftKey === true, ["Enter"]);
       return true;
     }
     return false;
@@ -591,9 +591,15 @@ class BankFlagCardModal extends bankFlagModalBase() {
   }
 
   failWrite(message, focus) {
+    return this.endWrite(message || "Could not flag bank rows.", focus);
+  }
+
+  // Hand the card back after a write that did not land. An empty message is a
+  // no to the TODO question, which needs no error.
+  endWrite(message, focus) {
     if (this.closed) return false;
     this.busy = false;
-    this.errorMessage = message || "Could not flag bank rows.";
+    this.errorMessage = message;
     this.contentEl?.setAttribute?.("aria-busy", "false");
     const late = this.lateExistingTasks;
     this.lateExistingTasks = null;
@@ -602,7 +608,8 @@ class BankFlagCardModal extends bankFlagModalBase() {
     return false;
   }
 
-  async submit(jumpToTask = false) {
+  // `openingKeys` are the keys that started this write, if any did.
+  async submit(jumpToTask = false, openingKeys = []) {
     if (!this.canSubmit()) return false;
     if (this.mode === "new") {
       const checkTitle = bankFlagValidateSingleLineProse(this.titleValue, {
@@ -626,6 +633,7 @@ class BankFlagCardModal extends bankFlagModalBase() {
       return false;
     }
     const focus = this.beginWrite(jumpToTask === true);
+    const held = bankFlagTrackHeldKeys(this.contentEl, openingKeys);
     let result = null;
     try {
       result = this.onSubmit
@@ -640,11 +648,15 @@ class BankFlagCardModal extends bankFlagModalBase() {
             append: this.mode === "append" ? this.selectedExistingTarget : null,
             jumpToTask: jumpToTask === true,
             originLocation: this.originLocation,
+            heldKeys: held.now,
           })
         : { ok: true };
     } catch (error) {
       return this.failWrite(error && error.message, focus);
+    } finally {
+      held.stop();
     }
+    if (result && result.kept) return this.endWrite("", focus);
     if (!result || result.ok !== true) return this.failWrite(result && result.message, focus);
     this.committed = true;
     this.busy = false;

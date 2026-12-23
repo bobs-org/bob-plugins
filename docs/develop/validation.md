@@ -417,6 +417,18 @@ node --experimental-websocket scripts/obsidian-task-anatomy-e2e.cjs \
   --only question -r /tmp/anatomy-look/report.json
 ```
 
+## Answer Card e2e
+
+`scripts/obsidian-answer-card-e2e.cjs` drives the [Answer Card](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
+with real keys over a scratch vault. It covers an agent's answer, an empty question, a
+new topic, a taken title, a record that disagrees, and a bob that fails or is too old.
+Every state is checked for contrast and for text that spills out, in light, dark, and
+forced colors. `BOB_BIN` must have `bob questions file`; `--out` saves the screenshots.
+
+```bash
+BOB_BIN=/path/to/bob npm run test:e2e:answer-card -- --out /tmp/answer-card-look
+```
+
 ## Group-jump walkthrough
 
 `scripts/obsidian-group-jump-e2e.cjs` proves `[N` / `]N` in one owned Obsidian.

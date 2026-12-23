@@ -264,6 +264,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsVimTopRevealMixin,
   BobLedgerToolsGapNoteCardMixin,
   BobLedgerToolsTookCardMixin,
+  BobLedgerToolsAnswerCardMixin,
   BobLedgerToolsGapNotePromptsMixin,
   BobLedgerToolsGapNotePickerMixin,
 ]);

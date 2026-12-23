@@ -55145,6 +55145,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // Bob's dry-run past_record offer when the caller receives it. Additive
       // `snapshot()` is the lossless daily path/day/text used for eligibility.
       took: this.tookCardApi(),
+      // Answer Card v1 confirms a question's answer and topic, then files the
+      // record through bob. Additive: the top-level api stays v3.
+      answers: this.answerCardApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap
       // tone): shared count-to-limit colors for TODAY, PENDING, NEXT, and READY.
@@ -158831,6 +158834,1086 @@ class BobLedgerToolsTookCardMixin {
   }
 }
 
+// ---- src/249zi-plugin-answer-card-model.js ----
+// --- Answer Card model ------------------------------------------------------
+// What the Answer Card knows without a DOM: how to ask bob for the form of
+// one question, how to read the reply, and what to say. `bob questions file
+// -d` owns every fact on the card (bob-cli `docs/questions.md`, "The form").
+
+const ANSWER_CARD_LABEL = "bob questions file";
+const ANSWER_CARD_NO_DIGEST = "none";
+const ANSWER_CARD_UNSUPPORTED =
+  "This bob can't file answers yet. Update bob, then close the question again.";
+
+// The argv of one call. `request` is what the card holds; an empty value is
+// left out, so bob reports it as missing instead of refusing it. Every value
+// is joined to its option, and the locator follows `--`, so typed text can
+// never be read as an option.
+function answerCardArgs(request, dryRun) {
+  const args = ["questions", "file", "--format=json"];
+  if (dryRun) args.push("--dry-run");
+  const add = (name, value) => {
+    if (value) args.push(`--${name}=${value}`);
+  };
+  add("expect", request.expect);
+  add("answer", request.answer);
+  for (const detail of request.details || []) add("note", detail);
+  add("topic", request.topic);
+  add("topic-description", request.topicDescription);
+  add("title", request.title);
+  args.push("--", request.locator);
+  return args;
+}
+
+// bob's reply as `{ ok, report }` or `{ ok: false, code, message }`, for
+// `bobSpawnJson`. An older bob has no `questions file` and prints clap's
+// usage error instead of JSON.
+function answerCardDecode(stdout, stderr) {
+  let report = null;
+  try {
+    report = JSON.parse(String(stdout || ""));
+  } catch (_error) {
+    const text = String(stderr || "");
+    return /unrecognized subcommand|unexpected argument/i.test(text)
+      ? { ok: false, code: "unsupported", message: ANSWER_CARD_UNSUPPORTED }
+      : { ok: false, code: "bad-json", message: "bob gave no readable answer.", detail: statsFirstLine(text) };
+  }
+  if (!report || report.ok !== true) {
+    const error = (report && report.error) || {};
+    return {
+      ok: false,
+      code: String(error.code || "failed"),
+      message: answerCardSentence(error.message) || "bob could not read this question.",
+    };
+  }
+  if (!answerCardReportIsWhole(report)) {
+    return { ok: false, code: "bad-shape", message: "bob returned a form this card can't read. Update Bob Ledger Tools." };
+  }
+  return { ok: true, report };
+}
+
+function answerCardReportIsWhole(report) {
+  const { question, form } = report;
+  return Boolean(
+    question && typeof question.locator === "string" &&
+    form && Array.isArray(form.missing) && Array.isArray(form.topics) &&
+    form.record && form.new_topic,
+  );
+}
+
+// bob's refusals start in lower case and carry no full stop.
+function answerCardSentence(message) {
+  const text = String(message || "").trim();
+  if (!text) return "";
+  const sentence = text[0].toUpperCase() + text.slice(1);
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+function answerCardDigest(report) {
+  const answer = report.question.answer;
+  return (answer && answer.digest) || ANSWER_CARD_NO_DIGEST;
+}
+
+// The same key bob gives a topic's name: case, emoji and punctuation do not
+// make two topics.
+function answerCardTopicKey(name) {
+  return String(name || "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+function answerCardFindTopic(topics, name) {
+  const wanted = answerCardTopicKey(name);
+  if (!wanted) return null;
+  return topics.find((topic) => answerCardTopicKey(topic.key) === wanted) ||
+    topics.find((topic) => answerCardTopicKey(topic.label) === wanted) || null;
+}
+
+function answerCardAreaName(area) {
+  const link = /^\[\[([^\]|]+)/.exec((area && area.link) || "");
+  return link ? link[1] : (area && area.title) || "";
+}
+
+// The rows under the topic field for what was typed: matching topics in bob's
+// order, name matches before description matches, then the offer to create
+// the typed name. A topic of that name leaves nothing to create.
+function answerCardTopicRows(form, query) {
+  const typed = String(query || "").trim();
+  const wanted = answerCardTopicKey(typed);
+  const byName = [];
+  const byDescription = [];
+  for (const topic of form.topics) {
+    const row = { kind: "topic", topic };
+    if (!wanted || `${answerCardTopicKey(topic.key)} ${answerCardTopicKey(topic.label)}`.includes(wanted)) {
+      byName.push(row);
+    } else if (answerCardTopicKey(topic.description).includes(wanted)) {
+      byDescription.push(row);
+    }
+  }
+  const rows = [...byName, ...byDescription];
+  if (!wanted || answerCardFindTopic(form.topics, typed)) return rows;
+  const { allowed, area, reason } = form.new_topic;
+  rows.push(allowed
+    ? { kind: "create", label: typed, area: answerCardAreaName(area) }
+    : { kind: "refused", reason: answerCardSentence(`you can't create a topic here: ${reason || "this question can't"}`) });
+  return rows;
+}
+
+// The row to highlight for what was typed: the topic of exactly that name,
+// else the first one. Nothing typed highlights nothing (-1), so a bare Enter
+// never picks a topic by accident.
+function answerCardTopicPreferred(rows, query) {
+  if (!answerCardTopicKey(query)) return -1;
+  const exact = answerCardFindTopic(rows.filter((row) => row.kind === "topic").map((row) => row.topic), query);
+  return rows.findIndex((row) => row.kind !== "refused" && (!exact || row.topic === exact));
+}
+
+// Who wrote the answer on show, and when: the time alone for today.
+function answerCardAuthor(answer, today) {
+  if (!answer || !answer.text) return { text: "", label: "" };
+  if (answer.source === "record") return { text: "from the record", label: "This text comes from the record" };
+  const who = answer.signer ? `🤖 ${answer.signer}` : "you";
+  const [day, time] = String(answer.stamp || "").split(" ");
+  const when = day === today && time ? time : answer.stamp || "";
+  return {
+    text: when ? `${who} · ${when}` : who,
+    label: `Answered by ${answer.signer || "you"}${answer.stamp ? ` at ${answer.stamp}` : ""}`,
+  };
+}
+
+function answerCardDetailsLine(count) {
+  if (!count) return "";
+  return count === 1 ? "+ 1 detail goes into the record's notes" : `+ ${count} details go into the record's notes`;
+}
+
+// Which field a missing part or a refusal belongs to.
+const ANSWER_CARD_FIELD_OF = Object.freeze({
+  answer: "answer",
+  topic: "topic",
+  topic_description: "description",
+  title: "title",
+  invalid_answer: "answer",
+  invalid_topic: "topic",
+  no_new_topic: "topic",
+  invalid_title: "title",
+  title_taken: "title",
+});
+
+const ANSWER_CARD_NEEDS = Object.freeze({
+  answer: "Write an answer in one line.",
+  topic: "Pick a topic, or type a new one.",
+  description: "Say in one sentence what this topic covers.",
+  title: "Give the record a title of its own.",
+});
+// ---- src/249zj-plugin-answer-card-modal.js ----
+// --- Answer Card: the dialog ------------------------------------------------
+// Confirms a question's answer and topic before the question closes. It shows
+// bob's form, collects what is missing, and settles with a filing that the
+// caller hands back to bob. It never touches a vault file itself. The parts
+// that paint are in `249zk-plugin-answer-card-view.js`.
+//
+// Enter goes to the next thing that is missing, or settles when nothing is.
+// Repeated keys and the chord that opened the card never count as an answer.
+
+function answerCardModalBase() {
+  // The bundle also loads in test environments without Obsidian's Modal.
+  return typeof Modal === "function" ? Modal : class {};
+}
+
+class AnswerCardModal extends answerCardModalBase() {
+  // `ask(request)` runs one dry run and resolves a decoded reply. `drafts` is
+  // a Map of what was typed, by question, that outlives the card.
+  constructor(app, options) {
+    super(app);
+    this.locator = options.locator;
+    this.shownTitle = options.title || "";
+    this.shownNote = options.note || "";
+    this.openingError = options.error || "";
+    this.ask = options.ask;
+    this.drafts = options.drafts;
+    this.today = options.today;
+    this.onSettle = options.onSettle;
+    this.heldKeys = new Set((options.openingKeys || []).map(answerCardKeyName));
+    this.releaseHeldKey = (event) => this.heldKeys.delete(answerCardKeyName(event.key));
+    this.report = null;
+    this.checked = null;
+    this.failure = null;
+    this.advancing = false;
+    this.settled = false;
+    this.result = null;
+    this.proseHandles = new Map();
+  }
+
+  onOpen() {
+    this.buildShell();
+    this.view = this.containerEl.ownerDocument?.defaultView || globalThis;
+    this.view.addEventListener?.("keyup", this.releaseHeldKey, true);
+    if (this.scope && typeof this.scope.register === "function") {
+      this.keyScopeRef = this.scope.register(null, null, (event) => (this.handleKey(event) ? false : undefined));
+    } else {
+      this.contentEl.addEventListener("keydown", (event) => this.handleKey(event), true);
+    }
+    this.contentEl.focus();
+    this.loading = this.load();
+  }
+
+  // The first form, and every form after the answer changed on the task.
+  async load() {
+    this.setBusy(true);
+    const reply = await this.ask({ locator: this.locator });
+    if (this.settled) return;
+    this.setBusy(false);
+    if (!reply.ok) {
+      this.failure = reply;
+      this.say(reply.message);
+      this.paintFooter();
+      this.confirmButton.focus();
+      return;
+    }
+    const first = !this.report;
+    this.failure = null;
+    this.adopt(reply.report);
+    this.say(first ? this.openingError : "The answer on the task just changed. Read it again.");
+    const need = this.need();
+    if (need) this.focusField(need);
+    else this.confirmButton.focus();
+    // Almost every close is read, then Enter: have bob's verdict ready.
+    if (!need) this.check();
+  }
+
+  adopt(report) {
+    const { form, question } = report;
+    const draft = this.report ? this.draft() : this.drafts.get(question.locator);
+    this.report = report;
+    this.checked = null;
+    this.loadedAnswer = (form.answer && form.answer.text) || "";
+    const suggested = form.topic || form.topics.find((topic) => topic.default) || null;
+    this.loadedTopic = suggested ? { key: suggested.key, query: suggested.label } : { key: null, query: "" };
+    this.values = {
+      answer: this.loadedAnswer,
+      details: [],
+      topic: { ...this.loadedTopic, create: false },
+      description: "",
+      title: "",
+    };
+    this.answerMoved = false;
+    if (draft) this.restore(draft);
+    this.titleTakenBy = form.record.taken_by;
+    this.topicSettled = this.values.topic;
+    this.paintForm();
+  }
+
+  // Only what differs from bob's form is a draft.
+  draft() {
+    const { answer, details, topic, description, title } = this.values;
+    const typed = details.filter((detail) => detail.trim());
+    const draft = {
+      digest: answerCardDigest(this.report),
+      answer: answer === this.loadedAnswer ? null : answer,
+      details: typed,
+      topic: topic.key === this.loadedTopic.key && topic.query === this.loadedTopic.query ? null : topic,
+      description,
+      title,
+    };
+    const empty = draft.answer === null && !typed.length && !draft.topic && !description && !title;
+    return empty ? null : draft;
+  }
+
+  restore(draft) {
+    const { values } = this;
+    if (draft.answer !== null && draft.answer !== this.loadedAnswer) {
+      values.answer = draft.answer;
+      this.answerMoved = Boolean(this.loadedAnswer) && draft.digest !== answerCardDigest(this.report);
+    }
+    values.details = draft.details.slice();
+    values.description = draft.description;
+    values.title = draft.title;
+    if (draft.topic) {
+      // The topic may have been created, or removed, since.
+      const topic = answerCardFindTopic(this.report.form.topics, draft.topic.key || draft.topic.query);
+      const create = !topic && draft.topic.create && this.report.form.new_topic.allowed;
+      values.topic = { key: topic ? topic.key : null, query: topic ? topic.label : draft.topic.query, create };
+    }
+  }
+
+  // ------------------------------------------------------------------ bob
+
+  request() {
+    const { answer, details, topic, description, title } = this.values;
+    const { form } = this.report;
+    const text = answer.trim();
+    // An answer that stays on the task keeps its time and its author. When
+    // the task and the record differ, bob wants to be told which one stays.
+    const stays = text === this.loadedAnswer.trim() && !form.difference;
+    const sameTopic = form.topic && form.topic.key === topic.key;
+    return {
+      locator: this.report.question.locator,
+      expect: answerCardDigest(this.report),
+      answer: stays ? "" : text,
+      details: details.map((detail) => detail.trim()).filter(Boolean),
+      topic: topic.create ? topic.query.trim() : sameTopic ? "" : topic.key || "",
+      topicDescription: topic.create ? description.trim() : "",
+      title: this.asksTitle() ? title.trim() : "",
+    };
+  }
+
+  asksTitle() {
+    return this.report.form.record.action === "create" && Boolean(this.titleTakenBy || this.values.title.trim());
+  }
+
+  // The first field with nothing in it. bob is not asked: leaving out a
+  // cleared answer would make it file the one on the task.
+  need() {
+    const { answer, topic, description, title } = this.values;
+    if (!answer.trim()) return "answer";
+    if (!topic.key && !topic.create) return "topic";
+    if (topic.create && !description.trim()) return "description";
+    return this.asksTitle() && !title.trim() ? "title" : null;
+  }
+
+  // bob's verdict on what the card holds now. The same question is asked once.
+  check() {
+    const request = this.request();
+    const key = JSON.stringify(request);
+    if (this.checked && this.checked.key === key) return this.checked;
+    const checked = { key, request, reply: this.ask(request) };
+    this.checked = checked;
+    // A failure is not a verdict: the next Enter asks again.
+    void checked.reply.then((reply) => {
+      if (!reply.ok && this.checked === checked) this.checked = null;
+    });
+    return checked;
+  }
+
+  async advance() {
+    if (this.advancing || this.settled) return;
+    if (this.failure && !this.report) {
+      this.say("");
+      this.loading = this.load();
+      return;
+    }
+    if (!this.report) return;
+    const need = this.need();
+    if (need) {
+      this.say(this.focusedField() === need ? ANSWER_CARD_NEEDS[need] : "", need);
+      this.focusField(need);
+      return;
+    }
+    this.advancing = true;
+    this.setBusy(true);
+    const { key, request, reply: pending } = this.check();
+    const reply = await pending;
+    this.advancing = false;
+    if (this.settled) return;
+    this.setBusy(false);
+    // Typing while bob was thinking withdraws the Enter.
+    if (JSON.stringify(this.request()) !== key) return;
+    if (!reply.ok) {
+      if (reply.code === "digest_mismatch") {
+        this.loading = this.load();
+        return;
+      }
+      this.refuse(ANSWER_CARD_FIELD_OF[reply.code], reply.message);
+      return;
+    }
+    const { form, question } = reply.report;
+    if (!form.ready) {
+      const field = ANSWER_CARD_FIELD_OF[form.missing[0]];
+      this.titleTakenBy = form.record.taken_by;
+      this.paintTitle();
+      this.refuse(field, field === "title" && request.title
+        ? `${this.titleTakenBy} is another note too. Try a different title.`
+        : ANSWER_CARD_NEEDS[field] || "bob needs more before it can file this answer.");
+      return;
+    }
+    this.result = { filing: Object.freeze({ locator: question.locator, request: Object.freeze(request), question, form }) };
+    this.close();
+  }
+
+  refuse(field, message) {
+    this.say(message, field);
+    if (field) this.focusField(field);
+    else this.confirmButton.focus();
+  }
+
+  // ----------------------------------------------------------------- keys
+
+  // Obsidian binds Escape to this method.
+  onEscapeKey(event) {
+    this.handleKey(event);
+    return false;
+  }
+
+  // True when the card used the key. Everything else is typing.
+  handleKey(event) {
+    if (this.settled || event.defaultPrevented) return false;
+    if (event.isComposing || event.keyCode === 229) return false;
+    const used = this.dispatchKey(event);
+    if (used) bobCardConsume(event);
+    return used;
+  }
+
+  dispatchKey(event) {
+    const { key } = event;
+    const name = answerCardKeyName(key);
+    // A held key repeats. A fresh press means it was let go meanwhile.
+    if (this.heldKeys.has(name)) {
+      if (event.repeat) return true;
+      this.heldKeys.delete(name);
+    }
+    const field = this.fieldOf(event.target);
+    if (field && this.proseKey(event)) return true;
+    const close = bobCardCloseKey(event);
+    if (close && !(close === "q" && field)) {
+      if (!event.repeat) this.backOut(event);
+      return true;
+    }
+    const chord = event.ctrlKey || event.metaKey || event.altKey;
+    if (key === "Enter") {
+      if (!event.repeat && !chord) this.enter(event, field);
+      return true;
+    }
+    if (key === "Tab" && !chord) {
+      this.tab(event.shiftKey ? -1 : 1, field, event.target);
+      return true;
+    }
+    if (field === "topic") return this.topicKey(event);
+    if (field === "detail" && key === "Backspace" && !event.repeat) return this.dropDetail(event.target);
+    return false;
+  }
+
+  enter(event, field) {
+    if (event.shiftKey) {
+      if (this.report) this.addDetail();
+      return;
+    }
+    if (field === "topic" && this.takeTopicRow()) return;
+    const action = this.actions.get(event.target);
+    if (action) action();
+    else void this.advance();
+  }
+
+  // One layer at a time: the link list, the topic list, then the card.
+  backOut(event) {
+    for (const handle of this.proseHandles.values()) {
+      if (handle.backOut?.(event) === true) return;
+    }
+    if (this.topicList && this.topicList.asked) {
+      this.setTopic(this.topicSettled);
+      return;
+    }
+    this.close();
+  }
+
+  tab(step, field, target) {
+    if (field === "topic") {
+      // Tab takes the highlighted row for text that names no topic yet.
+      if (this.topicList && this.values.topic.query.trim()) this.takeTopicRow();
+      this.closeTopicList();
+    }
+    const stops = this.stops();
+    if (!stops.length) return;
+    const at = stops.indexOf(target);
+    const next = at < 0 ? (step > 0 ? 0 : stops.length - 1) : (at + step + stops.length) % stops.length;
+    this.focusStop(stops[next]);
+  }
+
+  // ---------------------------------------------------------------- close
+
+  onClose() {
+    this.settled = true;
+    this.view?.removeEventListener?.("keyup", this.releaseHeldKey, true);
+    if (this.keyScopeRef) this.scope.unregister(this.keyScopeRef);
+    for (const handle of this.proseHandles.values()) handle.detach?.();
+    this.proseHandles.clear();
+    if (this.report) {
+      // Kept after a confirm too: a later card may still be cancelled.
+      const { locator } = this.report.question;
+      const draft = this.draft();
+      if (draft) this.drafts.set(locator, draft);
+      else this.drafts.delete(locator);
+    }
+    this.contentEl.empty();
+    this.onSettle(this.result || { cancel: true, error: this.failure });
+  }
+}
+
+function answerCardKeyName(key) {
+  const name = String(key || "").toLowerCase();
+  return name === "ctrl" ? "control" : name;
+}
+// ---- src/249zk-plugin-answer-card-view.js ----
+// --- Answer Card: what is on it ---------------------------------------------
+// The painting half of `AnswerCardModal`. The fields are built once and stay,
+// so the caret, undo and an open `[[` list survive every update.
+
+let answerCardSerial = 0;
+
+function answerCardProseApi(app) {
+  const prose = app?.plugins?.plugins?.["bob-navigation-hotkeys"]?.api?.proseField;
+  return prose && Number(prose.version) >= 1 && typeof prose.attach === "function" ? prose : null;
+}
+
+Object.assign(AnswerCardModal.prototype, {
+  buildShell() {
+    const { contentEl, modalEl } = this;
+    const id = `bob-answer-card-${(answerCardSerial += 1)}`;
+    this.id = id;
+    this.actions = new Map();
+    this.fields = new Map();
+    this.lines = new Map();
+    contentEl.empty();
+    modalEl.addClass("bob-answer-modal");
+    contentEl.addClass("bob-answer-card");
+    contentEl.setAttribute("tabindex", "-1");
+    modalEl.setAttribute("role", "dialog");
+    modalEl.setAttribute("aria-modal", "true");
+    modalEl.setAttribute("aria-labelledby", `${id}-kicker ${id}-question`);
+
+    const header = contentEl.createDiv({ cls: "bob-answer-header" });
+    this.kickerEl = header.createDiv({ cls: "bob-answer-kicker", attr: { id: `${id}-kicker` } });
+    this.questionEl = header.createDiv({ cls: "bob-answer-title", attr: { id: `${id}-question` } });
+    this.paintHeader(this.shownTitle, this.shownNote);
+
+    this.formEl = contentEl.createDiv({ cls: "bob-answer-form" });
+    this.formEl.hidden = true;
+    this.buildAnswer(this.formEl);
+    this.buildTopic(this.formEl);
+    this.buildLine(this.formEl, "description", "Covers", "One sentence: what belongs in this topic");
+    this.buildLine(this.formEl, "title", "Title", "");
+    this.updateEl = this.formEl.createDiv({ cls: "bob-answer-hint bob-answer-update" });
+
+    this.messageEl = contentEl.createDiv({
+      cls: "bob-answer-message", attr: { id: `${id}-message`, role: "alert" },
+    });
+    const footer = contentEl.createDiv({ cls: "bob-answer-footer" });
+    this.keepButton = this.buildButton(footer, "bob-answer-keep", "esc", "keep open", () => this.close());
+    this.confirmButton = this.buildButton(footer, "bob-answer-confirm", "↵", "answer and close", () => void this.advance());
+  },
+
+  buildButton(parent, cls, key, text, action) {
+    const button = parent.createEl("button", { cls: `bob-answer-button ${cls}`, attr: { type: "button" } });
+    button.createSpan({ cls: "bob-answer-key", text: key, attr: { "aria-hidden": "true" } });
+    button.labelEl = button.createSpan({ cls: "bob-answer-button-text", text });
+    button.addEventListener("click", action);
+    this.actions.set(button, action);
+    return button;
+  },
+
+  paintHeader(title, note) {
+    this.kickerEl.setText(note ? `QUESTION · ${note}` : "QUESTION");
+    this.questionEl.setText(title);
+  },
+
+  paintFooter() {
+    this.confirmButton.labelEl.setText(this.failure && !this.report ? "try again" : "answer and close");
+  },
+
+  setBusy(busy) {
+    this.contentEl.setAttribute("aria-busy", String(busy));
+    this.contentEl.classList.toggle("is-busy", busy);
+  },
+
+  // One message at a time, tied to the field it is about.
+  say(message, field = null) {
+    this.messageEl.setText(message || "");
+    this.messageEl.hidden = !message;
+    for (const [name, el] of this.fields) {
+      const about = Boolean(message) && name === field;
+      if (about) {
+        el.setAttribute("aria-invalid", "true");
+        el.setAttribute("aria-describedby", `${this.id}-message`);
+      } else {
+        el.removeAttribute("aria-invalid");
+        el.removeAttribute("aria-describedby");
+      }
+    }
+  },
+
+  paintForm() {
+    const { question, form } = this.report;
+    this.paintHeader(question.title, question.note);
+    this.formEl.hidden = false;
+    this.setFieldText("answer", this.values.answer);
+    this.detailsEl.empty();
+    this.detailInputs = [];
+    this.values.details.forEach((detail) => this.buildDetail(detail));
+    this.buildChoices();
+    this.paintAnswerFacts();
+    this.paintHeldDetails();
+    this.setTopic(this.values.topic);
+    this.setFieldText("description", this.values.description);
+    this.setFieldText("title", this.values.title);
+    this.fields.get("title").setAttribute("placeholder", form.record.title);
+    this.paintTitle();
+    this.updateEl.hidden = form.record.action !== "update";
+    this.updateEl.setText(this.updateEl.hidden ? "" : `Updates its record, ${form.record.path}`);
+    this.paintFooter();
+  },
+
+  // -------------------------------------------------------------- fields
+
+  buildLabel(parent, name, text) {
+    return parent.createEl("label", {
+      cls: "bob-answer-label", text, attr: { for: `${this.id}-${name}`, id: `${this.id}-${name}-label` },
+    });
+  },
+
+  // Registers a text control and keeps `values` in step with it.
+  field(name, el, onInput) {
+    el.setAttribute("id", `${this.id}-${name}`);
+    el.addEventListener("input", () => {
+      this.say("");
+      onInput(el.value);
+    });
+    this.fields.set(name, el);
+    return el;
+  },
+
+  setFieldText(name, text) {
+    const el = this.fields.get(name);
+    if (el.value !== text) el.value = text;
+    if (el.tagName === "TEXTAREA") bobSoftLineAutosize(el);
+  },
+
+  fieldOf(target) {
+    if (!target) return null;
+    if ((this.detailInputs || []).includes(target)) return "detail";
+    for (const [name, el] of this.fields) if (el === target) return name;
+    return null;
+  },
+
+  focusedField() {
+    return this.fieldOf(this.contentEl.ownerDocument?.activeElement || globalThis.document?.activeElement);
+  },
+
+  focusField(name) {
+    this.focusStop(this.fields.get(name));
+  },
+
+  // Text that is already there is selected in a one-line field, so typing
+  // replaces it. An answer is edited, not replaced: the caret goes to its end.
+  focusStop(el) {
+    el.focus();
+    if (el.tagName === "INPUT") el.select?.();
+    else if (el.tagName === "TEXTAREA") el.setSelectionRange?.(el.value.length, el.value.length);
+    // A topic still to pick shows what there is to pick from.
+    if (el === this.fields.get("topic") && !this.values.topic.key && !this.values.topic.create) this.openTopicList(false);
+  },
+
+  // Where Tab goes, in reading order.
+  stops() {
+    const named = (name) => this.fields.get(name);
+    const line = (name) => (this.lines.get(name).hidden ? [] : [named(name)]);
+    const form = this.report
+      ? [named("answer"), ...this.choiceButtons, ...this.detailInputs, named("topic"), ...line("description"), ...line("title")]
+      : [];
+    return [...form, this.keepButton, this.confirmButton];
+  },
+
+  // A one-line Markdown field that wraps, with `[[` completion. `((` stays
+  // off: naming a task writes to its note, and this card writes nothing.
+  wireProse(el, bandHost, what) {
+    bobSoftLineAttach(el, {
+      onFold: () => this.say(`Line breaks became spaces. ${what} is one line.`),
+    });
+    const handle = answerCardProseApi(this.app)?.attach({
+      inputEl: el,
+      bandHost,
+      sourcePath: () => this.report?.question.note || this.shownNote,
+      links: true,
+      tasks: false,
+      mode: "inline",
+      density: "roomy",
+      ownKeys: false,
+      arrowKeys: true,
+    });
+    if (handle) this.proseHandles.set(el, handle);
+  },
+
+  proseKey(event) {
+    const handle = this.proseHandles.get(event.target);
+    if (!handle) return false;
+    const open = handle.isLinkOpen?.() === true;
+    // Enter in an open list is about the list, even when nothing matches.
+    return handle.handleKeydown?.(event) === true || (open && event.key === "Enter");
+  },
+
+  // -------------------------------------------------------------- answer
+
+  buildAnswer(form) {
+    const group = form.createDiv({ cls: "bob-answer-group" });
+    const head = group.createDiv({ cls: "bob-answer-head" });
+    this.buildLabel(head, "answer", "Answer");
+    this.authorEl = head.createDiv({ cls: "bob-answer-author" });
+    // bob-text: prose S20 the answer and its details use nav proseField
+    const input = group.createEl("textarea", {
+      cls: "bob-answer-input", attr: { placeholder: "The answer, in one line", autocomplete: "off" },
+    });
+    this.field("answer", input, (value) => {
+      this.values.answer = value;
+      this.paintAnswerFacts();
+    });
+    this.wireProse(input, group.createDiv({ cls: "bob-answer-band" }), "The answer");
+    this.choicesEl = group.createDiv({ cls: "bob-answer-choices", attr: { role: "group" } });
+    this.choiceButtons = [];
+    this.detailsEl = group.createDiv({ cls: "bob-answer-details" });
+    this.detailInputs = [];
+    this.heldEl = group.createDiv({ cls: "bob-answer-held" });
+  },
+
+  // Who wrote it, and the other text when there are two to choose from.
+  paintAnswerFacts() {
+    const { form } = this.report;
+    const kept = this.values.answer.trim() === this.loadedAnswer.trim();
+    const author = kept ? answerCardAuthor(form.answer, this.today()) : { text: this.loadedAnswer ? "edited by you" : "", label: "" };
+    this.authorEl.setText(author.text);
+    if (author.label) this.authorEl.setAttribute("aria-label", author.label);
+    else this.authorEl.removeAttribute("aria-label");
+
+    this.choiceButtons.forEach((button) => {
+      const chosen = this.values.answer.trim() === button.answerText.trim();
+      button.setAttribute("aria-pressed", String(chosen));
+      button.classList.toggle("is-chosen", chosen);
+    });
+  },
+
+  buildChoices() {
+    const { difference } = this.report.form;
+    const choices = difference
+      ? [["Record", difference.record], ["Task", difference.task]]
+      : this.answerMoved ? [["Task", this.loadedAnswer]] : [];
+    for (const button of this.choiceButtons) this.actions.delete(button);
+    this.choicesEl.empty();
+    this.choicesEl.hidden = !choices.length;
+    const lead = difference ? "The task and its record give different answers. The box holds the one that stays."
+      : "The task has a newer answer than the one you edited.";
+    if (choices.length) this.choicesEl.createDiv({ cls: "bob-answer-hint", text: lead });
+    this.choicesEl.setAttribute("aria-label", choices.length ? lead : "");
+    this.choiceButtons = choices.map(([from, text]) => {
+      const button = this.choicesEl.createEl("button", { cls: "bob-answer-choice", attr: { type: "button" } });
+      button.createSpan({ cls: "bob-answer-choice-from", text: from });
+      button.createSpan({ cls: "bob-answer-choice-text", text });
+      button.answerText = text;
+      const use = () => {
+        this.say("");
+        this.values.answer = text;
+        this.setFieldText("answer", text);
+        this.paintAnswerFacts();
+      };
+      button.addEventListener("click", use);
+      this.actions.set(button, use);
+      return button;
+    });
+  },
+
+  // ------------------------------------------------------------- details
+
+  buildDetail(text) {
+    const row = this.detailsEl.createDiv({ cls: "bob-answer-detail" });
+    row.createSpan({ cls: "bob-answer-detail-mark", text: "•", attr: { "aria-hidden": "true" } });
+    const cell = row.createDiv({ cls: "bob-answer-detail-cell" });
+    // bob-text: prose S20 the answer and its details use nav proseField
+    const input = cell.createEl("textarea", {
+      cls: "bob-answer-input",
+      attr: { placeholder: "A detail for the record's notes", "aria-label": "Detail", autocomplete: "off" },
+    });
+    input.value = text;
+    input.rowEl = row;
+    input.addEventListener("input", () => {
+      this.say("");
+      this.values.details[this.detailInputs.indexOf(input)] = input.value;
+      this.paintHeldDetails();
+    });
+    this.detailInputs.push(input);
+    this.wireProse(input, cell.createDiv({ cls: "bob-answer-band" }), "A detail");
+    bobSoftLineAutosize(input);
+    return input;
+  },
+
+  addDetail() {
+    const blank = this.detailInputs.find((input) => !input.value.trim());
+    if (!blank) this.values.details.push("");
+    this.focusStop(blank || this.buildDetail(""));
+  },
+
+  // Backspace in an empty detail takes the line away again.
+  dropDetail(input) {
+    if (input.value) return false;
+    const at = this.detailInputs.indexOf(input);
+    this.proseHandles.get(input)?.detach?.();
+    this.proseHandles.delete(input);
+    this.detailInputs.splice(at, 1);
+    this.values.details.splice(at, 1);
+    this.focusStop(this.detailInputs[at - 1] || this.fields.get("answer"));
+    input.rowEl.remove();
+    return true;
+  },
+
+  // The details that are on the task already, under a count of all of them.
+  paintHeldDetails() {
+    const held = this.report.form.answer?.details || [];
+    const typed = this.values.details.filter((detail) => detail.trim()).length;
+    this.heldEl.empty();
+    this.heldEl.hidden = !(held.length + typed);
+    if (this.heldEl.hidden) return;
+    this.heldEl.createDiv({ cls: "bob-answer-hint", text: answerCardDetailsLine(held.length + typed) });
+    if (!held.length) return;
+    const list = this.heldEl.createEl("ul", { cls: "bob-answer-held-list" });
+    for (const detail of held) {
+      list.createEl("li", { cls: `bob-answer-held-row is-depth-${Math.min(detail.depth, 4)}`, text: detail.text });
+    }
+  },
+
+  // --------------------------------------------------------------- topic
+
+  buildTopic(form) {
+    const row = form.createDiv({ cls: "bob-answer-row" });
+    this.buildLabel(row, "topic", "Topic");
+    const cell = row.createDiv({ cls: "bob-answer-cell" });
+    // bob-text: literal topic picker filter
+    const input = cell.createEl("input", {
+      cls: "bob-answer-input",
+      attr: {
+        type: "text", role: "combobox", placeholder: "Pick a topic, or type a new one", autocomplete: "off",
+        spellcheck: "false", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${this.id}-topics`,
+      },
+    });
+    this.field("topic", input, (query) => {
+      this.values.topic = { key: null, query, create: false };
+      this.paintTopicFacts();
+      this.openTopicList(true);
+    });
+    input.addEventListener("blur", () => this.leaveTopic());
+    input.addEventListener("click", () => this.openTopicList(true));
+    this.areaEl = row.createDiv({ cls: "bob-answer-hint bob-answer-area" });
+    this.topicListEl = row.createDiv({
+      cls: "bob-answer-topics", attr: { id: `${this.id}-topics`, role: "listbox", "aria-label": "Topics" },
+    });
+    this.topicListEl.hidden = true;
+    // A click on a row must not take the focus, and so the list, away.
+    this.topicListEl.addEventListener("mousedown", (event) => event.preventDefault());
+  },
+
+  // A choice that is final until the field is edited again.
+  setTopic(topic) {
+    this.values.topic = topic;
+    this.topicSettled = topic;
+    this.setFieldText("topic", topic.query);
+    this.closeTopicList();
+    this.paintTopicFacts();
+  },
+
+  paintTopicFacts() {
+    const { topic } = this.values;
+    const { topics, new_topic: fresh } = this.report.form;
+    const chosen = topics.find((item) => item.key === topic.key);
+    const area = answerCardAreaName(chosen ? chosen.area : topic.create ? fresh.area : null);
+    this.areaEl.setText(area ? `${topic.create ? "new, " : ""}files under ${area}` : "");
+    this.lines.get("description").hidden = !topic.create;
+  },
+
+  // `asked` is true once the list was opened by typing, a click or an arrow:
+  // then Esc closes the list first.
+  openTopicList(asked) {
+    const { topic } = this.values;
+    const whole = topic.key || topic.create;
+    const rows = answerCardTopicRows(this.report.form, whole ? "" : topic.query);
+    const chosen = rows.findIndex((row) => row.kind === "topic" && row.topic.key === topic.key);
+    this.topicList = { rows, asked, at: chosen >= 0 ? chosen : answerCardTopicPreferred(rows, topic.query) };
+    this.topicListEl.hidden = !rows.length;
+    this.fields.get("topic").setAttribute("aria-expanded", String(rows.length > 0));
+    this.paintTopicList();
+  },
+
+  closeTopicList() {
+    this.topicList = null;
+    this.topicListEl.hidden = true;
+    this.fields.get("topic").setAttribute("aria-expanded", "false");
+    this.fields.get("topic").removeAttribute("aria-activedescendant");
+  },
+
+  paintTopicList() {
+    const { rows, at } = this.topicList;
+    this.topicListEl.empty();
+    rows.forEach((row, index) => {
+      const on = index === at && row.kind !== "refused";
+      const el = this.topicListEl.createDiv({
+        cls: `bob-answer-topic is-${row.kind}${on ? " is-selected" : ""}`,
+        attr: { id: `${this.id}-topic-${index}`, role: "option", "aria-selected": String(on) },
+      });
+      if (row.kind === "refused") {
+        el.setAttribute("aria-disabled", "true");
+        el.setText(row.reason);
+        return;
+      }
+      const { topic } = row;
+      const area = topic ? answerCardAreaName(topic.area) : row.area;
+      el.createSpan({ cls: "bob-answer-topic-name", text: topic ? topic.label : `Create "${row.label}"` });
+      if (area) el.createSpan({ cls: "bob-answer-topic-area", text: area });
+      if (topic && topic.description) el.createSpan({ cls: "bob-answer-topic-about", text: topic.description });
+      el.addEventListener("click", () => {
+        this.topicList.at = index;
+        this.takeTopicRow();
+      });
+      if (on) {
+        this.fields.get("topic").setAttribute("aria-activedescendant", `${this.id}-topic-${index}`);
+        el.scrollIntoView?.({ block: "nearest" });
+      }
+    });
+  },
+
+  topicKey(event) {
+    const { key } = event;
+    const control = event.ctrlKey && !event.metaKey && !event.altKey;
+    const step = key === "ArrowDown" || (control && key === "n") ? 1 : key === "ArrowUp" || (control && key === "p") ? -1 : 0;
+    if (!step) return false;
+    if (!this.topicList) {
+      this.openTopicList(true);
+      return true;
+    }
+    const { rows, at } = this.topicList;
+    const usable = rows.filter((row) => row.kind !== "refused").length;
+    if (usable) this.topicList.at = at < 0 ? (step > 0 ? 0 : usable - 1) : (at + step + usable) % usable;
+    this.topicList.asked = true;
+    this.paintTopicList();
+    return true;
+  },
+
+  // Takes the highlighted row. False when there is nothing to take or it is
+  // the choice already made, so Enter goes on to the next field.
+  takeTopicRow() {
+    const row = this.topicList && this.topicList.rows[this.topicList.at];
+    if (!row || row.kind === "refused") return false;
+    const { topic } = this.values;
+    if (row.kind === "topic" && row.topic.key === topic.key) {
+      this.setTopic(topic);
+      return false;
+    }
+    this.say("");
+    if (row.kind === "topic") {
+      this.setTopic({ key: row.topic.key, query: row.topic.label, create: false });
+    } else {
+      this.setTopic({ key: null, query: row.label, create: true });
+      if (this.focusedField() === "topic") this.focusField("description");
+    }
+    return true;
+  },
+
+  // Leaving with the exact name of a topic typed is choosing it.
+  leaveTopic() {
+    if (this.settled || !this.report || !this.topicList) return;
+    const { topic } = this.values;
+    const typed = !topic.key && !topic.create && answerCardFindTopic(this.report.form.topics, topic.query);
+    if (typed) this.setTopic({ key: typed.key, query: typed.label, create: false });
+    else this.closeTopicList();
+  },
+
+  // ----------------------------------------------- description and title
+
+  buildLine(form, name, label, placeholder) {
+    const row = form.createDiv({ cls: "bob-answer-row" });
+    this.buildLabel(row, name, label);
+    const cell = row.createDiv({ cls: "bob-answer-cell is-wide" });
+    // bob-text: literal topic sentence or record title; both are plain text
+    const input = cell.createEl("input", { cls: "bob-answer-input", attr: { type: "text", placeholder, autocomplete: "off" } });
+    this.field(name, input, (value) => { this.values[name] = value; });
+    if (name === "title") this.takenEl = cell.createDiv({ cls: "bob-answer-hint" });
+    row.hidden = true;
+    this.lines.set(name, row);
+  },
+
+  paintTitle() {
+    this.lines.get("title").hidden = !this.asksTitle();
+    this.takenEl.setText(this.titleTakenBy ? `${this.titleTakenBy} is another note, so this record needs its own title.` : "");
+  },
+});
+// ---- src/249zl-plugin-answer-card-api.js ----
+// --- Answer Card API --------------------------------------------------------
+// `api.answers` v1. `open` asks, `file` writes; the caller decides what runs
+// between them (bob-plugins `docs/develop/plugin-apis.md`, "Answer Card v1").
+
+// The note a locator names: `note:id`, `[[note#^id]]`, `path#^id`, `path@hash`.
+function answerCardNote(locator) {
+  return locator.replace(/^\[\[/, "").split(/[#@:]/)[0];
+}
+
+class BobLedgerToolsAnswerCardMixin {
+  answerCardApi() {
+    return Object.freeze({
+      version: 1,
+      open: (request) => this.answerCardOpen(request),
+      file: (filing) => this.answerCardFile(filing),
+    });
+  }
+
+  // What was typed into a card that closed without filing, by question. It
+  // lives as long as Obsidian does.
+  answerCardDrafts() {
+    return (this.answerCardDraftsByQuestion ||= new Map());
+  }
+
+  answerCardOpen(request) {
+    const { locator, title, note, error, openingKeys } = request || {};
+    if (typeof locator !== "string" || !locator.trim()) {
+      return Promise.resolve({
+        cancel: true, error: { ok: false, code: "invalid_locator", message: "No question was named." },
+      });
+    }
+    return new Promise((resolve) => {
+      new AnswerCardModal(this.app, {
+        locator: locator.trim(),
+        title,
+        note,
+        error,
+        openingKeys,
+        drafts: this.answerCardDrafts(),
+        today: () => this.dayRibbonLocalToday(),
+        ask: (asked) => this.answerCardRun(asked, true, [answerCardNote(asked.locator)]),
+        onSettle: resolve,
+      }).open();
+    });
+  }
+
+  // Files what a card settled with. The typed text is dropped only once bob
+  // has it, so a card reopened after a failure still holds it.
+  async answerCardFile(filing) {
+    const written = filing.form.files.map((file) => file.path);
+    const reply = await this.answerCardRun(filing.request, false, [filing.question.note, ...written]);
+    if (!reply.ok) return reply;
+    this.answerCardDrafts().delete(filing.locator);
+    const { action, changed, question, form } = reply.report;
+    return { ok: true, action, changed, question, form };
+  }
+
+  // bob reads and writes files, so what an open editor still holds of `notes`
+  // is saved first.
+  async answerCardRun(request, dryRun, notes) {
+    try {
+      await this.answerCardSaveEditors(notes);
+    } catch (_error) {
+      return { ok: false, code: "save-failed", message: "Obsidian could not save the question's note, so bob would read old text." };
+    }
+    return bobSpawnJson(answerCardArgs(request, dryRun), answerCardDecode, {
+      commandLabel: ANSWER_CARD_LABEL,
+      execFile: this.answerCardExecFile,
+      resolveBobPath: () => this.apiStatsBobPath(),
+      getVaultPath: () => this.statsVaultBasePath(),
+    });
+  }
+
+  async answerCardSaveEditors(notes) {
+    const stems = notes.map((note) => note.replace(/\.md$/, ""));
+    for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
+      const path = String(view?.file?.path || "").replace(/\.md$/, "");
+      const named = path && stems.some((stem) => path === stem || path.endsWith(`/${stem}`));
+      if (named && typeof view.save === "function") await view.save();
+    }
+  }
+}
 // ---- src/249za-plugin-gap-note-prompts.js ----
 // Gap Note post-gesture prompts: the `bob gaps offer` client-protocol fetch,
 // per-session dismissal memory with the re-offer rule, and the gates shared
@@ -305739,6 +306822,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsVimTopRevealMixin,
   BobLedgerToolsGapNoteCardMixin,
   BobLedgerToolsTookCardMixin,
+  BobLedgerToolsAnswerCardMixin,
   BobLedgerToolsGapNotePromptsMixin,
   BobLedgerToolsGapNotePickerMixin,
 ]);
@@ -313335,6 +314419,14 @@ Object.assign(module.exports.helpers, {
   TookCardModal,
   tookCardNumberKeycap,
   BobLedgerToolsTookCardMixin,
+  answerCardArgs,
+  answerCardDecode,
+  answerCardTopicRows,
+  answerCardTopicPreferred,
+  answerCardAuthor,
+  answerCardNote,
+  AnswerCardModal,
+  BobLedgerToolsAnswerCardMixin,
 });
 // ---- src/394-gap-section-exports.js ----
 // Gap section paint entry points for the `## Gaps` section paint

@@ -21558,6 +21558,157 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
   .bob-took-ribbon-ghost { border-color: Highlight; background: transparent; }
 }
 
+/* Answer Card: confirm a question's answer and topic before it closes. Calm
+   and dense: the answer is the one thing in full ink. */
+.modal.bob-answer-modal { width: min(620px, 94vw); }
+.bob-answer-card { display: grid; gap: 1em; outline: none; }
+.bob-answer-card [hidden] { display: none; }
+.bob-answer-header { display: grid; gap: 0.2em; padding-inline-end: 1.8em; }
+.bob-answer-kicker,
+.bob-answer-label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+}
+.bob-answer-kicker { letter-spacing: 0.04em; overflow-wrap: anywhere; }
+.bob-answer-title {
+  color: var(--text-normal);
+  font-size: 1.15em;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.bob-answer-form { display: grid; gap: 0.75em; min-width: 0; }
+.bob-answer-group { display: grid; gap: 0.35em; min-width: 0; }
+.bob-answer-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; }
+.bob-answer-author,
+.bob-answer-hint { color: var(--text-muted); font-size: var(--font-ui-smaller); line-height: 1.45; overflow-wrap: anywhere; }
+.bob-answer-author { text-align: end; font-variant-numeric: tabular-nums; }
+.bob-answer-card .bob-answer-input { width: 100%; min-width: 0; font-size: var(--font-ui-medium); }
+.bob-answer-card textarea.bob-answer-input { max-height: 38vh; line-height: 1.5; }
+.bob-answer-card .bob-answer-input[aria-invalid="true"] { border-color: var(--text-error); }
+.bob-answer-band:empty { display: none; }
+
+.bob-answer-choices { display: grid; gap: 0.35em; }
+.bob-answer-card button.bob-answer-choice {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: 0.6em;
+  width: 100%;
+  height: auto;
+  padding: 0.45em 0.6em;
+  border: 1px solid var(--background-modifier-border);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  text-align: start;
+  white-space: normal;
+}
+.bob-answer-card button.bob-answer-choice:hover { background: var(--background-modifier-hover); }
+.bob-answer-card button.bob-answer-choice.is-chosen { border-color: var(--interactive-accent); }
+.bob-answer-choice-from { color: var(--text-muted); font-size: var(--font-ui-smaller); font-weight: 600; line-height: 1.6; white-space: nowrap; }
+.bob-answer-choice.is-chosen .bob-answer-choice-from::before { content: "✓ "; }
+.bob-answer-choice-text { line-height: 1.45; overflow-wrap: anywhere; }
+
+.bob-answer-details { display: grid; gap: 0.35em; }
+.bob-answer-details:empty { display: none; }
+.bob-answer-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.5em; }
+.bob-answer-detail-mark { padding-top: 0.45em; color: var(--text-muted); }
+.bob-answer-held-list {
+  max-height: 9em;
+  margin: 0.25em 0 0;
+  padding-inline-start: 1.2em;
+  overflow-y: auto;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.45;
+}
+.bob-answer-held-row { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bob-answer-held-row.is-depth-2 { margin-inline-start: 1.2em; }
+.bob-answer-held-row.is-depth-3 { margin-inline-start: 2.4em; }
+.bob-answer-held-row.is-depth-4 { margin-inline-start: 3.6em; }
+
+.bob-answer-row {
+  display: grid;
+  grid-template-columns: 4em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.35em 0.75em;
+}
+.bob-answer-row > .bob-answer-label { align-self: start; padding-top: 0.55em; }
+.bob-answer-cell { display: grid; gap: 0.3em; min-width: 0; }
+.bob-answer-cell.is-wide { grid-column: 2 / -1; }
+.bob-answer-area { max-width: 14em; }
+.bob-answer-area:empty { display: none; }
+.bob-answer-topics {
+  grid-column: 2 / -1;
+  max-height: 15em;
+  padding: 0.25em;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+}
+.bob-answer-topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 0.75em;
+  padding: 0.35em 0.55em;
+  border-radius: var(--radius-s);
+  cursor: var(--cursor);
+  line-height: 1.4;
+}
+.bob-answer-topic:not(.is-refused):hover { background: var(--background-modifier-hover); }
+.bob-answer-topic.is-selected { background: var(--background-modifier-hover); box-shadow: inset 2px 0 0 var(--interactive-accent); }
+.bob-answer-topic-name { color: var(--text-normal); font-size: var(--font-ui-small); font-weight: 600; overflow-wrap: anywhere; }
+.bob-answer-topic-area,
+.bob-answer-topic-about,
+.bob-answer-topic.is-refused { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.bob-answer-topic-about { grid-column: 1 / -1; }
+
+.bob-answer-message {
+  padding-inline-start: 0.7em;
+  border-inline-start: 3px solid var(--text-error);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.bob-answer-footer { display: flex; justify-content: space-between; gap: 1em; margin-inline: -0.5em; }
+.bob-answer-card button.bob-answer-button {
+  gap: 0.5em;
+  height: auto;
+  padding: 0.3em 0.5em;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+}
+.bob-answer-card button.bob-answer-button:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.bob-answer-card button.bob-answer-confirm { color: var(--text-normal); font-weight: 600; }
+.bob-answer-key {
+  min-width: 1.7em;
+  padding: 0.05em 0.4em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  text-align: center;
+}
+.bob-answer-card button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; box-shadow: none; }
+.bob-answer-card.is-busy .bob-answer-confirm { opacity: 0.6; }
+@media (max-width: 480px) {
+  .bob-answer-row { grid-template-columns: minmax(0, 1fr); }
+  .bob-answer-topics,
+  .bob-answer-cell.is-wide { grid-column: 1; }
+}
+@media (forced-colors: active) {
+  .bob-answer-card button.bob-answer-choice.is-chosen,
+  .bob-answer-topic.is-selected { outline: 2px solid Highlight; outline-offset: -2px; }
+  .bob-answer-key { border-color: ButtonText; }
+}
+
 /* Chain display (recurring tasks): date-anchored chain chips, the repeat
    notch on traveling drawers, and the muted `once` pill. Calm and
    monochrome: everything reuses the existing mark ink, so light and dark

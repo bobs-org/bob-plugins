@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.197.0 |
+| Version | 1.198.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -723,7 +723,7 @@ struck links, and unresolved hops stay quiet.
 `api.gapNotes` v3 opens an offered gap or explicit date and pin, filling the
 shared ribbon and prompt from bob. Entry points include daily-note rows, Alt+G,
 Day Strip, Stats Dash, and gap ghosts; Esc backs out. [Gap Notes](https://bobs-org.github.io/gap-notes/).
-Took card: [API](../../develop/plugins/plugin-apis.md#took-card-v1).
+Card APIs: [Took](../../develop/plugins/plugin-apis.md#took-card-v1), [Answer](../../develop/plugins/plugin-apis.md#answer-card-v1).
 
 `api.projectLifecycle` delegates to bob.
 

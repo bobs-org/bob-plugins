@@ -1,6 +1,6 @@
 ---
 title: "Question tasks"
-description: "How the Obsidian plugins draw a task's answer, show which questions are ready to close, and keep a question's type in every Pomodoro gesture."
+description: "How the Obsidian plugins draw a task's answer, confirm it on the Answer Card, and keep a question's type in every Pomodoro gesture."
 ---
 
 A [question task](https://bobs-org.github.io/questions/) holds one answer. In
@@ -61,6 +61,56 @@ MEET and the task stays a question. The footer and the notice say
 
 To make a question an ordinary task, change its type on the
 [Task Card](task-card.md) or in the text.
+
+## The Answer Card {#answer-card}
+
+The Answer Card shows a question's answer and topic and files both with one Enter.
+Bob then writes the question's [record](https://bobs-org.github.io/questions/) and
+links it from the task. Until you confirm, nothing in the vault changes.
+
+Closing a question doesn't open the card yet. For now only other plugins can open it,
+through [`api.answers`](../../develop/plugins/plugin-apis.md#answer-card-v1).
+
+| On the card | When it shows |
+| --- | --- |
+| The answer, with who wrote it and when | Always. An answer you change is marked `edited by you` |
+| The answer's detail lines | When the task has some, or you add one. They go into the record's notes |
+| The topic, and the area it files under | Always. Bob suggests the topic |
+| **Covers**, one sentence about the topic | For a new topic |
+| **Title** | When another note already has the record's filename |
+| The answers on the task and on the record | When the two differ. Pick one, or edit the box: the box holds the one that stays |
+
+### Keys {#answer-card-keys}
+
+| Key | Action |
+| --- | --- |
+| `Enter` | Go to the next empty field, or file when nothing is missing |
+| `Shift+Enter` | Add a detail line |
+| `Backspace` in an empty detail line | Remove the line |
+| `Tab`, `Shift+Tab` | Move between fields |
+| `Up`, `Down`, `Ctrl+P`, `Ctrl+N` in Topic | Move through the topics |
+| `[[` in the answer or a detail | Complete a link |
+| `Esc`, `Ctrl+[` | Close an open list first, then the card. The task stays open |
+| `q` outside a text field | The same as `Esc` |
+
+An answered question opens with nothing left to fill in, so you read it and press
+`Enter`. The keypress that opened the card never files it, and neither does a held key.
+
+### A new topic {#answer-card-topic}
+
+Type a name that no topic has and choose `Create "…"`. The card asks for one sentence
+that says what the topic covers, and shows the area it files under. Case, emoji, and
+punctuation don't make a new topic: `gateway` finds `📎 Gateway`.
+
+### When something goes wrong {#answer-card-errors}
+
+- **You close the card.** What you typed is back when you open the card for that
+  question again. Restarting Obsidian clears it.
+- **Bob refuses.** The card shows the reason, keeps your text, and moves to the field
+  that needs a change.
+- **The answer on the task changed** while the card was open. The card loads the new
+  answer and asks you to read it again.
+- **Bob is too old** to file answers. The card says so, and the task stays open.
 
 ## On mobile
 

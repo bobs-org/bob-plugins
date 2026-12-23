@@ -55,9 +55,9 @@ Text controls declare their role in a `// bob-text: <role> <reason>` comment wit
 three lines above the creation site. Use `prose S<n>` for a vault-writing Markdown
 field that attaches `api.proseField` with its `sourcePath`; use `literal` for identifiers
 and filters, `mixed` for shared controls with both kinds of stages, and `none` for
-non-text input types. Keep the S1–S18 allowlist and creation/wiring paths in
+non-text input types. Keep the S1–S20 allowlist and creation/wiring paths in
 `scripts/fixtures/prose-fields.json`; `npm test` checks that every control is declared
-and each S1–S18 surface remains wired. Each surface also declares `subjects`:
+and each S1–S20 surface remains wired. Each surface also declares `subjects`:
 `wired` surfaces pass the task or tasks they write to as a `subjects` option, so `((`
   shows those rows disabled, and `none` surfaces write no task. Bob Prose's extract and
   adopt summaries are prose fields S17 and S18 and attach `api.proseField` when nav is

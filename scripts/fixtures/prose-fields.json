@@ -18,6 +18,7 @@
     { "id": "S16", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/298i-plugin-property-editor-modal-stages.js", "wiring": "plugins/bob-ledger-tools/src/298j-plugin-property-editor-prose-field.js" },
     { "id": "S17", "subjects": "none", "plugin": "bob-articles", "creation": "plugins/bob-articles/src/045-prose-conversion-modal.js", "wiring": "plugins/bob-articles/src/045-prose-conversion-modal.js" },
     { "id": "S18", "subjects": "none", "plugin": "bob-articles", "creation": "plugins/bob-articles/src/040-modal-settings.js", "wiring": "plugins/bob-articles/src/040-modal-settings.js" },
-    { "id": "S19", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/241ob-plugin-bank-flag-modal.js", "wiring": "plugins/bob-ledger-tools/src/241ob-plugin-bank-flag-modal.js" }
+    { "id": "S19", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/241ob-plugin-bank-flag-modal.js", "wiring": "plugins/bob-ledger-tools/src/241ob-plugin-bank-flag-modal.js" },
+    { "id": "S20", "subjects": "none", "plugin": "bob-ledger-tools", "creation": "plugins/bob-ledger-tools/src/249zk-plugin-answer-card-view.js", "wiring": "plugins/bob-ledger-tools/src/249zk-plugin-answer-card-view.js" }
   ]
 }

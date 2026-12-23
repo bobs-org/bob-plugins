@@ -153,6 +153,12 @@ class ElementStub {
     this.focused = true;
   }
 
+  remove() {
+    if (isWithin(activeElement, this) && body) body.focus();
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
+    this.parent = null;
+  }
+
   insertBefore(node, before) {
     if (!node) return node;
     if (node.parent) {

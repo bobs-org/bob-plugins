@@ -57,7 +57,7 @@ test("every text-control creation site declares its prose role", () => {
   for (const marker of markers.values()) {
     const ids = [...marker.detail.matchAll(/S(\d{1,2})/g)].map((match) => `S${match[1]}`);
     if (marker.role === "prose") {
-      assert.ok(ids.length, `${marker.file}:${marker.line} prose marker needs an S1-S19 ID`);
+      assert.ok(ids.length, `${marker.file}:${marker.line} prose marker needs an S1-S20 ID`);
     }
     for (const id of ids) {
       assert.ok(fixture.surfaces.some((surface) => surface.id === id), `${marker.file}:${marker.line} names unknown ${id}`);
@@ -65,9 +65,9 @@ test("every text-control creation site declares its prose role", () => {
   }
 });
 
-test("S1-S19 fixture pins creation markers and proseField wiring", () => {
+test("S1-S20 fixture pins creation markers and proseField wiring", () => {
   const ids = new Set(fixture.surfaces.map((surface) => surface.id));
-  assert.deepEqual([...ids].sort(), Array.from({ length: 19 }, (_, index) => `S${index + 1}`).sort());
+  assert.deepEqual([...ids].sort(), Array.from({ length: 20 }, (_, index) => `S${index + 1}`).sort());
   for (const surface of fixture.surfaces) {
     const creation = fs.readFileSync(path.join(root, surface.creation), "utf8");
     const wiring = fs.readFileSync(path.join(root, surface.wiring), "utf8");
@@ -80,7 +80,7 @@ test("S1-S19 fixture pins creation markers and proseField wiring", () => {
 // prompt writes to. `((` shows those rows disabled, because naming one would
 // change its line under the host's pending write. Task-bearing prompts
 // (S1-S11) must pass a real `subjects:` option; prompts with no subject task
-// (S12-S19) must say so and never wire a subject callback.
+// (S12-S20) must say so and never wire a subject callback.
 test("every surface declares its subjects and wired surfaces pass them", () => {
   for (const surface of fixture.surfaces) {
     assert.ok(
@@ -106,6 +106,6 @@ test("every surface declares its subjects and wired surfaces pass them", () => {
   assert.deepEqual(
     wired.sort(),
     Array.from({ length: 11 }, (_, index) => `S${index + 1}`).sort(),
-    "S1-S11 carry subjects; S12-S19 carry none",
+    "S1-S11 carry subjects; S12-S20 carry none",
   );
 });

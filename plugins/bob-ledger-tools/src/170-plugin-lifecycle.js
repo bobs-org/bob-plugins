@@ -349,6 +349,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // Bob's dry-run past_record offer when the caller receives it. Additive
       // `snapshot()` is the lossless daily path/day/text used for eligibility.
       took: this.tookCardApi(),
+      // Answer Card v1 confirms a question's answer and topic, then files the
+      // record through bob. Additive: the top-level api stays v3.
+      answers: this.answerCardApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap
       // tone): shared count-to-limit colors for TODAY, PENDING, NEXT, and READY.

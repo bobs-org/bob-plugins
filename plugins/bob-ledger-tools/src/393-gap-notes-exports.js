@@ -43,4 +43,12 @@ Object.assign(module.exports.helpers, {
   TookCardModal,
   tookCardNumberKeycap,
   BobLedgerToolsTookCardMixin,
+  answerCardArgs,
+  answerCardDecode,
+  answerCardTopicRows,
+  answerCardTopicPreferred,
+  answerCardAuthor,
+  answerCardNote,
+  AnswerCardModal,
+  BobLedgerToolsAnswerCardMixin,
 });

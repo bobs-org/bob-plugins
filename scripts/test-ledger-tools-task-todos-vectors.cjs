@@ -46,7 +46,7 @@ const vectors = casesOf("vectors.json", "TT");
 const arming = casesOf("arming.json", "TR");
 
 test("the shared fixtures carry every case", () => {
-  assert.ok(vectors.length >= 39, "TT1–TT39");
+  assert.ok(vectors.length >= 41, "TT1–TT41");
   assert.ok(arming.length >= 27, "TR1–TR27");
 });
 

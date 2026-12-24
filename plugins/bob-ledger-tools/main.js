@@ -223134,8 +223134,8 @@ function taskTodoClip(text, max) {
 // half-open UTF-16 offsets into the raw line, without its line ending.
 
 const TASK_TODO_MAX_EXCERPT = 120;
-const TASK_TODO_AGENT_WARNING = "⚠️ AGENT:";
-const TASK_TODO_ROUTE_WARNING = "⚠️ **GMAIL ROUTE:**";
+// Bob's own warning rows: an agent refusal, or a Gmail or Keep route warning.
+const TASK_TODO_WARNINGS = ["⚠️ AGENT:", "⚠️ **GMAIL ROUTE:**", "⚠️ **KEEP ROUTE:**"];
 const TASK_TODO_CLOSED = new Set(["x", "X", "-"]);
 
 // How a row's own text and the rows beneath it count. A live scope is its
@@ -223180,7 +223180,7 @@ function taskTodoRowScope(model, index, row, parentScope) {
     case "drawer":
       return TASK_TODO_DRAWER;
     case "note":
-      return body.startsWith(TASK_TODO_AGENT_WARNING) || body.startsWith(TASK_TODO_ROUTE_WARNING)
+      return TASK_TODO_WARNINGS.some((marker) => body.startsWith(marker))
         ? TASK_TODO_DEAD
         : taskTodoBeneath(parentScope, "note");
     case "checklist": {

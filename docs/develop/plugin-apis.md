@@ -850,7 +850,11 @@ without throwing. The root API remains version 3 because this is additive.
 `inboxRoute.isInboxNote(path)` is synchronous and never throws. `prompt(request)`
 resolves `{ kind: "move", path, name }`, `{ kind: "stay" }`, or
 `{ kind: "cancel" }`; `commit(request)` resolves
-`{ ok, name, count, notice, handledRefs, reason }`. Neither promise rejects.
+`{ ok, name, count, notice, handledRefs, destinationAnchor, reason }`. Neither
+promise rejects. `destinationAnchor` is additive and present on success only: the
+first routed task's settled place in its new note as a frozen
+`{ path, line, blockId, text }` with a one-based `line`, or `null` when it is
+unknown. Older v1 providers omit it, so feature-detect the field.
 After unload, prompt resolves `stay` and commit resolves unavailable.
 The shared route rules are in the [Task Dependencies contract](https://bobs-org.github.io/task-dependencies/) §9.
 

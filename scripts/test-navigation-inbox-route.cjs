@@ -696,6 +696,24 @@ test("commitInboxRoute moves the verified task with its children", async () => {
   assert.deepEqual(opened, []);
 });
 
+test("api.inboxRoute.commit names the routed task's line in its new note", async () => {
+  const { plugin, store, editor, sourceContent } = routedCommitFixture();
+  const discovery = helpers.discoverMovableObsidianTaskTargets(sourceContent, 5, 0);
+  const committed = await helpers.createDependencyNavApi(plugin).inboxRoute.commit({
+    editor,
+    path: "mac_inbox.md",
+    line: 5,
+    expected: helpers.captureInboxRouteExpected(discovery.targets),
+    destinationPath: "Health.md",
+  });
+  assert.equal(committed.ok, true);
+  const { path, line, blockId, text } = committed.destinationAnchor;
+  assert.equal(path, "Health.md");
+  assert.equal(blockId, "abc");
+  assert.equal(store.get("Health.md").split("\n")[line - 1], text, "`line` is one-based");
+  assert.match(text, /\^abc$/);
+});
+
 test("commitInboxRoute carries a reading reference and names its residence", async () => {
   const { plugin, store, editor } = routedCommitFixture();
   const readingTask =
@@ -930,6 +948,7 @@ test("nav api inboxRoute v1 delegates, shapes, and never throws", async () => {
       destinationPath: "Health.md",
       notice: "Moved to Health",
       handledRefs: [{ path: "mac_inbox.md", line: 5, raw: "- [ ] #task x" }],
+      destinationAnchor: { path: "Health.md", line: 9, blockId: "x", text: "- [ ] #task x ^x" },
     }),
   };
   const stubApi = helpers.createDependencyNavApi(stub);
@@ -944,6 +963,13 @@ test("nav api inboxRoute v1 delegates, shapes, and never throws", async () => {
   assert.equal(committed.count, 1);
   assert.equal(committed.notice, "Moved to Health");
   assert.equal(committed.handledRefs.length, 1);
+  assert.deepEqual(committed.destinationAnchor, {
+    path: "Health.md",
+    line: 9,
+    blockId: "x",
+    text: "- [ ] #task x ^x",
+  });
+  assert.equal(Object.isFrozen(committed.destinationAnchor), true);
 
   // Misshapen plugin results normalize instead of leaking.
   const looseApi = helpers.createDependencyNavApi({
@@ -955,6 +981,7 @@ test("nav api inboxRoute v1 delegates, shapes, and never throws", async () => {
   assert.equal(looseCommit.ok, true);
   assert.equal(looseCommit.name, "");
   assert.equal(looseCommit.count, 0);
+  assert.equal(looseCommit.destinationAnchor, null);
 
   // Throwing and rejecting plugins fall back without rejecting.
   const throwingApi = helpers.createDependencyNavApi({

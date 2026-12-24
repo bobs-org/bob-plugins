@@ -603,6 +603,59 @@ function recordVimJumpTransition(state, origin, destination) {
   return recordVimJumpLocation(state, normalizedDestination);
 }
 
+// The answer half of a jump origin or context: `stay` is the cursor a settle
+// left behind while its task moved to the origin, and `answered` is the row's
+// pre-write `{ path, line }`. Returns only the parts that are present.
+function vimJumpAnswerDetour(value) {
+  const stay = cloneVimJumpLocation(value && value.stay);
+  if (!stay) {
+    return {};
+  }
+
+  const answered = cloneVimJumpLocation(
+    value.answered && { ...value.answered, ch: 0 },
+  );
+  return {
+    stay: Object.freeze(stay),
+    ...(answered ? { answered: Object.freeze(answered) } : {}),
+  };
+}
+
+// A settled answer leaves `task → stay cursor` at the history tip. Once the
+// walk lands elsewhere the stay cursor is a row nobody chose, so drop it and
+// let the landing follow the task directly. The entry before the task goes too
+// when it is this answer's own walk landing, which now names a stale line.
+// Anything but that exact pair at the tip leaves history alone.
+function collapseVimJumpAnswerDetour(state, context) {
+  const { stay, answered } = vimJumpAnswerDetour(context);
+  const tip = getVimJumpCurrentIndex(state);
+  if (
+    !stay ||
+    tip < 1 ||
+    tip !== state.entries.length - 1 ||
+    !vimJumpLocationsEqual(state.entries[tip], stay) ||
+    !vimJumpLocationsEqual(state.entries[tip - 1], context.origin)
+  ) {
+    return false;
+  }
+
+  const discarded = state.entries.splice(tip, 1);
+  const landing = state.entries[tip - 2];
+  if (
+    answered &&
+    landing &&
+    landing.path === answered.path &&
+    landing.line === answered.line
+  ) {
+    discarded.push(...state.entries.splice(tip - 2, 1));
+  }
+  for (const entry of discarded) {
+    releaseVimJumpBookmark(entry);
+  }
+  state.index = state.entries.length - 1;
+  return true;
+}
+
 function refreshVimJumpCurrentLocation(state, liveLocation) {
   if (!state || !Array.isArray(state.entries) || state.entries.length === 0) {
     return false;

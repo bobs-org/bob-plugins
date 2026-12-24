@@ -11,6 +11,7 @@ class BobNavigationHotkeysLeafMixin {
     return Object.freeze({
       origin: Object.freeze({ ...normalized }),
       token,
+      ...vimJumpAnswerDetour(origin),
     });
   }
 
@@ -51,6 +52,7 @@ class BobNavigationHotkeysLeafMixin {
       }
 
       this.ensureVimJumpHistory();
+      collapseVimJumpAnswerDetour(this.vimJumpHistory, jumpContext);
       const recorded = recordVimJumpTransition(
         this.vimJumpHistory,
         normalizedOrigin,

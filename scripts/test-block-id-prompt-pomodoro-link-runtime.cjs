@@ -1546,3 +1546,106 @@ test("inbox-route: link no-op with move never commits", async () => {
   assert.equal(commit, true);
   assert.deepEqual(routeCalls.filter((e) => e[0] === "commit"), []);
 });
+
+// --- Ctrl+O jump for a routed link -------------------------------------------
+
+const ROUTE_ANCHOR = Object.freeze({ path: "health.md", line: 12, blockId: "ship", text: "- [*] #task Ship it ^ship" });
+
+// Walk, route, and jump mocks share one ordered `calls` log. `moved` settles
+// the task away from the cursor; a Next task needs no task write at all.
+function routedJumpHarness({ status = " ", commitResult, promptOutcome, moved = true }) {
+  const h = createTaskModeHarness({ taskContent: `- [${status}] #task Ship it ^ship`, dailyContent: UNLINKED_DAILY });
+  const calls = [];
+  installMockReviewWalk(h.plugin, calls);
+  installMockInboxRoute(h.plugin, calls, {
+    inboxPaths: ["Tasks.md"],
+    promptOutcome: promptOutcome || { kind: "move", path: "health.md", name: "health" },
+    commit: () => {
+      h.editor.setCursor({ line: 0, ch: 2 });
+      return commitResult;
+    },
+  });
+  const { plugins } = h.plugin.app.plugins;
+  plugins["bob-navigation-hotkeys"].api.recordJump = (from, to) => { calls.push(["jump", from, to]); return true; };
+  if (moved) {
+    plugins["bob-ledger-tools"] = { api: { taskSettle: {
+      version: 1,
+      applyToEditor(editor, path, options) {
+        const text = editor.getValue();
+        editor.replaceRange(options.contents, { line: 0, ch: 0 }, { line: 0, ch: text.length });
+        return { applied: true, jumpTarget: { path, line: 7, ch: 4 }, cursor: { line: 0, ch: 4 } };
+      },
+    } } };
+  }
+  const order = () => calls.map(([kind]) => kind).filter((kind) => ["jump", "commit", "continue"].includes(kind));
+  return { ...h, calls, order, jumps: () => calls.filter(([kind]) => kind === "jump").map(([, from, to]) => ({ from, to })) };
+}
+
+const ROUTED = { ok: true, name: "health", count: 1, notice: "", handledRefs: [], reason: null };
+const ROUTE_FAILED = { ok: false, name: "", count: 0, notice: "Not moved", handledRefs: [], reason: "closed" };
+const INBOX_JUMP = { from: { path: "Tasks.md", line: 7, ch: 4 }, to: { path: "Tasks.md", line: 0, ch: 4 } };
+
+test("inbox-route: a move records only the destination, from the post-move cursor, before the walk continues", async () => {
+  for (const status of [" ", "*"]) {
+    const h = routedJumpHarness({ status, commitResult: { ...ROUTED, destinationAnchor: ROUTE_ANCHOR } });
+    await h.plugin.openPomodoroTaskLink(h.editor, h.view);
+    assert.deepEqual(h.jumps(), [
+      { from: { path: "health.md", line: 11, ch: 0 }, to: { path: "Tasks.md", line: 0, ch: 2 } },
+    ], status === "*" ? "already Next: no task write" : "Ready: the inbox jump is discarded");
+    assert.deepEqual(h.order(), ["commit", "jump", "continue"]);
+  }
+});
+
+test("inbox-route: an older nav without destinationAnchor records no routed jump", async () => {
+  const h = routedJumpHarness({ commitResult: ROUTED });
+  await h.plugin.openPomodoroTaskLink(h.editor, h.view);
+  assert.deepEqual(h.jumps(), []);
+  assert.deepEqual(h.order(), ["commit", "continue"]);
+});
+
+test("inbox-route: a failed move records the settled inbox task exactly once", async () => {
+  const h = routedJumpHarness({ commitResult: ROUTE_FAILED });
+  await h.plugin.openPomodoroTaskLink(h.editor, h.view);
+  assert.deepEqual(h.jumps(), [INBOX_JUMP]);
+  assert.deepEqual(h.order(), ["commit", "jump", "continue"]);
+
+  const unmoved = routedJumpHarness({ status: "*", commitResult: ROUTE_FAILED });
+  await unmoved.plugin.openPomodoroTaskLink(unmoved.editor, unmoved.view);
+  assert.deepEqual(unmoved.jumps(), [], "nothing moved, so there is nothing to record");
+});
+
+for (const gate of ["move", "stay"]) {
+  test(`inbox-route: a failed daily write after a ${gate} choice records the settled task once and stops`, async () => {
+    const h = routedJumpHarness({
+      promptOutcome: gate === "stay" ? { kind: "stay" } : null,
+      commitResult: { ...ROUTED, destinationAnchor: ROUTE_ANCHOR },
+    });
+    h.plugin.app.vault.modify = async () => { throw new Error("disk full"); };
+    const logged = console.error;
+    console.error = () => {};
+    try {
+      await h.plugin.openPomodoroTaskLink(h.editor, h.view);
+    } finally {
+      console.error = logged;
+    }
+    assert.match(h.editor.getValue(), /^- \[\*\]/, "the task write landed");
+    assert.deepEqual(h.jumps(), [INBOX_JUMP]);
+    assert.deepEqual(h.order(), ["jump", "continue"], "commit never runs");
+    assert.equal(reviewContinueCalls(h.calls)[0][2], null, "the walk settles without advancing");
+  });
+}
+
+test("inbox-route: cancel and no-op links record no jump", async () => {
+  const cancelled = routedJumpHarness({ promptOutcome: { kind: "cancel" }, commitResult: ROUTED });
+  await cancelled.plugin.openPomodoroTaskLink(cancelled.editor, cancelled.view);
+  assert.deepEqual(cancelled.jumps(), []);
+
+  const noop = routedJumpHarness({ commitResult: { ...ROUTED, destinationAnchor: ROUTE_ANCHOR } });
+  const source = sourceForPomodoroLink(noop.editor, "Tasks.md", 0);
+  const gate = { kind: "move", path: "health.md", name: "health" };
+  assert.equal(await noop.plugin.finishPomodoroLinkWithInboxRoute(
+    source, { hasChanges: false }, { hasChanges: false }, gate, "ship",
+    helpers.createPomodoroLinkJump(noop.plugin, source, gate),
+  ), true);
+  assert.deepEqual(noop.order(), []);
+});

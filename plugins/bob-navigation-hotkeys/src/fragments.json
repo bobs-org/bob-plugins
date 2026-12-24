@@ -246,6 +246,7 @@
   "536a-plugin-review-due-row.js",
   "536b-plugin-review-walk-follow.js",
   "536c-plugin-review-answers.js",
+  "536d-plugin-review-answer-jump.js",
   "537-plugin-review-move-park.js",
   "538-review-walk-identity.js",
   "538a-nav-settle-identity.js",
@@ -431,5 +432,6 @@
   "762-today-walk-exports.js",
   "763-safe-app-reload-exports.js",
   "764-agent-walk-exports.js",
-  "765-relation-label-exports.js"
+  "765-relation-label-exports.js",
+  "766-review-answer-jump-exports.js"
 ]

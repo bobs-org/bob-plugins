@@ -75,13 +75,16 @@ class BlockIdPromptPomodoroInboxRouteMixin {
   // Post-write finish for a routed link: one composed toast
   // (`<link text> · moved to <dest>`) continued with a `route` walk
   // outcome when the move committed, otherwise today's outcome plus the
-  // partial notice. Returns true like today's link success.
+  // partial notice. `linkJump` records the attempt's Ctrl+O jump before the
+  // walk continues: the task's new note after a move, else its inbox line.
+  // Returns true like today's link success.
   async finishPomodoroLinkWithInboxRoute(
     source,
     plan,
     pomodoroPlan,
     routeGate,
     blockId,
+    linkJump = null,
   ) {
     if (!routeGate || routeGate.kind !== "move") {
       this.reportPomodoroLinkOutcomeOrContinue(source, plan, pomodoroPlan);
@@ -101,7 +104,12 @@ class BlockIdPromptPomodoroInboxRouteMixin {
     const commit = await this.commitPomodoroToggleInboxRoute(source, routeGate.path, [
       { line: source.line, raw: source.task.rawLine, blockId },
     ]);
-    if (commit && commit.ok === true) {
+    const moved = Boolean(commit && commit.ok === true);
+    if (linkJump) {
+      if (moved) linkJump.routed(commit.destinationAnchor);
+      else linkJump.flush();
+    }
+    if (moved) {
       const text = `${linkText} · moved to ${commit.name || routeGate.name || "destination"}`;
       if (source && source.reviewOrigin) {
         this.settleLinkReviewOrigin(source, {

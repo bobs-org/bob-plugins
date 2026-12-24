@@ -19447,6 +19447,59 @@ function recordVimJumpTransition(state, origin, destination) {
   return recordVimJumpLocation(state, normalizedDestination);
 }
 
+// The answer half of a jump origin or context: `stay` is the cursor a settle
+// left behind while its task moved to the origin, and `answered` is the row's
+// pre-write `{ path, line }`. Returns only the parts that are present.
+function vimJumpAnswerDetour(value) {
+  const stay = cloneVimJumpLocation(value && value.stay);
+  if (!stay) {
+    return {};
+  }
+
+  const answered = cloneVimJumpLocation(
+    value.answered && { ...value.answered, ch: 0 },
+  );
+  return {
+    stay: Object.freeze(stay),
+    ...(answered ? { answered: Object.freeze(answered) } : {}),
+  };
+}
+
+// A settled answer leaves `task → stay cursor` at the history tip. Once the
+// walk lands elsewhere the stay cursor is a row nobody chose, so drop it and
+// let the landing follow the task directly. The entry before the task goes too
+// when it is this answer's own walk landing, which now names a stale line.
+// Anything but that exact pair at the tip leaves history alone.
+function collapseVimJumpAnswerDetour(state, context) {
+  const { stay, answered } = vimJumpAnswerDetour(context);
+  const tip = getVimJumpCurrentIndex(state);
+  if (
+    !stay ||
+    tip < 1 ||
+    tip !== state.entries.length - 1 ||
+    !vimJumpLocationsEqual(state.entries[tip], stay) ||
+    !vimJumpLocationsEqual(state.entries[tip - 1], context.origin)
+  ) {
+    return false;
+  }
+
+  const discarded = state.entries.splice(tip, 1);
+  const landing = state.entries[tip - 2];
+  if (
+    answered &&
+    landing &&
+    landing.path === answered.path &&
+    landing.line === answered.line
+  ) {
+    discarded.push(...state.entries.splice(tip - 2, 1));
+  }
+  for (const entry of discarded) {
+    releaseVimJumpBookmark(entry);
+  }
+  state.index = state.entries.length - 1;
+  return true;
+}
+
 function refreshVimJumpCurrentLocation(state, liveLocation) {
   if (!state || !Array.isArray(state.entries) || state.entries.length === 0) {
     return false;
@@ -66145,6 +66198,21 @@ function formatInboxRouteTaskSubtitle(options = {}) {
   return `${head} · then ${formatInboxRouteActionLabel(options.actionLabel)}`;
 }
 
+// The first routed task's settled place in its new note, as a frozen
+// `{ path, line, blockId, text }` with a one-based `line`, or null.
+function inboxRouteDestinationAnchor(result) {
+  const anchor = result && result.destinationAnchor;
+  if (!anchor || typeof anchor.path !== "string" || !Number.isInteger(anchor.line)) {
+    return null;
+  }
+  return Object.freeze({
+    path: anchor.path,
+    line: anchor.line,
+    blockId: anchor.blockId || null,
+    text: String(anchor.text || ""),
+  });
+}
+
 // nav `inboxRoute` v1 (`docs/task-dependencies.md` §9, additive): the
 // inbox-routing contract for Space and Ctrl+Shift+Enter gates.
 // `api.version` stays 3; consumers feature-detect
@@ -66222,6 +66290,7 @@ function createInboxRouteApi(plugin) {
               handledRefs: Object.freeze(
                 Array.isArray(result.handledRefs) ? result.handledRefs : [],
               ),
+              destinationAnchor: inboxRouteDestinationAnchor(result),
               reason: null,
             });
           }
@@ -118596,6 +118665,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
     // swallows double presses while an answer is in flight or settling.
     this.reviewLandingEpoch = 0;
     this.reviewGestureSeq = 0;
+    this.reviewAnswerJump = null;
     this.reviewWalkLock = null;
     this.reviewWalkLockKind = null;
     this.successorPickerUnavailable = false;
@@ -123602,6 +123672,11 @@ class BobNavigationHotkeysChecklistWalkMixin {
         todayText,
       });
     }
+    // The close may settle the chore away from its line. Forget any earlier
+    // jump first, so only this completion's own move can start the landing.
+    this.reviewAnswerJump = null;
+    const preClose = getEditorCursor(cm);
+    const answeredLine = preClose ? preClose.line : entry.line - 1;
     let result;
     try {
       result = Number(cycler.version) >= 6
@@ -123696,8 +123771,12 @@ class BobNavigationHotkeysChecklistWalkMixin {
       "checklist",
       [{ key: entryKey, text: entry.originalMarkdown, tier }],
     );
-    // The pre-landing cursor for the `<C-o>` jump record: the completed row.
-    const jumpOrigin = {
+    // The pre-landing location for the `<C-o>` jump record: the completed row,
+    // wherever its settle left it.
+    const jumpOrigin = this.reviewAnswerJumpOrigin(
+      Math.floor(numericOrDefault(this.reviewGestureSeq, 0)),
+      { path: filePath, line: answeredLine },
+    ) || {
       path: filePath,
       line: Number.isInteger(entry.line) ? entry.line - 1 : 0,
       ch: 0,
@@ -124533,6 +124612,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         notice || (kind === "complete" ? `✓ Done · ${origin.taskText || "task"}` : "");
       const tailed = await this.advanceReviewWalkAfterAnswer({
         anchor,
+        answer: { seq: origin.seq, path: origin.path, line: origin.line },
         preamble,
         originTier: tier || null,
         stopBeforeChecklist: kind === "complete",
@@ -124672,7 +124752,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         return { advanced: false, stopped: true };
       }
       let landed = await this.landOnReviewQueueEntry(plan.entry, {
-        jumpOrigin: this.getReviewWalkOriginCursor(),
+        jumpOrigin: this.reviewAnswerLandingOrigin(settings.answer),
       });
       if (!landed.ok && landed.stale) {
         queue = this.readFreshnessQueue(api);
@@ -124690,7 +124770,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
           return { advanced: false, stopped: true };
         }
         landed = await this.landOnReviewQueueEntry(plan.entry, {
-          jumpOrigin: this.getReviewWalkOriginCursor(),
+          jumpOrigin: this.reviewAnswerLandingOrigin(settings.answer),
         });
       }
       if (!landed.ok) {
@@ -125265,6 +125345,62 @@ class BobNavigationHotkeysReviewAnswersMixin {
     } catch (error) {
       return Object.freeze({ day: "", inFlight: false, refs: Object.freeze([]) });
     }
+  }
+}
+// ---- src/536d-plugin-review-answer-jump.js ----
+// Where a review answer left its task (`docs/freshness.md` §6). A settle can
+// move the answered task while the cursor stays on its old physical line, and
+// the writer records that as one `task → stay cursor` jump. The walk landing
+// that follows must start at the task, not at the unrelated row now under the
+// cursor, or the first `<C-o>` misses it. Nothing here throws.
+class BobNavigationHotkeysReviewAnswerJumpMixin {
+  // Called by `recordJump` after a successful record only. The gesture
+  // sequence ties the jump to one answer, so an earlier jump is never reused.
+  noteReviewAnswerJump(from, to) {
+    try {
+      const origin = normalizeVimJumpLocation(from);
+      const stay = normalizeVimJumpLocation(to);
+      this.reviewAnswerJump =
+        origin && stay
+          ? Object.freeze({
+              seq: Math.floor(numericOrDefault(this.reviewGestureSeq, 0)),
+              from: Object.freeze(origin),
+              to: Object.freeze(stay),
+            })
+          : null;
+    } catch (error) {
+      this.reviewAnswerJump = null;
+    }
+  }
+
+  // The settled task's location for answer `seq`, carrying the stay cursor as
+  // `stay`, or null when this answer moved nothing or the cursor has left the
+  // stay line since. `answered` is the row's pre-write `{ path, line }`; the
+  // landing uses it to drop the walk entry that now points at a stale line.
+  reviewAnswerJumpOrigin(seq, answered = null) {
+    try {
+      const noted = this.reviewAnswerJump;
+      if (!noted || !Number.isInteger(seq) || noted.seq !== seq) {
+        return null;
+      }
+      const live = this.getReviewWalkOriginCursor();
+      if (!live || live.path !== noted.to.path || live.line !== noted.to.line) {
+        return null;
+      }
+      return { ...noted.from, stay: noted.to, answered };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Jump origin for an advance landing: the settled task, else the live
+  // cursor. `answer` is `{ seq, path, line }`; callers without one keep the
+  // live cursor.
+  reviewAnswerLandingOrigin(answer) {
+    return (
+      (answer && this.reviewAnswerJumpOrigin(answer.seq, answer)) ||
+      this.getReviewWalkOriginCursor()
+    );
   }
 }
 // ---- src/537-plugin-review-move-park.js ----
@@ -149369,7 +149505,9 @@ class BobNavigationHotkeysVimJumpMixin {
   recordJump(from, to) {
     try {
       this.ensureVimJumpHistory();
-      return recordVimJumpTransition(this.vimJumpHistory, from, to) === true;
+      const recorded = recordVimJumpTransition(this.vimJumpHistory, from, to) === true;
+      if (recorded) this.noteReviewAnswerJump(from, to);
+      return recorded;
     } catch (error) {
       return false;
     }
@@ -150020,6 +150158,7 @@ class BobNavigationHotkeysLeafMixin {
     return Object.freeze({
       origin: Object.freeze({ ...normalized }),
       token,
+      ...vimJumpAnswerDetour(origin),
     });
   }
 
@@ -150060,6 +150199,7 @@ class BobNavigationHotkeysLeafMixin {
       }
 
       this.ensureVimJumpHistory();
+      collapseVimJumpAnswerDetour(this.vimJumpHistory, jumpContext);
       const recorded = recordVimJumpTransition(
         this.vimJumpHistory,
         normalizedOrigin,
@@ -174664,6 +174804,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysChecklistWalkMixin,
   BobNavigationHotkeysReviewAdvanceMixin,
   BobNavigationHotkeysReviewAnswersMixin,
+  BobNavigationHotkeysReviewAnswerJumpMixin,
   BobNavigationHotkeysReviewDueRowMixin,
   BobNavigationHotkeysReviewWalkFollowMixin,
   BobNavigationHotkeysWalkLandingMixin,
@@ -183444,4 +183585,11 @@ Object.assign(module.exports.helpers, {
   relationLabelLineTwo,
   relationLabelRowMeaning,
   relationLabelStillUndescribedCopy,
+});
+// ---- src/766-review-answer-jump-exports.js ----
+// Review-answer jump history helpers. Sibling fragment so
+// `700-exports.js` stays within the 1000-line ceiling.
+Object.assign(module.exports.helpers, {
+  collapseVimJumpAnswerDetour,
+  vimJumpAnswerDetour,
 });

@@ -37,6 +37,8 @@ class BlockIdPromptTargetPlansAndRewritesMixin {
   // instead of guessing. When taskSettle v1 is present, the post-gesture
   // contents are settled in that same editor transaction or vault write;
   // missing, old, or throwing providers keep the pre-settle gesture write.
+  // `options.onSettled` sees only a settle in `source.editor`: a background
+  // pane does not hold the cursor, so it must never record a jump.
   async applyTargetTaskPlan(file, source, plan, expectedContent, options = {}) {
     const noticePrefix = options.noticePrefix || "Task link stopped";
     const quiet = options.quiet === true;
@@ -75,7 +77,7 @@ class BlockIdPromptTargetPlansAndRewritesMixin {
     const today = taskSettleTodayText(this.now());
 
     if (file.path === source.sourcePath) {
-      if (applySettledGestureToEditor(this, source.editor, file.path, content, plan.content, identity)) {
+      if (applySettledGestureToEditor(this, source.editor, file.path, content, plan.content, identity, options.onSettled)) {
         return true;
       }
       if (!applyTaskPlanToEditor(this, source.editor, content, plan)) {

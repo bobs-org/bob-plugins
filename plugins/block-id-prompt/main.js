@@ -18388,6 +18388,7 @@ class BlockIdPromptPomodoroLinksMixin {
       return false;
     }
     attachPomodoroLinkThemeOutcome(plan, themeWrite);
+    const linkJump = createPomodoroLinkJump(this, source, routeGate);
 
     if (sameNote) {
       const allEdits = [...plan.edits, ...pomodoroPlan.edits];
@@ -18408,15 +18409,10 @@ class BlockIdPromptPomodoroLinksMixin {
           taskContent,
           postGesture,
           planTaskIdentityFromPlan(plan),
+          linkJump.onSettled,
         )
       ) {
-        return this.finishPomodoroLinkWithInboxRoute(
-          source,
-          plan,
-          pomodoroPlan,
-          routeGate,
-          id,
-        );
+        return this.finishPomodoroLinkWithInboxRoute(source, plan, pomodoroPlan, routeGate, id, linkJump);
       }
 
       this.suppressEditorScans();
@@ -18429,35 +18425,25 @@ class BlockIdPromptPomodoroLinksMixin {
         );
       }
 
-      return this.finishPomodoroLinkWithInboxRoute(
-        source,
-        plan,
-        pomodoroPlan,
-        routeGate,
-        id,
-      );
+      return this.finishPomodoroLinkWithInboxRoute(source, plan, pomodoroPlan, routeGate, id, linkJump);
     }
 
     if (plan.hasChanges) {
-      if (!(await this.applyTargetTaskPlan(taskFile, source, plan, taskContent))) {
+      const { onSettled } = linkJump;
+      if (!(await this.applyTargetTaskPlan(taskFile, source, plan, taskContent, { onSettled }))) {
         return false;
       }
     }
 
     if (pomodoroPlan.hasChanges) {
       if (!(await this.applyTargetTaskPlan(dailyFile, source, pomodoroPlan, dailyContent))) {
+        linkJump.flush();
         this.reportPomodoroLinkPartialFailure(plan, isNewId, dailyFile.path);
         return false;
       }
     }
 
-    return this.finishPomodoroLinkWithInboxRoute(
-      source,
-      plan,
-      pomodoroPlan,
-      routeGate,
-      id,
-    );
+    return this.finishPomodoroLinkWithInboxRoute(source, plan, pomodoroPlan, routeGate, id, linkJump);
   }
 
   // Lane-preserving unlink: remove the task's links under today's open
@@ -19425,13 +19411,16 @@ class BlockIdPromptPomodoroInboxRouteMixin {
   // Post-write finish for a routed link: one composed toast
   // (`<link text> · moved to <dest>`) continued with a `route` walk
   // outcome when the move committed, otherwise today's outcome plus the
-  // partial notice. Returns true like today's link success.
+  // partial notice. `linkJump` records the attempt's Ctrl+O jump before the
+  // walk continues: the task's new note after a move, else its inbox line.
+  // Returns true like today's link success.
   async finishPomodoroLinkWithInboxRoute(
     source,
     plan,
     pomodoroPlan,
     routeGate,
     blockId,
+    linkJump = null,
   ) {
     if (!routeGate || routeGate.kind !== "move") {
       this.reportPomodoroLinkOutcomeOrContinue(source, plan, pomodoroPlan);
@@ -19451,7 +19440,12 @@ class BlockIdPromptPomodoroInboxRouteMixin {
     const commit = await this.commitPomodoroToggleInboxRoute(source, routeGate.path, [
       { line: source.line, raw: source.task.rawLine, blockId },
     ]);
-    if (commit && commit.ok === true) {
+    const moved = Boolean(commit && commit.ok === true);
+    if (linkJump) {
+      if (moved) linkJump.routed(commit.destinationAnchor);
+      else linkJump.flush();
+    }
+    if (moved) {
       const text = `${linkText} · moved to ${commit.name || routeGate.name || "destination"}`;
       if (source && source.reviewOrigin) {
         this.settleLinkReviewOrigin(source, {
@@ -22783,6 +22777,8 @@ class BlockIdPromptTargetPlansAndRewritesMixin {
   // instead of guessing. When taskSettle v1 is present, the post-gesture
   // contents are settled in that same editor transaction or vault write;
   // missing, old, or throwing providers keep the pre-settle gesture write.
+  // `options.onSettled` sees only a settle in `source.editor`: a background
+  // pane does not hold the cursor, so it must never record a jump.
   async applyTargetTaskPlan(file, source, plan, expectedContent, options = {}) {
     const noticePrefix = options.noticePrefix || "Task link stopped";
     const quiet = options.quiet === true;
@@ -22821,7 +22817,7 @@ class BlockIdPromptTargetPlansAndRewritesMixin {
     const today = taskSettleTodayText(this.now());
 
     if (file.path === source.sourcePath) {
-      if (applySettledGestureToEditor(this, source.editor, file.path, content, plan.content, identity)) {
+      if (applySettledGestureToEditor(this, source.editor, file.path, content, plan.content, identity, options.onSettled)) {
         return true;
       }
       if (!applyTaskPlanToEditor(this, source.editor, content, plan)) {
@@ -23280,7 +23276,73 @@ function planTaskIdentityFromPlan(plan) {
   return identity;
 }
 
-function applySettledGestureToEditor(plugin, editor, path, expected, contents, identity) {
+// Record one Ctrl+O jump through nav's additive `api.recordJump(from, to)`.
+// Both ends are zero-based `{ path, line, ch }`. Missing, older, or throwing
+// navs record nothing.
+function recordNavJump(app, from, to) {
+  try {
+    if (!from || !to) return false;
+    const nav = app && app.plugins && app.plugins.plugins
+      ? app.plugins.plugins["bob-navigation-hotkeys"]
+      : null;
+    const api = nav && nav.api;
+    if (!api || typeof api.recordJump !== "function") return false;
+    return api.recordJump(from, to) === true;
+  } catch (_error) {
+    return false;
+  }
+}
+
+function navJumpPosition(path, position) {
+  if (!path || !position || !Number.isInteger(position.line) || position.line < 0) return null;
+  return { path, line: position.line, ch: Number.isInteger(position.ch) ? position.ch : 0 };
+}
+
+// The jump a settle asks its consumer to record: from the moved task to the
+// cursor that stayed behind. Null when the task did not move out from under it.
+function settledTaskJump(path, result) {
+  const target = result && result.jumpTarget;
+  const from = target ? navJumpPosition(target.path || path, target) : null;
+  const to = navJumpPosition(path, result && result.cursor);
+  return from && to ? { from, to } : null;
+}
+
+// One link attempt's Ctrl+O jump, recorded at most once. `onSettled` takes the
+// task write's settle result and records it straight away, unless an inbox
+// route is about to move the task again; then the jump waits for `flush` (the
+// task stayed in the inbox) or `routed` (it now lives in the destination).
+function createPomodoroLinkJump(plugin, source, routeGate) {
+  const moves = Boolean(routeGate && routeGate.kind === "move");
+  let pending = null;
+  const flush = () => {
+    const jump = pending;
+    pending = null;
+    return jump ? recordNavJump(plugin.app, jump.from, jump.to) : false;
+  };
+  return {
+    flush,
+    onSettled(result) {
+      pending = settledTaskJump(source.sourcePath, result);
+      if (!moves) flush();
+    },
+    // `anchor` is nav's one-based `destinationAnchor`. The move can shift the
+    // inbox cursor again, so the stay end is read now, not from the settle.
+    routed(anchor) {
+      pending = null;
+      if (!anchor || !Number.isInteger(anchor.line)) return false;
+      const { editor } = source;
+      const cursor = editor && typeof editor.getCursor === "function" ? editor.getCursor() : null;
+      return recordNavJump(
+        plugin.app,
+        navJumpPosition(anchor.path || routeGate.path, { line: anchor.line - 1, ch: 0 }),
+        navJumpPosition(source.sourcePath, cursor),
+      );
+    },
+  };
+}
+
+// `onSettled` observes the applied result; its errors never undo the write.
+function applySettledGestureToEditor(plugin, editor, path, expected, contents, identity, onSettled) {
   const settle = lookupTaskSettle(plugin && plugin.app);
   if (!settle || typeof settle.applyToEditor !== "function") return false;
   try {
@@ -23292,7 +23354,15 @@ function applySettledGestureToEditor(plugin, editor, path, expected, contents, i
     };
     if (identity) options.identity = identity;
     const result = settle.applyToEditor(editor, path, options);
-    return Boolean(result && result.applied);
+    if (!result || !result.applied) return false;
+    if (typeof onSettled === "function") {
+      try {
+        onSettled(result);
+      } catch (_error) {
+        // The write landed; falling through would apply it twice.
+      }
+    }
+    return true;
   } catch (_error) {
     return false;
   }
@@ -25505,6 +25575,9 @@ module.exports.helpers = {
   taskWikilinkNamingPlanForContent,
   applyTaskPlanToEditor,
   applySettledGestureToEditor,
+  createPomodoroLinkJump,
+  recordNavJump,
+  settledTaskJump,
   flushTaskSettlePending,
   lookupTaskSettle,
   planTaskIdentityFromPlan,

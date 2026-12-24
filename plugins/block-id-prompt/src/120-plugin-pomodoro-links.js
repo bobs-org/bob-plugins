@@ -731,6 +731,7 @@ class BlockIdPromptPomodoroLinksMixin {
       return false;
     }
     attachPomodoroLinkThemeOutcome(plan, themeWrite);
+    const linkJump = createPomodoroLinkJump(this, source, routeGate);
 
     if (sameNote) {
       const allEdits = [...plan.edits, ...pomodoroPlan.edits];
@@ -751,15 +752,10 @@ class BlockIdPromptPomodoroLinksMixin {
           taskContent,
           postGesture,
           planTaskIdentityFromPlan(plan),
+          linkJump.onSettled,
         )
       ) {
-        return this.finishPomodoroLinkWithInboxRoute(
-          source,
-          plan,
-          pomodoroPlan,
-          routeGate,
-          id,
-        );
+        return this.finishPomodoroLinkWithInboxRoute(source, plan, pomodoroPlan, routeGate, id, linkJump);
       }
 
       this.suppressEditorScans();
@@ -772,35 +768,25 @@ class BlockIdPromptPomodoroLinksMixin {
         );
       }
 
-      return this.finishPomodoroLinkWithInboxRoute(
-        source,
-        plan,
-        pomodoroPlan,
-        routeGate,
-        id,
-      );
+      return this.finishPomodoroLinkWithInboxRoute(source, plan, pomodoroPlan, routeGate, id, linkJump);
     }
 
     if (plan.hasChanges) {
-      if (!(await this.applyTargetTaskPlan(taskFile, source, plan, taskContent))) {
+      const { onSettled } = linkJump;
+      if (!(await this.applyTargetTaskPlan(taskFile, source, plan, taskContent, { onSettled }))) {
         return false;
       }
     }
 
     if (pomodoroPlan.hasChanges) {
       if (!(await this.applyTargetTaskPlan(dailyFile, source, pomodoroPlan, dailyContent))) {
+        linkJump.flush();
         this.reportPomodoroLinkPartialFailure(plan, isNewId, dailyFile.path);
         return false;
       }
     }
 
-    return this.finishPomodoroLinkWithInboxRoute(
-      source,
-      plan,
-      pomodoroPlan,
-      routeGate,
-      id,
-    );
+    return this.finishPomodoroLinkWithInboxRoute(source, plan, pomodoroPlan, routeGate, id, linkJump);
   }
 
   // Lane-preserving unlink: remove the task's links under today's open

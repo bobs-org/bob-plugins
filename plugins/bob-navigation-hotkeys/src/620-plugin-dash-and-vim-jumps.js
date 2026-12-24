@@ -349,7 +349,9 @@ class BobNavigationHotkeysVimJumpMixin {
   recordJump(from, to) {
     try {
       this.ensureVimJumpHistory();
-      return recordVimJumpTransition(this.vimJumpHistory, from, to) === true;
+      const recorded = recordVimJumpTransition(this.vimJumpHistory, from, to) === true;
+      if (recorded) this.noteReviewAnswerJump(from, to);
+      return recorded;
     } catch (error) {
       return false;
     }

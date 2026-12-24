@@ -558,6 +558,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         notice || (kind === "complete" ? `✓ Done · ${origin.taskText || "task"}` : "");
       const tailed = await this.advanceReviewWalkAfterAnswer({
         anchor,
+        answer: { seq: origin.seq, path: origin.path, line: origin.line },
         preamble,
         originTier: tier || null,
         stopBeforeChecklist: kind === "complete",
@@ -697,7 +698,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         return { advanced: false, stopped: true };
       }
       let landed = await this.landOnReviewQueueEntry(plan.entry, {
-        jumpOrigin: this.getReviewWalkOriginCursor(),
+        jumpOrigin: this.reviewAnswerLandingOrigin(settings.answer),
       });
       if (!landed.ok && landed.stale) {
         queue = this.readFreshnessQueue(api);
@@ -715,7 +716,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
           return { advanced: false, stopped: true };
         }
         landed = await this.landOnReviewQueueEntry(plan.entry, {
-          jumpOrigin: this.getReviewWalkOriginCursor(),
+          jumpOrigin: this.reviewAnswerLandingOrigin(settings.answer),
         });
       }
       if (!landed.ok) {

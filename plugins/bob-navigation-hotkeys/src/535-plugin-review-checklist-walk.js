@@ -279,6 +279,11 @@ class BobNavigationHotkeysChecklistWalkMixin {
         todayText,
       });
     }
+    // The close may settle the chore away from its line. Forget any earlier
+    // jump first, so only this completion's own move can start the landing.
+    this.reviewAnswerJump = null;
+    const preClose = getEditorCursor(cm);
+    const answeredLine = preClose ? preClose.line : entry.line - 1;
     let result;
     try {
       result = Number(cycler.version) >= 6
@@ -373,8 +378,12 @@ class BobNavigationHotkeysChecklistWalkMixin {
       "checklist",
       [{ key: entryKey, text: entry.originalMarkdown, tier }],
     );
-    // The pre-landing cursor for the `<C-o>` jump record: the completed row.
-    const jumpOrigin = {
+    // The pre-landing location for the `<C-o>` jump record: the completed row,
+    // wherever its settle left it.
+    const jumpOrigin = this.reviewAnswerJumpOrigin(
+      Math.floor(numericOrDefault(this.reviewGestureSeq, 0)),
+      { path: filePath, line: answeredLine },
+    ) || {
       path: filePath,
       line: Number.isInteger(entry.line) ? entry.line - 1 : 0,
       ch: 0,

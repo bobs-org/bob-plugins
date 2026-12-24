@@ -378,6 +378,21 @@ function formatInboxRouteTaskSubtitle(options = {}) {
   return `${head} · then ${formatInboxRouteActionLabel(options.actionLabel)}`;
 }
 
+// The first routed task's settled place in its new note, as a frozen
+// `{ path, line, blockId, text }` with a one-based `line`, or null.
+function inboxRouteDestinationAnchor(result) {
+  const anchor = result && result.destinationAnchor;
+  if (!anchor || typeof anchor.path !== "string" || !Number.isInteger(anchor.line)) {
+    return null;
+  }
+  return Object.freeze({
+    path: anchor.path,
+    line: anchor.line,
+    blockId: anchor.blockId || null,
+    text: String(anchor.text || ""),
+  });
+}
+
 // nav `inboxRoute` v1 (`docs/task-dependencies.md` §9, additive): the
 // inbox-routing contract for Space and Ctrl+Shift+Enter gates.
 // `api.version` stays 3; consumers feature-detect
@@ -455,6 +470,7 @@ function createInboxRouteApi(plugin) {
               handledRefs: Object.freeze(
                 Array.isArray(result.handledRefs) ? result.handledRefs : [],
               ),
+              destinationAnchor: inboxRouteDestinationAnchor(result),
               reason: null,
             });
           }

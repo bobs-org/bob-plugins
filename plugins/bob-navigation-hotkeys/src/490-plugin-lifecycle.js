@@ -738,6 +738,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
     // swallows double presses while an answer is in flight or settling.
     this.reviewLandingEpoch = 0;
     this.reviewGestureSeq = 0;
+    this.reviewAnswerJump = null;
     this.reviewWalkLock = null;
     this.reviewWalkLockKind = null;
     this.successorPickerUnavailable = false;

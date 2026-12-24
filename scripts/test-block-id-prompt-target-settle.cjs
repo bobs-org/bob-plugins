@@ -401,3 +401,121 @@ test("flushTaskSettlePending degrades when the provider is missing or throws", (
   });
   assert.equal(plugin.flushTaskSettlePending()[0].generation, 4);
 });
+
+// --- Ctrl+O jump to the linked task ------------------------------------------
+
+const JUMP_FROM = { path: "Tasks.md", line: 9, ch: 4 };
+const JUMP_TO = { path: "Tasks.md", line: 0, ch: 4 };
+
+// A provider whose settle moves the task to line 9 and leaves the cursor at 0.
+function installMovingSettle(plugin, overrides = {}) {
+  const calls = [];
+  installTaskSettle(plugin, {
+    applyToEditor(target, path, options) {
+      calls.push(path);
+      replaceWhole(target, options.contents);
+      return {
+        applied: true,
+        jumpTarget: { ...JUMP_FROM, path, blockId: "ship", text: NEXT },
+        cursor: { line: 0, ch: 4 },
+        ...overrides,
+      };
+    },
+    settleNote: ({ contents }) => ({ contents }),
+  });
+  return calls;
+}
+
+function installNavJumps(plugin, recordJump) {
+  const jumps = [];
+  plugin.app.plugins.plugins["bob-navigation-hotkeys"] = {
+    api: { version: 3, recordJump: recordJump || ((from, to) => { jumps.push({ from, to }); return true; }) },
+  };
+  return jumps;
+}
+
+function separateNoteLink() {
+  const h = createTaskModeHarness({ taskContent: READY, dailyContent: "## Pomodoros\n- [ ] Current (10:00-10:25)" });
+  h.plugin.app.plugins = { plugins: {} };
+  return { ...h, run: () => h.plugin.completePomodoroTaskLink(sourceForPomodoroLink(h.editor, "Tasks.md", 0), "ship") };
+}
+
+test("a separate-note link records one jump from the moved task to the stay cursor", async () => {
+  const h = separateNoteLink();
+  const applied = installMovingSettle(h.plugin);
+  const jumps = installNavJumps(h.plugin);
+  assert.equal(await h.run(), true);
+  assert.deepEqual(applied, ["Tasks.md"], "the daily write settles its closed note");
+  assert.deepEqual(jumps, [{ from: JUMP_FROM, to: JUMP_TO }]);
+  assert.equal(h.writes.length, 1);
+});
+
+test("a same-note link records one jump for its one combined write", async () => {
+  resetNotices();
+  const editor = createEditor(`${READY}\n## Pomodoros\n- [ ] Current (10:00-10:25)`);
+  const plugin = new Plugin();
+  plugin.now = () => TODAY;
+  plugin.app = { plugins: { plugins: {} }, vault: {} };
+  plugin.resolveTodayDailyFile = () => ({ path: "Daily.md" });
+  plugin.resolveTaskFile = () => ({ path: "Daily.md" });
+  plugin.resolveReferenceDestination = () => ({ path: "Daily.md" });
+  plugin.suppressEditorScans = () => {};
+  const applied = installMovingSettle(plugin);
+  const jumps = installNavJumps(plugin);
+  assert.equal(await plugin.completePomodoroTaskLink(sourceForPomodoroLink(editor, "Daily.md", 0), "ship"), true);
+  assert.deepEqual(applied, ["Daily.md"]);
+  assert.deepEqual(jumps, [{ from: { ...JUMP_FROM, path: "Daily.md" }, to: { ...JUMP_TO, path: "Daily.md" } }]);
+});
+
+for (const [name, overrides] of [
+  ["did not move the task", { jumpTarget: null }],
+  ["reports no stay cursor", { cursor: null }],
+]) {
+  test(`a settle that ${name} records no jump`, async () => {
+    const h = separateNoteLink();
+    installMovingSettle(h.plugin, overrides);
+    const jumps = installNavJumps(h.plugin);
+    assert.equal(await h.run(), true);
+    assert.deepEqual(jumps, []);
+  });
+}
+
+test("a missing, old, or throwing nav still links exactly once", async () => {
+  for (const mode of ["missing", "old", "throwing"]) {
+    const h = separateNoteLink();
+    const applied = installMovingSettle(h.plugin);
+    let attempts = 0;
+    if (mode === "old") h.plugin.app.plugins.plugins["bob-navigation-hotkeys"] = { api: { version: 3 } };
+    if (mode === "throwing") {
+      installNavJumps(h.plugin, () => { attempts += 1; throw new Error("history exploded"); });
+    }
+    assert.equal(await h.run(), true, mode);
+    assert.equal(attempts, mode === "throwing" ? 1 : 0);
+    assert.deepEqual(applied, ["Tasks.md"], `${mode}: one task write`);
+    assert.equal(h.editor.getValue().match(/\^ship/g).length, 1, mode);
+    assert.equal(h.writes.length, 1, `${mode}: one daily write`);
+  }
+});
+
+test("a throwing settle observer never replays the write", () => {
+  const { plugin, editor } = makeOpenPlugin(READY, { sameNote: true });
+  const applied = installMovingSettle(plugin);
+  const wrote = helpers.applySettledGestureToEditor(plugin, editor, "Tasks.md", READY, NEXT, null, () => {
+    throw new Error("observer exploded");
+  });
+  assert.equal(wrote, true);
+  assert.deepEqual(applied, ["Tasks.md"]);
+});
+
+test("only a settle in the source editor reaches the observer", async () => {
+  const plan = activationPlan(READY);
+  for (const sameNote of [true, false]) {
+    const { plugin, file, source, editor } = makeOpenPlugin(READY, { sameNote });
+    installMovingSettle(plugin);
+    const seen = [];
+    const options = { onSettled: (result) => seen.push(result) };
+    assert.equal(await plugin.applyTargetTaskPlan(file, source, plan, READY, options), true);
+    assert.equal(editor.getValue(), NEXT);
+    assert.equal(seen.length, sameNote ? 1 : 0, sameNote ? "source editor" : "background pane");
+  }
+});

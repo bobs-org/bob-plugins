@@ -357,6 +357,79 @@ test("history retains at most 100 locations and refreshes the live tip", () => {
   assert.equal(helpers.refreshVimJumpCurrentLocation(tip, { path: "B.md", line: 9, ch: 3 }), false);
 });
 
+const at = (line, path = "A.md", ch = 0) => ({ path, line, ch });
+function historyOf(...entries) {
+  const state = helpers.createVimJumpHistory();
+  for (const entry of entries) assert.equal(helpers.recordVimJumpLocation(state, entry), true);
+  return state;
+}
+const lines = (state) => state.entries.map((entry) => `${entry.path}:${entry.line}`);
+
+test("an answer detour collapses only as the exact pair at the tip", () => {
+  const context = { origin: at(22), stay: at(6, "A.md", 3), answered: at(6) };
+  const collapse = (state) => helpers.collapseVimJumpAnswerDetour(state, context);
+
+  // The stale walk landing goes with it; earlier history stays.
+  const walked = historyOf(at(1), at(6), at(22), at(6, "A.md", 3));
+  const cleared = [];
+  for (const [index, entry] of walked.entries.entries()) entry.bookmark = { clear: () => cleared.push(index) };
+  assert.equal(collapse(walked), true);
+  assert.deepEqual(lines(walked), ["A.md:1", "A.md:22"]);
+  assert.equal(walked.index, 1);
+  assert.deepEqual(cleared.sort(), [1, 3], "discarded bookmarks are released, kept ones are not");
+
+  // An unrelated entry before the task is not this answer's landing.
+  for (const before of [at(5), at(6, "B.md")]) {
+    const unrelated = historyOf(at(1), before, at(22), at(6, "A.md", 3));
+    assert.equal(collapse(unrelated), true);
+    assert.deepEqual(lines(unrelated), ["A.md:1", `${before.path}:${before.line}`, "A.md:22"]);
+    assert.equal(unrelated.index, 2);
+  }
+  const bare = historyOf(at(22), at(6, "A.md", 3));
+  assert.equal(collapse(bare), true);
+  assert.deepEqual(lines(bare), ["A.md:22"]);
+  assert.equal(bare.index, 0);
+
+  // Anything else leaves history alone.
+  const moved = historyOf(at(1), at(22), at(6, "A.md", 3), at(9));
+  const elsewhere = historyOf(at(1), at(21), at(6, "A.md", 3));
+  const column = historyOf(at(1), at(22), at(6, "A.md", 4));
+  const traversed = historyOf(at(1), at(22), at(6, "A.md", 3), at(9));
+  traversed.index = 2;
+  for (const state of [moved, elsewhere, column, traversed, historyOf(at(6, "A.md", 3)), helpers.createVimJumpHistory()]) {
+    const before = JSON.stringify(state);
+    assert.equal(collapse(state), false);
+    assert.equal(JSON.stringify(state), before);
+  }
+  const plain = historyOf(at(22), at(6));
+  assert.equal(helpers.collapseVimJumpAnswerDetour(plain, { origin: at(22) }), false, "a plain jump has no detour");
+});
+
+test("a landing that never records keeps the answer detour in history", async () => {
+  const { plugin, workspace } = makePluginWithFiles({
+    files: ["A.md", "B.md"], activePath: "A.md", activeCursor: { line: 1, ch: 0 },
+  });
+  const origin = { ...at(3), stay: at(1), answered: at(1) };
+  const seed = () => { plugin.vimJumpHistory = historyOf(at(0), at(1), at(3), at(1)); };
+  const recorded = ["A.md:0", "A.md:1", "A.md:3", "A.md:1"];
+
+  seed();
+  const stale = plugin.createVimJumpContextWithOrigin(origin);
+  plugin.vimJumpOperationToken += 1;
+  assert.equal(await plugin.enqueueVimJumpContextTransition(stale, at(2)), false);
+  assert.deepEqual(lines(plugin.vimJumpHistory), recorded, "a newer navigation wins");
+
+  const away = plugin.createVimJumpContextWithOrigin(origin);
+  workspace.__setActivePath("B.md");
+  assert.equal(await plugin.enqueueVimJumpContextTransition(away, at(2), { expectedPath: "A.md" }), false);
+  assert.deepEqual(lines(plugin.vimJumpHistory), recorded, "another note is active");
+
+  workspace.__setActivePath("A.md");
+  const landed = plugin.createVimJumpContextWithOrigin(origin);
+  assert.equal(await plugin.enqueueVimJumpContextTransition(landed, at(2), { expectedPath: "A.md" }), true);
+  assert.deepEqual(lines(plugin.vimJumpHistory), ["A.md:0", "A.md:3", "A.md:2"]);
+});
+
 test("rename updates paths and delete prunes without corrupting the index", () => {
   const state = helpers.createVimJumpHistory();
   helpers.recordVimJumpTransition(state, { path: "A.md", line: 0, ch: 0 }, { path: "B.md", line: 0, ch: 0 });

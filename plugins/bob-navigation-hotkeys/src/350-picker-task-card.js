@@ -316,6 +316,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     this.blocksStage = false;
     this.relationStage = false;
     this.pendingRelation = null;
+    if (this.relationLabelQuestion) this.dropRelationLabelQuestion();
     this.relationLabelTargets = null;
     this.relationLabelMode = null;
     this.consequenceStripEl = null;

@@ -2286,6 +2286,107 @@
   color: var(--text-muted);
 }
 
+/* Relation-label rows: facts on line one, the label's sentence on line two.
+   The inverse gives way first when a row is narrow, then the facts. */
+.bob-cnp-relation-label-title {
+  gap: var(--size-4-2);
+}
+
+.bob-cnp-relation-label-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bob-cnp-relation-label-inverse {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  text-overflow: ellipsis;
+}
+
+.bob-cnp-relation-label-facts {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--size-4-2);
+  min-width: 0;
+  margin-inline-start: auto;
+  overflow: hidden;
+}
+
+/* The ⇥ hint moves between rows, so it must not make its row taller. */
+.bob-cnp-relation-label-facts .bob-cnp-kbd {
+  padding-block: 0;
+}
+
+.bob-cnp-relation-label-badge {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.bob-cnp-relation-label-meaning.is-missing {
+  color: var(--text-faint);
+}
+
+.bob-cnp-relation-label-meaning.is-flagged {
+  color: var(--text-warning, var(--text-muted));
+}
+
+.modal.bob-relation-label-describe-modal {
+  height: auto;
+}
+
+/* The naming question borrows the picker's field and list. */
+.bob-cnp.is-relation-label-question .bob-cnp-search-icon,
+.bob-cnp.is-relation-label-question .bob-cnp-consequence-strip {
+  display: none;
+}
+
+.bob-cnp-relation-label-counter {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+
+.bob-cnp-relation-label-counter.is-long {
+  color: var(--text-warning, var(--text-muted));
+}
+
+.bob-cnp-relation-label-counter.is-over,
+.bob-cnp-relation-label-error {
+  color: var(--text-error);
+}
+
+.bob-cnp-relation-label-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  padding: 0 var(--size-4-4) var(--size-4-3);
+  font-size: var(--font-ui-small);
+}
+
+.bob-cnp-relation-label-closest-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-3);
+}
+
+.bob-cnp-relation-label-closest.is-clickable {
+  cursor: pointer;
+}
+
+.bob-cnp-relation-label-closest-meaning,
+.bob-cnp-relation-label-help {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
 .bob-cnp-relation-label-warning {
   color: var(--text-warning, var(--text-muted));
 }

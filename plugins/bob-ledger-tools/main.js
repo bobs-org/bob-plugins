@@ -57699,6 +57699,7 @@ class BobLedgerToolsRelationLabelsMixin {
       hiddenCount: () => plugin.relationLabelsHiddenCount(),
       standing: (label, options) => plugin.relationLabelsStanding(label, options),
       closest: (label) => plugin.relationLabelsClosest(label),
+      meaning: (label) => plugin.relationLabelMeaning(label),
       onChange: (listener) => plugin.onRelationLabelsChange(listener),
       hide: (label, options) => plugin.apiRelationLabelsHide(label, options),
       unhide: (label, options) => plugin.apiRelationLabelsUnhide(label, options),

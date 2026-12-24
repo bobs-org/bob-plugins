@@ -65,6 +65,8 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
             count: Math.max(0, Math.floor(numericOrDefault(row.count, 0))),
             hidden: row.hidden === true,
             inverse: typeof row.inverse === "string" ? row.inverse : null,
+            description: row.description,
+            undescribed: row.undescribed === true,
           }));
       }
       const index = api && api.relationIndex;
@@ -783,6 +785,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         label: labelValue,
         typed: !existing,
         existing: Boolean(existing),
+        ...(existing ? relationLabelRowMeaning(existing) : { naming: this.relationLabelNaming(typed) }),
         count: existing ? existing.count : 0,
         hidden,
         configuredCancel: existing && existing.configuredCancel === true,
@@ -818,7 +821,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       key: row.key,
       label: row.label,
       count: Math.max(0, Math.floor(numericOrDefault(row.count, 0))),
-      inverse: row.inverse || null,
+      ...relationLabelRowMeaning(row),
       hidden: row.hidden === true,
       ghost: row.ghost === true,
       configuredCancel: row.configuredCancel === true,
@@ -885,20 +888,11 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       event.stopPropagation();
       if (event.shiftKey === true) return true;
       if (this.opening) return true;
-      const selected = (this.visibleItems || [])[this.selectedIndex];
-      let index = this.selectedIndex;
-      if (!selected || selected.typed === true || selected.plain === true || this.selectedIndex === 0) {
-        const top = selected && selected.key === this.relationLabelTopMatchKey && selected.hidden !== true
-          ? 0
-          : (this.visibleItems || []).findIndex((row, rowIndex) =>
-            rowIndex > 0 && row && row.kind === "relation-label" && row.hidden !== true && row.ghost !== true,
-          );
-        if (top < 0) {
-          this.relationLabelTabNoMatch = true;
-          this.renderResults();
-          return true;
-        }
-        index = top;
+      const index = this.relationLabelTabIndex();
+      if (index < 0) {
+        this.relationLabelTabNoMatch = true;
+        this.renderResults();
+        return true;
       }
       this.relationLabelTabNoMatch = false;
       void this.openItemAtIndex(index);

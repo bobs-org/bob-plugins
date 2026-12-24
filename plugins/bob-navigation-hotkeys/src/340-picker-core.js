@@ -139,6 +139,12 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
     ) {
       return false;
     }
+    // The keydown also reaches the field unless it is stopped here, and would
+    // back out of the label list as well.
+    if (this.stage === "relation-label-question") {
+      this.handleRelationLabelQuestionKeydown(event);
+      return false;
+    }
     if (typeof pickerProseEscapeBackOut === "function" && pickerProseEscapeBackOut(this, event)) {
       try {
         if (event && typeof event.preventDefault === "function") event.preventDefault();

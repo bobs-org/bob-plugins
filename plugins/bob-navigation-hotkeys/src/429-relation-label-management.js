@@ -66,6 +66,7 @@ function formatRelationLabelRenamePreview(result) {
     merge: report.merge === true,
     stateNote: report.state && report.state.note ? String(report.state.note) : "",
     inverseNote: report.inverse && report.inverse.note ? String(report.inverse.note) : "",
+    descriptionNote: report.description_note ? String(report.description_note) : "",
     warnings: Array.isArray(report.warnings) ? report.warnings.map(String) : [],
   };
 }
@@ -81,6 +82,7 @@ function relationLabelRenamePreviewSignature(result) {
     counts: report.counts,
     state: report.state,
     inverse: report.inverse,
+    description_note: report.description_note,
     replacement: report.replacement,
     hide_replacement: report.hide_replacement,
   });
@@ -360,7 +362,7 @@ class RelationLabelRenameModal extends Modal {
       } catch (_mergeWarningError) {
         mergeWarning = "";
       }
-      for (const note of [summary.stateNote, summary.inverseNote, ...summary.warnings, successorWarning, mergeWarning].filter(Boolean)) {
+      for (const note of [summary.stateNote, summary.inverseNote, summary.descriptionNote, ...summary.warnings, successorWarning, mergeWarning].filter(Boolean)) {
         this.previewEl.createDiv({ cls: "bob-cnp-row-path", text: note });
       }
     } else if (!this.renameError) {
@@ -458,15 +460,16 @@ class RelationLabelActionModal extends FilteredPickerModal {
       items: [
         { key: "rename", title: `Rename ${label}`, meta: "Preview every changed note (r)" },
         { key: "visibility", title: `${hidden ? "Unhide" : "Hide"} ${label}`, meta: "Changes suggestions only (h)" },
+        { key: "describe", title: `Describe ${label}`, meta: "Say in one sentence what it means (d)" },
       ],
       title: label,
       headerIcon: "link-2",
       inputLabel: "Choose a relation-label action",
-      placeholder: "type to filter · r/h jump when empty",
+      placeholder: "type to filter · r/h/d jump when empty",
       resultsLabel: "Relation-label actions",
       emptyText: "No actions",
       footerHints: [
-        { keys: ["r", "h"], label: "Jump to action" },
+        { keys: ["r", "h", "d"], label: "Jump to action" },
         { keys: ["↵"], label: "Run" },
         { keys: ["esc"], label: "Back" },
       ],
@@ -474,7 +477,7 @@ class RelationLabelActionModal extends FilteredPickerModal {
       renderItem: (item, rowEl, query) => {
         addElementClasses(rowEl, "bob-cnp-task-value-row", "is-relation-label-action");
         const icon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
-        applyIcon(icon, item.key === "rename" ? "pencil" : "eye-off");
+        applyIcon(icon, { rename: "pencil", describe: "message-square" }[item.key] || "eye-off");
         const text = rowEl.createDiv({ cls: "bob-cnp-row-text" });
         appendHighlighted(text.createDiv({ cls: "bob-cnp-row-title" }), item.title, query);
         text.createDiv({ cls: "bob-cnp-row-path", text: item.meta });
@@ -492,10 +495,11 @@ class RelationLabelActionModal extends FilteredPickerModal {
       return;
     }
     const key = String(event && event.key || "").toLowerCase();
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && ["r", "h"].includes(key)) {
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && ["r", "h", "d"].includes(key)) {
       event.preventDefault();
       event.stopPropagation();
-      const index = this.items.findIndex((item) => item.key === (key === "r" ? "rename" : "visibility"));
+      const action = { r: "rename", h: "visibility", d: "describe" }[key];
+      const index = this.items.findIndex((item) => item.key === action);
       if (index >= 0) void this.openItemAtIndex(index);
       return;
     }
@@ -506,6 +510,7 @@ class RelationLabelActionModal extends FilteredPickerModal {
     if (!item || !this.manager) return false;
     if (item.key === "rename") this.manager.openRelationLabelRename(this.labelRow);
     else if (item.key === "visibility") void this.manager.toggleRelationLabel(this.labelRow);
+    else if (item.key === "describe") this.manager.openRelationLabelDescribe(this.labelRow);
     return true;
   }
 }
@@ -524,7 +529,14 @@ class RelationLabelManagerModal extends FilteredPickerModal {
         { keys: ["↵"], label: "manage" },
         { keys: ["esc"], label: "dismiss" },
       ],
-      getSubtitle: () => `${this.managerRows.length} labels · Hide changes suggestions only`,
+      getSubtitle: () => {
+        const missing = this.managerRows.filter((row) => row.undescribed).length;
+        return [
+          `${this.managerRows.length} labels`,
+          missing > 0 ? `${missing} undescribed` : "",
+          "Hide changes suggestions only",
+        ].filter(Boolean).join(" · ");
+      },
       filterItem: (row, query) => !query || `${row.name} ${row.key} ${row.inverse || ""}`.toLowerCase().includes(query),
       renderItem: (row, rowEl, query) => this.renderRelationLabelRow(row, rowEl, query),
       closeBeforeOpenItem: true,
@@ -582,16 +594,23 @@ class RelationLabelManagerModal extends FilteredPickerModal {
     const icon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
     applyIcon(icon, row.hidden ? "eye-off" : "link-2");
     const text = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-    appendHighlighted(text.createDiv({ cls: "bob-cnp-row-title" }), row.name, query);
-    const meta = row.hidden
-      ? "hidden from suggestions"
-      : `${row.count} ${row.count === 1 ? "link" : "links"}`;
-    text.createDiv({ cls: "bob-cnp-row-path", text: row.inverse ? `${meta} · inverse: ${row.inverse}` : meta });
+    renderRelationLabelTitle(text, { ...row, label: row.name }, query);
+    renderRelationLabelLineTwo(text, row.undescribed
+      ? { cls: "is-missing is-flagged", text: RELATION_LABEL_NO_DESCRIPTION }
+      : { text: row.description || (row.hidden ? "Hidden from suggestions" : "") });
   }
 
   openRelationLabelActions(row) {
     if (!row) return false;
     new RelationLabelActionModal(this.app, this, row).open();
+    return true;
+  }
+
+  openRelationLabelDescribe(row) {
+    if (!row || !row.name) return false;
+    new RelationLabelDescribeModal(this.app, row, {
+      afterDescribe: () => this.refreshRelationLabelManagerRows(),
+    }).open();
     return true;
   }
 

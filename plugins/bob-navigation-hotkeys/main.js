@@ -80746,7 +80746,7 @@ function ensureTieVisibilityIndex(stage, pluginOrIndex = null) {
 function tieVisibilityPills(tie, stageKind) {
   if (!tie) return [];
   const pills = [];
-  const add = (kind, text, title) => pills.push({ kind, text, title });
+  const add = (kind, text, title, label = "") => pills.push({ kind, text, title, label });
   if (tie.waitsOn && stageKind !== "depends") {
     add(
       "dependency-prerequisite",
@@ -80789,11 +80789,11 @@ function tieVisibilityPills(tie, stageKind) {
   }
   for (const label of tie.labelledOut || []) {
     if (stageKind === "links") continue;
-    add("relation-label", label, `Labelled relation from this task: ${label}`);
+    add("relation-label", label, `Labelled relation from this task: ${label}`, label);
   }
   for (const label of tie.labelledIn || []) {
     if (stageKind === "linked-from") continue;
-    add("relation-label", `← ${label}`, `Labelled relation to this task: ${label}`);
+    add("relation-label", `← ${label}`, `Labelled relation to this task: ${label}`, label);
   }
   return pills;
 }
@@ -89086,6 +89086,12 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
     ) {
       return false;
     }
+    // The keydown also reaches the field unless it is stopped here, and would
+    // back out of the label list as well.
+    if (this.stage === "relation-label-question") {
+      this.handleRelationLabelQuestionKeydown(event);
+      return false;
+    }
     if (typeof pickerProseEscapeBackOut === "function" && pickerProseEscapeBackOut(this, event)) {
       try {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
@@ -89417,6 +89423,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     this.blocksStage = false;
     this.relationStage = false;
     this.pendingRelation = null;
+    if (this.relationLabelQuestion) this.dropRelationLabelQuestion();
     this.relationLabelTargets = null;
     this.relationLabelMode = null;
     this.consequenceStripEl = null;
@@ -99409,6 +99416,10 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
   // what flips the reason-stage footer hint (Skip reason ⇄ Log reason) live
   // as the user types, mirroring refreshLocalTaskFooter.
   renderResults() {
+    if (this.stage === "relation-label-question") {
+      this.renderRelationLabelQuestion();
+      return;
+    }
     super.renderResults();
     if (this.stage === "value" && this.taskCardThemeStageProjection) {
       this.taskCardThemeQuery = this.inputEl && typeof this.inputEl.value === "string"
@@ -99841,7 +99852,7 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         tieCluster.createSpan({
           cls: "bob-cnp-task-badge-extra bob-cnp-relation-label",
           text: String(item.label),
-        });
+        }).setAttribute("title", this.relationBadgeHover(item));
       }
     }
     for (const pill of item.tiePills || []) {
@@ -99849,7 +99860,9 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         cls: `bob-cnp-task-badge-extra bob-cnp-tie-pill is-${pill.kind}`,
         text: pill.text,
       });
-      if (pill.title) pillEl.setAttribute("title", pill.title);
+      const meaning = pill.label ? this.relationLabelMeaning(pill.label) : "";
+      const title = [pill.title, meaning].filter(Boolean).join("\n");
+      if (title) pillEl.setAttribute("title", title);
     }
     if (item && item.relationKind === true && item.todayLink) {
       const link = item.todayLink;
@@ -102346,7 +102359,9 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const overrides = pending.overrides;
     this.pendingRelation = null;
     this.clearPendingBatch();
-    return this.commitRelationEdit({ add, remove, relabel }, overrides);
+    const committed = await this.commitRelationEdit({ add, remove, relabel }, overrides);
+    if (committed && pending.naming) await this.finishRelationLabelNaming(pending.naming);
+    return committed;
   }
 
   // The relation field (⌃↵): one input, suggestion chips from the live
@@ -102377,12 +102392,33 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (typeof this.beginRelationMovePreviewStage === "function") {
       this.beginRelationMovePreviewStage();
     }
-    const suggestions = this.readRelationLabelSuggestions("", { hidden: "exclude" });
-    const hiddenCount = this.readRelationLabelHiddenCount();
+    this.relationLabelQuestion = null;
+    this.relationLabelAnswered = new Map();
     this.relationLabelTitleBase = this.relationLabelMode === "relabel"
       ? "🪢 Relabel the relation"
       : "🪢 Link with a relation";
-    this.applyOptions({
+    this.applyOptions(this.relationLabelStageOptions());
+    this.subscribeRelationLabelChanges();
+    if (this.headerIconEl) {
+      this.headerIconEl.empty();
+      applyIcon(this.headerIconEl, "link-2");
+      if (
+        this.headerIconEl.children &&
+        this.headerIconEl.children.length === 0
+      ) {
+        applyIcon(this.headerIconEl, "link");
+      }
+    }
+    if (this.resultsEl) {
+      this.renderAll({ clearQuery: true });
+    }
+    return false;
+  }
+
+  relationLabelStageOptions() {
+    const suggestions = this.readRelationLabelSuggestions("", { hidden: "exclude" });
+    const hiddenCount = this.readRelationLabelHiddenCount();
+    return {
       items: suggestions.map((row) => ({
         kind: "relation-label",
         label: row.label,
@@ -102411,118 +102447,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
           new Notice("Could not link — see the console"); return false;
         }
       },
-    });
-    this.subscribeRelationLabelChanges();
-    if (this.headerIconEl) {
-      this.headerIconEl.empty();
-      applyIcon(this.headerIconEl, "link-2");
-      if (
-        this.headerIconEl.children &&
-        this.headerIconEl.children.length === 0
-      ) {
-        applyIcon(this.headerIconEl, "link");
-      }
-    }
-    if (this.resultsEl) {
-      this.renderAll({ clearQuery: true });
-    }
-    return false;
-  }
-
-  renderRelationLabelItem(item, rowEl, query) {
-    if (item && item.kind === "relation-label-heading") {
-      addElementClasses(rowEl, "bob-cnp-task-value-row", "is-disabled", "is-relation-label-heading");
-      rowEl.setAttribute("aria-disabled", "true");
-      rowEl.createDiv({ cls: "bob-cnp-section-header", text: "── Hidden ──" });
-      return;
-    }
-    if (!item || item.kind === "relation-label-invalid") {
-      addElementClasses(rowEl, "bob-cnp-task-value-row", "is-disabled");
-      rowEl.setAttribute("aria-disabled", "true");
-      const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-      textEl.createDiv({
-        cls: "bob-cnp-row-title",
-        text: (item && item.reason) || "That relation cannot be used",
-      });
-      return;
-    }
-    addElementClasses(
-      rowEl,
-      "bob-cnp-task-value-row",
-      item.typed ? "is-create" : "is-existing",
-      item.hidden ? "is-relation-label-hidden" : "",
-      item.ghost ? "is-relation-label-ghost" : "",
-      item.warning ? "is-relation-label-warning" : "",
-      item.disabled ? "is-disabled" : "",
-      item.disabled
-        ? item.configuredComplete
-          ? "is-relation-complete-disabled"
-          : "is-relation-cancel-disabled"
-        : "",
-    );
-    if (item.disabled) rowEl.setAttribute("aria-disabled", "true");
-    const rowIcon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
-    applyIcon(rowIcon, item.plain ? "link" : "link-2");
-    const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-    const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
-    appendHighlighted(titleEl, item.plain ? "Plain link (no relation)" : item.label, query);
-    if (item.configuredCancel) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-cancel-meta",
-        text: item.configuredMovesDependents === true
-          ? relationMoveLabelRowMeta("cancel")
-          : "⊘ cancels",
-      });
-    }
-    if (item.configuredComplete) {
-      const used = !item.plain && Number.isInteger(item.count) && item.count > 0
-        ? `used ${item.count}× · ✓ completes`
-        : "✓ completes";
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-complete-meta",
-        text: item.configuredMovesDependents === true
-          ? relationMoveLabelRowMeta("complete", !item.plain && Number.isInteger(item.count) && item.count > 0
-              ? `used ${item.count}×`
-              : "")
-          : used,
-      });
-    }
-    if (item.configuredSuccessor) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-successor-meta",
-        text: relationSuccessorSuggestionMeta(),
-      });
-    }
-    if (item.configuredMerge) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-merge-meta",
-        text: relationMergeSuggestionMeta(),
-      });
-    }
-    if (item.disabledReason) {
-      textEl.createDiv({
-        cls: item.configuredComplete
-          ? "bob-cnp-row-meta bob-cnp-relation-complete-disabled-meta"
-          : "bob-cnp-row-meta bob-cnp-relation-cancel-disabled-meta",
-        text: item.disabledReason,
-      });
-    } else if (item.oneOff) {
-      textEl.createDiv({ cls: "bob-cnp-row-meta bob-cnp-relation-label-one-off", text: "◌ one-off · will stay hidden" });
-    } else if (item.warning) {
-      textEl.createDiv({ cls: "bob-cnp-row-meta bob-cnp-relation-label-warning", text: item.warningText });
-    } else if (item.ghost) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-label-ghost-meta",
-        text: item.hidden ? "hidden everywhere · ⌃D undo" : "visible everywhere · ⌃D hide",
-      });
-    } else if (item.hidden) {
-      textEl.createDiv({ cls: "bob-cnp-row-meta bob-cnp-relation-label-hidden-meta", text: "hidden everywhere · ⌃D unhide" });
-    } else if (!item.plain && Number.isInteger(item.count) && item.count > 0 && !item.configuredComplete) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta",
-        text: `used ${item.count}×`,
-      });
-    }
+    };
   }
 
   async commitRelationLabel(item) {
@@ -102563,6 +102488,9 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
         }
       }
     }
+    // A new label is asked for its sentence first, before any confirmation.
+    const naming = this.relationLabelNaming(label);
+    if (naming.ask) return this.openRelationLabelQuestion(label);
     const withLabel = targets.map((target) => ({ ...target, label }));
     // Merge labels (§21 ML1) commit through `bob task merge` via the
     // ledger-tools api.taskMerge namespace, not the JS close planner.
@@ -102642,27 +102570,13 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       this.relationCloseExpected = cancelPreview.expectedCloseEffects || this.relationCloseExpected;
       this.relationCancelConfirmNonce = null;
     }
-    let committed = false;
-    if (this.relationLabelMode === "relabel") {
-      committed = await this.commitRelationEdit({ add: [], remove: [], relabel: withLabel });
-    } else {
-      committed = await this.commitRelationEdit({ add: withLabel, remove: [], relabel: [] });
-    }
-    if (committed && label && this.relationLabelOneOff === true) {
-      try {
-        const api = this.relationLabelsApi();
-        const hidden = api && typeof api.hide === "function"
-          ? await api.hide(label, { allowUnused: true })
-          : { ok: false, message: "Bob Ledger Tools api.relationLabels is required." };
-        if (!hidden || hidden.ok !== true) {
-          const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-          new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-        }
-      } catch (_error) {
-        const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-        new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-      }
-    }
+    const committed = await this.commitRelationEdit(
+      this.relationLabelMode === "relabel"
+        ? { add: [], remove: [], relabel: withLabel }
+        : { add: withLabel, remove: [], relabel: [] },
+    );
+    if (committed) await this.finishRelationLabelNaming(naming);
+    else if (this.pendingRelation) this.pendingRelation.naming = naming;
     return committed;
   }
 
@@ -103081,6 +102995,191 @@ class BulletPropertyPickerRelationStageViewMixin {
     } else {
       el.createSpan({ cls: "bob-cnp-consequence-strip-text", text });
     }
+  }
+}
+// ---- src/426c-relation-label-rows.js ----
+// Two-line relation-label rows: the label's facts on line one, its sentence
+// on line two (`docs/task-relations.md` §16, RV11). Also what a relation
+// badge says on hover in the Links stages.
+const RELATION_LABEL_NO_DESCRIPTION = "No description yet";
+
+function relationLabelRowMeaning(row) {
+  const description = typeof row.description === "string" ? row.description : "";
+  // Ledger Tools has no row for a configured label nothing uses yet, so its
+  // missing sentence is noticed here.
+  const unusedEffect = !row.count && Boolean(
+    row.configuredCancel || row.configuredComplete || row.configuredSuccessor || row.configuredMerge,
+  );
+  return {
+    inverse: row.inverse || relationInverseForLabel(row.label || row.name) || null,
+    description,
+    undescribed: !description && row.hidden !== true && (row.undescribed === true || unusedEffect),
+  };
+}
+
+function relationLabelLinkCount(count) {
+  return `${count} ${count === 1 ? "link" : "links"}`;
+}
+
+function relationLabelEffects(label, closeConfig) {
+  const effect = relationLabelEffectForKey(label, closeConfig);
+  return {
+    configuredCancel: effect === "cancel",
+    configuredComplete: effect === "complete",
+    configuredSuccessor: effect === "successor",
+    configuredMerge: effect === "merge",
+    configuredMovesDependents: relationCloseMovesDependents(label, closeConfig),
+  };
+}
+
+function renderRelationLabelBadges(el, item) {
+  const badge = (kind, text) =>
+    el.createSpan({ cls: `bob-cnp-relation-label-badge bob-cnp-relation-${kind}-meta`, text });
+  const moves = item.configuredMovesDependents === true;
+  if (item.configuredCancel) badge("cancel", moves ? relationMoveLabelRowMeta("cancel") : "⊘ cancels");
+  if (item.configuredComplete) badge("complete", moves ? relationMoveLabelRowMeta("complete") : "✓ completes");
+  if (item.configuredSuccessor) badge("successor", relationSuccessorSuggestionMeta());
+  if (item.configuredMerge) badge("merge", relationMergeSuggestionMeta());
+}
+
+// Line one: label, inverse, then the facts pushed to the right edge. Returns
+// the facts element so a caller can add to it.
+function renderRelationLabelTitle(textEl, item, query) {
+  const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title bob-cnp-relation-label-title" });
+  appendHighlighted(
+    titleEl.createSpan({ cls: "bob-cnp-relation-label-name" }),
+    item.plain ? "Plain link (no relation)" : item.label,
+    query,
+  );
+  if (item.inverse) {
+    titleEl.createSpan({ cls: "bob-cnp-relation-label-inverse", text: `⇄ ${item.inverse}` });
+  }
+  const factsEl = titleEl.createSpan({ cls: "bob-cnp-relation-label-facts" });
+  if (item.hidden) factsEl.createSpan({ cls: "bob-cnp-relation-label-badge", text: "◌ hidden" });
+  if (Number.isInteger(item.count) && item.count > 0) {
+    factsEl.createSpan({ cls: "bob-cnp-relation-label-badge", text: relationLabelLinkCount(item.count) });
+  }
+  renderRelationLabelBadges(factsEl, item);
+  return factsEl;
+}
+
+// Line two is always there, so a row never changes height. It is cut with an
+// ellipsis and shown in full on hover.
+function renderRelationLabelLineTwo(textEl, line) {
+  const el = textEl.createDiv({
+    cls: `bob-cnp-row-meta bob-cnp-relation-label-meaning ${line.cls || ""}`.trim(),
+    text: line.text || "\u00a0",
+  });
+  if (line.text) el.setAttribute("title", line.text);
+}
+
+// A temporary state takes over line two while it lasts; otherwise it holds
+// the label's sentence.
+function relationLabelLineTwo(item) {
+  if (item.disabledReason) {
+    return {
+      cls: item.configuredComplete
+        ? "bob-cnp-relation-complete-disabled-meta"
+        : "bob-cnp-relation-cancel-disabled-meta",
+      text: item.disabledReason,
+    };
+  }
+  if (item.warning) return { cls: "bob-cnp-relation-label-warning", text: item.warningText };
+  if (item.oneOff) return { cls: "bob-cnp-relation-label-one-off", text: "◌ one-off · will stay hidden" };
+  if (item.ghost) {
+    return {
+      cls: "bob-cnp-relation-label-ghost-meta",
+      text: item.hidden ? "hidden everywhere · ⌃D undo" : "visible everywhere · ⌃D hide",
+    };
+  }
+  if (item.plain) return { text: "Connects the two tasks without saying how" };
+  if (item.description) return { text: item.description };
+  if (item.hidden) return { cls: "bob-cnp-relation-label-hidden-meta", text: "hidden everywhere · ⌃D unhide" };
+  if (item.undescribed) return { cls: "is-missing", text: RELATION_LABEL_NO_DESCRIPTION };
+  if (item.naming && item.naming.ask) return { text: "New label · ↵ asks what it means" };
+  if (item.naming && item.naming.undescribed) return { cls: "is-missing", text: RELATION_LABEL_NO_DESCRIPTION };
+  return {};
+}
+
+class BulletPropertyPickerRelationLabelRowsMixin extends FilteredPickerModal {
+  renderRelationLabelItem(item, rowEl, query) {
+    if (item && item.kind === "relation-label-heading") {
+      addElementClasses(rowEl, "bob-cnp-task-value-row", "is-disabled", "is-relation-label-heading");
+      rowEl.setAttribute("aria-disabled", "true");
+      rowEl.createDiv({ cls: "bob-cnp-section-header", text: "── Hidden ──" });
+      return;
+    }
+    if (!item || item.kind === "relation-label-invalid") {
+      addElementClasses(rowEl, "bob-cnp-task-value-row", "is-disabled");
+      rowEl.setAttribute("aria-disabled", "true");
+      const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
+      textEl.createDiv({
+        cls: "bob-cnp-row-title",
+        text: (item && item.reason) || "That relation cannot be used",
+      });
+      return;
+    }
+    addElementClasses(
+      rowEl,
+      "bob-cnp-task-value-row",
+      item.typed ? "is-create" : "is-existing",
+      item.hidden ? "is-relation-label-hidden" : "",
+      item.ghost ? "is-relation-label-ghost" : "",
+      item.warning ? "is-relation-label-warning" : "",
+      item.disabled ? "is-disabled" : "",
+      item.disabled
+        ? item.configuredComplete
+          ? "is-relation-complete-disabled"
+          : "is-relation-cancel-disabled"
+        : "",
+    );
+    if (item.disabled) rowEl.setAttribute("aria-disabled", "true");
+    const rowIcon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
+    applyIcon(rowIcon, item.plain ? "link" : "link-2");
+    const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
+    const factsEl = renderRelationLabelTitle(textEl, item, query);
+    if (item === (this.visibleItems || [])[this.relationLabelTabIndex()]) {
+      factsEl.createEl("kbd", { cls: "bob-cnp-kbd", text: "⇥" });
+    }
+    renderRelationLabelLineTwo(textEl, relationLabelLineTwo(item));
+  }
+
+  // The row Tab accepts: the highlighted suggestion, or from row zero the top
+  // visible match. -1 when nothing matches.
+  relationLabelTabIndex() {
+    const items = this.visibleItems || [];
+    const selected = items[this.selectedIndex];
+    if (selected && selected.typed !== true && selected.plain !== true && this.selectedIndex !== 0) {
+      return this.selectedIndex;
+    }
+    if (selected && selected.key && selected.key === this.relationLabelTopMatchKey && selected.hidden !== true) {
+      return 0;
+    }
+    return items.findIndex((row, index) =>
+      index > 0 && row && row.kind === "relation-label" && row.hidden !== true && row.ghost !== true,
+    );
+  }
+
+  relationLabelMeaning(label) {
+    try {
+      const api = this.relationLabelsApi();
+      return String((api && typeof api.meaning === "function" && api.meaning(label)) || "");
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  // The same two lines a label pill shows in a note: the stored direction,
+  // then the sentence. "It" is always the task on the left.
+  relationBadgeHover(item) {
+    const label = String(item.storedLabel || item.label || "");
+    const sources = this.vaultStage && Array.isArray(this.vaultStage.sources) ? this.vaultStage.sources : [];
+    const here = sources.length > 1 ? "these tasks" : "this task";
+    const other = `“${cleanTaskDisplayText(item.displayText || item.text || "") || "that task"}”`;
+    const link = item.incoming === true || this.isLinkedFromStage()
+      ? `${other} — ${label} → ${here}`
+      : `${here} — ${label} → ${other}`;
+    return [link, this.relationLabelMeaning(label)].filter(Boolean).join("\n");
   }
 }
 // ---- src/427-relation-stage-plugin.js ----
@@ -104036,6 +104135,8 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
             count: Math.max(0, Math.floor(numericOrDefault(row.count, 0))),
             hidden: row.hidden === true,
             inverse: typeof row.inverse === "string" ? row.inverse : null,
+            description: row.description,
+            undescribed: row.undescribed === true,
           }));
       }
       const index = api && api.relationIndex;
@@ -104754,6 +104855,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         label: labelValue,
         typed: !existing,
         existing: Boolean(existing),
+        ...(existing ? relationLabelRowMeaning(existing) : { naming: this.relationLabelNaming(typed) }),
         count: existing ? existing.count : 0,
         hidden,
         configuredCancel: existing && existing.configuredCancel === true,
@@ -104789,7 +104891,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       key: row.key,
       label: row.label,
       count: Math.max(0, Math.floor(numericOrDefault(row.count, 0))),
-      inverse: row.inverse || null,
+      ...relationLabelRowMeaning(row),
       hidden: row.hidden === true,
       ghost: row.ghost === true,
       configuredCancel: row.configuredCancel === true,
@@ -104856,20 +104958,11 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       event.stopPropagation();
       if (event.shiftKey === true) return true;
       if (this.opening) return true;
-      const selected = (this.visibleItems || [])[this.selectedIndex];
-      let index = this.selectedIndex;
-      if (!selected || selected.typed === true || selected.plain === true || this.selectedIndex === 0) {
-        const top = selected && selected.key === this.relationLabelTopMatchKey && selected.hidden !== true
-          ? 0
-          : (this.visibleItems || []).findIndex((row, rowIndex) =>
-            rowIndex > 0 && row && row.kind === "relation-label" && row.hidden !== true && row.ghost !== true,
-          );
-        if (top < 0) {
-          this.relationLabelTabNoMatch = true;
-          this.renderResults();
-          return true;
-        }
-        index = top;
+      const index = this.relationLabelTabIndex();
+      if (index < 0) {
+        this.relationLabelTabNoMatch = true;
+        this.renderResults();
+        return true;
       }
       this.relationLabelTabNoMatch = false;
       void this.openItemAtIndex(index);
@@ -105356,10 +105449,8 @@ function relationMoveCountNoun(count) {
   return `${count} ${count === 1 ? "dependent" : "dependents"}`;
 }
 
-function relationMoveLabelRowMeta(effect, prefix = "") {
-  if (effect === "cancel") return "⊘ cancels · ⛓ moves dependents";
-  const complete = prefix ? `${prefix} · ✓ completes` : "✓ completes";
-  return `${complete} · ⛓ moves dependents`;
+function relationMoveLabelRowMeta(effect) {
+  return `${effect === "cancel" ? "⊘ cancels" : "✓ completes"} · ⛓ moves dependents`;
 }
 
 function relationMoveSummaryClause(count, target, dryRun = false) {
@@ -105978,6 +106069,414 @@ class BulletPropertyPickerRelationMovePreviewMixin {
     this.relationMoveGeneration = (this.relationMoveGeneration || 0) + 1;
   }
 }
+// ---- src/428d-relation-label-sentence.js ----
+// The one sentence that says what a relation label means: its limits, its
+// field, and saving it through bob (`docs/task-relations.md` §16, RV11).
+// Shared by the naming question in the label stage and the Relation labels
+// manager.
+const RELATION_LABEL_SENTENCE_AIM = 100;
+const RELATION_LABEL_SENTENCE_LIMIT = 140;
+const RELATION_LABEL_SENTENCE_HELP =
+  "“It” is the task that holds the link. Call the other one “the other task”.";
+const RELATION_LABEL_VIA = "bob-navigation-hotkeys";
+// Nothing here can save a sentence: a phone, no bob, or a bob too old.
+const RELATION_LABEL_CANNOT_SAVE_CODES = new Set(["desktop_only", "unsupported", "bob-not-found"]);
+
+function relationLabelMeaningQuestion(label) {
+  return `What does it mean when one task “${label}” another?`;
+}
+
+// Counts the way bob does: whitespace collapsed, characters not UTF-16 units.
+function checkRelationLabelSentence(raw) {
+  const text = String(raw || "").trim().replace(/\s+/gu, " ");
+  const length = Array.from(text).length;
+  const over = Math.max(0, length - RELATION_LABEL_SENTENCE_LIMIT);
+  return {
+    text,
+    length,
+    over,
+    level: over > 0 ? "is-over" : length > RELATION_LABEL_SENTENCE_AIM ? "is-long" : "",
+  };
+}
+
+function paintRelationLabelCounter(el, check) {
+  el.className = `bob-cnp-relation-label-counter ${check.level}`.trim();
+  el.textContent = String(check.length);
+  el.setAttribute("title", `Aim for ${RELATION_LABEL_SENTENCE_AIM} characters; ${RELATION_LABEL_SENTENCE_LIMIT} is the limit`);
+}
+
+function renderRelationLabelSentenceError(parent, check, error) {
+  const text = check.over > 0
+    ? `${check.over} over the ${RELATION_LABEL_SENTENCE_LIMIT}-character limit`
+    : error;
+  if (text) parent.createDiv({ cls: "bob-cnp-relation-label-error", text, attr: { role: "alert" } });
+}
+
+async function saveRelationLabelSentence(api, label, text) {
+  let result = null;
+  try {
+    result = await api.describe(label, text, { via: RELATION_LABEL_VIA });
+  } catch (_error) {
+    // Reported below, with the text still in the field.
+  }
+  const code = String((result && result.code) || "");
+  return {
+    // A save that timed out may still have landed; saving again is `unchanged`.
+    ok: Boolean(result && result.ok === true) || code === "unchanged",
+    previous: String((result && result.report && result.report.previous_description) || ""),
+    cannotSave: RELATION_LABEL_CANNOT_SAVE_CODES.has(code),
+    message: String((result && result.message) || "Could not save the description."),
+  };
+}
+
+function relationLabelOnPhone() {
+  const platform = obsidian.Platform || (typeof Platform !== "undefined" ? Platform : null);
+  return Boolean(platform && (platform.isDesktopApp === false || platform.isMobile === true));
+}
+
+function relationLabelShellWord(value) {
+  return `'${String(value).replace(/'/gu, "'\\''")}'`;
+}
+
+function relationLabelStillUndescribedCopy(label, sentence) {
+  const needs = `“${label}” still needs a description`;
+  return relationLabelOnPhone()
+    ? `${needs} · add one on your computer`
+    : `${needs} · update bob, then run: bob relations describe ${relationLabelShellWord(label)} ${relationLabelShellWord(sentence || "…")}`;
+}
+
+class RelationLabelDescribeModal extends Modal {
+  constructor(app, row, options = {}) {
+    super(app);
+    this.label = String((row && row.name) || "");
+    this.sentence = String((row && row.description) || "");
+    this.afterDescribe = typeof options.afterDescribe === "function" ? options.afterDescribe : null;
+    this.error = "";
+    this.saving = false;
+  }
+
+  onOpen() {
+    this.contentEl.empty();
+    this.modalEl.addClass("bob-cnp-modal");
+    this.modalEl.addClass("bob-relation-label-describe-modal");
+    this.contentEl.addClass("bob-cnp");
+    const header = this.contentEl.createDiv({ cls: "bob-cnp-header" });
+    applyIcon(header.createDiv({ cls: "bob-cnp-header-icon" }), "message-square");
+    const headerText = header.createDiv({ cls: "bob-cnp-header-text" });
+    headerText.createDiv({ cls: "bob-cnp-title", text: `Describe ${this.label}` });
+    headerText.createDiv({ cls: "bob-cnp-subtitle", text: relationLabelMeaningQuestion(this.label) });
+
+    const field = this.contentEl.createDiv({ cls: "bob-cnp-search" });
+    // bob-text: literal relation label sentence
+    this.sentenceInput = field.createEl("input", {
+      cls: "bob-cnp-input",
+      attr: {
+        type: "text",
+        placeholder: "One short sentence",
+        "aria-label": relationLabelMeaningQuestion(this.label),
+      },
+    });
+    this.sentenceInput.value = this.sentence;
+    this.counterEl = field.createSpan();
+    this.noteEl = this.contentEl.createDiv({ cls: "bob-cnp-relation-label-question" });
+    const buttons = this.contentEl.createDiv({ cls: "bob-cnp-rename-buttons" });
+    this.saveButton = buttons.createEl("button", { cls: "bob-cnp-rename-button", text: "Save" });
+    this.saveButton.addEventListener("click", () => void this.save());
+    this.sentenceInput.addEventListener("input", () => {
+      this.error = "";
+      this.renderSentence();
+    });
+    this.sentenceInput.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing === true || event.keyCode === 229) return;
+      event.preventDefault();
+      if (event.repeat !== true) void this.save();
+    });
+    this.renderSentence();
+    window.setTimeout(() => {
+      if (this.sentenceInput && typeof this.sentenceInput.focus === "function") this.sentenceInput.focus();
+    }, 0);
+  }
+
+  renderSentence() {
+    const check = checkRelationLabelSentence(this.sentenceInput.value);
+    paintRelationLabelCounter(this.counterEl, check);
+    this.noteEl.empty();
+    renderRelationLabelSentenceError(this.noteEl, check, this.error);
+    this.noteEl.createDiv({ cls: "bob-cnp-relation-label-help", text: RELATION_LABEL_SENTENCE_HELP });
+    this.sentenceInput.readOnly = this.saving;
+    this.saveButton.disabled = this.saving || check.over > 0;
+    return check;
+  }
+
+  async save() {
+    const check = checkRelationLabelSentence(this.sentenceInput.value);
+    if (this.saving || check.over > 0) return false;
+    if (!check.text) {
+      this.error = "Write one sentence saying what the label means";
+      this.renderSentence();
+      return false;
+    }
+    const api = getNavigationRelationLabelsApi(this.app);
+    if (!api || typeof api.describe !== "function") {
+      this.error = "Update Bob Ledger Tools to describe relation labels.";
+      this.renderSentence();
+      return false;
+    }
+    this.saving = true;
+    this.renderSentence();
+    const saved = await saveRelationLabelSentence(api, this.label, check.text);
+    this.saving = false;
+    if (!saved.ok) {
+      this.error = saved.message;
+      this.renderSentence();
+      return false;
+    }
+    // Show a replaced sentence, so it can be put back.
+    new Notice(`🪢 Described “${this.label}” · ${check.text}${saved.previous ? `\nReplaced: ${saved.previous}` : ""}`);
+    this.close();
+    if (this.afterDescribe) this.afterDescribe();
+    return true;
+  }
+
+  onClose() {
+    this.modalEl.removeClass("bob-cnp-modal");
+    this.contentEl.empty();
+  }
+}
+// ---- src/428e-picker-relation-label-question.js ----
+// The naming question (`docs/task-relations.md` §16, RV11): the first Return
+// on a new reusable label asks what it means, in the same card, before
+// anything links. It borrows the picker's own field, so the label list and
+// its query are put back when the question closes.
+class BulletPropertyPickerRelationLabelQuestionMixin extends FilteredPickerModal {
+  // What linking this label owes the vocabulary: ask for its sentence, hide
+  // it afterwards (one-off), or say that it still has none.
+  relationLabelNaming(label) {
+    const naming = { label: label || "", ask: false, hide: false, undescribed: false, sentence: "" };
+    if (!label) return naming;
+    if (this.relationLabelOneOff === true) return { ...naming, hide: true };
+    const answered = this.relationLabelAnswered && this.relationLabelAnswered.get(relationCancelLabelKey(label));
+    if (answered) return { ...naming, ...answered };
+    let standing = null;
+    const api = this.relationLabelsApi();
+    try {
+      const close = this.relationCloseLabelsConfig();
+      const effects = [close.cancel, close.complete, close.successor, close.merge]
+        .flatMap((policy) => (policy && policy.keys) || []);
+      standing = api && typeof api.standing === "function" ? api.standing(label, { effects }) : null;
+    } catch (_error) {
+      // Missing evidence never blocks a link.
+    }
+    if (standing !== "new") return naming;
+    const canSave = typeof api.describe === "function" && !relationLabelOnPhone();
+    return { ...naming, ask: canSave, undescribed: !canSave };
+  }
+
+  async finishRelationLabelNaming(naming) {
+    if (naming.hide) await this.hideOneOffRelationLabel(naming.label);
+    else if (naming.undescribed) new Notice(relationLabelStillUndescribedCopy(naming.label, naming.sentence));
+  }
+
+  async hideOneOffRelationLabel(label) {
+    let hidden = null;
+    try {
+      const api = this.relationLabelsApi();
+      if (api && typeof api.hide === "function") hidden = await api.hide(label, { allowUnused: true });
+    } catch (_error) {
+      // The link is already saved; the notice below gives the way to retry.
+    }
+    if (!hidden || hidden.ok !== true) {
+      new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${relationLabelShellWord(label)}`);
+    }
+  }
+
+  openRelationLabelQuestion(label) {
+    let closest = null;
+    try {
+      const api = this.relationLabelsApi();
+      closest = typeof api.closest === "function" ? api.closest(label) : null;
+    } catch (_error) {
+      // The question works without a suggestion.
+    }
+    const link = this.getRelationLabelSubtitle();
+    this.relationLabelQuestion = {
+      label,
+      closest,
+      query: this.inputEl ? String(this.inputEl.value || "") : label,
+      error: "",
+      errorFor: "",
+      saving: false,
+    };
+    this.stage = "relation-label-question";
+    this.applyOptions({
+      items: [],
+      title: relationLabelMeaningQuestion(label),
+      headerIcon: "help-circle",
+      inputLabel: relationLabelMeaningQuestion(label),
+      placeholder: "One short sentence",
+      resultsLabel: "About this description",
+      footerHints: [],
+      getSubtitle: () => link,
+    });
+    this.contentEl.addClass("is-relation-label-question");
+    this.relationLabelCounterEl = this.searchEl.createSpan();
+    this.inputEl.setAttribute("aria-describedby", "bob-cnp-relation-label-help");
+    this.renderAll({ clearQuery: true });
+    this.resultsEl.setAttribute("role", "group");
+    return false;
+  }
+
+  // Give the picker its field back. The Back button to the Task Card needs only
+  // this, and a save still running then links nothing.
+  dropRelationLabelQuestion() {
+    this.relationLabelQuestion = null;
+    this.relationLabelCounterEl.remove();
+    this.contentEl.removeClass("is-relation-label-question");
+    this.inputEl.removeAttribute("aria-describedby");
+    this.inputEl.readOnly = false;
+  }
+
+  // Put the label list back, with the query it had or the one given.
+  closeRelationLabelQuestion(query) {
+    const question = this.relationLabelQuestion;
+    this.dropRelationLabelQuestion();
+    this.inputEl.value = query === undefined ? question.query : query;
+    this.stage = "relation-label";
+    this.selectedIndex = 0;
+    this.applyOptions(this.relationLabelStageOptions());
+    this.renderAll();
+  }
+
+  renderRelationLabelQuestion() {
+    const question = this.relationLabelQuestion;
+    const check = checkRelationLabelSentence(this.inputEl.value);
+    paintRelationLabelCounter(this.relationLabelCounterEl, check);
+    this.inputEl.readOnly = question.saving;
+    this.visibleItems = [];
+    this.updateSubtitle();
+    this.resultsEl.empty();
+    const body = this.resultsEl.createDiv({ cls: "bob-cnp-relation-label-question" });
+    renderRelationLabelSentenceError(
+      body,
+      check,
+      this.inputEl.value === question.errorFor ? question.error : "",
+    );
+    this.renderRelationLabelClosest(body, question.closest);
+    body.createDiv({
+      cls: "bob-cnp-relation-label-help",
+      text: RELATION_LABEL_SENTENCE_HELP,
+      attr: { id: "bob-cnp-relation-label-help" },
+    });
+    this.footerHints = [
+      {
+        keys: ["↵"],
+        label: question.saving
+          ? "saving…"
+          : check.over > 0
+            ? "too long"
+            : this.relationLabelMode === "relabel" ? "save and relabel" : "save and link",
+      },
+      { keys: ["⌃D"], label: "use once, no description" },
+      { keys: ["esc"], label: "back" },
+    ];
+    this.renderFooter();
+  }
+
+  // An inverse is only a hint: this stage cannot turn the link around, so it
+  // names the gesture that does.
+  renderRelationLabelClosest(body, closest) {
+    if (!closest) return;
+    if (closest.flips_direction) {
+      body.createDiv({
+        cls: "bob-cnp-relation-label-closest",
+        text: `“${closest.label}” says this from the other task · link it with ${this.isLinkedFromSession() ? "l" : "⇧L"} instead`,
+      });
+      return;
+    }
+    const el = body.createDiv({
+      cls: "bob-cnp-relation-label-closest is-clickable",
+      attr: { role: "button" },
+    });
+    const line = el.createDiv({ cls: "bob-cnp-relation-label-closest-line" });
+    line.createSpan({ text: `Did you mean “${closest.label}”?` });
+    renderRelationLabelBadges(line, relationLabelEffects(closest.label, this.relationCloseLabelsConfig()));
+    line.createEl("kbd", { cls: "bob-cnp-kbd", text: "⇥" });
+    line.createSpan({ text: "use it" });
+    const meaning = this.relationLabelMeaning(closest.label);
+    if (meaning) el.createDiv({ cls: "bob-cnp-relation-label-closest-meaning", text: meaning });
+    el.addEventListener("mousedown", (event) => event.preventDefault());
+    el.addEventListener("click", () => this.runRelationLabelAnswer(() => this.useClosestRelationLabel()));
+  }
+
+  refuseRelationLabelSentence(message) {
+    this.relationLabelQuestion.error = message;
+    this.relationLabelQuestion.errorFor = this.inputEl.value;
+    this.renderResults();
+    return false;
+  }
+
+  async saveRelationLabelAnswer() {
+    const question = this.relationLabelQuestion;
+    const check = checkRelationLabelSentence(this.inputEl.value);
+    if (check.over > 0) return false;
+    if (!check.text) {
+      return this.refuseRelationLabelSentence("Write one sentence, or press ⌃D to use it once");
+    }
+    question.saving = true;
+    this.renderResults();
+    const saved = await saveRelationLabelSentence(this.relationLabelsApi(), question.label, check.text);
+    question.saving = false;
+    // Escape or a closed card dropped the draft while bob was saving. The
+    // label stays described and unused, which is harmless.
+    if (this.relationLabelQuestion !== question || this.pickerOpen === false) return false;
+    if (!saved.ok && !saved.cannotSave) return this.refuseRelationLabelSentence(saved.message);
+    this.relationLabelAnswered.set(
+      relationCancelLabelKey(question.label),
+      saved.ok ? {} : { undescribed: true, sentence: check.text },
+    );
+    return this.linkFromRelationLabelQuestion();
+  }
+
+  useClosestRelationLabel() {
+    const { closest } = this.relationLabelQuestion;
+    if (!closest || closest.flips_direction) return false;
+    return this.linkFromRelationLabelQuestion({ query: closest.label });
+  }
+
+  // Back to the label list, then the ordinary commit on row zero, so every
+  // close, move, and merge confirmation still runs there.
+  linkFromRelationLabelQuestion(options = {}) {
+    this.closeRelationLabelQuestion(options.query);
+    if (options.oneOff === true) {
+      this.relationLabelOneOff = true;
+      this.renderResults();
+    }
+    return this.commitRelationLabel(this.visibleItems[0]);
+  }
+
+  runRelationLabelAnswer(answer) {
+    if (this.opening) return;
+    void runPickerLatchedGesture(this, answer, {
+      onError: () => new Notice("Could not link — see the console"),
+    });
+  }
+
+  // Owns every key here. Keys it does not claim, such as ~, =, and |, type.
+  handleRelationLabelQuestionKeydown(event) {
+    if (!event || event.isComposing === true || event.keyCode === 229) return;
+    const ctrlOnly = event.ctrlKey === true && event.metaKey !== true && event.altKey !== true && event.shiftKey !== true;
+    const once = ctrlOnly && String(event.key).toLowerCase() === "d";
+    if (!once && !["Escape", "Enter", "Tab"].includes(event.key) && !isCtrlLeftBracketKeydown(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat === true) return;
+    if (event.key === "Escape") this.closeRelationLabelQuestion();
+    else if (event.key === "Enter") this.runRelationLabelAnswer(() => this.saveRelationLabelAnswer());
+    else if (once) this.runRelationLabelAnswer(() => this.linkFromRelationLabelQuestion({ oneOff: true }));
+    else if (event.key !== "Tab") this.close();
+    else if (event.shiftKey !== true) this.runRelationLabelAnswer(() => this.useClosestRelationLabel());
+  }
+}
 // ---- src/429-relation-label-management.js ----
 function getNavigationRelationLabelsApi(app) {
   try {
@@ -106047,6 +106546,7 @@ function formatRelationLabelRenamePreview(result) {
     merge: report.merge === true,
     stateNote: report.state && report.state.note ? String(report.state.note) : "",
     inverseNote: report.inverse && report.inverse.note ? String(report.inverse.note) : "",
+    descriptionNote: report.description_note ? String(report.description_note) : "",
     warnings: Array.isArray(report.warnings) ? report.warnings.map(String) : [],
   };
 }
@@ -106062,6 +106562,7 @@ function relationLabelRenamePreviewSignature(result) {
     counts: report.counts,
     state: report.state,
     inverse: report.inverse,
+    description_note: report.description_note,
     replacement: report.replacement,
     hide_replacement: report.hide_replacement,
   });
@@ -106341,7 +106842,7 @@ class RelationLabelRenameModal extends Modal {
       } catch (_mergeWarningError) {
         mergeWarning = "";
       }
-      for (const note of [summary.stateNote, summary.inverseNote, ...summary.warnings, successorWarning, mergeWarning].filter(Boolean)) {
+      for (const note of [summary.stateNote, summary.inverseNote, summary.descriptionNote, ...summary.warnings, successorWarning, mergeWarning].filter(Boolean)) {
         this.previewEl.createDiv({ cls: "bob-cnp-row-path", text: note });
       }
     } else if (!this.renameError) {
@@ -106439,15 +106940,16 @@ class RelationLabelActionModal extends FilteredPickerModal {
       items: [
         { key: "rename", title: `Rename ${label}`, meta: "Preview every changed note (r)" },
         { key: "visibility", title: `${hidden ? "Unhide" : "Hide"} ${label}`, meta: "Changes suggestions only (h)" },
+        { key: "describe", title: `Describe ${label}`, meta: "Say in one sentence what it means (d)" },
       ],
       title: label,
       headerIcon: "link-2",
       inputLabel: "Choose a relation-label action",
-      placeholder: "type to filter · r/h jump when empty",
+      placeholder: "type to filter · r/h/d jump when empty",
       resultsLabel: "Relation-label actions",
       emptyText: "No actions",
       footerHints: [
-        { keys: ["r", "h"], label: "Jump to action" },
+        { keys: ["r", "h", "d"], label: "Jump to action" },
         { keys: ["↵"], label: "Run" },
         { keys: ["esc"], label: "Back" },
       ],
@@ -106455,7 +106957,7 @@ class RelationLabelActionModal extends FilteredPickerModal {
       renderItem: (item, rowEl, query) => {
         addElementClasses(rowEl, "bob-cnp-task-value-row", "is-relation-label-action");
         const icon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
-        applyIcon(icon, item.key === "rename" ? "pencil" : "eye-off");
+        applyIcon(icon, { rename: "pencil", describe: "message-square" }[item.key] || "eye-off");
         const text = rowEl.createDiv({ cls: "bob-cnp-row-text" });
         appendHighlighted(text.createDiv({ cls: "bob-cnp-row-title" }), item.title, query);
         text.createDiv({ cls: "bob-cnp-row-path", text: item.meta });
@@ -106473,10 +106975,11 @@ class RelationLabelActionModal extends FilteredPickerModal {
       return;
     }
     const key = String(event && event.key || "").toLowerCase();
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && ["r", "h"].includes(key)) {
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && ["r", "h", "d"].includes(key)) {
       event.preventDefault();
       event.stopPropagation();
-      const index = this.items.findIndex((item) => item.key === (key === "r" ? "rename" : "visibility"));
+      const action = { r: "rename", h: "visibility", d: "describe" }[key];
+      const index = this.items.findIndex((item) => item.key === action);
       if (index >= 0) void this.openItemAtIndex(index);
       return;
     }
@@ -106487,6 +106990,7 @@ class RelationLabelActionModal extends FilteredPickerModal {
     if (!item || !this.manager) return false;
     if (item.key === "rename") this.manager.openRelationLabelRename(this.labelRow);
     else if (item.key === "visibility") void this.manager.toggleRelationLabel(this.labelRow);
+    else if (item.key === "describe") this.manager.openRelationLabelDescribe(this.labelRow);
     return true;
   }
 }
@@ -106505,7 +107009,14 @@ class RelationLabelManagerModal extends FilteredPickerModal {
         { keys: ["↵"], label: "manage" },
         { keys: ["esc"], label: "dismiss" },
       ],
-      getSubtitle: () => `${this.managerRows.length} labels · Hide changes suggestions only`,
+      getSubtitle: () => {
+        const missing = this.managerRows.filter((row) => row.undescribed).length;
+        return [
+          `${this.managerRows.length} labels`,
+          missing > 0 ? `${missing} undescribed` : "",
+          "Hide changes suggestions only",
+        ].filter(Boolean).join(" · ");
+      },
       filterItem: (row, query) => !query || `${row.name} ${row.key} ${row.inverse || ""}`.toLowerCase().includes(query),
       renderItem: (row, rowEl, query) => this.renderRelationLabelRow(row, rowEl, query),
       closeBeforeOpenItem: true,
@@ -106563,16 +107074,23 @@ class RelationLabelManagerModal extends FilteredPickerModal {
     const icon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
     applyIcon(icon, row.hidden ? "eye-off" : "link-2");
     const text = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-    appendHighlighted(text.createDiv({ cls: "bob-cnp-row-title" }), row.name, query);
-    const meta = row.hidden
-      ? "hidden from suggestions"
-      : `${row.count} ${row.count === 1 ? "link" : "links"}`;
-    text.createDiv({ cls: "bob-cnp-row-path", text: row.inverse ? `${meta} · inverse: ${row.inverse}` : meta });
+    renderRelationLabelTitle(text, { ...row, label: row.name }, query);
+    renderRelationLabelLineTwo(text, row.undescribed
+      ? { cls: "is-missing is-flagged", text: RELATION_LABEL_NO_DESCRIPTION }
+      : { text: row.description || (row.hidden ? "Hidden from suggestions" : "") });
   }
 
   openRelationLabelActions(row) {
     if (!row) return false;
     new RelationLabelActionModal(this.app, this, row).open();
+    return true;
+  }
+
+  openRelationLabelDescribe(row) {
+    if (!row || !row.name) return false;
+    new RelationLabelDescribeModal(this.app, row, {
+      afterDescribe: () => this.refreshRelationLabelManagerRows(),
+    }).open();
     return true;
   }
 
@@ -107692,19 +108210,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
 
   async hideRelationMoveOneOff(label) {
     if (!label || this.relationLabelOneOff !== true) return;
-    try {
-      const api = typeof this.relationLabelsApi === "function" ? this.relationLabelsApi() : null;
-      const hidden = api && typeof api.hide === "function"
-        ? await api.hide(label, { allowUnused: true })
-        : { ok: false };
-      if (!hidden || hidden.ok !== true) {
-        const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-        new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-      }
-    } catch (_error) {
-      const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-      new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-    }
+    await this.hideOneOffRelationLabel(label);
   }
 
   async settleRelationMoveWalk(notice, jump) {
@@ -110274,6 +110780,10 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         return;
       }
     }
+    if (this.stage === "relation-label-question") {
+      this.handleRelationLabelQuestionKeydown(event);
+      return;
+    }
     if (this.stage === "relation-label" && this.handleRelationLabelKeydown(event)) {
       return;
     }
@@ -112579,7 +113089,9 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerBlocksStageMixin,
   BulletPropertyPickerRelationStageMixin,
   BulletPropertyPickerRelationStageViewMixin,
+  BulletPropertyPickerRelationLabelRowsMixin,
   BulletPropertyPickerRelationLabelVocabularyMixin,
+  BulletPropertyPickerRelationLabelQuestionMixin,
   BulletPropertyPickerRelationMovePreviewMixin,
   BulletPropertyPickerRelationClosePreviewMixin,
   BulletPropertyPickerRelationSuccessorPreviewMixin,
@@ -182864,3 +183376,13 @@ try {
 } catch (error) {
   // Test exports are best-effort.
 }
+// ---- src/765-relation-label-exports.js ----
+// Relation-label sentence helpers (`docs/task-relations.md` §16, RV11).
+Object.assign(module.exports.helpers, {
+  BulletPropertyPickerRelationLabelQuestionMixin,
+  RelationLabelDescribeModal,
+  checkRelationLabelSentence,
+  relationLabelLineTwo,
+  relationLabelRowMeaning,
+  relationLabelStillUndescribedCopy,
+});

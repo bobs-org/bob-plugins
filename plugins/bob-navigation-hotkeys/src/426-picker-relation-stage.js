@@ -676,7 +676,9 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const overrides = pending.overrides;
     this.pendingRelation = null;
     this.clearPendingBatch();
-    return this.commitRelationEdit({ add, remove, relabel }, overrides);
+    const committed = await this.commitRelationEdit({ add, remove, relabel }, overrides);
+    if (committed && pending.naming) await this.finishRelationLabelNaming(pending.naming);
+    return committed;
   }
 
   // The relation field (⌃↵): one input, suggestion chips from the live
@@ -707,12 +709,33 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     if (typeof this.beginRelationMovePreviewStage === "function") {
       this.beginRelationMovePreviewStage();
     }
-    const suggestions = this.readRelationLabelSuggestions("", { hidden: "exclude" });
-    const hiddenCount = this.readRelationLabelHiddenCount();
+    this.relationLabelQuestion = null;
+    this.relationLabelAnswered = new Map();
     this.relationLabelTitleBase = this.relationLabelMode === "relabel"
       ? "🪢 Relabel the relation"
       : "🪢 Link with a relation";
-    this.applyOptions({
+    this.applyOptions(this.relationLabelStageOptions());
+    this.subscribeRelationLabelChanges();
+    if (this.headerIconEl) {
+      this.headerIconEl.empty();
+      applyIcon(this.headerIconEl, "link-2");
+      if (
+        this.headerIconEl.children &&
+        this.headerIconEl.children.length === 0
+      ) {
+        applyIcon(this.headerIconEl, "link");
+      }
+    }
+    if (this.resultsEl) {
+      this.renderAll({ clearQuery: true });
+    }
+    return false;
+  }
+
+  relationLabelStageOptions() {
+    const suggestions = this.readRelationLabelSuggestions("", { hidden: "exclude" });
+    const hiddenCount = this.readRelationLabelHiddenCount();
+    return {
       items: suggestions.map((row) => ({
         kind: "relation-label",
         label: row.label,
@@ -741,118 +764,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
           new Notice("Could not link — see the console"); return false;
         }
       },
-    });
-    this.subscribeRelationLabelChanges();
-    if (this.headerIconEl) {
-      this.headerIconEl.empty();
-      applyIcon(this.headerIconEl, "link-2");
-      if (
-        this.headerIconEl.children &&
-        this.headerIconEl.children.length === 0
-      ) {
-        applyIcon(this.headerIconEl, "link");
-      }
-    }
-    if (this.resultsEl) {
-      this.renderAll({ clearQuery: true });
-    }
-    return false;
-  }
-
-  renderRelationLabelItem(item, rowEl, query) {
-    if (item && item.kind === "relation-label-heading") {
-      addElementClasses(rowEl, "bob-cnp-task-value-row", "is-disabled", "is-relation-label-heading");
-      rowEl.setAttribute("aria-disabled", "true");
-      rowEl.createDiv({ cls: "bob-cnp-section-header", text: "── Hidden ──" });
-      return;
-    }
-    if (!item || item.kind === "relation-label-invalid") {
-      addElementClasses(rowEl, "bob-cnp-task-value-row", "is-disabled");
-      rowEl.setAttribute("aria-disabled", "true");
-      const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-      textEl.createDiv({
-        cls: "bob-cnp-row-title",
-        text: (item && item.reason) || "That relation cannot be used",
-      });
-      return;
-    }
-    addElementClasses(
-      rowEl,
-      "bob-cnp-task-value-row",
-      item.typed ? "is-create" : "is-existing",
-      item.hidden ? "is-relation-label-hidden" : "",
-      item.ghost ? "is-relation-label-ghost" : "",
-      item.warning ? "is-relation-label-warning" : "",
-      item.disabled ? "is-disabled" : "",
-      item.disabled
-        ? item.configuredComplete
-          ? "is-relation-complete-disabled"
-          : "is-relation-cancel-disabled"
-        : "",
-    );
-    if (item.disabled) rowEl.setAttribute("aria-disabled", "true");
-    const rowIcon = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
-    applyIcon(rowIcon, item.plain ? "link" : "link-2");
-    const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-    const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
-    appendHighlighted(titleEl, item.plain ? "Plain link (no relation)" : item.label, query);
-    if (item.configuredCancel) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-cancel-meta",
-        text: item.configuredMovesDependents === true
-          ? relationMoveLabelRowMeta("cancel")
-          : "⊘ cancels",
-      });
-    }
-    if (item.configuredComplete) {
-      const used = !item.plain && Number.isInteger(item.count) && item.count > 0
-        ? `used ${item.count}× · ✓ completes`
-        : "✓ completes";
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-complete-meta",
-        text: item.configuredMovesDependents === true
-          ? relationMoveLabelRowMeta("complete", !item.plain && Number.isInteger(item.count) && item.count > 0
-              ? `used ${item.count}×`
-              : "")
-          : used,
-      });
-    }
-    if (item.configuredSuccessor) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-successor-meta",
-        text: relationSuccessorSuggestionMeta(),
-      });
-    }
-    if (item.configuredMerge) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-merge-meta",
-        text: relationMergeSuggestionMeta(),
-      });
-    }
-    if (item.disabledReason) {
-      textEl.createDiv({
-        cls: item.configuredComplete
-          ? "bob-cnp-row-meta bob-cnp-relation-complete-disabled-meta"
-          : "bob-cnp-row-meta bob-cnp-relation-cancel-disabled-meta",
-        text: item.disabledReason,
-      });
-    } else if (item.oneOff) {
-      textEl.createDiv({ cls: "bob-cnp-row-meta bob-cnp-relation-label-one-off", text: "◌ one-off · will stay hidden" });
-    } else if (item.warning) {
-      textEl.createDiv({ cls: "bob-cnp-row-meta bob-cnp-relation-label-warning", text: item.warningText });
-    } else if (item.ghost) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta bob-cnp-relation-label-ghost-meta",
-        text: item.hidden ? "hidden everywhere · ⌃D undo" : "visible everywhere · ⌃D hide",
-      });
-    } else if (item.hidden) {
-      textEl.createDiv({ cls: "bob-cnp-row-meta bob-cnp-relation-label-hidden-meta", text: "hidden everywhere · ⌃D unhide" });
-    } else if (!item.plain && Number.isInteger(item.count) && item.count > 0 && !item.configuredComplete) {
-      textEl.createDiv({
-        cls: "bob-cnp-row-meta",
-        text: `used ${item.count}×`,
-      });
-    }
+    };
   }
 
   async commitRelationLabel(item) {
@@ -893,6 +805,9 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
         }
       }
     }
+    // A new label is asked for its sentence first, before any confirmation.
+    const naming = this.relationLabelNaming(label);
+    if (naming.ask) return this.openRelationLabelQuestion(label);
     const withLabel = targets.map((target) => ({ ...target, label }));
     // Merge labels (§21 ML1) commit through `bob task merge` via the
     // ledger-tools api.taskMerge namespace, not the JS close planner.
@@ -972,27 +887,13 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
       this.relationCloseExpected = cancelPreview.expectedCloseEffects || this.relationCloseExpected;
       this.relationCancelConfirmNonce = null;
     }
-    let committed = false;
-    if (this.relationLabelMode === "relabel") {
-      committed = await this.commitRelationEdit({ add: [], remove: [], relabel: withLabel });
-    } else {
-      committed = await this.commitRelationEdit({ add: withLabel, remove: [], relabel: [] });
-    }
-    if (committed && label && this.relationLabelOneOff === true) {
-      try {
-        const api = this.relationLabelsApi();
-        const hidden = api && typeof api.hide === "function"
-          ? await api.hide(label, { allowUnused: true })
-          : { ok: false, message: "Bob Ledger Tools api.relationLabels is required." };
-        if (!hidden || hidden.ok !== true) {
-          const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-          new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-        }
-      } catch (_error) {
-        const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-        new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-      }
-    }
+    const committed = await this.commitRelationEdit(
+      this.relationLabelMode === "relabel"
+        ? { add: [], remove: [], relabel: withLabel }
+        : { add: withLabel, remove: [], relabel: [] },
+    );
+    if (committed) await this.finishRelationLabelNaming(naming);
+    else if (this.pendingRelation) this.pendingRelation.naming = naming;
     return committed;
   }
 

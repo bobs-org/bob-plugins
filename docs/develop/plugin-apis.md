@@ -353,7 +353,9 @@ catalog and folded hidden preferences. A row carries `key`, `name`, `count`,
 `undescribed` (`true` for a visible label that links use but nobody described).
 An unused label has a row only when it is hidden or described. `onChange`
 reports catalog and journal changes; the journal is read again when the window
-regains focus.
+regains focus. `meaning(label)` returns one label's sentence or `null`, without
+building the catalog, and includes the labels only bob writes (`recurred from`,
+`recurred to`), which have no row.
 
 `standing(label, { effects? })` and `closest(label)` mirror
 [bob's RV11 rules](https://bobs-org.github.io/task-relations/#rv11-describing-a-label):

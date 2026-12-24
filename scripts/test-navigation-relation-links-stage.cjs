@@ -48,6 +48,7 @@ Module._load = function loadWithObsidianStubs(request, parent, isMain) {
   }
   return originalLoad.call(this, request, parent, isMain);
 };
+const { ElementStub } = require("./modal-harness.cjs");
 const NavigationHotkeysPlugin = require("../plugins/bob-navigation-hotkeys/main.js");
 const { helpers } = NavigationHotkeysPlugin;
 Module._load = originalLoad;
@@ -1820,29 +1821,11 @@ test("complete labels keep used-count meta, hide overlay, and stay inert without
   const usedItem = used.picker.visibleItems.find((row) => row.label === "implemented by");
   assert.equal(usedItem.count, 14);
   assert.equal(usedItem.configuredComplete, true);
-  const metas = [];
-  const usedRow = {
-    classList: { add() {} },
-    setAttribute() {},
-    createDiv() {
-      return {
-        classList: { add() {} },
-        createDiv(options) {
-          metas.push(options);
-          return {
-            classList: { add() {} },
-            createSpan() { return {}; },
-            appendText() {},
-          };
-        },
-      };
-    },
-  };
+  const usedRow = new ElementStub();
   used.picker.renderRelationLabelItem(usedItem, usedRow, "");
-  assert.equal(
-    metas.find((meta) => meta && /complete-meta/.test(meta.cls)).text,
-    "used 14× · ✓ completes",
-  );
+  const facts = usedRow.children[1].children[0].children.find((el) =>
+    el.classList.contains("bob-cnp-relation-label-facts"));
+  assert.deepEqual(facts.children.map((el) => el.textContent).slice(0, 2), ["14 links", "✓ completes"]);
 
   const hidden = makeCompleteCuePicker(
     notes,

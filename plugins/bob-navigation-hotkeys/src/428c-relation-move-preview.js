@@ -143,10 +143,8 @@ function relationMoveCountNoun(count) {
   return `${count} ${count === 1 ? "dependent" : "dependents"}`;
 }
 
-function relationMoveLabelRowMeta(effect, prefix = "") {
-  if (effect === "cancel") return "⊘ cancels · ⛓ moves dependents";
-  const complete = prefix ? `${prefix} · ✓ completes` : "✓ completes";
-  return `${complete} · ⛓ moves dependents`;
+function relationMoveLabelRowMeta(effect) {
+  return `${effect === "cancel" ? "⊘ cancels" : "✓ completes"} · ⛓ moves dependents`;
 }
 
 function relationMoveSummaryClause(count, target, dryRun = false) {

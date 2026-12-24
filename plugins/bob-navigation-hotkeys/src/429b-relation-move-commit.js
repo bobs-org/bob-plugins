@@ -322,19 +322,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
 
   async hideRelationMoveOneOff(label) {
     if (!label || this.relationLabelOneOff !== true) return;
-    try {
-      const api = typeof this.relationLabelsApi === "function" ? this.relationLabelsApi() : null;
-      const hidden = api && typeof api.hide === "function"
-        ? await api.hide(label, { allowUnused: true })
-        : { ok: false };
-      if (!hidden || hidden.ok !== true) {
-        const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-        new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-      }
-    } catch (_error) {
-      const quoted = `'${String(label).replace(/'/gu, "'\\''")}'`;
-      new Notice(`Relation saved, but it could not be hidden. Retry: bob relations hide ${quoted}`);
-    }
+    await this.hideOneOffRelationLabel(label);
   }
 
   async settleRelationMoveWalk(notice, jump) {

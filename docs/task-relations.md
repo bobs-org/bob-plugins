@@ -220,7 +220,7 @@ edge.
 
 When `relations.cancel_labels` is configured, those labels appear in the
 relation-label suggestions even before they have been used. They stay in the
-zero-use tier and carry `⊘ cancels`; hiding a suggestion does not disable its
+zero-link tier and carry `⊘ cancels`; hiding a suggestion does not disable its
 effect. Selecting one shows `⊘ {S} — {label} → {T}` with the source dimmed,
 names the cancelled source in the consequence strip, and changes Return to
 `↵ link & cancel`. A remote source includes its note stem. Recurring-source
@@ -230,8 +230,7 @@ the source direction that does. A counted label commit that cancels two or
 more tasks shows `⊘ Cancels {N} tasks — ↵ again to confirm` before writing.
 
 When `relations.complete_labels` is configured, those labels overlay the same
-way and carry `✓ completes` (with `used N× · ✓ completes` when the catalog
-already has uses). Selecting one shows `✓ {S} — {label} → {T}` with the source
+way and carry `✓ completes`. Selecting one shows `✓ {S} — {label} → {T}` with the source
 dimmed, names the completed source in the consequence strip
 (`✓ Completes “{S}” · unblocks dependents · offers successors`), and changes
 Return to `↵ link & complete`. A Cancelled target adds the amber caveat
@@ -292,6 +291,14 @@ stage and result notice say `⊘ Stays Cancelled · reopen with Alt+]`. Unlinkin
 or relabelling a complete-label edge away never reopens a Done task; the stage
 and result notice say `stays Done · reopen with Alt+[`.
 
+Each row of the relation-label stage has two lines. The first holds the label,
+its inverse, its link count, and its effect badges; `⇥` marks the row `Tab`
+takes. The second says what the label means, cut with an ellipsis when long and
+shown in full on hover. A label that links use but nobody described reads
+`No description yet`. A temporary state (one-off, just hidden, disabled) takes
+over the second line while it lasts. Search matches names only, so a sentence
+never puts a closing label under `Tab`.
+
 In the relation-label stage, row zero is the typed label (or plain link), so
 `Tab` accepts the top visible match while `Enter` uses the typed value. Arrow
 keys and `Ctrl+N` / `Ctrl+P` move the highlight. `Ctrl+D` on a label row hides
@@ -302,17 +309,51 @@ first, then bob hides its label; if that hide fails, the relation remains and
 the notice gives the retry command. Hiding changes suggestions only: existing
 links and typed use remain unchanged.
 
+### Naming a new label
+
+`Enter` on a new label asks one question in the same card before anything
+links: `What does it mean when one task “builds on” another?`. Write one short
+sentence. “It” is the task that holds the link; call the other one “the other
+task”.
+
+| Key | Outcome |
+| --- | --- |
+| `Enter` | Save the sentence with `bob relations describe`, then link. Closing, moving, and merging labels still ask for their usual confirmation. An empty field stays put. |
+| `Ctrl+D` | Use the label once, with no description: link, then hide the label. |
+| `Tab` | Use the existing label offered under the field, such as `Did you mean “duplicate of”?`. |
+| `Escape` | Go back to the label list with the typed label intact. |
+
+The counter turns amber past 100 characters and red past 140, where `Enter`
+stops working. If bob refuses the sentence, its message appears under the field
+and the text stays. `~`, `=`, and `|` type normally here.
+
+When the typed text is the inverse of an existing label, the question names the
+gesture that links it the right way round (`l` or `⇧L`) instead of offering
+`Tab`, because this stage cannot turn a link around.
+
+Labels picked from the list, labels with a configured effect or an existing
+link, and one-off labels never see the question. On a phone, or with a bob that
+has no `describe`, the link goes through and a notice says that the label still
+needs a description.
+
 `Ctrl+R` on an existing label opens a separate rename mode. The preview lists
-the affected notes, LINKS entries, generated mirrors, and `done/` history.
+the affected notes, LINKS entries, generated mirrors, and `done/` history, and
+says what happens to the label's sentence.
 Obsidian saves the active editor before previewing and refuses to continue when
 another affected open editor has unsaved text. Apply refreshes the preview and
 rechecks open editors; if the plan changed, review the new preview before
 confirming again. A merge requires its own confirmation. Bob performs the
 one-commit rename, including label spans in `done/`.
 
-The **Bob: Relation labels** command opens a manager for hiding, unhiding, and
-renaming labels without starting a link gesture. Hidden labels remain in the
-manager, including labels with no current links.
+The **Bob: Relation labels** command opens a manager for renaming, hiding,
+unhiding, and describing labels without starting a link gesture. It shows each
+label's sentence, flags the labels that have none, and counts them in its
+subtitle. **Describe** (`d` in a label's actions) writes or replaces the
+sentence. Hidden labels remain in the manager, including labels with no current
+links.
+
+In the Links to and Linked from stages, hovering a relation badge shows the
+stored direction and the label's sentence, as a label pill in a note does.
 
 The read-only `api.relationLabels` v1 exposes catalog rows, hidden state, and
 each label's sentence on desktop and mobile. Its desktop `hide`, `unhide`,

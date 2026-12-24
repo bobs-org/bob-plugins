@@ -79,6 +79,10 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
         return;
       }
     }
+    if (this.stage === "relation-label-question") {
+      this.handleRelationLabelQuestionKeydown(event);
+      return;
+    }
     if (this.stage === "relation-label" && this.handleRelationLabelKeydown(event)) {
       return;
     }

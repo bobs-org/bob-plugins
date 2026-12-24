@@ -341,6 +341,7 @@ function makePicker(overrides = {}) {
       return false;
     },
   });
+  mix(picker, helpers.BulletPropertyPickerRelationLabelQuestionMixin);
   picker.resetRelationMoveCommit();
   if (overrides.pendingPicks !== undefined) picker.relationMovePendingPicks = overrides.pendingPicks;
   if (overrides.liveState === true) {
@@ -384,6 +385,8 @@ function makeStagePicker(overrides = {}) {
   const calls = { commits: [], move: [] };
   const picker = {};
   mix(picker, helpers.BulletPropertyPickerRelationStageMixin);
+  mix(picker, helpers.BulletPropertyPickerRelationLabelQuestionMixin);
+  picker.relationLabelsApi = () => null;
   Object.assign(picker, {
     app: { plugins: { plugins: {} } },
     plugin: {},

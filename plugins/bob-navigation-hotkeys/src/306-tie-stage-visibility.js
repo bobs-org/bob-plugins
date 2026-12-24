@@ -271,7 +271,7 @@ function ensureTieVisibilityIndex(stage, pluginOrIndex = null) {
 function tieVisibilityPills(tie, stageKind) {
   if (!tie) return [];
   const pills = [];
-  const add = (kind, text, title) => pills.push({ kind, text, title });
+  const add = (kind, text, title, label = "") => pills.push({ kind, text, title, label });
   if (tie.waitsOn && stageKind !== "depends") {
     add(
       "dependency-prerequisite",
@@ -314,11 +314,11 @@ function tieVisibilityPills(tie, stageKind) {
   }
   for (const label of tie.labelledOut || []) {
     if (stageKind === "links") continue;
-    add("relation-label", label, `Labelled relation from this task: ${label}`);
+    add("relation-label", label, `Labelled relation from this task: ${label}`, label);
   }
   for (const label of tie.labelledIn || []) {
     if (stageKind === "linked-from") continue;
-    add("relation-label", `← ${label}`, `Labelled relation to this task: ${label}`);
+    add("relation-label", `← ${label}`, `Labelled relation to this task: ${label}`, label);
   }
   return pills;
 }

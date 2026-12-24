@@ -185,6 +185,10 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
   // what flips the reason-stage footer hint (Skip reason ⇄ Log reason) live
   // as the user types, mirroring refreshLocalTaskFooter.
   renderResults() {
+    if (this.stage === "relation-label-question") {
+      this.renderRelationLabelQuestion();
+      return;
+    }
     super.renderResults();
     if (this.stage === "value" && this.taskCardThemeStageProjection) {
       this.taskCardThemeQuery = this.inputEl && typeof this.inputEl.value === "string"
@@ -617,7 +621,7 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         tieCluster.createSpan({
           cls: "bob-cnp-task-badge-extra bob-cnp-relation-label",
           text: String(item.label),
-        });
+        }).setAttribute("title", this.relationBadgeHover(item));
       }
     }
     for (const pill of item.tiePills || []) {
@@ -625,7 +629,9 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         cls: `bob-cnp-task-badge-extra bob-cnp-tie-pill is-${pill.kind}`,
         text: pill.text,
       });
-      if (pill.title) pillEl.setAttribute("title", pill.title);
+      const meaning = pill.label ? this.relationLabelMeaning(pill.label) : "";
+      const title = [pill.title, meaning].filter(Boolean).join("\n");
+      if (title) pillEl.setAttribute("title", title);
     }
     if (item && item.relationKind === true && item.todayLink) {
       const link = item.todayLink;

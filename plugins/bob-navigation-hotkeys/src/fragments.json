@@ -200,11 +200,14 @@
   "426-picker-relation-stage.js",
   "426a-relation-move-guard.js",
   "426b-relation-stage-view.js",
+  "426c-relation-label-rows.js",
   "427-relation-stage-plugin.js",
   "428-picker-relation-label-vocabulary.js",
   "428a-picker-relation-close-preview.js",
   "428b-picker-relation-successor-preview.js",
   "428c-relation-move-preview.js",
+  "428d-relation-label-sentence.js",
+  "428e-picker-relation-label-question.js",
   "429-relation-label-management.js",
   "429a-relation-merge-commit.js",
   "429b-relation-move-commit.js",
@@ -427,5 +430,6 @@
   "761-task-card-theme-expansion-exports.js",
   "762-today-walk-exports.js",
   "763-safe-app-reload-exports.js",
-  "764-agent-walk-exports.js"
+  "764-agent-walk-exports.js",
+  "765-relation-label-exports.js"
 ]

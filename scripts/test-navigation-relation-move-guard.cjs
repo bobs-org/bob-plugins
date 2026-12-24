@@ -117,6 +117,9 @@ function makePicker(overrides = {}) {
   const picker = Object.create(
     helpers.BulletPropertyPickerRelationStageMixin.prototype,
   );
+  picker.relationLabelNaming = helpers.BulletPropertyPickerModal.prototype.relationLabelNaming;
+  picker.finishRelationLabelNaming = helpers.BulletPropertyPickerModal.prototype.finishRelationLabelNaming;
+  picker.relationLabelsApi = () => null;
   return { picker: Object.assign(picker, base), calls };
 }
 

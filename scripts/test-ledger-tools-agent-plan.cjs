@@ -5,6 +5,7 @@
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
+const { makeDom } = require("./agent-card-dom.cjs");
 
 const notices = [];
 const platform = { isDesktopApp: true, isMobile: false };
@@ -464,53 +465,6 @@ test("AP-submit-11: each error status says what happened, and only no reply read
 });
 
 // --- Card ---------------------------------------------------------------------
-
-function makeDom() {
-  const doc = { activeElement: null };
-  const parse = (selector) => {
-    const match = /^([a-z0-9]*)(?:\.([\w-]+))?(?:\[([\w-]+)(?:="([^"]*)")?\])?$/.exec(selector);
-    if (!match) throw new Error(`unsupported selector ${selector}`);
-    return match;
-  };
-  const matches = (node, selector) => selector.split(",").some((part) => {
-    const [, tag, cls, attr, value] = parse(part.trim());
-    return node.nodeType === 1 && (!tag || node.tagName === tag.toUpperCase()) &&
-      (!cls || String(node.attrs.class || "").split(/\s+/).includes(cls)) &&
-      (!attr || (attr in node.attrs && (value === undefined || node.attrs[attr] === value)));
-  });
-  doc.createTextNode = (value) => ({ nodeType: 3, textContent: String(value), parentNode: null });
-  doc.createElement = (tag) => ({
-    nodeType: 1, tagName: tag.toUpperCase(), ownerDocument: doc, parentNode: null, childNodes: [], attrs: {}, listeners: {},
-    setAttribute(name, value) { this.attrs[name] = String(value); },
-    getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
-    hasAttribute(name) { return name in this.attrs; },
-    removeAttribute(name) { delete this.attrs[name]; },
-    insertBefore(child, before) {
-      if (child.parentNode) child.parentNode.removeChild(child);
-      const at = before ? this.childNodes.indexOf(before) : this.childNodes.length;
-      this.childNodes.splice(at, 0, child);
-      child.parentNode = this;
-      return child;
-    },
-    appendChild(child) { return this.insertBefore(child, null); },
-    removeChild(child) { this.childNodes = this.childNodes.filter((entry) => entry !== child); child.parentNode = null; return child; },
-    empty() { this.childNodes = []; },
-    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((entry) => entry !== fn); },
-    focus() { doc.activeElement = this; },
-    matches(selector) { return matches(this, selector); },
-    closest(selector) { for (let node = this; node; node = node.parentNode) if (matches(node, selector)) return node; return null; },
-    get firstChild() { return this.childNodes[0] || null; },
-    get children() { return this.childNodes.filter((child) => child.nodeType === 1); },
-    get textContent() { return this.childNodes.map((child) => child.textContent).join(""); },
-    set textContent(value) { this.childNodes = []; if (value !== "") this.appendChild(doc.createTextNode(value)); },
-    querySelectorAll(selector) {
-      return this.children.flatMap((child) => [...(matches(child, selector) ? [child] : []), ...child.querySelectorAll(selector)]);
-    },
-    querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
-  });
-  return doc;
-}
 
 const tick = async (count = 12) => { for (let index = 0; index < count; index += 1) await new Promise((resolve) => setImmediate(resolve)); };
 

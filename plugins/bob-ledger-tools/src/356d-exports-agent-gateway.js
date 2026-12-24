@@ -65,6 +65,7 @@ try {
       agentPlanParse,
       agentPlanDefaultValues,
       agentPlanOptionInputs,
+      AgentPlanPanel,
       AgentGatewayPairModal,
       BobLedgerToolsAgentGatewayMixin,
       BobLedgerToolsAgentPlanLoadMixin,

@@ -11540,6 +11540,147 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   grid-column: 1 / -1;
 }
 
+/* Agent card plan panel (`AgentPlanPanel`): a plan's decisions, then the answers. Labels wrap
+   rather than widen the panel. The bar beside a decision is colored once it changes; its legend
+   floats so that the bar starts at the top of the question, not halfway down its first line. */
+.bob-agent-plan-panel,
+.bob-agent-plan-decisions,
+.bob-agent-plan-answers {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-panel {
+  gap: 1.1em;
+}
+
+.bob-agent-plan-heading {
+  margin: 0;
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+}
+
+.bob-agent-plan-decision {
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 0 0.7em;
+  border: 0;
+  border-inline-start: 3px solid var(--background-modifier-border);
+}
+
+.bob-agent-plan-decision[data-bob-agent-plan-changed="true"] {
+  border-inline-start-color: var(--interactive-accent);
+}
+
+.bob-agent-plan-ask {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-weight: 500;
+}
+
+.bob-agent-plan-ask + * {
+  clear: both;
+}
+
+.bob-agent-plan-about,
+.bob-agent-plan-feedback-foot {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.bob-agent-plan-quote {
+  margin: 0.2em 0;
+  padding-inline-start: 0.6em;
+  border-inline-start: 1px solid var(--text-muted);
+  color: var(--text-normal);
+}
+
+.bob-agent-plan-choice {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5em;
+  padding: 0.2em 0;
+}
+
+.bob-agent-plan-choice input[type="radio"] {
+  flex: none;
+  margin: 0;
+}
+
+.bob-agent-plan-choice-label {
+  position: relative;
+  min-width: 0;
+}
+
+.bob-agent-plan-pause {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: pre;
+}
+
+.bob-agent-plan-default {
+  margin-inline-start: 0.4em;
+  padding: 0 0.45em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+
+.bob-agent-plan-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+}
+
+.bob-agent-plan-button {
+  flex: 1 1 auto;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--input-height);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-button:disabled {
+  opacity: 0.6;
+}
+
+.bob-agent-plan-feedback-label {
+  font-size: var(--font-ui-small);
+  font-weight: 500;
+}
+
+.bob-agent-plan-feedback {
+  width: 100%;
+  min-height: 6em;
+  resize: vertical;
+}
+
+.bob-agent-plan-feedback-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2em 1em;
+}
+
+.bob-agent-plan-feedback-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.bob-agent-plan-problem,
+.bob-agent-plan-panel [data-bob-agent-plan-problem="true"] {
+  color: var(--text-error);
+}
+
 .bob-agent-card-hint,
 .bob-agent-card-history-empty,
 .bob-agent-card-history-earlier {
@@ -11593,6 +11734,15 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   .bob-agent-card-attested,
   .bob-agent-gateway {
     border: 1px solid CanvasText;
+  }
+  .bob-agent-plan-decision[data-bob-agent-plan-changed="true"] {
+    border-inline-start-color: Highlight;
+  }
+  .bob-agent-plan-button {
+    border: 1px solid ButtonText;
+  }
+  .bob-agent-plan-button.mod-cta {
+    border-width: 2px;
   }
   .bob-agent-card-claims {
     border: 1px dashed CanvasText;

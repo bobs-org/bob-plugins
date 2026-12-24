@@ -126,6 +126,7 @@ now Notice, with the destination-name segment omitted.
 | `laneWalk` | 2 | Serve the Pending/Next/Ready-off-Today walk list behind `]w` / `[w` and `]W` / `[W`. |
 | `todayWalk` | 1 | Serve the read-only, memoized Today Walk queue (entries, occupied Pomodoro groups, `ledgerMap`, and counts) behind `]t` / `[t`, `]T` / `[T`, and the `t` walker footer. |
 | `agentWalk` | 1 | Serve the read-only, memoized queue of open tasks whose agent needs Bryan, behind `]a` / `[a`, `]A` / `[A`, the `a` count, and the `a` walker footer. |
+| `agentStops` | 1 | Name the agents that stop when the given tasks are canceled, for the previews that ask first. |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -532,6 +533,15 @@ most urgent occupied group, and `indexing` how many linked notes have no metadat
 yet: an empty queue is clear only when it is 0. Otherwise the call returns
 `{ available: false, reason }` with `"tasks"` (Tasks is not warm), `"config"`
 (Bob refuses the `agents:` config; `message` is Bob's wording), or `"error"`.
+
+`agentStops.forTasks(tasks)` returns a frozen list of the
+[agents that a cancel stops](https://bobs-org.github.io/reference/plugins/agent-stops/),
+read from the metadata cache, and never throws. Pass only tasks that are open and
+about to be canceled, as `{ path, text }`: `text` is the task line, or its
+description as bob's project-cancel report gives it. Each unfinished dispatch run is
+listed once, in line order, as `{ name, status, state, machine }`. `name` is the bead,
+`status` is ready to show (`running 12m`, `queued for apollo`), and `machine` is empty
+when none can be named. Finished runs, manual binds, and unreadable notes are left out.
 
 The `freshness` namespace advertises
 `trackerReview`, `checklistTiers`, `checklistStages` (stage fields on PRE/POST

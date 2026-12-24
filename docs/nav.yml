@@ -20,6 +20,8 @@
   path: agent-plan-reader.md
 - title: Agent walk
   path: agent-walk.md
+- title: Canceling a task with an agent
+  path: agent-stops.md
 - title: Task TODO marks
   path: task-todo-marks.md
 - title: Question tasks

@@ -223,8 +223,10 @@ relation-label suggestions even before they have been used. They stay in the
 zero-link tier and carry `⊘ cancels`; hiding a suggestion does not disable its
 effect. Selecting one shows `⊘ {S} — {label} → {T}` with the source dimmed,
 names the cancelled source in the consequence strip, and changes Return to
-`↵ link & cancel`. A remote source includes its note stem. Recurring-source
-rows are disabled with `“{S}” repeats — skip or stop it from the Task Card (Space x)`.
+`↵ link & cancel`. If an agent still works on the source, the strip ends with
+`stops 🤖 sase-249 · running 12m`; merge labels say so too
+([which agents stop](agent-stops.md)). A remote source includes its note stem.
+Recurring-source rows are disabled with `“{S}” repeats — skip or stop it from the Task Card (Space x)`.
 Typing an inverse phrase shows that it never cancels and points to `⇧L` for
 the source direction that does. A counted label commit that cancels two or
 more tasks shows `⊘ Cancels {N} tasks — ↵ again to confirm` before writing.

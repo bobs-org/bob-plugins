@@ -239,15 +239,18 @@ function agentCardAgentFacts(facts) {
 }
 
 // One card model from facts (or null facts) and what the opener knows:
-// `stem` (the link's note name), `lineText` (the raw task line), `now`, and
-// `hasNote` (false when the link resolves to no file). Never throws.
+// `stem` (the link's note name), `lineText` (the raw task line), `canceled`
+// (true when the opener saw a canceled task), `now`, and `hasNote` (false when
+// the link resolves to no file). Never throws.
 function agentCardModel(facts, context) {
   try {
     const ctx = context && typeof context === "object" ? context : {};
     const now = ctx.now === undefined ? new Date() : ctx.now;
     const stem = String(ctx.stem || "");
     const readable = Boolean(facts && !facts.damaged && !facts.unindexed);
-    const chip = agentChipModel(facts, now, stem);
+    // A canceled task's pill reads as its chip does, until the run has ended.
+    const canceled = ctx.canceled === true || agentChipLineCanceled(ctx.lineText);
+    const chip = (canceled && agentStoppingChipModel(facts, now)) || agentChipModel(facts, now, stem);
     const name = readable ? facts.bead || facts.agent || stem : stem || (facts && facts.agent) || "Agent";
     const strip = [];
     const project = readable ? agentCardProjectLabel(facts.project) : "";

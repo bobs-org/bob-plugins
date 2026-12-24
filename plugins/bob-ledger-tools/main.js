@@ -39940,21 +39940,27 @@ function agentLinkTokens(lineText, folder) {
   }
 }
 
-// True when the line is a checkbox item closed as done (`x`) or cancelled
-// (`-`). An agent link on a closed task fades with its owner: no chip.
-function agentChipLineClosed(lineText) {
+// The checkbox character of a list item, or null when it has none.
+function agentChipLineStatus(lineText) {
   try {
-    let status = null;
-    if (typeof freshnessTaskStatus === "function") {
-      status = freshnessTaskStatus(String(lineText || ""));
-    } else {
-      const match = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]/.exec(String(lineText || ""));
-      status = match ? match[1] : null;
-    }
-    return status === "x" || status === "X" || status === "-";
+    if (typeof freshnessTaskStatus === "function") return freshnessTaskStatus(String(lineText || ""));
+    const match = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]/.exec(String(lineText || ""));
+    return match ? match[1] : null;
   } catch (error) {
-    return false;
+    return null;
   }
+}
+
+// True when the line is a checkbox item closed as done (`x`) or cancelled
+// (`-`). An agent link on a closed task fades with its owner: no chip, except
+// `◌ stopping` on a cancelled one (`142r`).
+function agentChipLineClosed(lineText) {
+  const status = agentChipLineStatus(lineText);
+  return status === "x" || status === "X" || status === "-";
+}
+
+function agentChipLineCanceled(lineText) {
+  return agentChipLineStatus(lineText) === "-";
 }
 
 function agentChipString(value) {
@@ -40656,15 +40662,18 @@ function agentCardAgentFacts(facts) {
 }
 
 // One card model from facts (or null facts) and what the opener knows:
-// `stem` (the link's note name), `lineText` (the raw task line), `now`, and
-// `hasNote` (false when the link resolves to no file). Never throws.
+// `stem` (the link's note name), `lineText` (the raw task line), `canceled`
+// (true when the opener saw a canceled task), `now`, and `hasNote` (false when
+// the link resolves to no file). Never throws.
 function agentCardModel(facts, context) {
   try {
     const ctx = context && typeof context === "object" ? context : {};
     const now = ctx.now === undefined ? new Date() : ctx.now;
     const stem = String(ctx.stem || "");
     const readable = Boolean(facts && !facts.damaged && !facts.unindexed);
-    const chip = agentChipModel(facts, now, stem);
+    // A canceled task's pill reads as its chip does, until the run has ended.
+    const canceled = ctx.canceled === true || agentChipLineCanceled(ctx.lineText);
+    const chip = (canceled && agentStoppingChipModel(facts, now)) || agentChipModel(facts, now, stem);
     const name = readable ? facts.bead || facts.agent || stem : stem || (facts && facts.agent) || "Agent";
     const strip = [];
     const project = readable ? agentCardProjectLabel(facts.project) : "";
@@ -42196,6 +42205,95 @@ function agentMachineEl(doc, machine, text) {
   if (style) el.setAttribute("style", style);
   el.textContent = String(text);
   return el;
+}
+// ---- src/142r-agent-stops.js ----
+// --- Agent stops: the agents a canceled task takes down ---------------------
+// Canceling a task (`[-]`) cancels its bead, and SASE then stops every agent
+// that works for it. That takes a minute or more, so until the agent note says
+// Dropped the canceled line shows `◌ stopping`. Before the cancel,
+// `api.agentStops` tells a preview whom it would stop. Both read the line and
+// the note only, and both cover dispatch runs alone: nothing stops the worker
+// behind a manual bind. Pure and synchronous; never throws.
+
+// Note states of a run that a cancel still has to end.
+const AGENT_UNFINISHED_STATES = Object.freeze(["claimed", "queued", "held", "running", "needs_you"]);
+const AGENT_STOPPING = Object.freeze({ shape: "◌", word: "stopping", tone: "pending", state: "stopping" });
+
+// Whether a cancel of the task would stop this run. A note with a `next` run
+// has already handed over.
+function agentNoteUnfinished(facts) {
+  try {
+    return Boolean(facts) && !facts.damaged && !facts.unindexed && facts.origin === "dispatch" &&
+      AGENT_UNFINISHED_STATES.includes(facts.state) &&
+      !(Array.isArray(facts.next) && facts.next.length > 0);
+  } catch (error) {
+    return false;
+  }
+}
+
+// The chip of a canceled line, or null when nothing is left to stop: a
+// finished run, a manual bind, or a note that cannot be read.
+function agentStoppingChipModel(facts, now) {
+  try {
+    if (!agentNoteUnfinished(facts)) return null;
+    const { shape, word, tone, state } = AGENT_STOPPING;
+    const machine = facts.machine || null;
+    const parts = machine
+      ? Object.freeze([shape + " " + agentChipTitleWord(word) + " on ", machine.name, ""])
+      : null;
+    const text = parts ? parts.join("") : shape + " " + word;
+    const tooltip = [
+      facts.agent,
+      text.slice(shape.length + 1),
+      "task canceled",
+      machine && machine.kind === "unknown" ? machine.name + " is not a configured machine" : "",
+    ].filter(Boolean).join(" · ");
+    return Object.freeze({
+      text,
+      tooltip,
+      state,
+      tone,
+      neutral: "",
+      checking: Boolean(facts.state === "running" && facts.observedAt && agentChipRunningDispatch(facts, now).checking),
+      card: true,
+      key: [state, text, tooltip].concat(machine ? [machine.color || machine.kind] : []).join("\u0000"),
+      ...(machine ? { machine, textParts: parts } : {}),
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+// What the run is doing now, for a preview line: `running 12m`,
+// `running on apollo · 12m`, `queued for apollo`, or `needs you`.
+function agentStopStatus(facts, now) {
+  const checking = Boolean(facts.state === "running" && facts.observedAt && agentChipRunningDispatch(facts, now).checking);
+  const name = facts.machine ? facts.machine.name : "";
+  const word = String(checking ? AGENT_CHIP_CHECKING.word : AGENT_CHIP_STATES[facts.state].word).toLowerCase();
+  const join = AGENT_CHIP_MACHINE_JOINS[checking ? "checking" : facts.state] || " · ";
+  const phrase = name ? word + join + name : word;
+  if (checking) {
+    const seen = agentChipElapsed(facts.observedAt, now);
+    return seen ? phrase + " · seen " + seen + " ago" : phrase;
+  }
+  const elapsed = facts.state === "running" ? agentChipElapsed(facts.stateSince, now) : "";
+  return elapsed ? phrase + (name ? " · " : " ") + elapsed : phrase;
+}
+
+// One `api.agentStops` entry, or null when a cancel would not stop this run.
+// `name` is the bead when there is one, as on the Agent Card.
+function agentStopEntry(facts, now) {
+  try {
+    if (!agentNoteUnfinished(facts)) return null;
+    return Object.freeze({
+      name: facts.bead || facts.agent,
+      status: agentStopStatus(facts, now),
+      state: facts.state,
+      machine: facts.machine ? facts.machine.name : "",
+    });
+  } catch (error) {
+    return null;
+  }
 }
 // ---- src/142q-gmail-task-wires.js ----
 // --- Gmail task wires: which mail notes a task row belongs to --------------
@@ -55853,6 +55951,7 @@ class BobLedgerToolsPlugin extends Plugin {
       laneWalk: this.laneWalkApi(),
       todayWalk: this.todayWalkApi(),
       agentWalk: this.agentWalkApi(),
+      agentStops: this.agentStopsApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),
@@ -239665,6 +239764,45 @@ class BobLedgerToolsAgentChipsMixin {
     }
   }
 
+  // The chip of a link on a canceled line, or null when nothing is left to
+  // stop. A note that is not indexed yet may still say so.
+  agentStoppingModelFor(token, sourcePath, now, memo) {
+    try {
+      const facts = this.agentNoteFacts(token && token.pathPart, sourcePath, memo);
+      if (!facts || facts.unindexed) this.agentChipsAwaitingIndex = true;
+      return agentStoppingChipModel(facts, now);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // `api.agentStops` v1. The caller passes only tasks it is about to cancel,
+  // as `{ path, text }`: `text` is the task line, with or without its list
+  // marker. Each run is listed once, in line order.
+  agentStopsApi() {
+    return Object.freeze({ version: 1, forTasks: (tasks) => this.agentStopsForTasks(tasks) });
+  }
+
+  agentStopsForTasks(tasks) {
+    const stops = new Map();
+    try {
+      const now = this.agentChipsNow();
+      const memo = new Map();
+      for (const task of Array.isArray(tasks) ? tasks : []) {
+        const text = String(task && task.text || "");
+        if (!text.includes("[[")) continue;
+        for (const token of agentLinkTokens(text, this.agentWalkFolder())) {
+          const facts = this.agentNoteFacts(token.pathPart, String(task.path || ""), memo);
+          const stop = agentStopEntry(facts, now);
+          if (stop && !stops.has(facts.run)) stops.set(facts.run, stop);
+        }
+      }
+    } catch (error) {
+      // A preview names the agents it could read.
+    }
+    return Object.freeze(Array.from(stops.values()));
+  }
+
   agentChipsAvailable() {
     try {
       return Boolean(
@@ -239784,6 +239922,7 @@ class BobLedgerToolsAgentChipsMixin {
           if (!AGENT_CHIP_LINE_PREFILTER.test(text)) continue;
           const tokens = agentLinkTokens(text);
           if (!tokens.length) continue;
+          const canceled = agentChipLineCanceled(text);
           const closed = agentChipLineClosed(text);
           for (const token of tokens) {
             try {
@@ -239794,8 +239933,10 @@ class BobLedgerToolsAgentChipsMixin {
                   attributes: { [AGENT_GLYPH_ATTR]: "true" },
                 }));
               }
-              if (closed) continue;
-              const model = this.agentChipModelFor(token, sourcePath, now, memo);
+              if (closed && !canceled) continue;
+              const model = canceled
+                ? this.agentStoppingModelFor(token, sourcePath, now, memo)
+                : this.agentChipModelFor(token, sourcePath, now, memo);
               if (!model) continue;
               const at = line.from + token.end;
               emit(at, at, Decoration.widget({ widget: new AgentChipWidget(model, openCard), side: AGENT_CHIP_SIDE }));
@@ -239910,7 +240051,13 @@ class BobLedgerToolsAgentChipsMixin {
 // chip as Live Preview, placed right after the anchor, and the alias's
 // leading `🤖` is wrapped in a glyph span the gate styles (there is no caret
 // in Reading view, so the glyph always shows while the gate is on). The
-// owning list item's `data-task` decides closed-task suppression.
+// owning list item's `data-task` decides closed-task suppression, and a
+// canceled one keeps `◌ stopping` until its run has ended.
+
+// How long to wait for a rendered row to join its list item, and for that item
+// to get its status.
+const AGENT_CHIPS_ROW_JOIN_FRAMES = 3;
+const AGENT_CHIPS_ROW_READY_FRAMES = 60;
 
 class BobLedgerToolsAgentChipsReadingMixin {
   setupAgentChipsReading() {
@@ -239935,6 +240082,7 @@ class BobLedgerToolsAgentChipsReadingMixin {
       const record = { el, sourcePath, ctx };
       this.agentChipsReadingViews.set(el, record);
       this.sweepAgentChipsReadingView(record);
+      this.agentChipsReadingAwaitRow(record, 0);
       if (ctx && typeof ctx.addChild === "function") {
         const forget = () => this.agentChipsReadingViews && this.agentChipsReadingViews.delete(el);
         let child = null;
@@ -239951,6 +240099,23 @@ class BobLedgerToolsAgentChipsReadingMixin {
       }
     } catch (error) {
       // A Reading-view chip failure never affects Markdown rendering.
+    }
+  }
+
+  // Tasks renders a row's text on its own, then puts it into the list item and
+  // sets the item's status. Only then is it known whether the task is closed,
+  // so the text is swept again on a later frame.
+  agentChipsReadingAwaitRow(record, frames) {
+    try {
+      const item = this.agentChipReadingOwnerItem(record.el);
+      if (item ? item.getAttribute("data-task") !== null : record.el.isConnected !== false) {
+        if (frames > 0) this.sweepAgentChipsReadingView(record);
+        return;
+      }
+      if (frames >= (item ? AGENT_CHIPS_ROW_READY_FRAMES : AGENT_CHIPS_ROW_JOIN_FRAMES)) return;
+      this.taskLinkMarkReadingRequestFrame(() => this.agentChipsReadingAwaitRow(record, frames + 1));
+    } catch (error) {
+      // The next repaint sweeps it anyway.
     }
   }
 
@@ -239986,14 +240151,17 @@ class BobLedgerToolsAgentChipsReadingMixin {
     }
   }
 
-  // Nearest list item that owns the anchor (null outside lists).
-  agentChipReadingOwnerItem(anchor, root) {
+  // Nearest list item that owns the node (null outside lists). It may sit
+  // above the rendered section, but never outside an embed: a task that embeds
+  // a note does not own the note's links.
+  agentChipReadingOwnerItem(anchor) {
     try {
       let node = anchor && anchor.parentNode;
       let guard = 0;
       while (node && guard++ < 40) {
         if (String(node.tagName || "").toUpperCase() === "LI") return node;
-        if (node === root) return null;
+        const classes = typeof node.getAttribute === "function" ? String(node.getAttribute("class") || "") : "";
+        if (/(?:^|\s)(?:internal-embed|markdown-embed)(?:\s|$)/.test(classes)) return null;
         node = node.parentNode || null;
       }
       return null;
@@ -240002,13 +240170,11 @@ class BobLedgerToolsAgentChipsReadingMixin {
     }
   }
 
-  agentChipReadingOwnerClosed(item) {
+  agentChipReadingOwnerStatus(item) {
     try {
-      if (!item || typeof item.getAttribute !== "function") return false;
-      const status = String(item.getAttribute("data-task") || "");
-      return status === "x" || status === "X" || status === "-";
+      return item && typeof item.getAttribute === "function" ? String(item.getAttribute("data-task") || "") : "";
     } catch (error) {
-      return false;
+      return "";
     }
   }
 
@@ -240078,8 +240244,12 @@ class BobLedgerToolsAgentChipsReadingMixin {
         try {
           this.agentChipReadingWrapGlyph(anchor);
           const existing = this.agentChipReadingHostAfter(anchor);
-          if (this.agentChipReadingOwnerClosed(this.agentChipReadingOwnerItem(anchor, root))) continue;
-          const model = this.agentChipModelFor({ pathPart: path, stem }, sourcePath, now, memo);
+          const status = this.agentChipReadingOwnerStatus(this.agentChipReadingOwnerItem(anchor));
+          if (status === "x" || status === "X") continue;
+          const token = { pathPart: path, stem };
+          const model = status === "-"
+            ? this.agentStoppingModelFor(token, sourcePath, now, memo)
+            : this.agentChipModelFor(token, sourcePath, now, memo);
           if (!model) continue;
           const host = existing || buildAgentChipElement(doc, model);
           if (!host) continue;
@@ -240353,6 +240523,7 @@ class AgentCardModal extends AgentCardModalBase {
     this.sourcePath = String(options.sourcePath || "");
     this.stem = String(options.stem || "");
     this.lineText = String(options.lineText || "");
+    this.canceled = options.canceled === true;
     this.cardActionsEnabled = Boolean(options.cardActionsEnabled);
     this.history = null;
     this.cardEl = null;
@@ -240616,6 +240787,7 @@ class AgentCardModal extends AgentCardModalBase {
       const model = agentCardModel(facts, {
         stem: this.stem,
         lineText: this.lineText,
+        canceled: this.canceled,
         now,
         hasNote: Boolean(this.file),
         cardActionsEnabled: this.cardActionsEnabled,
@@ -240821,7 +240993,8 @@ class BobLedgerToolsAgentCardMixin {
   agentCardArmReadingChip(host, model, target) {
     try {
       if (model && model.card) {
-        return armAgentChipCard(host, () => this.openAgentCardFromReading(target));
+        const canceled = model.state === AGENT_STOPPING.state ? { canceled: true } : {};
+        return armAgentChipCard(host, () => this.openAgentCardFromReading({ ...target, ...canceled }));
       }
       return disarmAgentChipCard(host);
     } catch (error) {
@@ -240837,6 +241010,7 @@ class BobLedgerToolsAgentCardMixin {
         stem: target && target.stem,
         sourcePath: target && target.sourcePath,
         lineText,
+        ...(target && target.canceled ? { canceled: true } : {}),
       });
     } catch (error) {
       return null;
@@ -240865,9 +241039,8 @@ class BobLedgerToolsAgentCardMixin {
   agentCardReadingItemText(target) {
     try {
       const anchor = target && target.anchor;
-      const root = target && target.record && target.record.el;
       const item = typeof this.agentChipReadingOwnerItem === "function"
-        ? this.agentChipReadingOwnerItem(anchor, root)
+        ? this.agentChipReadingOwnerItem(anchor)
         : null;
       if (!item) return "";
       let text = "";
@@ -240918,6 +241091,7 @@ class BobLedgerToolsAgentCardMixin {
       const model = agentCardModel(facts, {
         stem: request && request.stem,
         lineText: request && request.lineText,
+        canceled: request && request.canceled,
         now,
         hasNote: Boolean(file),
         cardActionsEnabled,
@@ -240933,6 +241107,7 @@ class BobLedgerToolsAgentCardMixin {
         sourcePath,
         stem: request && request.stem,
         lineText: request && request.lineText,
+        canceled: request && request.canceled,
         cardActionsEnabled,
       });
       this.agentCardModal = modal;
@@ -314510,6 +314685,12 @@ try {
       AGENT_CHIPS_TICK_NAME,
       agentLinkTokens,
       agentChipLineClosed,
+      agentChipLineCanceled,
+      AGENT_UNFINISHED_STATES,
+      agentNoteUnfinished,
+      agentStoppingChipModel,
+      agentStopStatus,
+      agentStopEntry,
       agentNoteFactsFromFrontmatter,
       TASK_LINK_AGENT_MARK_PIPS,
       taskLinkAgentMarkPip,

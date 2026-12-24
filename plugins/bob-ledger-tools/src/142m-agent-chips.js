@@ -154,21 +154,27 @@ function agentLinkTokens(lineText, folder) {
   }
 }
 
-// True when the line is a checkbox item closed as done (`x`) or cancelled
-// (`-`). An agent link on a closed task fades with its owner: no chip.
-function agentChipLineClosed(lineText) {
+// The checkbox character of a list item, or null when it has none.
+function agentChipLineStatus(lineText) {
   try {
-    let status = null;
-    if (typeof freshnessTaskStatus === "function") {
-      status = freshnessTaskStatus(String(lineText || ""));
-    } else {
-      const match = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]/.exec(String(lineText || ""));
-      status = match ? match[1] : null;
-    }
-    return status === "x" || status === "X" || status === "-";
+    if (typeof freshnessTaskStatus === "function") return freshnessTaskStatus(String(lineText || ""));
+    const match = /^\s*(?:[-*+]|\d+[.)])\s+\[(.)\]/.exec(String(lineText || ""));
+    return match ? match[1] : null;
   } catch (error) {
-    return false;
+    return null;
   }
+}
+
+// True when the line is a checkbox item closed as done (`x`) or cancelled
+// (`-`). An agent link on a closed task fades with its owner: no chip, except
+// `◌ stopping` on a cancelled one (`142r`).
+function agentChipLineClosed(lineText) {
+  const status = agentChipLineStatus(lineText);
+  return status === "x" || status === "X" || status === "-";
+}
+
+function agentChipLineCanceled(lineText) {
+  return agentChipLineStatus(lineText) === "-";
 }
 
 function agentChipString(value) {

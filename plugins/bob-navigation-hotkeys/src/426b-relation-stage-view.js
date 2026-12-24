@@ -234,6 +234,7 @@ class BulletPropertyPickerRelationStageViewMixin {
             ? `${mergeText} — ${relationMergeConfirmBanner(mergePreview.count)}`
             : mergeText,
         });
+        appendRelationAgentStops(el, this);
         return;
       }
       const preview = item && (item.closePreview || item.cancelPreview)
@@ -287,6 +288,7 @@ class BulletPropertyPickerRelationStageViewMixin {
               : "bob-cnp-consequence-strip-text",
         text,
       });
+      if (counts.cancelCount > 0) appendRelationAgentStops(el, this);
       const moveCaveat = relationMoveTargetCaveatForState(moveState);
       if (moveCaveat) {
         el.createSpan({

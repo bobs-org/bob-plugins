@@ -232,6 +232,7 @@ class AgentCardModal extends AgentCardModalBase {
     this.sourcePath = String(options.sourcePath || "");
     this.stem = String(options.stem || "");
     this.lineText = String(options.lineText || "");
+    this.canceled = options.canceled === true;
     this.cardActionsEnabled = Boolean(options.cardActionsEnabled);
     this.history = null;
     this.cardEl = null;
@@ -495,6 +496,7 @@ class AgentCardModal extends AgentCardModalBase {
       const model = agentCardModel(facts, {
         stem: this.stem,
         lineText: this.lineText,
+        canceled: this.canceled,
         now,
         hasNote: Boolean(this.file),
         cardActionsEnabled: this.cardActionsEnabled,
@@ -700,7 +702,8 @@ class BobLedgerToolsAgentCardMixin {
   agentCardArmReadingChip(host, model, target) {
     try {
       if (model && model.card) {
-        return armAgentChipCard(host, () => this.openAgentCardFromReading(target));
+        const canceled = model.state === AGENT_STOPPING.state ? { canceled: true } : {};
+        return armAgentChipCard(host, () => this.openAgentCardFromReading({ ...target, ...canceled }));
       }
       return disarmAgentChipCard(host);
     } catch (error) {
@@ -716,6 +719,7 @@ class BobLedgerToolsAgentCardMixin {
         stem: target && target.stem,
         sourcePath: target && target.sourcePath,
         lineText,
+        ...(target && target.canceled ? { canceled: true } : {}),
       });
     } catch (error) {
       return null;
@@ -744,9 +748,8 @@ class BobLedgerToolsAgentCardMixin {
   agentCardReadingItemText(target) {
     try {
       const anchor = target && target.anchor;
-      const root = target && target.record && target.record.el;
       const item = typeof this.agentChipReadingOwnerItem === "function"
-        ? this.agentChipReadingOwnerItem(anchor, root)
+        ? this.agentChipReadingOwnerItem(anchor)
         : null;
       if (!item) return "";
       let text = "";
@@ -797,6 +800,7 @@ class BobLedgerToolsAgentCardMixin {
       const model = agentCardModel(facts, {
         stem: request && request.stem,
         lineText: request && request.lineText,
+        canceled: request && request.canceled,
         now,
         hasNote: Boolean(file),
         cardActionsEnabled,
@@ -812,6 +816,7 @@ class BobLedgerToolsAgentCardMixin {
         sourcePath,
         stem: request && request.stem,
         lineText: request && request.lineText,
+        canceled: request && request.canceled,
         cardActionsEnabled,
       });
       this.agentCardModal = modal;

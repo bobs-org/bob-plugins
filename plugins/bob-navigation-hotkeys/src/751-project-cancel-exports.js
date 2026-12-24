@@ -18,6 +18,12 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     projectCancelSnapshotPaths,
     projectCancelRefusalMessage,
     projectCancelBuildUndoRestores,
+    agentStopsForTasks,
+    formatAgentStops,
+    formatCancelAgentStopsLine,
+    formatProjectCancelAgentRow,
+    cancelStageAgentStops,
+    relationLabelAgentStops,
     BulletPropertyPickerProjectCancelMixin,
     BobNavigationHotkeysProjectCancelMixin,
   });

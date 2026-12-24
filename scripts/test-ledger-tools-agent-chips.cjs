@@ -463,6 +463,105 @@ test("AC12: a closed task keeps the glyph but drops the chip", () => {
   assert.equal(decorations.adds[0].value.markDecoration, true);
 });
 
+const CANCELED = `- [-] #task Fix images ${LINK} [cancelled:: 2026-12-14]`;
+const NOTE = "agents/2026/bob-cli-k3.md";
+const editorChips = (plugin, text) => plugin.buildAgentChipDecorations(makeView(text)).adds
+  .filter((add) => add.value.widgetDecoration)
+  .map((add) => add.value.widget.model.text);
+
+test("AC33: a canceled line shows ◌ stopping until the run has ended", () => {
+  for (const state of ["claimed", "queued", "held", "running", "needs_you"]) {
+    const plugin = pluginWith({ [NOTE]: { ...DISPATCH, state, observed_at: OBSERVED(1), reason: "waiting" } });
+    assert.deepEqual(editorChips(plugin, CANCELED), ["◌ stopping"], state);
+  }
+  for (const state of ["review", "review_thin", "declined", "failed", "unknown", "accepted", "dropped", "paused"]) {
+    const plugin = pluginWith({ [NOTE]: { ...DISPATCH, state } });
+    assert.deepEqual(editorChips(plugin, CANCELED), [], state);
+  }
+  const running = { ...DISPATCH, state: "running" };
+  assert.deepEqual(editorChips(pluginWith({ [NOTE]: running }), CANCELED.replace("[-]", "[x]")), [], "a done task lets it finish");
+  assert.deepEqual(editorChips(pluginWith({ [NOTE]: RUNNING }), CANCELED), [], "nothing stops a manual bind");
+  assert.deepEqual(editorChips(pluginWith({ [NOTE]: { ...running, next: "[[agents/2026/later]]" } }), CANCELED), []);
+
+  const model = h.agentStoppingChipModel(factsFor(running), NOW);
+  assert.equal(model.tooltip, "sase-1yx.9 · stopping · task canceled");
+  assert.equal(model.tone, "pending");
+  assert.equal(model.card, true, "the chip still opens the Agent Card");
+  assert.equal(pluginWith({ [NOTE]: running }).agentChipsTickEligible(), false, "no clock runs for it");
+});
+
+test("AC34: a canceled line stays silent about a note it cannot read, and waits for its index", () => {
+  const damaged = { ...DISPATCH, state: "running", run: "" };
+  assert.deepEqual(editorChips(pluginWith({ [NOTE]: damaged }), CANCELED), []);
+  assert.deepEqual(editorChips(pluginWith({}), CANCELED), []);
+  const notes = { [NOTE]: undefined };
+  const plugin = pluginWith(notes);
+  assert.deepEqual(editorChips(plugin, CANCELED), []);
+  assert.equal(plugin.agentChipsAwaitingIndex, true);
+  notes[NOTE] = { ...DISPATCH, state: "running" };
+  assert.deepEqual(editorChips(plugin, CANCELED), ["◌ stopping"]);
+});
+
+test("AC35: a stopping chip names its machine like any other, and keeps to the word limit", () => {
+  const model = h.agentStoppingChipModel(
+    h.agentFactsWithMachine(factsFor({ ...DISPATCH, state: "running", dispatch_host: "apollo" }), MACHINES), NOW,
+  );
+  assert.equal(model.text, "◌ Stopping on apollo");
+  assert.equal(model.textParts.join(""), model.text);
+  assert.equal(model.textParts[1], "apollo");
+  assert.equal(model.tooltip, "sase-1yx.9 · Stopping on apollo · task canceled");
+  assert.ok(h.agentChipWordCount(model.text) <= h.AGENT_CHIP_MAX_WORDS);
+});
+
+test("AC36: several tasks at once each follow their own line and note", () => {
+  const line = (box, stem) => `- [${box}] #task Work [[agents/2026/${stem}|🤖 ${stem}]]`;
+  const plugin = pluginWith({
+    "agents/2026/a.md": { ...DISPATCH, agent: "a", state: "running" },
+    "agents/2026/b.md": { ...DISPATCH, agent: "b", state: "dropped", reason: "task canceled" },
+    "agents/2026/c.md": { ...DISPATCH, agent: "c", state: "queued" },
+  });
+  const text = [line("-", "a"), line("-", "b"), line("-", "c"), line("/", "a"), line("x", "a"), line(" ", "b")].join("\n");
+  assert.deepEqual(editorChips(plugin, text), ["◌ stopping", "◌ stopping", "● 12m", "⊘ Dropped · task canceled"]);
+  const two = `- [-] #task Work [[agents/2026/b|🤖 b]] [[agents/2026/c|🤖 c]]`;
+  assert.deepEqual(editorChips(plugin, two), ["◌ stopping"], "only the unfinished run of a line");
+});
+
+test("AC37: agentStops lists each unfinished dispatch run once, with what it does now", () => {
+  const run = (name, state, extra = {}) => ({ ...DISPATCH, agent: name, bead: name, run: `run-${name}`, state, ...extra });
+  const plugin = pluginWith({
+    "agents/2026/a.md": run("a", "running"),
+    "agents/2026/b.md": run("b", "running", { observed_at: OBSERVED(9) }),
+    "agents/2026/c.md": run("c", "needs_you"),
+    "agents/2026/d.md": run("d", "failed"),
+    "agents/2026/e.md": { ...RUNNING, agent: "e" },
+  });
+  plugin.agentMachines = () => null;
+  const api = plugin.agentStopsApi();
+  assert.equal(api.version, 1);
+  const link = (stem) => `[[agents/2026/${stem}|🤖 ${stem}]]`;
+  const stops = api.forTasks([
+    { path: "work.md", text: `- [ ] #task One ${link("a")} ${link("d")} ${link("e")}` },
+    { path: "work.md", text: `Two ${link("b")} ${link("a")}` },
+    { path: "home.md", text: `Three ${link("c")} ${link("gone")} \`${link("a")}\`` },
+    { path: "home.md" },
+    null,
+  ]);
+  assert.deepEqual(stops.map((stop) => [stop.name, stop.status]), [
+    ["a", "running 12m"], ["b", "checking · seen 9m ago"], ["c", "needs you"],
+  ]);
+  assert.deepEqual(api.forTasks(null), []);
+  plugin.app = null;
+  assert.deepEqual(api.forTasks([{ path: "work.md", text: link("a") }]), []);
+
+  const on = (state, extra) => h.agentStopStatus(
+    h.agentFactsWithMachine(factsFor(run("a", state, { dispatch_host: "apollo", ...extra })), MACHINES), NOW,
+  );
+  assert.equal(on("running"), "running on apollo · 12m");
+  assert.equal(on("running", { observed_at: OBSERVED(9) }), "checking apollo · seen 9m ago");
+  assert.equal(on("queued"), "queued for apollo");
+  assert.equal(on("held"), "held · apollo");
+});
+
 test("AC13: toggle off, Source mode, and inline code yield no decorations", () => {
   const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": RUNNING });
   plugin.agentChipsEnabled = false;
@@ -683,6 +782,78 @@ test("AC19: Reading view drops the chip on closed owners and when toggled off", 
   plugin.agentChipsEnabled = false;
   plugin.sweepAgentChipsReadingView(record);
   assert.equal(open.root.querySelectorAll(".bob-agent-chip").length, 0);
+});
+
+test("AC38: Reading view shows ◌ stopping on a canceled owner until the note says Dropped", () => {
+  const doc = makeDom();
+  const { root, anchor } = readingTask(doc, { status: "-" });
+  const notes = { [NOTE]: { ...DISPATCH, state: "running" } };
+  const plugin = pluginWith(notes);
+  const record = { el: root, sourcePath: "work.md", ctx: {} };
+  plugin.sweepAgentChipsReadingView(record);
+  assert.equal(anchor.nextSibling.textContent, "◌ stopping");
+  assert.equal(anchor.nextSibling.getAttribute("data-bob-agent-state"), "stopping");
+  const opened = [];
+  plugin.openAgentCard = (request) => opened.push(request);
+  plugin.openAgentCardFromReading({ path: "agents/2026/bob-cli-k3", stem: "bob-cli-k3", sourcePath: "work.md", canceled: true });
+  assert.equal(opened[0].canceled, true, "the card knows without the raw line");
+
+  notes[NOTE] = { ...DISPATCH, state: "dropped", reason: "task canceled" };
+  plugin.sweepAgentChipsReadingView(record);
+  assert.equal(root.querySelectorAll(".bob-agent-chip").length, 0);
+
+  for (const [status, frontmatter] of [["-", RUNNING], ["x", { ...DISPATCH, state: "running" }], ["-", undefined]]) {
+    const silent = readingTask(doc, { status });
+    pluginWith({ [NOTE]: frontmatter }).sweepAgentChipsReadingView({ el: silent.root, sourcePath: "work.md", ctx: {} });
+    assert.equal(silent.root.querySelectorAll(".bob-agent-chip").length, 0);
+  }
+});
+
+test("AC39: a row's text that Tasks renders on its own follows the status of the item it joins", () => {
+  const doc = makeDom();
+  const line = readingTask(doc, { status: null });
+  const plugin = pluginWith({ [NOTE]: { ...DISPATCH, state: "running" } });
+  const frames = [];
+  plugin.taskLinkMarkReadingRequestFrame = (callback) => frames.push(callback);
+  const chips = (root) => root.querySelectorAll(".bob-agent-chip").map((chip) => chip.textContent);
+  // Tasks hands the bare text to the post-processor before it has a row.
+  const span = doc.createElement("span");
+  span.isConnected = false;
+  span.appendChild(line.anchor);
+  plugin.renderAgentChipsIn(span, { sourcePath: "work.md" });
+  assert.deepEqual(chips(span), ["● 12m"], "without a row it reads as an open line");
+  assert.equal(frames.length, 1);
+
+  const item = doc.createElement("li");
+  item.appendChild(span);
+  frames.shift()();
+  assert.equal(frames.length, 1, "the row has no status yet");
+  item.setAttribute("data-task", "x");
+  frames.shift()();
+  assert.deepEqual(chips(item), [], "a done task shows nothing");
+  assert.equal(frames.length, 0, "and nothing keeps polling");
+  item.setAttribute("data-task", "-");
+  plugin.refreshAgentChipsReadingViews();
+  assert.deepEqual(chips(item), ["◌ stopping"]);
+
+  // Text that never joins a row stops asking.
+  const loose = doc.createElement("span");
+  loose.isConnected = false;
+  loose.appendChild(readingTask(doc, { status: null }).anchor);
+  plugin.renderAgentChipsIn(loose, { sourcePath: "work.md" });
+  let turns = 0;
+  while (frames.length > 0 && turns < 100) { frames.shift()(); turns += 1; }
+  assert.equal(turns, 3);
+
+  // An embedded note's links do not belong to the task that embeds it.
+  const outer = doc.createElement("li");
+  outer.setAttribute("data-task", "x");
+  const embed = outer.appendChild(doc.createElement("div"));
+  embed.setAttribute("class", "internal-embed markdown-embed is-loaded");
+  const { root, anchor } = readingTask(doc, { status: " " });
+  embed.appendChild(root);
+  assert.equal(plugin.agentChipReadingOwnerItem(root), null);
+  assert.equal(plugin.agentChipReadingOwnerItem(anchor).getAttribute("data-task"), " ");
 });
 
 test("AC20: Reading view repaints a reused chip host in place", () => {

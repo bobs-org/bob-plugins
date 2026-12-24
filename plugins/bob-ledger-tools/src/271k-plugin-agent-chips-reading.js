@@ -3,7 +3,13 @@
 // chip as Live Preview, placed right after the anchor, and the alias's
 // leading `🤖` is wrapped in a glyph span the gate styles (there is no caret
 // in Reading view, so the glyph always shows while the gate is on). The
-// owning list item's `data-task` decides closed-task suppression.
+// owning list item's `data-task` decides closed-task suppression, and a
+// canceled one keeps `◌ stopping` until its run has ended.
+
+// How long to wait for a rendered row to join its list item, and for that item
+// to get its status.
+const AGENT_CHIPS_ROW_JOIN_FRAMES = 3;
+const AGENT_CHIPS_ROW_READY_FRAMES = 60;
 
 class BobLedgerToolsAgentChipsReadingMixin {
   setupAgentChipsReading() {
@@ -28,6 +34,7 @@ class BobLedgerToolsAgentChipsReadingMixin {
       const record = { el, sourcePath, ctx };
       this.agentChipsReadingViews.set(el, record);
       this.sweepAgentChipsReadingView(record);
+      this.agentChipsReadingAwaitRow(record, 0);
       if (ctx && typeof ctx.addChild === "function") {
         const forget = () => this.agentChipsReadingViews && this.agentChipsReadingViews.delete(el);
         let child = null;
@@ -44,6 +51,23 @@ class BobLedgerToolsAgentChipsReadingMixin {
       }
     } catch (error) {
       // A Reading-view chip failure never affects Markdown rendering.
+    }
+  }
+
+  // Tasks renders a row's text on its own, then puts it into the list item and
+  // sets the item's status. Only then is it known whether the task is closed,
+  // so the text is swept again on a later frame.
+  agentChipsReadingAwaitRow(record, frames) {
+    try {
+      const item = this.agentChipReadingOwnerItem(record.el);
+      if (item ? item.getAttribute("data-task") !== null : record.el.isConnected !== false) {
+        if (frames > 0) this.sweepAgentChipsReadingView(record);
+        return;
+      }
+      if (frames >= (item ? AGENT_CHIPS_ROW_READY_FRAMES : AGENT_CHIPS_ROW_JOIN_FRAMES)) return;
+      this.taskLinkMarkReadingRequestFrame(() => this.agentChipsReadingAwaitRow(record, frames + 1));
+    } catch (error) {
+      // The next repaint sweeps it anyway.
     }
   }
 
@@ -79,14 +103,17 @@ class BobLedgerToolsAgentChipsReadingMixin {
     }
   }
 
-  // Nearest list item that owns the anchor (null outside lists).
-  agentChipReadingOwnerItem(anchor, root) {
+  // Nearest list item that owns the node (null outside lists). It may sit
+  // above the rendered section, but never outside an embed: a task that embeds
+  // a note does not own the note's links.
+  agentChipReadingOwnerItem(anchor) {
     try {
       let node = anchor && anchor.parentNode;
       let guard = 0;
       while (node && guard++ < 40) {
         if (String(node.tagName || "").toUpperCase() === "LI") return node;
-        if (node === root) return null;
+        const classes = typeof node.getAttribute === "function" ? String(node.getAttribute("class") || "") : "";
+        if (/(?:^|\s)(?:internal-embed|markdown-embed)(?:\s|$)/.test(classes)) return null;
         node = node.parentNode || null;
       }
       return null;
@@ -95,13 +122,11 @@ class BobLedgerToolsAgentChipsReadingMixin {
     }
   }
 
-  agentChipReadingOwnerClosed(item) {
+  agentChipReadingOwnerStatus(item) {
     try {
-      if (!item || typeof item.getAttribute !== "function") return false;
-      const status = String(item.getAttribute("data-task") || "");
-      return status === "x" || status === "X" || status === "-";
+      return item && typeof item.getAttribute === "function" ? String(item.getAttribute("data-task") || "") : "";
     } catch (error) {
-      return false;
+      return "";
     }
   }
 
@@ -171,8 +196,12 @@ class BobLedgerToolsAgentChipsReadingMixin {
         try {
           this.agentChipReadingWrapGlyph(anchor);
           const existing = this.agentChipReadingHostAfter(anchor);
-          if (this.agentChipReadingOwnerClosed(this.agentChipReadingOwnerItem(anchor, root))) continue;
-          const model = this.agentChipModelFor({ pathPart: path, stem }, sourcePath, now, memo);
+          const status = this.agentChipReadingOwnerStatus(this.agentChipReadingOwnerItem(anchor));
+          if (status === "x" || status === "X") continue;
+          const token = { pathPart: path, stem };
+          const model = status === "-"
+            ? this.agentStoppingModelFor(token, sourcePath, now, memo)
+            : this.agentChipModelFor(token, sourcePath, now, memo);
           if (!model) continue;
           const host = existing || buildAgentChipElement(doc, model);
           if (!host) continue;

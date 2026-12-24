@@ -71,6 +71,26 @@
   white-space: nowrap;
 }
 
+.bob-cnp-subtitle-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The agents a cancel, merge, or cancel label stops. */
+.bob-cnp-agent-stops {
+  margin-top: 2px;
+  color: var(--text-normal);
+}
+
+.bob-cnp-agent-stops-clause {
+  flex: 0 0 auto;
+  max-width: 65%;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
 /* --- Search ------------------------------------------------------------- */
 
 .bob-cnp-search {

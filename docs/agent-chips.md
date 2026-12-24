@@ -75,9 +75,9 @@ the same words.
 A missing or not-yet-indexed note, a note without `agent`, `run`, `state`, or
 `evidence`, or a state this release does not know shows a faint outlined
 `⋯ no status` instead of a guess. The chip disappears once its task line is
-closed (`[x]` or `[-]`); the link stays. Agent-note edits repaint at once, and
-the running and Checking times advance on the shared minute tick, which runs
-only while a running chip is on screen.
+closed (`[x]` or `[-]`), except while a canceled task's agent is
+[stopping](agent-stops.md); the link stays. Agent-note edits repaint at once,
+and running and Checking times update every minute.
 
 In Live Preview the alias's `🤖` hides behind a monochrome stroke robot
 (`--bob-anatomy-glyph-agent`) and comes back on the caret line. Reading view
@@ -448,7 +448,7 @@ the line's first one, and works for a manual bind too. On a line without one, it
 falls back to a [task-link agent mark](#task-link-agent-marks). A manual bind's chip
 stays a plain label that opens nothing.
 
-The card is a 20-second read of one run, top to bottom:
+The card reads top to bottom:
 
 1. The bead ID (the agent name for a manual bind) and a state pill in the
    chip's words, machine included. Under it is what the pill cuts short: the whole reason, full
@@ -623,4 +623,5 @@ opens Agents Dash filtered directly to that queue.
 ## Related
 
 - [Agent plan reader](agent-plan-reader.md) — read a plan and answer it on its card.
-- [Agent walk](agent-walk.md) — step through the tasks whose agent needs you.
+- [Agent walk](agent-walk.md) — step through tasks that need you.
+- [Canceling a task with an agent](agent-stops.md) — which agents stop, and when.

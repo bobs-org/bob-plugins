@@ -371,6 +371,18 @@ test("AC-card-1: every state builds a card whose pill uses the chip's words", ()
   assert.equal(bind.contextText, "bob-cli · athena · 32m");
 });
 
+test("AC-card-1c: a canceled task's card reads stopping, then how the run was dropped", () => {
+  const facts = (state, reason) => h.agentCardFactsFromFrontmatter({ ...DISPATCH, state, reason });
+  const pill = (state, context, reason) => h.agentCardModel(facts(state, reason), { stem: "s", now: NOW, ...context }).pill.text;
+  const lineText = LINE.replace("[/]", "[-]");
+  assert.equal(pill("running", { lineText }), "◌ stopping");
+  assert.equal(pill("queued", { lineText: "Fix images", canceled: true }), "◌ stopping");
+  assert.notEqual(pill("running", { lineText: LINE }), "◌ stopping");
+  assert.notEqual(pill("running", { lineText: LINE.replace("[/]", "[x]") }), "◌ stopping");
+  assert.equal(pill("dropped", { lineText }, "task canceled"), "⊘ Dropped · task canceled");
+  assert.equal(pill("dropped", { lineText }, "1 commit landed"), "⊘ Dropped · 1 commit landed");
+});
+
 test("AC-card-1a: actions are opt-in, dispatch-only, and limited to allowed states", () => {
   const allowed = {
     review: ["accept", "request-changes", "drop"],

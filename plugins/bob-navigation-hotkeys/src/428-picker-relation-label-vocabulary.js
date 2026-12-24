@@ -596,6 +596,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
   }
 
   renderPickerSubtitle(element) {
+    if (this.stage === "cancel-reason") return this.renderCancelReasonSubtitle(element);
     if (this.stage !== "relation-label") return false;
     const item = (this.visibleItems || [])[this.selectedIndex] || null;
     const label = item && !item.plain

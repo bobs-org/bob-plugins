@@ -209,6 +209,45 @@ class BobLedgerToolsAgentChipsMixin {
     }
   }
 
+  // The chip of a link on a canceled line, or null when nothing is left to
+  // stop. A note that is not indexed yet may still say so.
+  agentStoppingModelFor(token, sourcePath, now, memo) {
+    try {
+      const facts = this.agentNoteFacts(token && token.pathPart, sourcePath, memo);
+      if (!facts || facts.unindexed) this.agentChipsAwaitingIndex = true;
+      return agentStoppingChipModel(facts, now);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // `api.agentStops` v1. The caller passes only tasks it is about to cancel,
+  // as `{ path, text }`: `text` is the task line, with or without its list
+  // marker. Each run is listed once, in line order.
+  agentStopsApi() {
+    return Object.freeze({ version: 1, forTasks: (tasks) => this.agentStopsForTasks(tasks) });
+  }
+
+  agentStopsForTasks(tasks) {
+    const stops = new Map();
+    try {
+      const now = this.agentChipsNow();
+      const memo = new Map();
+      for (const task of Array.isArray(tasks) ? tasks : []) {
+        const text = String(task && task.text || "");
+        if (!text.includes("[[")) continue;
+        for (const token of agentLinkTokens(text, this.agentWalkFolder())) {
+          const facts = this.agentNoteFacts(token.pathPart, String(task.path || ""), memo);
+          const stop = agentStopEntry(facts, now);
+          if (stop && !stops.has(facts.run)) stops.set(facts.run, stop);
+        }
+      }
+    } catch (error) {
+      // A preview names the agents it could read.
+    }
+    return Object.freeze(Array.from(stops.values()));
+  }
+
   agentChipsAvailable() {
     try {
       return Boolean(
@@ -328,6 +367,7 @@ class BobLedgerToolsAgentChipsMixin {
           if (!AGENT_CHIP_LINE_PREFILTER.test(text)) continue;
           const tokens = agentLinkTokens(text);
           if (!tokens.length) continue;
+          const canceled = agentChipLineCanceled(text);
           const closed = agentChipLineClosed(text);
           for (const token of tokens) {
             try {
@@ -338,8 +378,10 @@ class BobLedgerToolsAgentChipsMixin {
                   attributes: { [AGENT_GLYPH_ATTR]: "true" },
                 }));
               }
-              if (closed) continue;
-              const model = this.agentChipModelFor(token, sourcePath, now, memo);
+              if (closed && !canceled) continue;
+              const model = canceled
+                ? this.agentStoppingModelFor(token, sourcePath, now, memo)
+                : this.agentChipModelFor(token, sourcePath, now, memo);
               if (!model) continue;
               const at = line.from + token.end;
               emit(at, at, Decoration.widget({ widget: new AgentChipWidget(model, openCard), side: AGENT_CHIP_SIDE }));

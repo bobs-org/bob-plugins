@@ -80,6 +80,17 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
     return parts.filter(Boolean).join(" · ");
   }
 
+  // The Cancel step names the agents it stops on a line of its own, right
+  // under the summary. False leaves the subtitle to `getSubtitle`.
+  renderCancelReasonSubtitle(element) {
+    const line = formatCancelAgentStopsLine(cancelStageAgentStops(this));
+    if (!line) return false;
+    element.empty();
+    element.createDiv({ cls: "bob-cnp-subtitle-line", text: this.getCancelReasonSubtitle() });
+    element.createDiv({ cls: "bob-cnp-subtitle-line bob-cnp-agent-stops", text: line });
+    return true;
+  }
+
   // Cheap synchronous facts for the cancel preview's effects line: whether
   // any target has a block ID (prune applies) and whether any target already
   // keeps a Cancel Log (empty reasons fall back).

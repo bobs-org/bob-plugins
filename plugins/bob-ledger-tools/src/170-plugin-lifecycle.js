@@ -314,6 +314,7 @@ class BobLedgerToolsPlugin extends Plugin {
       laneWalk: this.laneWalkApi(),
       todayWalk: this.todayWalkApi(),
       agentWalk: this.agentWalkApi(),
+      agentStops: this.agentStopsApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),

@@ -132,6 +132,7 @@
   "240-cancel-and-lanes.js",
   "241-relation-cancel-effects.js",
   "241a-project-lifecycle-nav.js",
+  "241b-agent-stops-nav.js",
   "242-relation-complete-effects.js",
   "245-task-link-lane.js",
   "250-task-move.js",

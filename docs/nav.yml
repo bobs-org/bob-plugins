@@ -16,6 +16,8 @@
   path: calendar-events.md
 - title: Agent chips
   path: agent-chips.md
+- title: Agent plan reader
+  path: agent-plan-reader.md
 - title: Agent walk
   path: agent-walk.md
 - title: Task TODO marks

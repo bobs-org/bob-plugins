@@ -40444,7 +40444,7 @@ function agentCardModeLabel(mode) {
 
 function agentCardActionHint(actions) {
   const keys = (Array.isArray(actions) ? actions : [])
-    .filter((action) => action && action.enabled)
+    .filter((action) => action && action.enabled && action.id !== "close")
     .map((action) => `${action.key.toLowerCase()} ${action.label.toLowerCase()}`);
   keys.push("h history", "esc close");
   return keys.join(" · ");
@@ -41997,9 +41997,13 @@ function agentPlanOptionInputs(plan, view, option, values) {
   const none = Object.freeze({ inputs: null, problem: "" });
   if (!plan) return none;
   if (plan.gateId !== view.gateId || plan.gateVersion !== view.gateVersion) return refuse("changed");
-  if (!plan.isPlan || plan.state !== "ready") return none;
+  if (!plan.isPlan) return none;
   const selected = option.selectedOptionIds || [option.id];
-  if (!plan.readable) return selected.some((id) => AGENT_PLAN_APPROVE_OPTIONS.includes(id)) ? refuse("unreadable") : none;
+  if (plan.state !== "ready" || !plan.readable) {
+    // Never approve decisions that were not on screen.
+    const problem = agentPlanApproves(option) ? agentPlanApproveProblem(plan) : "";
+    return problem ? Object.freeze({ inputs: null, problem }) : none;
+  }
   const targets = selected.filter((id) => AGENT_PLAN_VALUE_OPTIONS.includes(id));
   if (!plan.decisions.length || !targets.length) return none;
   const chosen = { ...agentPlanDefaultValues(plan), ...(values || {}) };
@@ -239350,6 +239354,8 @@ class AgentCardModal extends AgentCardModalBase {
     this.gatePlan = null;
     this.gatePlanLoad = null;
     this.gateDraft = null;
+    this.gateReading = null;
+    this.planReader = null;
     this.gateTarget = null;
     this.gatePendingOption = null;
     this.gateFeedbackEl = null;
@@ -239394,7 +239400,7 @@ class AgentCardModal extends AgentCardModalBase {
         contentEl.addEventListener("keydown", this.agentCardKeyListener);
       }
       try {
-        if (typeof bobCardWireCloseKeys === "function") bobCardWireCloseKeys(this, { backOut: () => this.close() });
+        if (typeof bobCardWireCloseKeys === "function") bobCardWireCloseKeys(this, { backOut: () => this.agentCardBackOut() });
       } catch (error) {}
       if (contentEl && typeof contentEl.addEventListener === "function" && !this.gateClickListener) {
         this.gateClickListener = (event) => this.agentGatewayOnClick(event);
@@ -239409,9 +239415,16 @@ class AgentCardModal extends AgentCardModalBase {
     }
   }
 
+  // Obsidian binds Escape to this method.
+  onEscapeKey(event) {
+    if (!event || !event.isComposing) this.agentCardBackOut();
+    return false;
+  }
+
   // Focus the card itself so its single keys work at once.
   agentCardFocus() {
     try {
+      if (this.planReader) return;
       const doc = this.agentCardDoc();
       const win = doc && doc.defaultView;
       const card = this.cardEl;
@@ -239443,6 +239456,17 @@ class AgentCardModal extends AgentCardModalBase {
   agentCardOnKeyDown(event) {
     try {
       if (!event || event.defaultPrevented) return;
+      if (this.planReader) {
+        this.planReader.onKey(event);
+        return;
+      }
+      if (bobCardTypesText(event, this.contentEl)) return;
+      const read = agentCardPlainKey(event, "p") && this.cardEl.querySelector(".bob-agent-plan-read");
+      if (read) {
+        bobCardConsume(event);
+        this.agentGatewayOnClick({ target: read });
+        return;
+      }
       let action = "";
       if (agentCardPlainKey(event, "o")) action = "open-note";
       else if (agentCardPlainKey(event, "h")) action = "history";
@@ -239585,12 +239609,18 @@ class AgentCardModal extends AgentCardModalBase {
       this.agentCardActionPending = false;
       const content = this.contentEl;
       const doc = this.agentCardDoc();
-      if (content && typeof content.empty === "function") content.empty();
+      // An open reader stays, with its text, scroll position, and focus.
+      if (this.planReader && this.cardEl) content.removeChild(this.cardEl);
+      else if (content && typeof content.empty === "function") content.empty();
       this.cardEl = buildAgentCardElement(doc, this.model);
       if (content && this.cardEl && typeof content.appendChild === "function") content.appendChild(this.cardEl);
       if (this.history) this.setHistory(this.history);
       try {
         if (typeof this.agentGatewayMountSection === "function" && !this.closed) this.agentGatewayMountSection();
+        if (this.planReader && !this.agentGatewaySectionEl()) {
+          this.gateView = null;
+          this.planReader.sync();
+        }
       } catch (_error) {}
       this.agentCardFocus();
       return true;
@@ -239664,6 +239694,7 @@ class AgentCardModal extends AgentCardModalBase {
       if (contentEl && typeof contentEl.empty === "function") contentEl.empty();
     } catch (error) {}
     this.cardEl = null;
+    this.planReader = null;
     const plugin = this.agentCardPlugin;
     if (plugin && plugin.agentCardModal === this) plugin.agentCardModal = null;
   }
@@ -240016,7 +240047,7 @@ class BobLedgerToolsAgentCardMixin {
 // Epic 5 (`plugins-card-gateway`). RequestUrl transport with bounded timeouts,
 // device-local-only credential storage (never `saveData`, never vault files),
 // Pair/Clear SASE gateway commands (the pair modal is `271n`, the plan
-// download is `271ma`), and the Agent
+// download is `271ma`, the plan reader is `271mc`), and the Agent
 // Card gate section, which talks only to the gateway of the machine that owns
 // the note, with all
 // five safety cases, single-flight fetch, double-tap lock, and mobile
@@ -240557,6 +240588,8 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
     this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
     const seq = (this.gateRequestSeq || 0) + 1;
     this.gateRequestSeq = seq;
+    // This ends any plan download still on its way.
+    if (this.gatePlan && this.gatePlan.state === "loading") this.gatePlan = null;
     // The view and its answer both use the gateway resolved here.
     const target = typeof plugin.agentGatewayTargets === "function"
       ? agentGatewayTargetFor(model.dispatchHost, plugin.agentGatewayTargets())
@@ -240578,20 +240611,24 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
       return true;
     }
     const view = agentGatewayViewFromResponse(response.status, response.body, { gateId: model.gateId, paired: true, target });
+    const reads = this.agentPlanExpect(response, view);
     this.agentGatewayPaintView(view, "");
-    this.gatePlanLoad = this.agentPlanRefresh(response, seq);
+    this.gatePlanLoad = reads ? this.agentPlanRefresh(response, seq) : null;
     return true;
 };
 
 // Paint one classifier state. Only `ready` enables answer buttons; every
   // other state is text plus at most one safe button. `problem` says why the
   // last answer did not go through. Unsent feedback for the same gate comes
-  // back with its form open. Never throws.
+  // back with its form open, or waits in the plan reader. A plan or another
+  // file to read gets a row. Never throws.
 AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, problem) {    try {
       const section = this.agentGatewaySectionEl();
       if (!section) return false;
       const nextView = view && typeof view === "object" ? view : null;
       const previousView = this.gateView;
+      const doc = this.agentCardDoc();
+      const hadFocus = Boolean(doc.activeElement && typeof section.contains === "function" && section.contains(doc.activeElement));
       const pending = this.gatePendingOption;
       let preservePending = Boolean(
         nextView && nextView === previousView && nextView.state === "ready" &&
@@ -240601,26 +240638,32 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, probl
       if (!preservePending) agentGatewayDiscardPendingFeedback(this);
       else agentGatewayClearFeedbackInput(this);
       const draft = nextView && nextView.state === "ready" ? agentGatewayDraftFor(this, nextView) : null;
-      if (draft && !preservePending) {
+      const plan = nextView && nextView.state !== "loading" ? this.gatePlan : null;
+      if (draft && !preservePending && !agentPlanTakesDraft(plan)) {
         const option = nextView.options.find((entry) => entry.id === draft.optionId && entry.feedbackMode === "required");
         if (option) this.gatePendingOption = { view: nextView, option };
         preservePending = Boolean(option);
       }
       this.gateView = nextView;
       this.gateRenderedSelections = new WeakMap();
-      const doc = this.agentCardDoc();
       while (section.firstChild) section.removeChild(section.firstChild);
       section.appendChild(agentCardEl(doc, "h3", "bob-agent-gateway-title", "Gate"));
       const state = this.gateView ? this.gateView.state : "disconnected";
       const body = section.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-body"));
       body.setAttribute("data-bob-gateway-state", state);
       if (this.gateView && this.gateView.headline) {
-        body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-headline", this.gateView.headline));
+        body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-headline", agentPlanHeadline(plan, this.gateView.headline)));
       }
       if (this.gateView && this.gateView.detail) {
         body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-detail", this.gateView.detail));
       }
       if (problem) body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-problem", problem));
+      if (plan) body.appendChild(agentPlanRow(doc, plan, Boolean(draft) && agentPlanTakesDraft(plan)));
+      if (plan && plan.isPlan) {
+        // Reading comes first, so nothing else on the card is highlighted.
+        const note = this.cardEl.querySelector("button[" + AGENT_CARD_ACTION_ATTR + '="open-note"]');
+        if (note) note.setAttribute("class", "bob-agent-card-action");
+      }
       const buttons = body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-actions"));
       const addButton = (action, label, cta, option, optionIndex) => {
         const button = buttons.appendChild(agentCardEl(doc, "button", "bob-agent-gateway-button" + (cta ? " mod-cta" : ""), label));
@@ -240639,7 +240682,7 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, probl
       } else if (state === "ready" && this.gateView.options && this.gateView.options.length) {
         for (let optionIndex = 0; optionIndex < this.gateView.options.length; optionIndex += 1) {
           const option = this.gateView.options[optionIndex];
-          addButton("gateway-option", option.label, true, option, optionIndex);
+          if (agentPlanCardOffers(plan, option)) addButton("gateway-option", option.label, !(plan && plan.isPlan), option, optionIndex);
         }
         if (preservePending) {
           const pendingOption = this.gatePendingOption.option;
@@ -240680,6 +240723,9 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, probl
           "gate " + String(refId).slice(0, 12) + "…" + (this.gateView.gateVersion ? " · " + String(this.gateView.gateVersion).slice(0, 24) : "")));
         meta.setAttribute("aria-label", "Gate reference");
       }
+      // Removing the focused button drops the focus, and the card's keys with it.
+      if (hadFocus) (this.gateFeedbackEl || this.cardEl).focus();
+      if (this.planReader) this.planReader.sync(problem);
       return true;
     } catch (_error) {
       return false;
@@ -240716,6 +240762,10 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
         if (this.gateView) this.agentGatewayPaintView(this.gateView, "");
         return true;
       }
+      if (action === AGENT_PLAN_READ_ACTION) {
+        this.agentPlanOpenReader();
+        return true;
+      }
       if (action === "gateway-option" || action === "gateway-confirm") {
         void this.agentGatewayAnswer(button, action);
         return true;
@@ -240737,6 +240787,8 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
     let feedback = "";
     if (action === "gateway-option") {
       if (option.feedbackMode === "required") {
+        // A plan's feedback is written beside its text.
+        if (agentPlanTakesDraft(this.gatePlan)) return this.agentPlanOpenReader({ feedback: true });
         const current = this.gatePendingOption;
         if (!current || current.view !== view || current.option !== option) {
           agentGatewayDiscardPendingFeedback(this);
@@ -240891,24 +240943,30 @@ class BobLedgerToolsAgentPlanLoadMixin {
 
 // Load the plan behind the gate the card just painted. The card holds it in
 // `gatePlan`; a newer gate reply replaces the painted one, so the answer keeps
-// the version that was read.
+// the version that was read. A failed reload keeps the text already read.
 AgentCardModal.prototype.agentPlanRefresh = async function (response, seq) {
-  const plugin = this.agentCardPlugin;
-  if (!plugin || typeof plugin.agentPlanLoad !== "function") return false;
   const target = this.gateTarget;
+  const held = this.gatePlan;
   let loaded = null;
   try {
-    loaded = await plugin.agentPlanLoad(this.model.gateId, { target, response });
+    loaded = await this.agentCardPlugin.agentPlanLoad(this.model.gateId, { target, response });
   } catch (_error) {
     loaded = null;
   }
-  if (this.closed || seq !== this.gateRequestSeq || !loaded) return false;
-  this.gatePlan = loaded.plan;
-  if (loaded.response !== response && !this.gateSubmitInFlight) {
+  if (this.closed || seq !== this.gateRequestSeq) return false;
+  const plan = loaded ? loaded.plan : Object.freeze({ ...held, state: "failed" });
+  const keep = held.state === "ready" && plan && plan.state === "failed" && agentPlanSameVersion(held, plan);
+  if (!keep) this.gatePlan = plan;
+  const moved = loaded && loaded.response !== response && !this.gateSubmitInFlight;
+  if (moved || !plan || !plan.readable) {
     this.agentGatewayPaintView(
-      agentGatewayViewFromResponse(loaded.response.status, loaded.response.body, { gateId: this.model.gateId, paired: true, target }),
+      moved
+        ? agentGatewayViewFromResponse(loaded.response.status, loaded.response.body, { gateId: this.model.gateId, paired: true, target })
+        : this.gateView,
       "",
     );
+  } else if (this.planReader) {
+    this.planReader.sync();
   }
   return true;
 };
@@ -240963,13 +241021,17 @@ function agentPlanDecisionChoices(decision) {
 // - `onAnswer(option, feedback, values)`: send this answer. The panel locks
 //   first and stays locked if this resolves to true; anything else unlocks it
 //   with the text and values kept. `AgentCardModal.agentGatewaySend` fits.
+// - `restEl`: where the focus waits while an answer is in flight. Afterwards
+//   only feedback gets it back: a button would take the next Space, meant to
+//   scroll, as a second press.
 //
 // `el` holds `decisionsEl` (null without decisions) and `answerEl` (null
 // without options), so a host can pin the answers while the rest scrolls.
 class AgentPlanPanel {
   constructor(doc, settings) {
-    const { plan, options, values, feedback, onChange, onFeedback, onAnswer } = settings;
+    const { plan, options, values, feedback, restEl, onChange, onFeedback, onAnswer } = settings;
     this.doc = doc;
+    this.restEl = restEl || null;
     this.onChange = onChange || (() => {});
     this.onFeedback = onFeedback || (() => {});
     this.onAnswer = onAnswer || (() => false);
@@ -241093,12 +241155,15 @@ class AgentPlanPanel {
     if (!carriers.length) return;
 
     const id = this.id + "-feedback";
-    answerEl.appendChild(agentCardEl(doc, "label", "bob-agent-plan-feedback-label", "Feedback")).setAttribute("for", id);
+    const head = answerEl.appendChild(agentCardEl(doc, "div", "bob-agent-plan-feedback-head"));
+    head.appendChild(agentCardEl(doc, "label", "bob-agent-plan-feedback-label", "Feedback")).setAttribute("for", id);
+    this.countEl = head.appendChild(agentCardEl(doc, "span", "bob-agent-plan-feedback-count"));
+    this.countEl.setAttribute("id", id + "-count");
     // bob-text: literal plan answer feedback; never parsed as a Bob link.
     const area = doc.createElement("textarea");
     area.setAttribute("id", id);
     area.setAttribute("class", "bob-agent-plan-feedback");
-    area.setAttribute("rows", "4");
+    area.setAttribute("rows", "3");
     area.setAttribute("aria-describedby", `${id}-hint ${id}-count`);
     area.value = feedback || "";
     // No `maxlength`: it would cut a long paste short without a word.
@@ -241115,11 +241180,8 @@ class AgentPlanPanel {
     });
     this.feedbackEl = answerEl.appendChild(area);
 
-    const foot = answerEl.appendChild(agentCardEl(doc, "div", "bob-agent-plan-feedback-foot"));
-    this.hintEl = foot.appendChild(agentCardEl(doc, "span", "bob-agent-plan-feedback-hint"));
+    this.hintEl = answerEl.appendChild(agentCardEl(doc, "div", "bob-agent-plan-feedback-hint"));
     this.hintEl.setAttribute("id", id + "-hint");
-    this.countEl = foot.appendChild(agentCardEl(doc, "span", "bob-agent-plan-feedback-count"));
-    this.countEl.setAttribute("id", id + "-count");
     this.hint = (carriers.length === options.length
       ? "Sent with your answer"
       : "Sent only with " + carriers.map((option) => option.label).join(" or ")) +
@@ -241160,6 +241222,7 @@ class AgentPlanPanel {
     const held = this.doc.activeElement;
     this.sending = true;
     this.paint();
+    if (this.restEl) this.restEl.focus({ preventScroll: true });
     let answered = false;
     try {
       answered = (await this.onAnswer(option, feedback, this.values)) === true;
@@ -241172,7 +241235,9 @@ class AgentPlanPanel {
     // Disabling a focused control drops the focus. Give it back unless the
     // reviewer has moved on.
     const now = this.doc.activeElement;
-    if (held && this.el.contains(held) && (!now || now === this.doc.body)) held.focus();
+    if (this.restEl) {
+      if (held === this.feedbackEl && now === this.restEl) this.focusFeedback();
+    } else if (held && this.el.contains(held) && (!now || now === this.doc.body)) held.focus();
     return false;
   }
 
@@ -241202,6 +241267,514 @@ class AgentPlanPanel {
     this.countEl.setAttribute("data-bob-agent-plan-problem", String(tooLong));
   }
 }
+// ---- src/271mc-plugin-agent-plan-reader.js ----
+// --- Agent Card plan reader -----------------------------------------------
+// A gate with something to read gets a row on its card. Read plan (`p`) widens
+// the same window into the reader: the plan as inert text on the left; its
+// decisions, the answers, and an outline on the right.
+//
+// The reader sits beside the card, not in the gate section, which is repainted
+// on every change and read out by screen readers. It holds no gate state: the
+// card calls `sync` after each change, and answers go through the card.
+// Plan text goes into text nodes only, never into an attribute or a notice.
+
+const AGENT_PLAN_READ_ACTION = "plan-read";
+const AGENT_PLAN_READING_CLASS = "is-reading";
+const AGENT_PLAN_SCROLL_STEP = 80;
+
+function agentPlanSameVersion(left, right) {
+  return Boolean(left && right) && left.gateId === right.gateId && left.gateVersion === right.gateVersion;
+}
+
+// True when the reader can open: there is a file, and it is small enough.
+function agentPlanOpens(plan) {
+  return Boolean(plan) && ["loading", "ready", "failed"].includes(plan.state);
+}
+
+// True when a plan's feedback is typed in the reader, not on the card.
+function agentPlanTakesDraft(plan) {
+  return agentPlanOpens(plan) && plan.isPlan;
+}
+
+// Whether the card itself may offer this answer. It cannot show a plan's
+// decisions, so a plan that has any is approved only from the reader.
+function agentPlanCardOffers(plan, option) {
+  if (!plan || !plan.isPlan || !agentPlanApproves(option)) return true;
+  return Boolean(plan.counts) && plan.counts.total === 0 && !agentPlanApproveProblem(plan);
+}
+
+// The row names the file, so the gate's headline need not.
+function agentPlanHeadline(plan, headline) {
+  return plan && plan.isPlan ? headline.replace(/^((?:Tale|Epic|Legend) ready for review): .+$/, "$1") : headline;
+}
+
+function agentPlanSize(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  return bytes < 1024 * 1024 ? (bytes / 1024).toFixed(1) + " KB" : (bytes / 1024 / 1024).toFixed(1) + " MB";
+}
+
+function agentPlanNoun(plan) {
+  return plan && !plan.isPlan ? "file" : "plan";
+}
+
+// What stands in for text that is not there.
+function agentPlanMissing(plan) {
+  const noun = agentPlanNoun(plan);
+  if (!plan || plan.state === "failed") return `Couldn't load the ${noun}`;
+  return plan.state === "loading" ? `Loading the ${noun}…` : `Read this ${noun} in SASE`;
+}
+
+function agentPlanRowFacts(plan, hasDraft) {
+  const facts = [];
+  if (plan.isPlan && plan.counts) {
+    facts.push(plan.counts.total ? agentCardPlural(plan.counts.total, "decision", "decisions") + " to review" : "no decisions");
+  }
+  if (plan.byteSize !== null) facts.push(agentPlanSize(plan.byteSize));
+  if (!["loading", "ready"].includes(plan.state)) facts.push(agentPlanMissing(plan));
+  else if (plan.state === "ready" && !plan.readable) facts.push("approve in SASE");
+  if (hasDraft) facts.push("unsent feedback");
+  return facts.join(" · ");
+}
+
+// The card's row for what its gate offers to read. Its one button is Read
+// plan, or Retry after a failed download; `p` presses whichever it is.
+function agentPlanRow(doc, plan, hasDraft) {
+  const row = agentCardEl(doc, "div", "bob-agent-plan-row");
+  const about = row.appendChild(agentCardEl(doc, "div", "bob-agent-plan-row-about"));
+  about.appendChild(agentCardEl(doc, "div", "bob-agent-plan-row-name", plan.name));
+  about.appendChild(agentCardEl(doc, "div", "bob-agent-plan-row-facts", agentPlanRowFacts(plan, hasDraft)));
+  if (!agentPlanOpens(plan)) return row;
+  const failed = plan.state === "failed";
+  const button = row.appendChild(agentCardEl(doc, "button", "bob-agent-plan-read" + (plan.isPlan ? " mod-cta" : "")));
+  button.setAttribute("type", "button");
+  button.setAttribute(AGENT_GATEWAY_ACTION_ATTR, failed ? "gateway-retry" : AGENT_PLAN_READ_ACTION);
+  button.setAttribute("aria-keyshortcuts", "P");
+  button.appendChild(agentCardEl(doc, "kbd", "bob-agent-card-key", "p"));
+  button.appendChild(agentCardEl(doc, "span", "", failed ? "Retry" : "Read " + agentPlanNoun(plan)));
+  return row;
+}
+
+// The reader's status line as `{ text, action, label, error }`. `asked` is true
+// when the last request was an answer, so a stale gate means an edited plan.
+function agentPlanNotice(view, plan, problem, asked) {
+  if (!view) return { text: "This run no longer waits for an answer." };
+  if (problem) return { text: problem, error: true };
+  const { state } = view;
+  if (state === "ready") {
+    if (!plan || plan.state === "ready") return { text: "" };
+    if (plan.state !== "failed") return { text: agentPlanMissing(plan) };
+    return { text: agentPlanMissing(plan) + ".", error: true, action: "gateway-retry", label: "Retry" };
+  }
+  if (state === "loading") return { text: view.headline };
+  if (state === "submitting") return { text: view.detail || view.headline };
+  if (state === "stale") {
+    return { text: asked ? `This ${agentPlanNoun(plan)} changed.` : view.headline + ".", error: true, action: "gateway-retry", label: "Reload" };
+  }
+  const text = [view.headline, view.detail].filter(Boolean).join(". ");
+  if (state === "unpaired" || state === "unauthorized") return { text, error: true, action: "gateway-pair", label: "Pair" };
+  return view.retry ? { text, error: true, action: "gateway-retry", label: "Retry" } : { text };
+}
+
+class AgentPlanReader {
+  constructor(modal) {
+    this.modal = modal;
+    this.doc = modal.agentCardDoc();
+    this.plan = null; // The last plan that finished loading, or failed to.
+    this.drawn = null; // The plan whose text is on the page.
+    this.inertPage = null;
+    this.headings = [];
+    this.panel = null;
+    this.panelView = null;
+    this.panelPlan = null;
+    this.asked = false;
+    this.problem = "";
+    this.said = "";
+    this.wantsFeedback = false;
+    this.noticeButton = null;
+    this.build();
+  }
+
+  add(parent, tag, className, text) {
+    return parent.appendChild(agentCardEl(this.doc, tag, className, text));
+  }
+
+  addButton(parent, className, label, key, run) {
+    const button = this.add(parent, "button", className);
+    button.setAttribute("type", "button");
+    if (key) {
+      button.setAttribute("aria-keyshortcuts", key.toUpperCase());
+      this.add(button, "kbd", "bob-agent-card-key", key);
+    }
+    this.add(button, "span", "", label);
+    if (run) button.addEventListener("click", run);
+    return button;
+  }
+
+  build() {
+    const { model } = this.modal;
+    this.el = agentCardEl(this.doc, "div", "bob-agent-plan-reader");
+    this.el.setAttribute("tabindex", "-1"); // A click on plain text keeps the keys working.
+    this.pageEl = this.add(this.el, "div", "bob-agent-plan-page");
+    this.pageEl.setAttribute("role", "region");
+    this.pageEl.setAttribute("tabindex", "0");
+    this.pageEl.setAttribute("aria-label", "Text to review");
+
+    this.sideEl = this.add(this.el, "aside", "bob-agent-plan-side");
+    this.sideEl.setAttribute("aria-label", "Review");
+    const head = this.add(this.sideEl, "div", "bob-agent-plan-side-head");
+    this.add(head, "h2", "bob-agent-plan-side-name", model.name);
+    if (model.task) this.add(head, "div", "bob-agent-plan-side-task", model.task);
+    this.noticeEl = this.add(this.sideEl, "div", "bob-agent-plan-notice");
+    this.statusEl = this.add(this.noticeEl, "div", "bob-agent-plan-status");
+    this.statusEl.setAttribute("role", "status");
+    this.reviewEl = this.add(this.sideEl, "div", "bob-agent-plan-review");
+    this.reviewEl.addEventListener("focusin", (event) => this.uncover(event.target));
+    this.outlineEl = this.add(this.reviewEl, "nav", "bob-agent-plan-outline");
+    const foot = this.add(this.sideEl, "div", "bob-agent-plan-foot");
+    this.addButton(foot, "bob-agent-plan-foot-button", "Back to card", "p", () => this.modal.agentPlanCloseReader());
+    this.copyButton = this.addButton(foot, "bob-agent-plan-foot-button", "Copy", "y", () => { void this.copy(); });
+    const keys = this.add(foot, "span", "bob-agent-plan-foot-keys");
+    for (const key of ["j", "k"]) this.add(keys, "kbd", "bob-agent-card-key", key);
+    keys.appendChild(this.doc.createTextNode("scroll"));
+
+    const track = () => this.trackHeading();
+    this.pageEl.addEventListener("scroll", track);
+    this.el.addEventListener("scroll", track); // One column scrolls as a whole.
+  }
+
+  // ------------------------------------------------------------------ state
+
+  // Bring the reader in line with the card's gate and plan. `problem` is why
+  // the last answer did not go through.
+  sync(problem) {
+    const { gateView: view, gatePlan: plan } = this.modal;
+    const state = view ? view.state : "";
+    if (state === "submitting") this.asked = true;
+    if (state === "loading") this.asked = false;
+    this.problem = problem || "";
+    this.said = "";
+    const settled = Boolean(plan) && plan.state !== "loading";
+    if (settled && plan !== this.plan) this.take(plan);
+    if (!this.drawn) this.drawMissing(plan, state === "loading" ? "Loading…" : agentPlanMissing(plan));
+    this.copyButton.disabled = !this.drawn;
+
+    const answerable = settled && state === "ready" && agentPlanSameVersion(plan, view);
+    if (answerable && (this.panelView !== view || this.panelPlan !== plan)) this.mountPanel(view);
+    // A gate that cannot be answered here can still show what it asks.
+    else if (settled && state === "fallback" && !this.panel) this.mountPanel(view);
+    if (this.panel) this.panel.setLocked(!answerable);
+    this.paintNotice();
+    this.keepFocus();
+  }
+
+  // Take a plan that finished loading. One that failed leaves the last text up.
+  take(plan) {
+    const before = this.drawn;
+    this.plan = plan;
+    if (plan.state !== "ready") return;
+    this.drawn = plan;
+    if (!before || before.text !== plan.text) this.draw(plan);
+    if (before && !agentPlanSameVersion(before, plan)) {
+      this.said = "This is the new version." + (plan.decisions.length ? " Its decisions are back at their defaults." : "");
+    }
+  }
+
+  // What the reviewer set on this version of the plan, if anything.
+  reading() {
+    const { gateReading } = this.modal;
+    return agentPlanSameVersion(gateReading, this.plan) ? gateReading : null;
+  }
+
+  remember(facts) {
+    if (!this.plan) return;
+    const { gateId, gateVersion } = this.plan;
+    this.modal.gateReading = { values: null, top: 0, ...this.reading(), gateId, gateVersion, ...facts };
+  }
+
+  mountPanel(view) {
+    const { modal, plan } = this;
+    const draft = view.state === "ready" ? agentGatewayDraftFor(modal, view) : null;
+    const reading = this.reading();
+    const panel = new AgentPlanPanel(this.doc, {
+      plan,
+      options: view.options,
+      values: reading && reading.values,
+      feedback: draft ? draft.text : "",
+      restEl: this.pageEl,
+      onChange: (values) => {
+        this.remember({ values });
+        this.mark();
+      },
+      onFeedback: (text) => this.keepDraft(view, text),
+      onAnswer: (option, feedback, values) =>
+        modal.gateView === view && modal.planReader === this && modal.agentGatewaySend(view, option, feedback, values),
+    });
+    if (this.panel) this.reviewEl.removeChild(this.panel.el);
+    this.reviewEl.insertBefore(panel.el, this.outlineEl);
+    Object.assign(this, { panel, panelView: view, panelPlan: plan });
+    this.mark();
+  }
+
+  // The card's own draft, so it outlives this panel, the reader, and an error.
+  keepDraft(view, text) {
+    const option = this.panel.feedbackOption || view.options.find(agentPlanTakesFeedback);
+    this.modal.gateDraft = text && option ? { gateId: view.gateId, optionId: option.id, text } : null;
+  }
+
+  mark() {
+    if (this.inertPage) snapshotInertMarkDecisions(this.inertPage, this.plan.readable ? this.panel.values : null);
+  }
+
+  // --------------------------------------------------------------- the page
+
+  addInline(parent, tag, className, text) {
+    return snapshotInertAppendInline(this.doc, this.add(parent, tag, className), text, SNAPSHOT_INERT_DOCUMENT);
+  }
+
+  clearPage() {
+    while (this.pageEl.firstChild) this.pageEl.removeChild(this.pageEl.firstChild);
+  }
+
+  drawMissing(plan, text) {
+    this.clearPage();
+    const box = this.add(this.pageEl, "div", "bob-agent-plan-missing");
+    this.add(box, "p", "", text);
+    if (plan && plan.state === "failed") {
+      this.addButton(box, "", "Retry").setAttribute(AGENT_GATEWAY_ACTION_ATTR, "gateway-retry");
+    }
+  }
+
+  draw(plan) {
+    const { doc, pageEl } = this;
+    const reading = this.reading();
+    // An edited plan is mostly the same text, so keep the place.
+    const top = this.inertPage ? this.scroller().scrollTop : reading ? reading.top : 0;
+    this.clearPage();
+    const { page, headings } = snapshotInertDocument(doc, plan.body);
+    const data = plan.data || {};
+    const line = (value) => (typeof value === "string" ? value.trim() : "");
+
+    const head = this.add(pageEl, "header", "bob-agent-plan-head");
+    const title = this.addInline(head, "h2", "bob-agent-plan-title", (plan.isPlan && line(data.title)) || plan.name);
+    if (plan.isPlan && line(data.goal)) this.addInline(head, "p", "bob-agent-plan-goal", line(data.goal));
+    const tier = plan.isPlan ? line(data.tier) || plan.tier : "";
+    const facts = [tier && tier[0].toUpperCase() + tier.slice(1), plan.isPlan && line(data.size), plan.name].filter(Boolean);
+    this.add(head, "div", "bob-agent-plan-facts", facts.join(" · "));
+    // Many plans open with their title again.
+    if (headings.length && headings[0].el === page.firstChild && headings[0].text === title.textContent) {
+      page.removeChild(headings.shift().el);
+    }
+    if (plan.isPlan) this.drawPhases(Array.isArray(data.phases) ? data.phases : []);
+    pageEl.appendChild(page);
+    if (plan.properties) {
+      const details = this.add(pageEl, "details", "bob-snapshot-inert-properties");
+      this.add(details, "summary", "", "Properties");
+      this.add(details, "pre", "bob-snapshot-inert-pre", plan.properties);
+    }
+    this.inertPage = page;
+    this.drawOutline(headings);
+    this.scroller().scrollTop = top;
+    this.trackHeading();
+  }
+
+  drawPhases(phases) {
+    const named = phases.filter((phase) => agentPlanIsMapping(phase) && typeof phase.title === "string");
+    if (!named.length) return;
+    const section = this.add(this.pageEl, "section", "bob-agent-plan-phases");
+    this.add(section, "h3", "bob-agent-plan-heading", agentCardPlural(named.length, "phase", "phases"));
+    const list = this.add(section, "ol", "");
+    for (const phase of named) {
+      const item = this.addInline(list, "li", "", phase.title);
+      if (typeof phase.size === "string") this.add(item, "span", "bob-agent-plan-phase-size", " · " + phase.size);
+    }
+  }
+
+  drawOutline(headings) {
+    const { outlineEl } = this;
+    while (outlineEl.firstChild) outlineEl.removeChild(outlineEl.firstChild);
+    const shown = headings.filter(({ level }) => level <= 3);
+    this.headings = [];
+    if (shown.length < 2) return;
+    this.add(outlineEl, "h3", "bob-agent-plan-heading", "In this " + agentPlanNoun(this.plan)).setAttribute("id", "bob-agent-plan-outline-title");
+    outlineEl.setAttribute("aria-labelledby", "bob-agent-plan-outline-title");
+    const base = Math.min(...shown.map(({ level }) => level));
+    this.headings = shown.map(({ level, text, el }) => {
+      const button = this.addButton(outlineEl, "bob-agent-plan-outline-item", text, "", () => {
+        const scroller = this.scroller();
+        scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16;
+      });
+      button.setAttribute("data-depth", String(level - base));
+      return { el, button };
+    });
+  }
+
+  // Mark the section being read.
+  trackHeading() {
+    if (!this.headings.length) return;
+    const edge = this.scroller().getBoundingClientRect().top + 48;
+    const passed = this.headings.filter(({ el }) => el.getBoundingClientRect().top <= edge);
+    const current = passed[passed.length - 1] || this.headings[0];
+    for (const heading of this.headings) {
+      if (heading === current) heading.button.setAttribute("aria-current", "true");
+      else heading.button.removeAttribute("aria-current");
+    }
+  }
+
+  // ------------------------------------------------------- status and focus
+
+  paintNotice() {
+    const { gateView: view, gatePlan: plan } = this.modal;
+    const { text, action, label, error } = agentPlanNotice(view, plan, this.problem, this.asked);
+    const words = [text, this.said].filter(Boolean).join(" ");
+    // Set only on a change, so nothing is read out twice.
+    if (this.statusEl.textContent !== words) this.statusEl.textContent = words;
+    // An empty page already shows this, with the Retry button. Only read it out.
+    const quiet = !words || (!this.drawn && !this.problem && !this.said && Boolean(view) && view.state === "ready");
+    this.noticeEl.setAttribute("data-bob-agent-plan-quiet", String(quiet));
+    this.noticeEl.setAttribute("data-bob-agent-plan-error", String(Boolean(error)));
+    if (this.noticeButton) this.noticeEl.removeChild(this.noticeButton);
+    this.noticeButton = null;
+    if (!action || quiet) return;
+    this.noticeButton = this.addButton(this.noticeEl, "bob-agent-plan-notice-button", label);
+    this.noticeButton.setAttribute(AGENT_GATEWAY_ACTION_ATTR, action);
+  }
+
+  say(text) {
+    this.said = text;
+    this.paintNotice();
+  }
+
+  focusPage() {
+    this.pageEl.focus({ preventScroll: true });
+  }
+
+  // A control that was removed or turned off drops the focus, and the keys
+  // with it. Focus in another window stays there.
+  keepFocus() {
+    if (this.wantsFeedback && this.panel && this.panel.focusFeedback()) this.wantsFeedback = false;
+    const { activeElement, body } = this.doc;
+    if (!activeElement || activeElement === body) this.focusPage();
+  }
+
+  // The answers stay in view while the rest scrolls past them. Keep a control
+  // that gets the focus out from under them.
+  uncover(target) {
+    const { answerEl } = this.panel || {};
+    if (!answerEl || answerEl.contains(target)) return;
+    const [box, pinned] = [target, answerEl].map((el) => el.getBoundingClientRect());
+    if (box.bottom <= pinned.top || box.top >= pinned.bottom) return;
+    this.reviewEl.scrollTop += this.outlineEl.contains(target) ? box.top - pinned.bottom - 8 : box.bottom - pinned.top + 8;
+  }
+
+  focusFeedback() {
+    this.wantsFeedback = true;
+    this.focusPage();
+    this.keepFocus();
+  }
+
+  // Step out of the feedback box. False when the focus is not in it.
+  leaveFeedback() {
+    this.wantsFeedback = false;
+    if (!this.panel || !this.panel.feedbackEl || this.doc.activeElement !== this.panel.feedbackEl) return false;
+    this.focusPage();
+    return true;
+  }
+
+  // ------------------------------------------------------------------- keys
+
+  // The page scrolls alone beside the panel, and with it in one column.
+  scroller() {
+    return this.pageEl.scrollHeight > this.pageEl.clientHeight ? this.pageEl : this.el;
+  }
+
+  onKey(event) {
+    if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    const on = (selector) => Boolean(event.target && event.target.closest && event.target.closest(selector));
+    if (on("textarea")) return;
+    const key = String(event.key || "").toLowerCase();
+    const scroller = this.scroller();
+    if (key === "j" || key === "k") {
+      scroller.scrollTop += key === "j" ? AGENT_PLAN_SCROLL_STEP : -AGENT_PLAN_SCROLL_STEP;
+    } else if (key === " ") {
+      if (on("button,input,summary")) return; // Space works the control.
+      scroller.scrollTop += (event.shiftKey ? -0.9 : 0.9) * scroller.clientHeight;
+    } else if (event.repeat) {
+      return;
+    } else if (key === "y") {
+      void this.copy();
+    } else if (key === "p" || key === "q") {
+      // The shared close keys leave `q` alone on any input, radios included.
+      this.modal.agentPlanCloseReader();
+    } else {
+      return;
+    }
+    bobCardConsume(event);
+  }
+
+  async copy() {
+    if (!this.drawn) return false;
+    let copied = false;
+    try {
+      await this.doc.defaultView.navigator.clipboard.writeText(this.drawn.text);
+      copied = true;
+    } catch (_error) {}
+    this.say(copied ? "Markdown copied." : "Could not copy the Markdown.");
+    return copied;
+  }
+
+  close() {
+    this.remember({ top: this.inertPage ? this.scroller().scrollTop : 0 });
+    if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
+  }
+}
+
+// --- Card wiring ----------------------------------------------------------
+
+// Take in a fresh gate reply before its plan is downloaded. True when there is
+// one to download. What was already read stays readable once the gate is gone.
+AgentCardModal.prototype.agentPlanExpect = function (response, view) {
+  const gone = response.status < 200 || response.status >= 300 || ["already_answered", "stale"].includes(view.state);
+  if (gone && this.gatePlan && this.gatePlan.state === "ready") return false;
+  const plugin = this.agentCardPlugin;
+  const source = plugin && typeof plugin.agentPlanLoad === "function" ? agentPlanSource(response.body, this.model.gateId) : null;
+  const ready = Boolean(source) && source.state === "ready";
+  const kept = ready && this.gatePlan && this.gatePlan.state === "ready" && agentPlanSameVersion(this.gatePlan, source);
+  if (!kept) this.gatePlan = source && agentPlanFrom(source, ready ? "loading" : source.state);
+  return ready;
+};
+
+AgentCardModal.prototype.agentPlanOpenReader = function (options) {
+  if (this.closed || !this.contentEl || !agentPlanOpens(this.gatePlan)) return false;
+  if (!this.planReader) {
+    // Close the card's own feedback form; its text moves to the reader.
+    agentGatewayDiscardPendingFeedback(this);
+    this.planReader = new AgentPlanReader(this);
+    this.contentEl.appendChild(this.planReader.el);
+    this.modalEl.classList.add(AGENT_PLAN_READING_CLASS);
+    this.planReader.focusPage();
+    this.planReader.sync();
+  }
+  if (options && options.feedback) this.planReader.focusFeedback();
+  return true;
+};
+
+// Back to the card, with the focus on the button that opened the reader.
+AgentCardModal.prototype.agentPlanCloseReader = function () {
+  const reader = this.planReader;
+  if (!reader) return false;
+  this.planReader = null;
+  reader.close();
+  this.agentGatewayPaintView(this.gateView, "");
+  this.modalEl.classList.remove(AGENT_PLAN_READING_CLASS);
+  (this.cardEl.querySelector(".bob-agent-plan-read") || this.cardEl).focus();
+  return true;
+};
+
+// Esc, `q`, and Ctrl+[ leave one layer: the feedback box, the reader, the card.
+AgentCardModal.prototype.agentCardBackOut = function () {
+  if (!this.planReader) this.close();
+  else if (!this.planReader.leaveFeedback()) this.agentPlanCloseReader();
+};
 // ---- src/271n-plugin-agent-gateway-pair.js ----
 // --- Pair SASE gateway: machine list and pairing form ----------------------
 // `Pair SASE gateway` lists every machine in `agents.machines` with its status
@@ -312828,6 +313401,9 @@ try {
       agentPlanDefaultValues,
       agentPlanOptionInputs,
       AgentPlanPanel,
+      AgentPlanReader,
+      agentPlanNotice,
+      agentPlanRowFacts,
       AgentGatewayPairModal,
       BobLedgerToolsAgentGatewayMixin,
       BobLedgerToolsAgentPlanLoadMixin,

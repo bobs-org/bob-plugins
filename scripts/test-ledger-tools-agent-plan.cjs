@@ -1,135 +1,13 @@
 // Agent Card plan under review: finding it in the gate reply, downloading it,
 // parsing its decisions, sending their values, and the three answer bugs (lost
 // feedback, refusals shown as outages, slow approvals shown as outages).
-// Injected transports only; every plan here is synthetic.
+// Injected transports only; every plan here is synthetic. The reader that shows
+// the plan has its own tests in test-ledger-tools-agent-plan-reader.cjs.
 const assert = require("node:assert/strict");
-const Module = require("node:module");
 const test = require("node:test");
-const { makeDom } = require("./agent-card-dom.cjs");
-
-const notices = [];
-const platform = { isDesktopApp: true, isMobile: false };
-const originalLoad = Module._load;
-Module._load = function loadAgentPlanStubs(request, parent, isMain) {
-  if (request === "obsidian") {
-    return {
-      MarkdownRenderChild: class {},
-      Notice: class { constructor(message) { notices.push(String(message)); } },
-      Plugin: class { constructor(app) { this.app = app; } },
-      Platform: platform,
-      normalizePath: (value) => value,
-      // Synthetic plans write their properties as JSON, which is also YAML.
-      parseYaml: JSON.parse,
-      editorInfoField: {},
-      editorLivePreviewField: {},
-    };
-  }
-  if (request === "@codemirror/state") {
-    return { Prec: { highest: (value) => value }, StateEffect: { define: () => ({ of: (value) => ({ value }) }) }, RangeSetBuilder: class {} };
-  }
-  if (request === "@codemirror/view") {
-    return {
-      EditorView: { updateListener: { of: (listener) => ({ listener }) } },
-      keymap: { of: (value) => value },
-      ViewPlugin: { fromClass: (cls, options) => ({ cls, options }) },
-      Decoration: { none: {}, widget: (spec) => spec, mark: (spec) => spec },
-      WidgetType: class {},
-    };
-  }
-  if (request === "@codemirror/language") return { syntaxTree: () => ({ resolveInner: () => null }) };
-  return originalLoad.call(this, request, parent, isMain);
-};
-const LedgerToolsPlugin = require("../plugins/bob-ledger-tools/main.js");
-Module._load = originalLoad;
-const h = LedgerToolsPlugin.helpers;
-
-const URL_BASE = "https://athena.tail297af1.ts.net";
-const NOTIFICATION = "notif-plan-1";
-const BEARER = "token-bearer-secret";
-const NOW = new Date("2026-12-23T10:00:00-05:00");
-
-const DECISIONS = {
-  layout: { ask: "Which layout?", choices: { wide: "One wide page", split: "Two panes" }, default: "wide", why: "Wide pages print better." },
-  keep_log: { ask: "Update the log note?", memory: ["log.md"], requested: "please keep the log current", default: true },
-};
-
-function planText(decisions = DECISIONS, body = "# Plan\n\nSecret plan body · ✅\n") {
-  const data = { tier: "tale", title: "Synthetic plan", goal: "Test", ...(decisions ? { decisions } : {}) };
-  return "---\n" + JSON.stringify(data) + "\n---\n" + body;
-}
-
-function planFile(extra = {}) {
-  return {
-    id: "att_000", token: "att_plan_token_1", display_name: "~/.sase/gates/abc/plan.md", kind: "markdown",
-    content_type: "text/markdown", byte_size: 400, downloadable: true, ...extra,
-  };
-}
-
-function option(id, label = id, feedback = "disabled") {
-  return { id, label, feedback, inputs: [], requires_tty: false };
-}
-
-const TALE_BRANCHES = [
-  { options: [option("approve"), option("commit")], submit: { label: "Tale" } },
-  { options: [option("reject", "Reject")] },
-  { options: [option("feedback", "Send Feedback", "required")] },
-];
-
-function gateBody(extra = {}) {
-  const { notes = ["Tale ready for review: synthetic.md", "2 decisions · 🧠 1"], attachments = [planFile()], notification, ...action } = extra;
-  return {
-    schema_version: 6,
-    notification: { id: NOTIFICATION, dismissed: false, notes_summary: notes[0], action_summary: null, ...notification },
-    notes,
-    attachments,
-    action: {
-      kind: "plan_approval", state: "available", identity: { notification_id: NOTIFICATION },
-      gate_id: "req-plan-1", gate_version: "v1", branches: TALE_BRANCHES, ...action,
-    },
-  };
-}
-
-const bytesOf = (text) => new Uint8Array(Buffer.from(text, "utf8")).buffer;
-const fileReply = (text) => ({ status: 200, arrayBuffer: bytesOf(text) });
-const errorReply = (status, body = {}) => ({ status, json: body, text: JSON.stringify(body) });
-
-const CREDENTIAL = h.agentGatewayValidateCredential({ version: 1, url: URL_BASE, deviceId: "dev-1", displayName: "", token: BEARER });
-
-// A transport that answers each request from `script[kind]`, a queue whose last
-// entry repeats. An entry is a reply, an Error, or a function of the request.
-function gateway(script) {
-  const requests = [];
-  const queues = { gate: [gateBody()], plan: [fileReply(planText())], answer: [{ status: 200, json: { ok: true } }], ...script };
-  const requestUrl = async (request) => {
-    const kind = request.method === "POST" ? "answer" : request.url.includes("/attachments/") ? "plan" : "gate";
-    requests.push({ kind, url: request.url, auth: request.headers.Authorization, body: request.body ? JSON.parse(request.body) : undefined });
-    const queue = queues[kind];
-    let entry = queue.length > 1 ? queue.shift() : queue[0];
-    if (typeof entry === "function") entry = await entry(request);
-    if (entry instanceof Error) throw entry;
-    return kind === "gate" && entry.action ? { status: 200, json: entry } : entry;
-  };
-  return { requests, requestUrl, kinds: () => requests.map((request) => request.kind) };
-}
-
-function makePlugin(app, server) {
-  const plugin = Object.create(LedgerToolsPlugin.prototype);
-  plugin.app = app;
-  plugin.agentChipsNow = () => NOW;
-  plugin.agentCardActionsEnabled = () => false;
-  plugin.agentGatewayConfig = () => ({ answers: true, url: URL_BASE });
-  plugin.agentGatewayCredential = () => CREDENTIAL;
-  for (const method of ["agentGatewayFetchDetail", "agentPlanLoad"]) {
-    plugin[method] = (id, options = {}) => LedgerToolsPlugin.prototype[method].call(plugin, id, { requestUrl: server.requestUrl, ...options });
-  }
-  plugin.agentGatewaySubmitAnswer = (view, choice, feedback, options = {}) =>
-    LedgerToolsPlugin.prototype.agentGatewaySubmitAnswer.call(plugin, view, choice, feedback, { requestUrl: server.requestUrl, ...options });
-  return plugin;
-}
-
-const viewOf = (body = gateBody()) => h.agentGatewayViewFromResponse(200, body, { gateId: NOTIFICATION, paired: true });
-const planOf = (text = planText(), body = gateBody()) => h.agentPlanParse(h.agentPlanSource(body, NOTIFICATION), text, JSON.parse);
-const choiceOf = (view, id) => view.options.find((entry) => entry.selectedOptionIds.includes(id));
+const {
+  h, notices, platform, tick, NOTIFICATION, URL_BASE, BEARER, DECISIONS, TALE_BRANCHES, planText, planFile, option, gateBody, fileReply, errorReply, gateway, makePlugin, viewOf, planOf, choiceOf, openCard, everything,
+} = require("./agent-plan-harness.cjs");
 
 // --- Model --------------------------------------------------------------------
 
@@ -327,6 +205,13 @@ test("AP-inputs-7: every selected option that takes decisions gets every value",
   assert.equal(inputs("approve", {}, unreadable).problem, h.AGENT_PLAN_PROBLEMS.unreadable);
   for (const id of ["feedback", "reject"]) assert.deepEqual(inputs(id, {}, unreadable), { inputs: null, problem: "" });
 
+  for (const state of ["loading", "failed", "too_large"]) {
+    const missing = { ...plan, state, readable: false, decisions: [] };
+    assert.match(inputs("approve", {}, missing).problem, /decisions aren't loaded/, state);
+    assert.deepEqual(inputs("reject", {}, missing), { inputs: null, problem: "" });
+    assert.deepEqual(inputs("approve", {}, { ...missing, counts: { total: 0, memory: 0 } }), { inputs: null, problem: "" }, "nothing to miss");
+  }
+
   const newer = viewOf(gateBody({ gate_version: "v2" }));
   assert.equal(inputs("approve", {}, plan, newer).problem, h.AGENT_PLAN_PROBLEMS.changed, "never answers a version that was not read");
   assert.deepEqual(inputs("approve", {}, null), { inputs: null, problem: "" });
@@ -466,77 +351,42 @@ test("AP-submit-11: each error status says what happened, and only no reply read
 
 // --- Card ---------------------------------------------------------------------
 
-const tick = async (count = 12) => { for (let index = 0; index < count; index += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-async function openCard(server, plugin = null) {
-  const doc = makeDom();
-  const app = {
-    document: doc,
-    metadataCache: { on: () => ({}), offref() {}, getFirstLinkpathDest: () => null, getFileCache: () => null },
-    vault: new Proxy({}, { get: (_target, name) => () => { throw new Error(`the card must not call vault.${String(name)}`); } }),
-    workspace: {},
-  };
-  const owner = plugin || makePlugin(app, server);
-  const lineText = "- [/] #task Synthetic [[agents/2026/x|🤖 x]] ^x";
-  const facts = h.agentCardFactsFromFrontmatter({
-    parent: "[[work]]", agent: "x", run: "8d3f0c2a-6b1e-4f7a-9c55-2e7d1b0a4c19", task: "[[work#^x]]", project: "P", mode: "direct",
-    origin: "dispatch", state: "needs_you", state_since: "2026-12-23T09:00:00-05:00", host: "athena", launched_at: "2026-12-23T08:00:00-05:00",
-    reason: "plan approval", request: "8d3f0c2a-6b1e-4f7a-9c55-2e7d1b0a4c19", observed_at: "2026-12-23T09:59:00-05:00", gate_id: NOTIFICATION,
-    model: "opus", ended_at: null, outcome: null, summary: null, verify: null, evidence: 0, bead: "x", progress: "", report_artifact: "", content: "agent-authored",
-  });
-  const modal = new h.AgentCardModal(app, {
-    plugin: owner, model: h.agentCardModel(facts, { stem: "x", lineText, now: NOW }), file: { path: "agents/2026/x.md" },
-    sourcePath: "work.md", stem: "x", lineText, cardActionsEnabled: false,
-  });
-  modal.contentEl = doc.createElement("div");
-  modal.modalEl = doc.createElement("div");
-  modal.open();
-  await tick();
-  const buttons = (action) => modal.cardEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-${action}"]`);
-  return {
-    modal, plugin: owner, buttons,
-    text: () => modal.cardEl.querySelector("section.bob-agent-gateway").textContent,
-    click(action, label = "") {
-      const target = buttons(action).find((button) => button.textContent.startsWith(label));
-      assert.ok(target, `${action} ${label} in: ${this.text()}`);
-      modal.agentGatewayOnClick({ target, preventDefault() {} });
-      return tick();
-    },
-  };
-}
+// A gate with nothing to read: its feedback form is on the card itself.
+const formBody = (extra) => gateBody({ kind: "hitl", notes: ["Pick a layout"], attachments: [], ...extra });
+const formGate = (script = {}) => gateway({ gate: [formBody()], ...script });
 
 async function typeFeedback(card, text) {
   await card.click("option", "Send Feedback");
   card.modal.gateFeedbackEl.value = text;
 }
 
-test("AP-card-12: opening the card loads the plan, and an answer sends its defaults", async () => {
+test("AP-card-12: opening the card loads the plan and keeps its text and tokens out of the card", async () => {
   const server = gateway();
   const card = await openCard(server);
   assert.deepEqual(server.kinds(), ["gate", "plan"]);
   assert.equal(card.modal.gatePlan.readable, true);
-  const everything = (node) => [JSON.stringify(node.attrs || {}), node.nodeType === 3 ? node.textContent : "", ...(node.childNodes || []).map(everything)].join("\n");
   assert.doesNotMatch(everything(card.modal.contentEl), /Secret plan body|att_plan_token|token-bearer/);
-  await card.click("option", "Tale");
-  const values = { decision_layout: "wide", decision_keep_log: true };
-  assert.deepEqual(server.requests.at(-1).body.option_inputs, { approve: values, commit: values });
-  assert.match(card.text(), /Answered/);
   card.modal.close();
 
-  // A plan that changed while it loaded is answered at the version that was read.
+  // A plan with no decisions is approved from the card, at the version that
+  // was read even when it changed while it loaded.
+  const plain = (extra) => gateBody({ notes: ["Tale ready for review: synthetic.md"], ...extra });
   const moved = gateway({
-    gate: [gateBody(), gateBody({ gate_version: "v2" })],
-    plan: [errorReply(410, { code: "attachment_expired" }), fileReply(planText())],
+    gate: [plain(), plain({ gate_version: "v2" })],
+    plan: [errorReply(410, { code: "attachment_expired" }), fileReply(planText(null))],
   });
   const later = await openCard(moved);
   await later.click("option", "Tale");
-  assert.deepEqual([moved.kinds(), moved.requests.at(-1).body.expected_version], [["gate", "plan", "gate", "plan", "answer"], "v2"]);
+  const { body } = moved.requests.at(-1);
+  assert.deepEqual([moved.kinds(), body.expected_version, body.option_inputs], [["gate", "plan", "gate", "plan", "answer"], "v2", undefined]);
+  assert.match(later.text(), /Answered/);
   later.modal.close();
 });
 
 test("AP-card-13: typed feedback survives a refusal, an error, and a reload, until it is sent", async () => {
-  const server = gateway({
-    gate: [gateBody(), gateBody({ gate_version: "v2" })],
+  const server = formGate({
+    gate: [formBody(), formBody({ gate_version: "v2" })],
     answer: [
       errorReply(400, { code: "invalid_request", message: "invalid action request: feedback is too vague" }),
       errorReply(500),
@@ -554,7 +404,7 @@ test("AP-card-13: typed feedback survives a refusal, an error, and a reload, unt
   await card.click("confirm");
   assert.match(card.text(), /Gateway had a problem/);
   await card.click("retry");
-  assert.equal(server.kinds().at(-2), "gate", "Retry checks the gate first");
+  assert.equal(server.kinds().at(-1), "gate", "Retry checks the gate first");
   assert.equal(card.modal.gateFeedbackEl.value, "Use two panes");
 
   await card.click("confirm");
@@ -569,8 +419,8 @@ test("AP-card-13: typed feedback survives a refusal, an error, and a reload, unt
   assert.equal(card.modal.gateDraft, null);
   card.modal.close();
 
-  // Another gate's draft never appears, and a refused approve keeps the text.
-  const other = await openCard(gateway({ gate: [gateBody(), gateBody({ gate_id: "req-plan-2" })], answer: [errorReply(400)] }));
+  // Another gate's draft never appears, and a refused answer keeps the text.
+  const other = await openCard(formGate({ gate: [formBody(), formBody({ gate_id: "req-plan-2" })], answer: [errorReply(400)] }));
   await typeFeedback(other, "Kept");
   await other.click("option", "Tale");
   assert.equal(other.modal.gateFeedbackEl.value, "Kept");
@@ -583,7 +433,7 @@ test("AP-card-14: a slow approval says so after ten seconds and never reads as a
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let release;
   const slow = () => new Promise((resolve) => { release = resolve; });
-  const card = await openCard(gateway({ answer: [slow] }));
+  const card = await openCard(formGate({ answer: [slow] }));
   await card.click("option", "Tale");
   assert.match(card.text(), /Answering…/);
   t.mock.timers.tick(9999);
@@ -599,19 +449,19 @@ test("AP-card-14: a slow approval says so after ten seconds and never reads as a
   card.modal.close();
 
   // After 180 seconds without a reply, the gate itself says what happened.
-  const handled = gateway({ gate: [gateBody(), gateBody({ notification: { dismissed: true } })], answer: [slow] });
+  const handled = formGate({ gate: [formBody(), formBody({ notification: { dismissed: true } })], answer: [slow] });
   const done = await openCard(handled);
   await done.click("option", "Tale");
   t.mock.timers.tick(179999);
   await tick();
-  assert.deepEqual(handled.kinds(), ["gate", "plan", "answer"]);
+  assert.deepEqual(handled.kinds(), ["gate", "answer"]);
   t.mock.timers.tick(1);
   await tick();
-  assert.deepEqual(handled.kinds(), ["gate", "plan", "answer", "gate"], "one check");
+  assert.deepEqual(handled.kinds(), ["gate", "answer", "gate"], "one check");
   assert.match(done.text(), /Answered/);
   done.modal.close();
 
-  const open = gateway({ answer: [slow] });
+  const open = formGate({ answer: [slow] });
   const waiting = await openCard(open);
   await typeFeedback(waiting, "Still here");
   await waiting.click("confirm");
@@ -630,7 +480,7 @@ test("AP-card-14: a slow approval says so after ten seconds and never reads as a
 test("AP-card-15: closing the card keeps the answer going, reports it, and keeps feedback that failed", async () => {
   let release;
   const slow = () => new Promise((resolve) => { release = resolve; });
-  const server = gateway({ answer: [slow] });
+  const server = formGate({ answer: [slow] });
   const card = await openCard(server);
   await typeFeedback(card, "Do not lose this");
   await card.click("confirm");

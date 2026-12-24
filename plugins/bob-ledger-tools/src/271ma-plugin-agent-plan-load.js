@@ -85,24 +85,30 @@ class BobLedgerToolsAgentPlanLoadMixin {
 
 // Load the plan behind the gate the card just painted. The card holds it in
 // `gatePlan`; a newer gate reply replaces the painted one, so the answer keeps
-// the version that was read.
+// the version that was read. A failed reload keeps the text already read.
 AgentCardModal.prototype.agentPlanRefresh = async function (response, seq) {
-  const plugin = this.agentCardPlugin;
-  if (!plugin || typeof plugin.agentPlanLoad !== "function") return false;
   const target = this.gateTarget;
+  const held = this.gatePlan;
   let loaded = null;
   try {
-    loaded = await plugin.agentPlanLoad(this.model.gateId, { target, response });
+    loaded = await this.agentCardPlugin.agentPlanLoad(this.model.gateId, { target, response });
   } catch (_error) {
     loaded = null;
   }
-  if (this.closed || seq !== this.gateRequestSeq || !loaded) return false;
-  this.gatePlan = loaded.plan;
-  if (loaded.response !== response && !this.gateSubmitInFlight) {
+  if (this.closed || seq !== this.gateRequestSeq) return false;
+  const plan = loaded ? loaded.plan : Object.freeze({ ...held, state: "failed" });
+  const keep = held.state === "ready" && plan && plan.state === "failed" && agentPlanSameVersion(held, plan);
+  if (!keep) this.gatePlan = plan;
+  const moved = loaded && loaded.response !== response && !this.gateSubmitInFlight;
+  if (moved || !plan || !plan.readable) {
     this.agentGatewayPaintView(
-      agentGatewayViewFromResponse(loaded.response.status, loaded.response.body, { gateId: this.model.gateId, paired: true, target }),
+      moved
+        ? agentGatewayViewFromResponse(loaded.response.status, loaded.response.body, { gateId: this.model.gateId, paired: true, target })
+        : this.gateView,
       "",
     );
+  } else if (this.planReader) {
+    this.planReader.sync();
   }
   return true;
 };

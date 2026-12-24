@@ -540,6 +540,7 @@
   "271m-plugin-agent-gateway.js",
   "271ma-plugin-agent-plan-load.js",
   "271mb-plugin-agent-plan-panel.js",
+  "271mc-plugin-agent-plan-reader.js",
   "271n-plugin-agent-gateway-pair.js",
   "271g-plugin-keep-moving-marks.js",
   "271h-plugin-keep-moving-marks-reading.js",

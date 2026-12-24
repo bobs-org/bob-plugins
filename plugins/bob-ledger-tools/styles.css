@@ -11334,7 +11334,7 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 .bob-agent-card-pill[data-bob-agent-tone="asks"] {
   background: color-mix(in srgb, var(--text-accent) 14%, transparent);
-  color: var(--text-accent);
+  color: color-mix(in srgb, var(--text-accent) 65%, var(--text-normal));
 }
 
 .bob-agent-card-pill:is([data-bob-agent-tone="pending"], [data-bob-agent-tone="neutral"]) {
@@ -11407,7 +11407,7 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 .bob-agent-card-history-empty,
 .bob-agent-card-history-earlier,
 .bob-agent-card-hint {
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .bob-agent-card-actions {
@@ -11513,7 +11513,7 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 .bob-agent-gateway-problem {
   font-size: var(--font-ui-smaller);
-  color: var(--text-error);
+  color: color-mix(in srgb, var(--text-error) 70%, var(--text-normal));
 }
 
 .bob-agent-gateway-meta {
@@ -11669,7 +11669,8 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 }
 
 .bob-agent-plan-about,
-.bob-agent-plan-feedback-foot {
+.bob-agent-plan-feedback-count,
+.bob-agent-plan-feedback-hint {
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
 }
@@ -11732,7 +11733,8 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   overflow-wrap: anywhere;
 }
 
-.bob-agent-plan-button:disabled {
+.bob-agent-plan-button:disabled,
+.bob-agent-plan-foot-button:disabled {
   opacity: 0.6;
 }
 
@@ -11743,13 +11745,14 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 .bob-agent-plan-feedback {
   width: 100%;
-  min-height: 6em;
+  min-height: 4.5em;
   resize: vertical;
 }
 
-.bob-agent-plan-feedback-foot {
+.bob-agent-plan-feedback-head {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
   gap: 0.2em 1em;
 }
@@ -11760,7 +11763,303 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 .bob-agent-plan-problem,
 .bob-agent-plan-panel [data-bob-agent-plan-problem="true"] {
-  color: var(--text-error);
+  color: color-mix(in srgb, var(--text-error) 70%, var(--text-normal));
+}
+
+/* Agent card plan row: what the gate offers to read, with the card's one highlighted button. */
+.bob-agent-plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em 0.75em;
+  margin: 0.4em 0;
+  padding: 0.5em 0.7em;
+  border: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, var(--background-modifier-border));
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--interactive-accent) 6%, transparent);
+}
+
+.bob-agent-plan-row-about {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-row-name {
+  font-weight: 600;
+}
+
+.bob-agent-plan-row-facts {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* Agent card plan reader (`AgentPlanReader`): the same window, wider, with the text on the left
+   and the review on the right. Each side scrolls alone. */
+.modal.bob-agent-card-modal.is-reading {
+  width: min(78rem, 94vw);
+  max-width: none;
+  height: 88vh;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+}
+
+.modal.bob-agent-card-modal.is-reading > .modal-header,
+.modal.bob-agent-card-modal.is-reading .bob-agent-card {
+  display: none;
+}
+
+.modal.bob-agent-card-modal.is-reading > .modal-content {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.bob-agent-plan-reader {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 23rem);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  outline: none;
+}
+
+.bob-agent-plan-page {
+  min-width: 0;
+  padding: 2rem 2rem 3rem;
+  overflow-y: auto;
+  outline: none;
+}
+
+.bob-agent-plan-page:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--background-modifier-border-focus);
+}
+
+.bob-agent-plan-page > * {
+  max-width: 42rem;
+  margin-inline: auto;
+}
+
+.bob-agent-plan-head {
+  margin-bottom: 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--background-modifier-border);
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-title {
+  margin: 0;
+  font-size: 1.6em;
+  line-height: 1.25;
+}
+
+.bob-agent-plan-goal {
+  margin: 0.4em 0 0;
+  color: var(--text-muted);
+  font-size: 1.05em;
+}
+
+.bob-agent-plan-facts {
+  margin-top: 0.75em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.bob-agent-plan-phases {
+  margin-bottom: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-phases ol {
+  margin: 0.4em 0 0;
+  padding-inline-start: 1.8em;
+}
+
+.bob-agent-plan-phase-size {
+  color: var(--text-muted);
+}
+
+.bob-agent-plan-missing {
+  padding-top: 20vh;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.bob-agent-plan-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1em;
+  min-width: 0;
+  padding-block: 1.25rem;
+  border-inline-start: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.bob-agent-plan-side > * {
+  flex: none;
+  margin-inline: 1.25rem;
+}
+
+/* Agent card plan panel, inside the reader: the decisions, the answers, and the outline scroll
+   together, and the answers stick to whichever edge they would leave by. */
+.bob-agent-plan-side > .bob-agent-plan-review {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-inline: 0;
+  padding-inline: 1.25rem;
+  overflow-y: auto;
+}
+
+.bob-agent-plan-review > .bob-agent-plan-panel {
+  display: contents;
+}
+
+.bob-agent-plan-review .bob-agent-plan-decisions {
+  padding-bottom: 1em;
+}
+
+.bob-agent-plan-review .bob-agent-plan-answers {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  margin-inline: -1.25rem;
+  padding: 0.75em 1.25rem;
+  border-block: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+}
+
+.bob-agent-plan-side-head {
+  padding-inline-end: 2em;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-side-name {
+  margin: 0;
+  font-size: var(--font-ui-larger);
+  font-weight: 600;
+}
+
+.bob-agent-plan-side-task {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.bob-agent-plan-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5em;
+  padding: 0.5em 0.7em;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-primary);
+  font-size: var(--font-ui-small);
+}
+
+.bob-agent-plan-notice[data-bob-agent-plan-error="true"] {
+  border-color: var(--text-error);
+}
+
+.bob-agent-plan-notice[data-bob-agent-plan-quiet="true"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.bob-agent-plan-status {
+  flex: 1 1 10em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-outline {
+  padding-top: 1em;
+}
+
+.bob-agent-plan-outline .bob-agent-plan-outline-item {
+  display: block;
+  transition: none;
+  width: 100%;
+  height: auto;
+  padding: 0.25em 0.5em;
+  background: none;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-plan-outline .bob-agent-plan-outline-item[data-depth="1"] {
+  padding-inline-start: 1.5em;
+}
+
+.bob-agent-plan-outline .bob-agent-plan-outline-item[data-depth="2"] {
+  padding-inline-start: 2.5em;
+}
+
+.bob-agent-plan-outline .bob-agent-plan-outline-item[aria-current="true"] {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+  font-weight: 600;
+}
+
+.bob-agent-plan-outline .bob-agent-plan-outline-item:hover {
+  color: var(--text-normal);
+}
+
+.bob-agent-plan-outline .bob-agent-plan-outline-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--interactive-accent);
+}
+
+.bob-agent-plan-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4em;
+}
+
+.bob-agent-plan-foot-keys {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* Agent card plan reader on a narrow screen: one column that scrolls as a whole, below a strip
+   kept for the window's close button. */
+@media (max-width: 900px) {
+  .modal.bob-agent-card-modal.is-reading > .modal-content {
+    padding-top: 2.5rem;
+  }
+  .bob-agent-plan-reader {
+    display: block;
+    overflow-y: auto;
+  }
+  .bob-agent-plan-page {
+    padding: 0.5rem 1.25rem 1.5rem;
+    overflow: visible;
+  }
+  .bob-agent-plan-side {
+    border-block-start: 1px solid var(--background-modifier-border);
+    border-inline-start: 0;
+  }
+  .bob-agent-plan-side > .bob-agent-plan-review {
+    flex: none;
+    overflow: visible;
+  }
+  .bob-agent-plan-review .bob-agent-plan-answers {
+    position: static;
+  }
 }
 
 .bob-agent-card-hint,
@@ -11820,11 +12119,22 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   .bob-agent-plan-decision[data-bob-agent-plan-changed="true"] {
     border-inline-start-color: Highlight;
   }
-  .bob-agent-plan-button {
+  .bob-agent-card-modal button {
     border: 1px solid ButtonText;
   }
-  .bob-agent-plan-button.mod-cta {
+  .bob-agent-card-modal button.mod-cta {
     border-width: 2px;
+  }
+  .bob-agent-plan-outline .bob-agent-plan-outline-item {
+    border: 0;
+  }
+  .bob-agent-plan-page:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .bob-agent-plan-outline .bob-agent-plan-outline-item[aria-current="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
   }
   .bob-agent-card-claims {
     border: 1px dashed CanvasText;

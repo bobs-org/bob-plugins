@@ -2,7 +2,7 @@
 // Epic 5 (`plugins-card-gateway`). RequestUrl transport with bounded timeouts,
 // device-local-only credential storage (never `saveData`, never vault files),
 // Pair/Clear SASE gateway commands (the pair modal is `271n`, the plan
-// download is `271ma`), and the Agent
+// download is `271ma`, the plan reader is `271mc`), and the Agent
 // Card gate section, which talks only to the gateway of the machine that owns
 // the note, with all
 // five safety cases, single-flight fetch, double-tap lock, and mobile
@@ -543,6 +543,8 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
     this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
     const seq = (this.gateRequestSeq || 0) + 1;
     this.gateRequestSeq = seq;
+    // This ends any plan download still on its way.
+    if (this.gatePlan && this.gatePlan.state === "loading") this.gatePlan = null;
     // The view and its answer both use the gateway resolved here.
     const target = typeof plugin.agentGatewayTargets === "function"
       ? agentGatewayTargetFor(model.dispatchHost, plugin.agentGatewayTargets())
@@ -564,20 +566,24 @@ AgentCardModal.prototype.agentGatewayRefresh = async function () {    const plug
       return true;
     }
     const view = agentGatewayViewFromResponse(response.status, response.body, { gateId: model.gateId, paired: true, target });
+    const reads = this.agentPlanExpect(response, view);
     this.agentGatewayPaintView(view, "");
-    this.gatePlanLoad = this.agentPlanRefresh(response, seq);
+    this.gatePlanLoad = reads ? this.agentPlanRefresh(response, seq) : null;
     return true;
 };
 
 // Paint one classifier state. Only `ready` enables answer buttons; every
   // other state is text plus at most one safe button. `problem` says why the
   // last answer did not go through. Unsent feedback for the same gate comes
-  // back with its form open. Never throws.
+  // back with its form open, or waits in the plan reader. A plan or another
+  // file to read gets a row. Never throws.
 AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, problem) {    try {
       const section = this.agentGatewaySectionEl();
       if (!section) return false;
       const nextView = view && typeof view === "object" ? view : null;
       const previousView = this.gateView;
+      const doc = this.agentCardDoc();
+      const hadFocus = Boolean(doc.activeElement && typeof section.contains === "function" && section.contains(doc.activeElement));
       const pending = this.gatePendingOption;
       let preservePending = Boolean(
         nextView && nextView === previousView && nextView.state === "ready" &&
@@ -587,26 +593,32 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, probl
       if (!preservePending) agentGatewayDiscardPendingFeedback(this);
       else agentGatewayClearFeedbackInput(this);
       const draft = nextView && nextView.state === "ready" ? agentGatewayDraftFor(this, nextView) : null;
-      if (draft && !preservePending) {
+      const plan = nextView && nextView.state !== "loading" ? this.gatePlan : null;
+      if (draft && !preservePending && !agentPlanTakesDraft(plan)) {
         const option = nextView.options.find((entry) => entry.id === draft.optionId && entry.feedbackMode === "required");
         if (option) this.gatePendingOption = { view: nextView, option };
         preservePending = Boolean(option);
       }
       this.gateView = nextView;
       this.gateRenderedSelections = new WeakMap();
-      const doc = this.agentCardDoc();
       while (section.firstChild) section.removeChild(section.firstChild);
       section.appendChild(agentCardEl(doc, "h3", "bob-agent-gateway-title", "Gate"));
       const state = this.gateView ? this.gateView.state : "disconnected";
       const body = section.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-body"));
       body.setAttribute("data-bob-gateway-state", state);
       if (this.gateView && this.gateView.headline) {
-        body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-headline", this.gateView.headline));
+        body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-headline", agentPlanHeadline(plan, this.gateView.headline)));
       }
       if (this.gateView && this.gateView.detail) {
         body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-detail", this.gateView.detail));
       }
       if (problem) body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-problem", problem));
+      if (plan) body.appendChild(agentPlanRow(doc, plan, Boolean(draft) && agentPlanTakesDraft(plan)));
+      if (plan && plan.isPlan) {
+        // Reading comes first, so nothing else on the card is highlighted.
+        const note = this.cardEl.querySelector("button[" + AGENT_CARD_ACTION_ATTR + '="open-note"]');
+        if (note) note.setAttribute("class", "bob-agent-card-action");
+      }
       const buttons = body.appendChild(agentCardEl(doc, "div", "bob-agent-gateway-actions"));
       const addButton = (action, label, cta, option, optionIndex) => {
         const button = buttons.appendChild(agentCardEl(doc, "button", "bob-agent-gateway-button" + (cta ? " mod-cta" : ""), label));
@@ -625,7 +637,7 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, probl
       } else if (state === "ready" && this.gateView.options && this.gateView.options.length) {
         for (let optionIndex = 0; optionIndex < this.gateView.options.length; optionIndex += 1) {
           const option = this.gateView.options[optionIndex];
-          addButton("gateway-option", option.label, true, option, optionIndex);
+          if (agentPlanCardOffers(plan, option)) addButton("gateway-option", option.label, !(plan && plan.isPlan), option, optionIndex);
         }
         if (preservePending) {
           const pendingOption = this.gatePendingOption.option;
@@ -666,6 +678,9 @@ AgentCardModal.prototype.agentGatewayPaintView = function (view, feedback, probl
           "gate " + String(refId).slice(0, 12) + "…" + (this.gateView.gateVersion ? " · " + String(this.gateView.gateVersion).slice(0, 24) : "")));
         meta.setAttribute("aria-label", "Gate reference");
       }
+      // Removing the focused button drops the focus, and the card's keys with it.
+      if (hadFocus) (this.gateFeedbackEl || this.cardEl).focus();
+      if (this.planReader) this.planReader.sync(problem);
       return true;
     } catch (_error) {
       return false;
@@ -702,6 +717,10 @@ AgentCardModal.prototype.agentGatewayOnClick = function (event) {    try {
         if (this.gateView) this.agentGatewayPaintView(this.gateView, "");
         return true;
       }
+      if (action === AGENT_PLAN_READ_ACTION) {
+        this.agentPlanOpenReader();
+        return true;
+      }
       if (action === "gateway-option" || action === "gateway-confirm") {
         void this.agentGatewayAnswer(button, action);
         return true;
@@ -723,6 +742,8 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
     let feedback = "";
     if (action === "gateway-option") {
       if (option.feedbackMode === "required") {
+        // A plan's feedback is written beside its text.
+        if (agentPlanTakesDraft(this.gatePlan)) return this.agentPlanOpenReader({ feedback: true });
         const current = this.gatePendingOption;
         if (!current || current.view !== view || current.option !== option) {
           agentGatewayDiscardPendingFeedback(this);

@@ -118,7 +118,7 @@ function agentCardModeLabel(mode) {
 
 function agentCardActionHint(actions) {
   const keys = (Array.isArray(actions) ? actions : [])
-    .filter((action) => action && action.enabled)
+    .filter((action) => action && action.enabled && action.id !== "close")
     .map((action) => `${action.key.toLowerCase()} ${action.label.toLowerCase()}`);
   keys.push("h history", "esc close");
   return keys.join(" · ");

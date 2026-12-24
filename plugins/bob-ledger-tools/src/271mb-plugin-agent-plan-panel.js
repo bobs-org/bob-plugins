@@ -48,13 +48,17 @@ function agentPlanDecisionChoices(decision) {
 // - `onAnswer(option, feedback, values)`: send this answer. The panel locks
 //   first and stays locked if this resolves to true; anything else unlocks it
 //   with the text and values kept. `AgentCardModal.agentGatewaySend` fits.
+// - `restEl`: where the focus waits while an answer is in flight. Afterwards
+//   only feedback gets it back: a button would take the next Space, meant to
+//   scroll, as a second press.
 //
 // `el` holds `decisionsEl` (null without decisions) and `answerEl` (null
 // without options), so a host can pin the answers while the rest scrolls.
 class AgentPlanPanel {
   constructor(doc, settings) {
-    const { plan, options, values, feedback, onChange, onFeedback, onAnswer } = settings;
+    const { plan, options, values, feedback, restEl, onChange, onFeedback, onAnswer } = settings;
     this.doc = doc;
+    this.restEl = restEl || null;
     this.onChange = onChange || (() => {});
     this.onFeedback = onFeedback || (() => {});
     this.onAnswer = onAnswer || (() => false);
@@ -178,12 +182,15 @@ class AgentPlanPanel {
     if (!carriers.length) return;
 
     const id = this.id + "-feedback";
-    answerEl.appendChild(agentCardEl(doc, "label", "bob-agent-plan-feedback-label", "Feedback")).setAttribute("for", id);
+    const head = answerEl.appendChild(agentCardEl(doc, "div", "bob-agent-plan-feedback-head"));
+    head.appendChild(agentCardEl(doc, "label", "bob-agent-plan-feedback-label", "Feedback")).setAttribute("for", id);
+    this.countEl = head.appendChild(agentCardEl(doc, "span", "bob-agent-plan-feedback-count"));
+    this.countEl.setAttribute("id", id + "-count");
     // bob-text: literal plan answer feedback; never parsed as a Bob link.
     const area = doc.createElement("textarea");
     area.setAttribute("id", id);
     area.setAttribute("class", "bob-agent-plan-feedback");
-    area.setAttribute("rows", "4");
+    area.setAttribute("rows", "3");
     area.setAttribute("aria-describedby", `${id}-hint ${id}-count`);
     area.value = feedback || "";
     // No `maxlength`: it would cut a long paste short without a word.
@@ -200,11 +207,8 @@ class AgentPlanPanel {
     });
     this.feedbackEl = answerEl.appendChild(area);
 
-    const foot = answerEl.appendChild(agentCardEl(doc, "div", "bob-agent-plan-feedback-foot"));
-    this.hintEl = foot.appendChild(agentCardEl(doc, "span", "bob-agent-plan-feedback-hint"));
+    this.hintEl = answerEl.appendChild(agentCardEl(doc, "div", "bob-agent-plan-feedback-hint"));
     this.hintEl.setAttribute("id", id + "-hint");
-    this.countEl = foot.appendChild(agentCardEl(doc, "span", "bob-agent-plan-feedback-count"));
-    this.countEl.setAttribute("id", id + "-count");
     this.hint = (carriers.length === options.length
       ? "Sent with your answer"
       : "Sent only with " + carriers.map((option) => option.label).join(" or ")) +
@@ -245,6 +249,7 @@ class AgentPlanPanel {
     const held = this.doc.activeElement;
     this.sending = true;
     this.paint();
+    if (this.restEl) this.restEl.focus({ preventScroll: true });
     let answered = false;
     try {
       answered = (await this.onAnswer(option, feedback, this.values)) === true;
@@ -257,7 +262,9 @@ class AgentPlanPanel {
     // Disabling a focused control drops the focus. Give it back unless the
     // reviewer has moved on.
     const now = this.doc.activeElement;
-    if (held && this.el.contains(held) && (!now || now === this.doc.body)) held.focus();
+    if (this.restEl) {
+      if (held === this.feedbackEl && now === this.restEl) this.focusFeedback();
+    } else if (held && this.el.contains(held) && (!now || now === this.doc.body)) held.focus();
     return false;
   }
 

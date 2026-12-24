@@ -1,5 +1,6 @@
 // The small DOM the Agent Card tests share: elements, text, attributes, simple
-// selectors, focus, and bubbling events.
+// selectors, classes, focus, and bubbling events. Nothing has a layout: a test
+// sets `clientHeight`, `scrollHeight`, and `top` where they matter.
 
 function makeDom() {
   const doc = { activeElement: null, body: null };
@@ -31,6 +32,18 @@ function makeDom() {
     appendChild(child) { return this.insertBefore(child, null); },
     removeChild(child) { this.childNodes = this.childNodes.filter((entry) => entry !== child); child.parentNode = null; return child; },
     empty() { this.childNodes = []; },
+    scrollTop: 0, scrollHeight: 0, clientHeight: 0, top: 0,
+    getBoundingClientRect() { return { top: this.top }; },
+    get className() { return this.attrs.class || ""; },
+    set className(value) { this.attrs.class = String(value); },
+    get classList() {
+      const names = () => this.className.split(/\s+/).filter(Boolean);
+      return {
+        contains: (name) => names().includes(name),
+        add: (...added) => { this.className = [...new Set([...names(), ...added])].join(" "); },
+        remove: (...gone) => { this.className = names().filter((name) => !gone.includes(name)).join(" "); },
+      };
+    },
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
     removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((entry) => entry !== fn); },
     focus() { doc.activeElement = this; },

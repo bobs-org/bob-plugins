@@ -487,6 +487,19 @@ BOB_BIN=/path/to/bob npm run test:e2e:conflicts -- --out /tmp/conflicts-e2e
 BOB_BIN=/path/to/bob npm run test:e2e:conflict-marks -- --out /tmp/conflict-marks-e2e
 ```
 
+## Agent Card plan reader preview
+
+`scripts/preview-agent-plan-reader.cjs` draws the Agent Card and its
+[plan reader](https://bobs-org.github.io/reference/plugins/agent-plan-reader/) in headless
+Chrome, from made-up plans and scripted gateway replies. It covers light, dark, and forced
+colors, wide and narrow, with no, two, and five decisions, a long table, and each error. It
+fails on low contrast, text that spills out, parts that overlap, and focus that lands on
+something covered. `--only read-two` draws just the cases whose name contains that text.
+
+```bash
+node --experimental-websocket scripts/preview-agent-plan-reader.cjs --out /tmp/agent-plan-look
+```
+
 ## Group-jump walkthrough
 
 `scripts/obsidian-group-jump-e2e.cjs` proves `[N` / `]N` in one owned Obsidian.

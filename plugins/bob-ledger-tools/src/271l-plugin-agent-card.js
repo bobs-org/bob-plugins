@@ -250,6 +250,8 @@ class AgentCardModal extends AgentCardModalBase {
     this.gatePlan = null;
     this.gatePlanLoad = null;
     this.gateDraft = null;
+    this.gateReading = null;
+    this.planReader = null;
     this.gateTarget = null;
     this.gatePendingOption = null;
     this.gateFeedbackEl = null;
@@ -294,7 +296,7 @@ class AgentCardModal extends AgentCardModalBase {
         contentEl.addEventListener("keydown", this.agentCardKeyListener);
       }
       try {
-        if (typeof bobCardWireCloseKeys === "function") bobCardWireCloseKeys(this, { backOut: () => this.close() });
+        if (typeof bobCardWireCloseKeys === "function") bobCardWireCloseKeys(this, { backOut: () => this.agentCardBackOut() });
       } catch (error) {}
       if (contentEl && typeof contentEl.addEventListener === "function" && !this.gateClickListener) {
         this.gateClickListener = (event) => this.agentGatewayOnClick(event);
@@ -309,9 +311,16 @@ class AgentCardModal extends AgentCardModalBase {
     }
   }
 
+  // Obsidian binds Escape to this method.
+  onEscapeKey(event) {
+    if (!event || !event.isComposing) this.agentCardBackOut();
+    return false;
+  }
+
   // Focus the card itself so its single keys work at once.
   agentCardFocus() {
     try {
+      if (this.planReader) return;
       const doc = this.agentCardDoc();
       const win = doc && doc.defaultView;
       const card = this.cardEl;
@@ -343,6 +352,17 @@ class AgentCardModal extends AgentCardModalBase {
   agentCardOnKeyDown(event) {
     try {
       if (!event || event.defaultPrevented) return;
+      if (this.planReader) {
+        this.planReader.onKey(event);
+        return;
+      }
+      if (bobCardTypesText(event, this.contentEl)) return;
+      const read = agentCardPlainKey(event, "p") && this.cardEl.querySelector(".bob-agent-plan-read");
+      if (read) {
+        bobCardConsume(event);
+        this.agentGatewayOnClick({ target: read });
+        return;
+      }
       let action = "";
       if (agentCardPlainKey(event, "o")) action = "open-note";
       else if (agentCardPlainKey(event, "h")) action = "history";
@@ -485,12 +505,18 @@ class AgentCardModal extends AgentCardModalBase {
       this.agentCardActionPending = false;
       const content = this.contentEl;
       const doc = this.agentCardDoc();
-      if (content && typeof content.empty === "function") content.empty();
+      // An open reader stays, with its text, scroll position, and focus.
+      if (this.planReader && this.cardEl) content.removeChild(this.cardEl);
+      else if (content && typeof content.empty === "function") content.empty();
       this.cardEl = buildAgentCardElement(doc, this.model);
       if (content && this.cardEl && typeof content.appendChild === "function") content.appendChild(this.cardEl);
       if (this.history) this.setHistory(this.history);
       try {
         if (typeof this.agentGatewayMountSection === "function" && !this.closed) this.agentGatewayMountSection();
+        if (this.planReader && !this.agentGatewaySectionEl()) {
+          this.gateView = null;
+          this.planReader.sync();
+        }
       } catch (_error) {}
       this.agentCardFocus();
       return true;
@@ -564,6 +590,7 @@ class AgentCardModal extends AgentCardModalBase {
       if (contentEl && typeof contentEl.empty === "function") contentEl.empty();
     } catch (error) {}
     this.cardEl = null;
+    this.planReader = null;
     const plugin = this.agentCardPlugin;
     if (plugin && plugin.agentCardModal === this) plugin.agentCardModal = null;
   }

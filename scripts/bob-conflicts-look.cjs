@@ -1,8 +1,11 @@
 // What the Conflict Card's preview and its real-Obsidian test both look for:
-// text that is hard to read, and anything that spills out of its frame.
+// text that is hard to read, and anything that spills out of its frame. The
+// plan reader's preview uses it too. `scrolls` selects boxes that scroll
+// sideways by design, so what is inside them may be wider than the frame, and
+// `app` selects controls whose colors are Obsidian's own.
 const LOOKS = [["light", false], ["dark", false], ["light", true]];
 
-const audit = (root) => `(() => {
+const audit = (root, { scrolls = "", app = "" } = {}) => `(() => {
   const root = document.querySelector(${JSON.stringify(root)});
   if (!root) return ["nothing at ${root}"];
   const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -32,8 +35,10 @@ const audit = (root) => `(() => {
     if (!el.getClientRects().length) continue;
     const name = el.className || el.tagName;
     const box = el.getBoundingClientRect();
-    if (box.left < frame.left - 1 || box.right > frame.right + 1) problems.add("spills: " + name);
+    const inside = (selector) => Boolean(selector) && el.parentElement.closest(selector) !== null;
+    if (!inside(${JSON.stringify(scrolls)}) && (box.left < frame.left - 1 || box.right > frame.right + 1)) problems.add("spills: " + name);
     if (!Array.from(el.childNodes).some((node) => node.nodeType === 3 && node.data.trim())) continue;
+    if (${JSON.stringify(app)} && el.closest(${JSON.stringify(app)})) continue;
     const under = behind(el);
     const [low, high] = [light(over(rgba(getComputedStyle(el).color), under)), light(under)].sort((a, b) => a - b);
     const ratio = (high + 0.05) / (low + 0.05);

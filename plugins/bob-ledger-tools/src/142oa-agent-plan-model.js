@@ -217,9 +217,13 @@ function agentPlanOptionInputs(plan, view, option, values) {
   const none = Object.freeze({ inputs: null, problem: "" });
   if (!plan) return none;
   if (plan.gateId !== view.gateId || plan.gateVersion !== view.gateVersion) return refuse("changed");
-  if (!plan.isPlan || plan.state !== "ready") return none;
+  if (!plan.isPlan) return none;
   const selected = option.selectedOptionIds || [option.id];
-  if (!plan.readable) return selected.some((id) => AGENT_PLAN_APPROVE_OPTIONS.includes(id)) ? refuse("unreadable") : none;
+  if (plan.state !== "ready" || !plan.readable) {
+    // Never approve decisions that were not on screen.
+    const problem = agentPlanApproves(option) ? agentPlanApproveProblem(plan) : "";
+    return problem ? Object.freeze({ inputs: null, problem }) : none;
+  }
   const targets = selected.filter((id) => AGENT_PLAN_VALUE_OPTIONS.includes(id));
   if (!plan.decisions.length || !targets.length) return none;
   const chosen = { ...agentPlanDefaultValues(plan), ...(values || {}) };

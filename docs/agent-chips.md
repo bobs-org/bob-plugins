@@ -520,11 +520,8 @@ branch (`POST /api/v1/actions/gate/{id}` or
 `POST /api/v1/actions/question/{id}/answer`) with the original gate ID,
 canonical gate version, and a per-attempt idempotency key.
 
-For a plan or epic gate, the card also downloads the plan under review, always
-after the gate, and reads the plan's decisions from its properties. An answer
-sends a value for every decision. If the decisions cannot be read, or their
-count differs from the gate's own note, the card refuses to approve the plan and
-says to approve it in SASE. The plan stays in memory only.
+A gate with a plan, or with one other Markdown file, can be
+[read and answered in the same window](agent-plan-reader.md).
 
 Pairing is per device and per gateway. Run `sase mobile gateway pair` on the
 machine, then run **Pair SASE gateway** in Obsidian. It lists each machine as
@@ -549,9 +546,10 @@ The bearer tokens live only in Obsidian device-local storage
 
 Every safety case renders before any answer button is enabled:
 
-- stale or edited gate (`410 gone_stale`) — "Gate changed or expired"
+- stale or edited gate (`410 gone_stale`) — "Gate changed or expired", or "This
+  plan changed" when it was your answer that found out, plus **Reload**
 - already answered elsewhere (`409 conflict_already_handled`) —
-  "Already answered · waiting for harvest"
+  "Already answered · waiting for harvest". A plan you have open stays readable
 - disconnected — "Gateway disconnected · answer in SASE or Telegram", plus
   Retry
 - any other error from the gateway — "Gateway had a problem", plus Retry, which
@@ -562,12 +560,13 @@ Every safety case renders before any answer button is enabled:
   settles; a retried tap reuses its idempotency key server-side
 
 If SASE refuses an answer (`400`), the card shows SASE's reason and the buttons
-stay active. An approval can take a minute or more: after 10 seconds the card
-says "SASE is still working. You can close this card.", and it waits up to three
-minutes. If no reply comes, it checks the gate once and shows "Answered" or
-brings the buttons back. Closing the card does not cancel the answer; a notice
+stay active, with your decisions and feedback as you left them. An approval can
+take a minute or more: after 10 seconds the card says "SASE is still working.
+You can close this card.", and it waits up to three minutes. If no reply comes,
+it checks the gate once and shows "Answered" or brings the buttons back. Closing the card does not cancel the answer; a notice
 then says how it ended. Typed feedback stays until its answer succeeds or you
-choose **Cancel**, but closing the card before sending discards it.
+choose **Cancel**, but closing the card before sending discards it. The reader
+has no **Cancel**: leaving it keeps the text, and the card says "unsent feedback".
 
 Messages name the machine, such as "apollo gateway disconnected". Telegram
 carries only the default machine's gates, so for any other machine the card
@@ -623,4 +622,5 @@ opens Agents Dash filtered directly to that queue.
 
 ## Related
 
+- [Agent plan reader](agent-plan-reader.md) — read a plan and answer it on its card.
 - [Agent walk](agent-walk.md) — step through the tasks whose agent needs you.

@@ -147140,6 +147140,7 @@ function homeCardChips(frontmatter, authored, options, terminal) {
     homeCardClockChip(frontmatter, authored),
     homeCardRefreshChip(frontmatter, authored),
     homeCardAliasChip(frontmatter, authored),
+    homeCardAgentInstructionsChip(authored, options),
   ].filter(Boolean);
 }
 
@@ -147315,6 +147316,137 @@ function homeCardModel(input = {}) {
   } catch (_) {
     return null;
   }
+}
+// ---- src/249ba-plugin-home-card-agent-instructions.js ----
+// Standing agent instructions on an Area or Project note. Bob adds the text to
+// every bead drafted at or below the note and refuses a value it cannot read
+// safely. A dropped `#` comment, an anchor, or a repeated key still parses into
+// plausible text, so the raw source is checked as well as the parsed value:
+// the card never counts an instruction that Bob would refuse.
+const HOME_CARD_AGENT_INSTRUCTIONS_KEY = "agent_instructions";
+
+// Nonblank, trimmed items from one string or a list of strings. Null, empty,
+// and blank mean "nothing here"; null is returned for a value Bob refuses.
+function homeCardAgentInstructionItems(value) {
+  const items = [];
+  for (const item of Array.isArray(value) ? value : [value]) {
+    if (item === null || item === undefined) continue;
+    if (typeof item !== "string") return null;
+    const text = item.trim();
+    if (/[\r\n]/.test(text)) return null;
+    if (text) items.push(text);
+  }
+  return items;
+}
+
+// The raw YAML after the key's colon, up to the next top-level key.
+function homeCardAgentInstructionLines(scan) {
+  const entries = scan.entries.filter((entry) => entry.key === HOME_CARD_AGENT_INSTRUCTIONS_KEY);
+  if (entries.length !== 1) return null;
+  const [entry] = entries;
+  const lines = [scan.yamlLines[entry.yamlLine].slice(entry.colon + 1)];
+  for (let index = entry.yamlLine + 1; index < scan.yamlLines.length; index += 1) {
+    const line = scan.yamlLines[index];
+    if (line.trim() && !/^(?:\s|#|-(?:\s|$))/.test(line)) break;
+    lines.push(line);
+  }
+  return lines;
+}
+
+// False when a comment cuts an unquoted item short (even to nothing), or a
+// value starts with an anchor, alias, or tag. Comments after a quoted item or on their own line,
+// and any `#` inside quotes or a block scalar, are fine.
+function homeCardAgentInstructionLinesSafe(lines) {
+  let quote = "";
+  let depth = 0;
+  let plain = false;
+  let block = -1;
+  for (let row = 0; row < lines.length; row += 1) {
+    const line = lines[row];
+    const indent = line.search(/\S/);
+    if (indent < 0) continue;
+    if (block >= 0) {
+      if (indent > block) continue;
+      block = -1;
+    }
+    let index = indent;
+    if (!quote) {
+      if (line[index] === "#" && (row > 0 || index > 0)) {
+        plain = false;
+        continue;
+      }
+      while (row > 0 && depth === 0 && /^-(?:\s|$)/.test(line.slice(index))) {
+        plain = false;
+        index += 1;
+        while (/\s/.test(line[index] || "")) index += 1;
+        if (line[index] === "#") return false;
+      }
+    }
+    for (; index < line.length; index += 1) {
+      const char = line[index];
+      if (quote === "\"") {
+        if (char === "\\") index += 1;
+        else if (char === "\"") quote = "";
+        continue;
+      }
+      if (quote === "'") {
+        if (char === "'" && line[index + 1] === "'") index += 1;
+        else if (char === "'") quote = "";
+        continue;
+      }
+      if (/\s/.test(char)) continue;
+      if (char === "#" && index > 0 && /\s/.test(line[index - 1])) {
+        if (plain) return false;
+        break;
+      }
+      if (depth > 0 && /[\]},]/.test(char)) {
+        plain = false;
+        if (char !== ",") depth -= 1;
+        continue;
+      }
+      if (plain) continue;
+      if (char === "&" || char === "*" || char === "!") return false;
+      if (char === "\"" || char === "'") quote = char;
+      else if (char === "[" || char === "{") depth += 1;
+      else if (depth === 0 && (char === "|" || char === ">")) {
+        block = row === 0 ? 0 : indent;
+        break;
+      } else plain = true;
+    }
+  }
+  return true;
+}
+
+function homeCardAgentInstructionsRead(sourceText, parser) {
+  if (typeof sourceText !== "string" || typeof parser !== "function") return null;
+  try {
+    const scan = propertyCardScanFrontmatter(sourceText);
+    if (!scan || scan.state !== "closed") return null;
+    const lines = homeCardAgentInstructionLines(scan);
+    if (!lines || !homeCardAgentInstructionLinesSafe(lines)) return null;
+    const parsed = propertyCardInventoryParserResult(parser, scan.yaml);
+    return parsed.ok ? homeCardAgentInstructionItems(parsed.value[HOME_CARD_AGENT_INSTRUCTIONS_KEY]) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function homeCardAgentInstructionsChip(authored, options = {}) {
+  if (!authored || !authored.has(HOME_CARD_AGENT_INSTRUCTIONS_KEY)) return null;
+  const parser = typeof options.parseYaml === "function"
+    ? options.parseYaml
+    : typeof parseYaml === "function" ? parseYaml : null;
+  const items = homeCardAgentInstructionsRead(options.sourceText, parser);
+  if (!items || !items.length) return null;
+  return {
+    id: "agent-instructions",
+    key: HOME_CARD_AGENT_INSTRUCTIONS_KEY,
+    settingKey: HOME_CARD_AGENT_INSTRUCTIONS_KEY,
+    text: `${items.length} agent instruction${items.length === 1 ? "" : "s"}`,
+    hue: "",
+    warning: false,
+    tooltip: items.length === 1 ? items[0] : items.map((item) => `• ${item}`).join("\n"),
+  };
 }
 // ---- src/249c-plugin-home-card-dom.js ----
 // Local Area/Project card DOM (bob-cli-pl.4.1 presentation). Builds accessible
@@ -149435,6 +149567,7 @@ function homeCardContractSetting(code) {
   if (name === "note_offclock_shadowed" || name === "note_offclock_invalid") return "clock";
   if (name === "note_ready_cap_invalid") return "ready_cap";
   if (name === "task_refresh_invalid") return "task_refresh";
+  if (/^agent_instructions_|^(?:not_text|multiline|comment_dropped|unreadable)$/.test(name)) return "agent_instructions";
   return "";
 }
 
@@ -299308,7 +299441,11 @@ Object.assign(PropertyEditorModal.prototype, {
     const path = this.filePath;
     const key = entry && entry.row ? entry.row.key : "";
     const rows = Array.isArray(this.properties) ? this.properties : [];
-    const ordinal = propertyEditorYamlOrdinal(rows, entry && entry.id, key);
+    // A settings row edits a source row under its own id, so it names the
+    // occurrence itself.
+    const ordinal = Number.isInteger(entry && entry.yamlOrdinal)
+      ? entry.yamlOrdinal
+      : propertyEditorYamlOrdinal(rows, entry && entry.id, key);
     const self = this;
     return {
       key,
@@ -302144,11 +302281,18 @@ const PROPERTY_EDITOR_SETTING_ORDER = Object.freeze({
   reference: ["title", "summary", "author", "published", "source", "aliases", "reading", "parent", "file_name"],
   prose: ["title", "summary", "parent", "section_numbers"],
 });
+// Rows a newer bob appends after the ones above. A contract with all of them or
+// none of them is accepted, so the plugin works on both sides of that upgrade.
+const PROPERTY_EDITOR_SETTING_ADDED = Object.freeze({
+  area: ["agent_instructions"],
+  project: ["agent_instructions"],
+});
 const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   summary: ["summary"], parent: ["parent"], color: ["color"],
   task_type: ["task_type", "theme"], clock: ["offclock", "offclock_types"],
   root: ["root"], ready_cap: ["ready_cap"], task_refresh: ["task_refresh"],
   project_name_aliases: ["project_name_aliases"],
+  agent_instructions: ["agent_instructions"],
   title: ["title"], author: ["author"], published: ["published"],
   source: ["source_url", "url"], aliases: ["aliases"], reading: ["status"],
   section_numbers: ["section_numbers"],
@@ -302217,7 +302361,9 @@ function propertyEditorSettingsPrjShape(value) {
 function propertyEditorSettingsContractShape(contract, noteKind) {
   if (!propertyEditorSettingsObject(contract) || !PROPERTY_EDITOR_SETTING_ORDER[noteKind]) return false;
   if (contract.kind !== noteKind || !Array.isArray(contract.settings)) return false;
-  const expected = PROPERTY_EDITOR_SETTING_ORDER[noteKind];
+  const added = PROPERTY_EDITOR_SETTING_ADDED[noteKind] || [];
+  const required = PROPERTY_EDITOR_SETTING_ORDER[noteKind];
+  const expected = contract.settings.length === required.length ? required : [...required, ...added];
   if (contract.settings.length !== expected.length
     || !contract.settings.every((setting, index) => setting.id === expected[index]
       && propertyEditorSettingsSettingShape(setting, noteKind))) return false;
@@ -302303,7 +302449,11 @@ function propertyEditorSettingsEntry(setting, report) {
   const keys = setting.keys.join(" + ");
   const effective = setting.effective.label;
   const warning = propertyEditorSettingsWarningText(report, setting);
-  const details = [keys, propertyEditorSettingsValueText(value), effective, setting.declared ? "set" : ""]
+  // Instructions are sentences with commas of their own, so several are quoted.
+  const valueText = setting.id === "agent_instructions" && Array.isArray(value) && value.length > 1
+    ? value.map((item) => `“${propertyEditorSettingsValueText(item)}”`).join(" ")
+    : propertyEditorSettingsValueText(value);
+  const details = [keys, valueText, effective, setting.declared ? "set" : ""]
     .filter(Boolean).join(" · ");
   const route = typeof setting.route === "string" ? setting.route : "";
   const target = typeof setting.target === "string" ? setting.target : "";
@@ -303101,6 +303251,9 @@ function propertyEditorSettingSeedValue(entry) {
   const row = entry && entry.row;
   if (!row) return null;
   if (row.settingDeclared === true) return propertyEditorSettingClone(row.settingValue);
+  // Instructions add to the notes above rather than override them, so a new
+  // list starts empty instead of copying whatever Bob reports as effective.
+  if (row.settingId === "agent_instructions") return null;
   return propertyEditorSettingClone(row.effectiveValue);
 }
 
@@ -303251,6 +303404,8 @@ function propertyEditorSettingStageBuild(entry, stage, draft) {
     const extra = String((draft && draft.itemDraft) || "").trim();
     if (extra) items.push(extra);
     parsed = { ok: true, value: items };
+  } else if (settingId === "agent_instructions") {
+    return propertyEditorInstructionsBuild(current, draft);
   } else if (settingId === "clock") {
     parsed = propertyEditorSettingClockObject(draft && Object.prototype.hasOwnProperty.call(draft, "value") ? draft.value : current);
   } else if (settingId === "root") {
@@ -303384,9 +303539,9 @@ function propertyEditorSettingOpenDraft(modal, entry, handler) {
     suggestionCatalog: [],
   };
   if (handler.kind === "list") {
-    stage.items = propertyEditorSettingAliasItems(seeded);
+    stage.items = typeof handler.items === "function" ? handler.items(seeded) : propertyEditorSettingAliasItems(seeded);
     stage.value = "";
-    stage.suggestionCatalog = typeof propertyEditorSuggestValues === "function"
+    stage.suggestionCatalog = handler.suggest !== false && typeof propertyEditorSuggestValues === "function"
       ? propertyEditorSuggestValues(modal.app, entry.row.settingId || "project_name_aliases", modal.filePath)
       : [];
   } else if (handler.kind === "ready-cap") {
@@ -304552,7 +304707,10 @@ const PROPERTY_EDITOR_SETTING_KEY_ALIASES = Object.freeze({
 function propertyEditorSettingKnownIds() {
   try {
     const ids = new Set();
-    for (const order of Object.values(PROPERTY_EDITOR_SETTING_ORDER || {})) {
+    for (const order of [
+      ...Object.values(PROPERTY_EDITOR_SETTING_ORDER || {}),
+      ...Object.values(PROPERTY_EDITOR_SETTING_ADDED || {}),
+    ]) {
       for (const id of Array.isArray(order) ? order : []) ids.add(id);
     }
     return ids;
@@ -304630,9 +304788,12 @@ function propertyEditorSettingsConsumeFocus(modal) {
   try {
     if (typeof propertyEditorSettingsSupported === "function"
       && propertyEditorSettingsSupported(modal.report)) {
-      if (wanted) return propertyEditorSettingsFocusEntry(modal, wanted);
-      if (modal.focusSettings === true) return propertyEditorSettingsFocusFirst(modal);
-      return false;
+      // An older bob has no row for an added setting; its plain property row
+      // is the next best place to land.
+      const missing = (PROPERTY_EDITOR_SETTING_ADDED[modal.report.note_kind] || []).includes(wanted)
+        && !modal.report.contract.settings.some((setting) => setting.id === wanted);
+      if (wanted && !missing) return propertyEditorSettingsFocusEntry(modal, wanted);
+      if (!wanted) return modal.focusSettings === true ? propertyEditorSettingsFocusFirst(modal) : false;
     }
   } catch (_) {
     return false;
@@ -305433,6 +305594,138 @@ Object.assign(PropertyEditorModal.prototype, {
       return propertyEditorToggleProseSectionNumbers.call(this, entry);
     }
     return propertyEditorActivateBeforeProseNumbering.call(this, entry);
+  },
+});
+// ---- src/298zc-plugin-property-editor-agent-instructions.js ----
+// Agent instructions setting: whole sentences on the shared List stage. Each
+// item is one line, commas stay inside it, and nothing is suggested. A value
+// Bob cannot read opens as YAML, because a list of what survived parsing would
+// drop the rest on save.
+const PROPERTY_EDITOR_INSTRUCTIONS_ID = "agent_instructions";
+const PROPERTY_EDITOR_INSTRUCTIONS_UNREADABLE = /(?:^|_)(?:not_text|multiline|comment_dropped|unreadable)$/;
+const PROPERTY_EDITOR_INSTRUCTIONS_FALLBACK = "agent_instructions must be text or a list of text items.";
+const PROPERTY_EDITOR_INSTRUCTIONS_FOLD_NOTE = "Line breaks became spaces — each instruction is one line.";
+
+function propertyEditorInstructionsItems(value) {
+  return homeCardAgentInstructionItems(value) || [];
+}
+
+function propertyEditorInstructionsStage(stage) {
+  return Boolean(stage && stage.settingId === PROPERTY_EDITOR_INSTRUCTIONS_ID && stage.settingStage === "list");
+}
+
+// Why Bob cannot read this value, or "" when the list stage is safe. Bob's own
+// message wins; the value's shape is the backstop for a report without one.
+function propertyEditorInstructionsProblem(modal, entry) {
+  const row = entry && entry.row;
+  if (!row || row.settingId !== PROPERTY_EDITOR_INSTRUCTIONS_ID || row.settingDeclared !== true) return "";
+  const shared = Array.isArray(modal && modal.report && modal.report.warnings) ? modal.report.warnings : [];
+  const findings = [
+    ...(Array.isArray(row.issues) ? row.issues : []),
+    ...shared.filter((warning) => propertyEditorSettingMatchesWarning(warning, row.settingId)),
+  ].filter((issue) => issue && (issue.severity === "error"
+    || PROPERTY_EDITOR_INSTRUCTIONS_UNREADABLE.test(String(issue.code || ""))));
+  const messages = findings.map((issue) => String(issue.message || "").trim()).filter(Boolean);
+  if (messages.length) return [...new Set(messages)].join(" · ");
+  const source = propertyEditorSettingsDeclaredSource(modal, entry);
+  const opaque = Boolean(source && source.row.opaque === true);
+  if (!findings.length && !opaque && homeCardAgentInstructionItems(row.settingValue)) return "";
+  const diagnostic = source && typeof source.row.diagnostic === "string" ? source.row.diagnostic.trim() : "";
+  return diagnostic || PROPERTY_EDITOR_INSTRUCTIONS_FALLBACK;
+}
+
+function propertyEditorInstructionsBuild(current, draft) {
+  const before = propertyEditorInstructionsItems(current);
+  const items = Array.isArray(draft && draft.items) ? draft.items.slice() : before.slice();
+  const extra = bobSoftLineFold(draft && draft.itemDraft).value.trim();
+  if (extra) items.push(extra);
+  const changed = propertyEditorSettingStageChanged(PROPERTY_EDITOR_INSTRUCTIONS_ID, before, items);
+  const op = items.length
+    ? propertyEditorSettingSetOp(PROPERTY_EDITOR_INSTRUCTIONS_ID, items)
+    : propertyEditorSettingClearOp(PROPERTY_EDITOR_INSTRUCTIONS_ID);
+  return { ok: true, value: items, warnLong: false, changed, ops: changed ? [op] : [] };
+}
+
+propertyEditorRegisterSettingStageHandler(PROPERTY_EDITOR_INSTRUCTIONS_ID, {
+  kind: "list", wireKind: "list", items: propertyEditorInstructionsItems, suggest: false,
+});
+
+const propertyEditorPaintStageBeforeInstructions = propertyEditorPaintStage;
+propertyEditorPaintStage = function propertyEditorPaintStageWithInstructions(doc, host, options, modal) {
+  if (!doc || !host || !propertyEditorInstructionsStage(options)) {
+    return propertyEditorPaintStageBeforeInstructions(doc, host, options, modal);
+  }
+  let input = options.keptInput || null;
+  if (!input) {
+    // bob-text: prose S16 one-line agent instruction that wraps as it grows.
+    input = propertyEditorCreateEl(doc, "textarea", "bob-property-editor-stage-input is-instruction");
+    input.value = String(options.itemDraft || "");
+    bobSoftLineAttach(input, {
+      onFold: () => {
+        if (!propertyEditorInstructionsStage(modal && modal.stage)) return;
+        modal.stage.instructionsFoldNote = PROPERTY_EDITOR_INSTRUCTIONS_FOLD_NOTE;
+        modal.paintPropertyEditor?.();
+      },
+    });
+  }
+  const painted = propertyEditorPaintStageBeforeInstructions(doc, host, { ...options, keptInput: input }, modal);
+  painted?.panel?.classList?.add?.("is-instructions");
+  input.setAttribute("autocomplete", "off");
+  bobSoftLineAutosize(input);
+  return painted;
+};
+
+const propertyEditorActivateBeforeInstructions = PropertyEditorModal.prototype.propertyEditorActivate;
+const propertyEditorResolveBeforeInstructions = PropertyEditorModal.prototype.propertyEditorResolveSettingStage;
+const propertyEditorStageViewBeforeInstructions = PropertyEditorModal.prototype.propertyEditorStageView;
+const propertyEditorAddItemBeforeInstructions = PropertyEditorModal.prototype.propertyEditorStageAddItem;
+Object.assign(PropertyEditorModal.prototype, {
+  propertyEditorResolveSettingStage(entry) {
+    const problem = propertyEditorInstructionsProblem(this, entry);
+    if (problem) return { ok: false, message: problem };
+    return propertyEditorResolveBeforeInstructions.call(this, entry);
+  },
+
+  async propertyEditorActivate(entry) {
+    const problem = this.closed || this.pendingApply || entry?.row?.settingDisabled === true
+      ? "" : propertyEditorInstructionsProblem(this, entry);
+    if (problem) return this.propertyEditorOpenInstructionsYaml(entry, problem);
+    return propertyEditorActivateBeforeInstructions.call(this, entry);
+  },
+
+  // The YAML stage edits the source row but stays on the settings row, which
+  // replaces the source row in the list.
+  async propertyEditorOpenInstructionsYaml(entry, problem) {
+    const source = propertyEditorSettingsDeclaredSource(this, entry);
+    if (!source) return propertyEditorSettingsNotice(this, "yaml-unavailable", problem, "y opens YAML.");
+    if (this.stage) this.propertyEditorCancelStage({ quiet: true });
+    const opened = await this.propertyEditorStartYamlStage({
+      id: entry.id, row: source.row, yamlOrdinal: source.selection.ordinal,
+    });
+    if (this.closed) return false;
+    if (opened !== true) {
+      if (this.stage) return false;
+      const cause = this.refusal && this.refusal.message && this.refusal.message !== problem ? this.refusal.message : "";
+      return propertyEditorSettingsNotice(this, "yaml-unavailable", problem, [cause, "y opens YAML."].filter(Boolean).join(" "));
+    }
+    this.stage.diagnostic = [problem, this.stage.diagnostic].filter(Boolean).join(" · ");
+    this.announce = problem;
+    this.paintPropertyEditor();
+    return { ok: true, stage: this.stage };
+  },
+
+  propertyEditorStageView() {
+    const view = propertyEditorStageViewBeforeInstructions.call(this);
+    if (view && propertyEditorInstructionsStage(this.stage)) {
+      view.helpNote = this.stage.instructionsFoldNote || view.row.help || "";
+    }
+    return view;
+  },
+
+  propertyEditorStageAddItem(raw = null) {
+    if (!propertyEditorInstructionsStage(this.stage)) return propertyEditorAddItemBeforeInstructions.call(this, raw);
+    this.stage.instructionsFoldNote = "";
+    return propertyEditorAddItemBeforeInstructions.call(this, bobSoftLineFold(raw == null ? this.stage.itemDraft : raw).value);
   },
 });
 // ---- src/293-keep-inbox-render.js ----
@@ -314579,6 +314872,9 @@ try {
       homeCardPrjTask,
       homeCardLifecycle,
       homeCardChips,
+      homeCardAgentInstructionItems,
+      homeCardAgentInstructionsRead,
+      homeCardAgentInstructionsChip,
       homeCardReadyModel,
       homeCardWhereMarks,
       homeCardManagedMap,
@@ -316016,6 +316312,7 @@ try {
       propertyEditorSelectionFilterDelete,
       PROPERTY_EDITOR_SETTING_ORDER,
       PROPERTY_EDITOR_SETTING_KEYS,
+      PROPERTY_EDITOR_SETTING_ADDED,
       propertyEditorSettingsContractCapabilityFor,
       propertyEditorSettingsContractShape,
       propertyEditorSettingsSupported,
@@ -316242,6 +316539,8 @@ try {
       propertyEditorProseSectionNumbersNext,
       propertyEditorFormatProseSectionNumbers,
       propertyEditorToggleProseSectionNumbers,
+      propertyEditorInstructionsProblem,
+      propertyEditorInstructionsBuild,
     });
   }
 } catch (_) {}

@@ -127,6 +127,7 @@ function homeCardContractSetting(code) {
   if (name === "note_offclock_shadowed" || name === "note_offclock_invalid") return "clock";
   if (name === "note_ready_cap_invalid") return "ready_cap";
   if (name === "task_refresh_invalid") return "task_refresh";
+  if (/^agent_instructions_|^(?:not_text|multiline|comment_dropped|unreadable)$/.test(name)) return "agent_instructions";
   return "";
 }
 

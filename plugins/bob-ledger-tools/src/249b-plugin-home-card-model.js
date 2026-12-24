@@ -763,6 +763,7 @@ function homeCardChips(frontmatter, authored, options, terminal) {
     homeCardClockChip(frontmatter, authored),
     homeCardRefreshChip(frontmatter, authored),
     homeCardAliasChip(frontmatter, authored),
+    homeCardAgentInstructionsChip(authored, options),
   ].filter(Boolean);
 }
 

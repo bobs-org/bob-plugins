@@ -31,6 +31,9 @@ function propertyEditorSettingSeedValue(entry) {
   const row = entry && entry.row;
   if (!row) return null;
   if (row.settingDeclared === true) return propertyEditorSettingClone(row.settingValue);
+  // Instructions add to the notes above rather than override them, so a new
+  // list starts empty instead of copying whatever Bob reports as effective.
+  if (row.settingId === "agent_instructions") return null;
   return propertyEditorSettingClone(row.effectiveValue);
 }
 
@@ -181,6 +184,8 @@ function propertyEditorSettingStageBuild(entry, stage, draft) {
     const extra = String((draft && draft.itemDraft) || "").trim();
     if (extra) items.push(extra);
     parsed = { ok: true, value: items };
+  } else if (settingId === "agent_instructions") {
+    return propertyEditorInstructionsBuild(current, draft);
   } else if (settingId === "clock") {
     parsed = propertyEditorSettingClockObject(draft && Object.prototype.hasOwnProperty.call(draft, "value") ? draft.value : current);
   } else if (settingId === "root") {

@@ -7,11 +7,18 @@ const PROPERTY_EDITOR_SETTING_ORDER = Object.freeze({
   reference: ["title", "summary", "author", "published", "source", "aliases", "reading", "parent", "file_name"],
   prose: ["title", "summary", "parent", "section_numbers"],
 });
+// Rows a newer bob appends after the ones above. A contract with all of them or
+// none of them is accepted, so the plugin works on both sides of that upgrade.
+const PROPERTY_EDITOR_SETTING_ADDED = Object.freeze({
+  area: ["agent_instructions"],
+  project: ["agent_instructions"],
+});
 const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   summary: ["summary"], parent: ["parent"], color: ["color"],
   task_type: ["task_type", "theme"], clock: ["offclock", "offclock_types"],
   root: ["root"], ready_cap: ["ready_cap"], task_refresh: ["task_refresh"],
   project_name_aliases: ["project_name_aliases"],
+  agent_instructions: ["agent_instructions"],
   title: ["title"], author: ["author"], published: ["published"],
   source: ["source_url", "url"], aliases: ["aliases"], reading: ["status"],
   section_numbers: ["section_numbers"],
@@ -80,7 +87,9 @@ function propertyEditorSettingsPrjShape(value) {
 function propertyEditorSettingsContractShape(contract, noteKind) {
   if (!propertyEditorSettingsObject(contract) || !PROPERTY_EDITOR_SETTING_ORDER[noteKind]) return false;
   if (contract.kind !== noteKind || !Array.isArray(contract.settings)) return false;
-  const expected = PROPERTY_EDITOR_SETTING_ORDER[noteKind];
+  const added = PROPERTY_EDITOR_SETTING_ADDED[noteKind] || [];
+  const required = PROPERTY_EDITOR_SETTING_ORDER[noteKind];
+  const expected = contract.settings.length === required.length ? required : [...required, ...added];
   if (contract.settings.length !== expected.length
     || !contract.settings.every((setting, index) => setting.id === expected[index]
       && propertyEditorSettingsSettingShape(setting, noteKind))) return false;
@@ -166,7 +175,11 @@ function propertyEditorSettingsEntry(setting, report) {
   const keys = setting.keys.join(" + ");
   const effective = setting.effective.label;
   const warning = propertyEditorSettingsWarningText(report, setting);
-  const details = [keys, propertyEditorSettingsValueText(value), effective, setting.declared ? "set" : ""]
+  // Instructions are sentences with commas of their own, so several are quoted.
+  const valueText = setting.id === "agent_instructions" && Array.isArray(value) && value.length > 1
+    ? value.map((item) => `“${propertyEditorSettingsValueText(item)}”`).join(" ")
+    : propertyEditorSettingsValueText(value);
+  const details = [keys, valueText, effective, setting.declared ? "set" : ""]
     .filter(Boolean).join(" · ");
   const route = typeof setting.route === "string" ? setting.route : "";
   const target = typeof setting.target === "string" ? setting.target : "";

@@ -72,7 +72,7 @@ fingerprint decide what each row can do.
 
 | Group | What it contains | Enter |
 | --- | --- | --- |
-| Area/Project settings | Typed settings in Bob's contract order (summary, lives under, hue, default type, clock, caps, review, capture names; projects add stats root) | Open that setting's control |
+| Area/Project settings | Typed settings in Bob's contract order (summary, lives under, hue, default type, clock, caps, review, capture names, agent instructions; projects add stats root) | Open that setting's control |
 | Reference settings | Title, Summary, Authors, Published, Source, and Aliases; Reading, Lives under, and File name stay read-only with Bob's reason | Edit the value, or open its owner: the reading task or Command Mode with `bob ref rename` |
 | On the `^prj` line | Project goal, starts, and depends-on navigation rows | Open the current project task's Task Card |
 | Loose | Values with no other Bob owner, including `created` | Edit the value here |
@@ -90,12 +90,13 @@ pretending to edit it here.
 On area and project notes with a current `props_contract_v1` report,
 the editor groups typed settings before ordinary properties. Area notes show
 **AREA SETTINGS** (summary, lives under, hue, default type, clock, ready cap,
-review, capture names); projects show **PROJECT SETTINGS** (lives
-under, hue, default type, clock, stats root, ready cap, review, capture
-names). Each row names its label, YAML keys, and effective or declared value,
-with `set` only when the note declares it. `theme` merges into Default type
-and both clock keys merge into Clock, so those source entries never appear
-again as loose rows.
+review, capture names, agent instructions); projects show **PROJECT SETTINGS**
+(lives under, hue, default type, clock, stats root, ready cap, review, capture
+names, agent instructions). Agent instructions appears only when Bob reports that
+row; with an older Bob the key stays an ordinary list property. Each row names
+its label, YAML keys, and effective or declared value, with `set` only when the
+note declares it. `theme` merges into Default type and both clock keys merge into
+Clock, so those source entries never appear again as loose rows.
 
 A ghost — a setting the note does not declare — is faint and italic but
 legible, and shows Bob's effective label and help. A missing required parent
@@ -118,6 +119,14 @@ or `off` (`o` toggles in the control). Review takes 1–365 days and applies to
 tasks living in the note. Capture names reuse the ordered List stage with
 Bob's duplicate and collision warnings. Stats root toggles between `true` and
 absence, and stays disabled on top-level projects.
+
+Agent instructions uses the same List stage with one sentence per item. The field
+wraps and grows as you type, saved items wrap at full width, commas stay inside
+an item, pasted line breaks fold to spaces, and no suggestions are offered. A
+single string opens as one item and is not rewritten unless you change it.
+Removing every item clears the property. When Bob reports that it cannot read the
+value, Enter shows Bob's message above the YAML stage instead, because a list
+would drop the part Bob could not read.
 
 Lives under opens a dedicated home picker: type to rank homes (kind and hue
 pips, with the refusal text for ineligible homes), pick with the mouse or

@@ -14,7 +14,10 @@ const PROPERTY_EDITOR_SETTING_KEY_ALIASES = Object.freeze({
 function propertyEditorSettingKnownIds() {
   try {
     const ids = new Set();
-    for (const order of Object.values(PROPERTY_EDITOR_SETTING_ORDER || {})) {
+    for (const order of [
+      ...Object.values(PROPERTY_EDITOR_SETTING_ORDER || {}),
+      ...Object.values(PROPERTY_EDITOR_SETTING_ADDED || {}),
+    ]) {
       for (const id of Array.isArray(order) ? order : []) ids.add(id);
     }
     return ids;
@@ -92,9 +95,12 @@ function propertyEditorSettingsConsumeFocus(modal) {
   try {
     if (typeof propertyEditorSettingsSupported === "function"
       && propertyEditorSettingsSupported(modal.report)) {
-      if (wanted) return propertyEditorSettingsFocusEntry(modal, wanted);
-      if (modal.focusSettings === true) return propertyEditorSettingsFocusFirst(modal);
-      return false;
+      // An older bob has no row for an added setting; its plain property row
+      // is the next best place to land.
+      const missing = (PROPERTY_EDITOR_SETTING_ADDED[modal.report.note_kind] || []).includes(wanted)
+        && !modal.report.contract.settings.some((setting) => setting.id === wanted);
+      if (wanted && !missing) return propertyEditorSettingsFocusEntry(modal, wanted);
+      if (!wanted) return modal.focusSettings === true ? propertyEditorSettingsFocusFirst(modal) : false;
     }
   } catch (_) {
     return false;

@@ -19764,6 +19764,38 @@ span.bob-beats-section-name { color: var(--text-muted); }
   overflow-wrap: anywhere;
   max-height: min(40vh, 11.5em);
 }
+/* Agent instructions are sentences: each saved item and the draft wrap at the
+   full stage width, so nothing scrolls out of sight while editing. */
+.bob-property-editor-stage.is-instructions { grid-template-columns: minmax(0, 1fr); }
+.bob-property-editor-stage.is-instructions .bob-property-editor-stage-chips {
+  flex-direction: column;
+  align-items: stretch;
+}
+.bob-property-editor-stage.is-instructions .bob-property-editor-stage-chip {
+  justify-content: space-between;
+  align-items: flex-start;
+  min-width: 0;
+  border-radius: var(--radius-s);
+  line-height: 1.5;
+}
+.bob-property-editor-stage.is-instructions .bob-property-editor-stage-chip-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bob-property-editor-stage.is-instructions .bob-property-editor-stage-chip-remove { flex: none; }
+.bob-property-editor-stage-input.is-instruction.bob-soft-line {
+  min-height: calc(1.5em + 1em + 2px);
+  height: auto;
+  max-height: 50vh;
+  resize: none;
+  field-sizing: content;
+  overflow-y: auto;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .bob-property-editor-stage-input.is-stepper { width: 5.5em; text-align: center; }
 .bob-property-editor-stage-step,
 .bob-property-editor-stage-off {

@@ -57,13 +57,22 @@ when the live Markdown source confirms both the key and a valid value:
 - `offclock_types` or `offclock`, including an explicit on-clock value and a warning
   when one key shadows the other;
 - `task_refresh` as the review interval;
-- `project_name_aliases` as capture aliases.
+- `project_name_aliases` as capture aliases;
+- `agent_instructions` as a count, such as `1 agent instruction`, with the
+  instructions in its tooltip.
 
 An invalid or unsupported shape stays native and does not
 become a chip. An `offclock_types` list that is present, even when empty or invalid,
 wins over `offclock` on the same note and does not fall back to the boolean. Type
 names are strings; numeric types and object `task_refresh` values are not chips.
 Stale cached frontmatter never paints a policy the current source does not confirm.
+
+`agent_instructions` holds standing text for agents that work on tasks at or below
+this note. The chip shows only this note's own instructions, never a parent's. It
+stays away when the value is empty, when the project is closed, and when Bob could
+not read the value safely: an item that is not text, an item with a line break, an
+unquoted item cut short by ` #`, an anchor, or a repeated key. Put quotes around each
+item to keep a `#` or `:` in the text.
 
 When local Tasks data is available, the right side shows Ready tasks living in the
 note and the cap that applies there, such as `2/5 ready`. Unknown data stays absent; a

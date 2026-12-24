@@ -34,9 +34,9 @@ function propertyEditorSettingOpenDraft(modal, entry, handler) {
     suggestionCatalog: [],
   };
   if (handler.kind === "list") {
-    stage.items = propertyEditorSettingAliasItems(seeded);
+    stage.items = typeof handler.items === "function" ? handler.items(seeded) : propertyEditorSettingAliasItems(seeded);
     stage.value = "";
-    stage.suggestionCatalog = typeof propertyEditorSuggestValues === "function"
+    stage.suggestionCatalog = handler.suggest !== false && typeof propertyEditorSuggestValues === "function"
       ? propertyEditorSuggestValues(modal.app, entry.row.settingId || "project_name_aliases", modal.filePath)
       : [];
   } else if (handler.kind === "ready-cap") {

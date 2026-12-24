@@ -289,7 +289,11 @@ Object.assign(PropertyEditorModal.prototype, {
     const path = this.filePath;
     const key = entry && entry.row ? entry.row.key : "";
     const rows = Array.isArray(this.properties) ? this.properties : [];
-    const ordinal = propertyEditorYamlOrdinal(rows, entry && entry.id, key);
+    // A settings row edits a source row under its own id, so it names the
+    // occurrence itself.
+    const ordinal = Number.isInteger(entry && entry.yamlOrdinal)
+      ? entry.yamlOrdinal
+      : propertyEditorYamlOrdinal(rows, entry && entry.id, key);
     const self = this;
     return {
       key,

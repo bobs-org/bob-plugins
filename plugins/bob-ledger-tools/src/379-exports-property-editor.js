@@ -94,6 +94,7 @@ try {
       propertyEditorSelectionFilterDelete,
       PROPERTY_EDITOR_SETTING_ORDER,
       PROPERTY_EDITOR_SETTING_KEYS,
+      PROPERTY_EDITOR_SETTING_ADDED,
       propertyEditorSettingsContractCapabilityFor,
       propertyEditorSettingsContractShape,
       propertyEditorSettingsSupported,
@@ -320,6 +321,8 @@ try {
       propertyEditorProseSectionNumbersNext,
       propertyEditorFormatProseSectionNumbers,
       propertyEditorToggleProseSectionNumbers,
+      propertyEditorInstructionsProblem,
+      propertyEditorInstructionsBuild,
     });
   }
 } catch (_) {}

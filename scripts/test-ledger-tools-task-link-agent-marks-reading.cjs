@@ -500,6 +500,50 @@ test("in-place repaint keeps the host and switches pip (TL1, TL6)", () => {
   assert.match(original.getAttribute("aria-label"), /Needs you/);
 });
 
+test("a reused Reading host goes from a request to a run and back, and only a run opens", () => {
+  const doc = makeDocument();
+  let state = null;
+  let request = h.agentRequestsForText("- [ ] #task Fix #agent\n\t```sase @apollo\n\t```").requests.get(0);
+  const { plugin, cards, opened } = makePlugin(doc, {
+    facts: () => h.agentFactsWithMachine(
+      h.agentNoteFactsFromFrontmatter({ ...BASE, state: state || "accepted", host: "athena" }), plugin.agentMachines(),
+    ),
+  });
+  plugin.agentMachines = () => ({
+    machines: [{ name: "athena", color: "blue" }, { name: "apollo", color: "orange" }], defaultName: "athena", invalid: false,
+  });
+  plugin.taskLinkAgentMarkRequest = () => request;
+  const anchor = link(doc, "bob.md#^fix");
+  const root = el(doc, "div", {}, anchor);
+  doc.body.appendChild(root);
+  agentProcessor(plugin)(root, { sourcePath: "notes/source.md" });
+  const host = hostAfter(anchor);
+  const press = (event) => host.dispatchEvent({ preventDefault() {}, stopPropagation() {}, ...event });
+  const pressAll = () => {
+    press({ type: "click", button: 0 });
+    press({ type: "click", button: 0, ctrlKey: true });
+    press({ type: "keydown", key: "Enter" });
+    return [cards.splice(0).length, opened.splice(0).length];
+  };
+  const expect = (role, tabindex, pip, machine, presses) => {
+    plugin.sweepTaskLinkAgentMarksReading();
+    assert.equal(hostAfter(anchor), host, "the same host");
+    assert.deepEqual([host.getAttribute("role"), host.getAttribute("tabindex"), host.getAttribute("data-bob-agent-pip"),
+      ...host.childNodes.map((tag) => tag.getAttribute("data-bob-agent-machine"))], [role, tabindex, pip, machine]);
+    assert.deepEqual(pressAll(), presses);
+  };
+  expect("img", null, null, "apollo", [0, 0]);
+  state = "queued";
+  expect("button", "0", "ring", "athena", [2, 1]);
+  state = "running";
+  expect("button", "0", "dot", "athena", [2, 1]);
+  state = "accepted";
+  expect("img", null, null, "apollo", [0, 0]);
+  request = null;
+  plugin.sweepTaskLinkAgentMarksReading();
+  assert.equal(hostAfter(anchor), null, "nothing is left to name");
+});
+
 test("detached Reading sections update quietly", () => {
   const doc = makeDocument();
   let state = "running";

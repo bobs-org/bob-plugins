@@ -1,6 +1,9 @@
 // --- Task-link agent marks: pure state model and host -------------------
 // The mark borrows `agentChipModel` for its words and tone, and the Agents
-// Dash attention order for selecting one active link on the target task.
+// Dash attention order for selecting one active link on the target task. After
+// the robot comes `@apollo`, the machine that agent runs on. A target that is
+// only waiting for dispatch shows the machine alone, in the `requested` state:
+// no agent exists yet, so there is no robot, no pip and nothing to open.
 // It is display-only: no disk reads, writes, or navigation happen here.
 
 const TASK_LINK_AGENT_MARK_PIPS = Object.freeze({
@@ -46,6 +49,20 @@ function taskLinkAgentMarkRank(state) {
   }
 }
 
+// The mark of a task with a request and no active agent.
+function taskLinkAgentRequestedModel(tag) {
+  const { machine } = tag;
+  const tooltip = "Armed for SASE dispatch · " + agentRequestClause(tag);
+  const state = "requested";
+  return Object.freeze({
+    pip: null, tone: state, state, tooltip, agent: null, more: 0, armed: false, machine,
+    key: JSON.stringify([state, machine.name, machine.kind, machine.color, tooltip]),
+  });
+}
+
+// `agents` are the target's agent links as `{ token, facts }`. `request` is its
+// `agentRequestIndex` entry, or null, and `machines` the list that names it.
+// An active agent always wins: its machine is a fact, the request only a plan.
 function taskLinkAgentMarkModel(input) {
   try {
     const options = input && typeof input === "object" ? input : {};
@@ -66,7 +83,8 @@ function taskLinkAgentMarkModel(input) {
         continue;
       }
     }
-    if (candidates.length === 0) return null;
+    const requested = agentRequestTag(options.request, options.machines);
+    if (candidates.length === 0) return requested ? taskLinkAgentRequestedModel(requested) : null;
     let winner = null;
     for (const candidate of candidates) {
       if (!winner || candidate.rank <= winner.rank) winner = candidate;
@@ -84,53 +102,57 @@ function taskLinkAgentMarkModel(input) {
       .replace(/:{2,}/gu, ":")];
     const more = candidates.length - 1;
     if (more > 0) tooltipLines.push("+" + String(more) + " more agent" + (more === 1 ? "" : "s") + " on this task");
+    if (requested) tooltipLines.push("Armed again · " + agentRequestClause(requested));
     if (armed) tooltipLines.push("Click to open the Agent Card");
     const state = String(winner.chip.state || winner.facts.state || "");
     const tone = String(winner.chip.tone || "");
     const tooltip = tooltipLines.join("\n");
+    const machine = winner.facts.machine || null;
     const key = JSON.stringify([
       winner.pip, tone, state, agent.pathPart, agent.stem, agent.origin, more, armed, tooltip,
+      machine && [machine.name, machine.kind, machine.color],
     ]);
-    return Object.freeze({ pip: winner.pip, tone, state, tooltip, key, agent, more, armed });
+    return Object.freeze({ pip: winner.pip, tone, state, tooltip, key, agent, more, armed, machine });
   } catch (error) {
     return null;
   }
+}
+
+// Only a request may go without a pip, and only while it names a machine.
+function taskLinkAgentMarkIsDrawable(model) {
+  return Boolean(model) &&
+    (taskLinkAgentMarkPipIsValid(model.pip) || Boolean(model.state === "requested" && model.machine));
 }
 
 function buildTaskLinkAgentMarkElement(doc, model) {
   try {
-    if (!doc || typeof doc.createElement !== "function" || !model || !taskLinkAgentMarkPipIsValid(model.pip)) return null;
+    if (!doc || typeof doc.createElement !== "function" || !taskLinkAgentMarkIsDrawable(model)) return null;
     const host = doc.createElement("span");
     host.setAttribute("class", "bob-task-link-agent");
-    host.setAttribute("data-bob-agent-state", String(model.state || ""));
-    host.setAttribute("data-bob-agent-tone", String(model.tone || ""));
-    host.setAttribute("data-bob-agent-pip", String(model.pip));
-    host.setAttribute("aria-label", String(model.tooltip || "Agent mark"));
-    host.setAttribute("data-tooltip-position", "top");
-    if (model.armed) {
-      host.setAttribute("role", "button");
-      host.setAttribute("tabindex", "0");
-    } else {
-      host.setAttribute("role", "img");
-    }
     host.textContent = "";
-    return host;
+    return paintTaskLinkAgentMarkElement(host, model) ? host : null;
   } catch (error) {
     return null;
   }
 }
 
+// Reading view reuses its hosts, so every attribute and the machine tag are
+// set or removed here, whichever state the host had before.
 function paintTaskLinkAgentMarkElement(host, model) {
   try {
-    if (!host || !model || typeof host.setAttribute !== "function" || !taskLinkAgentMarkPipIsValid(model.pip)) return false;
+    if (!host || typeof host.setAttribute !== "function" || !taskLinkAgentMarkIsDrawable(model)) return false;
+    const set = (name, value) => {
+      if (value) host.setAttribute(name, value);
+      else if (typeof host.removeAttribute === "function") host.removeAttribute(name);
+    };
     host.setAttribute("data-bob-agent-state", String(model.state || ""));
     host.setAttribute("data-bob-agent-tone", String(model.tone || ""));
-    host.setAttribute("data-bob-agent-pip", String(model.pip));
+    set("data-bob-agent-pip", model.pip);
     host.setAttribute("aria-label", String(model.tooltip || "Agent mark"));
     host.setAttribute("data-tooltip-position", "top");
     host.setAttribute("role", model.armed ? "button" : "img");
-    if (model.armed) host.setAttribute("tabindex", "0");
-    else if (typeof host.removeAttribute === "function") host.removeAttribute("tabindex");
+    set("tabindex", model.armed ? "0" : "");
+    paintAgentMachineTag(host, model.machine);
     return true;
   } catch (error) {
     return false;

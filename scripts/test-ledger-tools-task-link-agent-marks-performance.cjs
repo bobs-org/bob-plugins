@@ -1,5 +1,7 @@
 // Performance for Live Preview task-link agent marks (dev-1d.1.2).
-// 1,000-line note, 2,000 links, 500 targeting agent tasks across 50 notes.
+// 1,000-line note, 2,000 links, 500 targeting agent tasks across 50 notes. The
+// machine tags run on the same budgets: on robots here, and for armed tasks over
+// the real note store below.
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
@@ -64,6 +66,10 @@ function loadPlugin() {
 }
 const LedgerToolsPlugin = loadPlugin();
 const NOW = new Date("2026-12-21T18:00:00Z");
+const MACHINES = {
+  machines: [{ name: "athena", label: "home", color: "blue" }, { name: "apollo", label: "server", color: "orange" }],
+  defaultName: "athena", invalid: false,
+};
 const BOB = "bob.md";
 const SOURCE = "notes/area.md";
 
@@ -112,7 +118,7 @@ test("agent-mark viewport and full-note performance budgets", () => {
       getFileCache: (file) => {
         const p = typeof file === "string" ? file : (file && file.path);
         if (p && p.startsWith("agents/2026/agent-")) {
-          return { frontmatter: { agent: "x", run: "run-1", state: "running", evidence: 0, state_since: "2026-12-21T17:48:00Z", origin: "bind" } };
+          return { frontmatter: { agent: "x", run: "run-1", state: "running", evidence: 0, state_since: "2026-12-21T17:48:00Z", origin: "bind", host: "apollo" } };
         }
         return null;
       },
@@ -137,6 +143,7 @@ test("agent-mark viewport and full-note performance budgets", () => {
   plugin.freshnessEnsureMemo = () => ({ tasks });
   plugin.setupTaskLinkAgentMarks();
   plugin.agentChipsEnabled = true;
+  plugin.agentMachines = () => MACHINES;
 
   const lines = [];
   for (let i = 0; i < 1000; i += 1) {
@@ -173,6 +180,7 @@ test("agent-mark viewport and full-note performance budgets", () => {
   const viewport = makeView([{ from: starts[400], to: starts[460] }]);
   const cold = marksOf(viewport);
   assert.equal(cold.length, 122, "two agent marks on each of 61 visible lines");
+  assert.ok(cold.every(({ value }) => value.widget.model.machine.name === "apollo"), "each names its machine");
   const coldMs = bestOf(3, (sample) => {
     const fresh = makeView([{ from: starts[400], to: starts[460] }], `${text}${" ".repeat(sample + 1)}`);
     assert.equal(marksOf(fresh).length, 122);
@@ -199,4 +207,57 @@ test("agent-mark viewport and full-note performance budgets", () => {
   assert.ok(fullMs < 500, `full build took ${fullMs.toFixed(1)}ms`);
   const fullLookups = destCalls - beforeFull;
   assert.ok(fullLookups > 0 && fullLookups <= 600, `lookup counts bounded, got ${fullLookups}`);
+});
+
+test("armed targets without an agent hold the budgets over the real store", async () => {
+  // That harness loads the plugin over the real CodeMirror, not these stubs.
+  delete require.cache[MAIN_PATH];
+  const { makeVaultPlugin, makeView } = require("./task-todos-harness.cjs");
+  const NOTES = 10;
+  const notes = {};
+  for (let i = 0; i < 500; i += 1) {
+    const path = `area/n${i % NOTES}.md`;
+    const block = ["\t```sase" + (i % 2 ? " @apollo" : ""), "\t#plan", "\t```"].join("\n");
+    notes[path] = `${notes[path] ? `${notes[path]}\n` : ""}- [ ] #task Task ${i} #agent ^t${i}\n${block}`;
+  }
+  const link = (i) => `[[n${i % NOTES}#^t${i}]]`;
+  const source = Array.from({ length: 1000 }, (_, i) => `Line ${i} links ${link(i % 500)} and ${link((i * 7) % 500)}`).join("\n");
+  const { plugin, vault } = makeVaultPlugin({ ...notes, "note.md": source });
+  const caches = new Map(Object.entries(notes).map(([path, text]) => [path, cacheFromText(text)]));
+  vault.app.metadataCache.getCache = (path) => caches.get(path) || null;
+  let repaints = 0;
+  Object.assign(plugin, {
+    agentMachines: () => MACHINES, agentChipsNow: () => NOW, scheduleTaskLinkAgentMarksRefresh: () => { repaints += 1; },
+  });
+  const machines = (text, from, to) => {
+    const view = makeView(text, undefined, vault.files.get("note.md"));
+    const { doc } = view.state;
+    Object.defineProperty(view, "visibleRanges", { value: [{ from: doc.line(from).from, to: doc.line(to).to }] });
+    const names = [];
+    plugin.buildTaskLinkAgentMarkDecorations(view, "doc")
+      .between(0, doc.length, (_from, _to, { spec }) => { names.push(spec.widget.model.machine.name); });
+    return names;
+  };
+  const cpuMs = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+  const bestOf = (times, run) => Math.min(...Array.from({ length: times }, (_, i) => {
+    const started = cpuMs();
+    run(i);
+    return cpuMs() - started;
+  }));
+
+  assert.deepEqual(machines(source, 1, 1000), [], "an unread note has no request yet");
+  assert.deepEqual(vault.reads, [], "rendering never reads");
+  await vault.settle();
+  assert.deepEqual([...vault.reads].sort(), Object.keys(notes).sort(), "one read per cold target note");
+  assert.equal(repaints, 1, "one repaint for ten answers");
+
+  const coldMs = bestOf(3, (i) => assert.equal(machines(`${source}${" ".repeat(i + 1)}`, 401, 461).length, 122));
+  assert.ok(coldMs < 100, `cold viewport build took ${coldMs.toFixed(1)}ms`);
+  const fullMs = bestOf(1, () => {
+    const names = machines(source, 1, 1000);
+    assert.equal(names.length, 2000);
+    assert.deepEqual([...new Set(names)].sort(), ["apollo", "athena"]);
+  });
+  assert.ok(fullMs < 500, `full build took ${fullMs.toFixed(1)}ms`);
+  assert.equal(vault.reads.length, NOTES, "nothing is read twice");
 });

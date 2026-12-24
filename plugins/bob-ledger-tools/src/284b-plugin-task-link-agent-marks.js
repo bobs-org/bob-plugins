@@ -467,40 +467,7 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line.text)) {
         return null;
       }
-      let hit = null;
-      try {
-        hit = typeof this.taskLinkAgentTargetResolve === "function"
-          ? this.taskLinkAgentTargetResolve({
-            linkpath: span.linkpath,
-            blockId: span.blockId,
-            sourcePath,
-            liveDoc,
-          })
-          : null;
-      } catch (error) {
-        hit = null;
-      }
-      if (!hit) {
-        return null;
-      }
-      const memo = new Map();
-      const agents = [];
-      for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-        try {
-          const facts = typeof this.agentNoteFacts === "function"
-            ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
-            : null;
-          agents.push({ token, facts });
-        } catch (error) {
-          continue;
-        }
-      }
-      let mark = null;
-      try {
-        mark = taskLinkAgentMarkModel({ agents, now: this.taskLinkAgentMarksNow(), clickPolicy: "every_run" });
-      } catch (error) {
-        mark = null;
-      }
+      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc });
       if (!mark || !mark.armed) {
         return null;
       }
@@ -583,56 +550,10 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         if (resolved.has(memoKey)) {
           return resolved.get(memoKey);
         }
-        let hit = null;
-        try {
-          hit = typeof this.taskLinkAgentTargetResolve === "function"
-            ? this.taskLinkAgentTargetResolve({
-              linkpath: span.linkpath,
-              blockId: span.blockId,
-              sourcePath: filePath,
-              liveDoc: model,
-            })
-            : null;
-        } catch (error) {
-          hit = null;
-        }
-        if (!hit) {
-          try {
-            this.taskLinkAgentMarksAwaitingIndex = true;
-          } catch (error) {
-            // Awaiting bookkeeping is best-effort.
-          }
-          resolved.set(memoKey, null);
-          return null;
-        }
-        const agents = [];
-        let waited = false;
-        for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-          try {
-            const facts = typeof this.agentNoteFacts === "function"
-              ? this.agentNoteFacts(token.pathPart, hit.targetPath, agentMemo)
-              : null;
-            if (!facts || facts.unindexed === true) {
-              waited = true;
-            }
-            agents.push({ token, facts });
-          } catch (error) {
-            continue;
-          }
-        }
-        let mark = null;
-        try {
-          mark = taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" });
-        } catch (error) {
-          mark = null;
-        }
-        if (waited) {
-          try {
-            this.taskLinkAgentMarksAwaitingIndex = true;
-          } catch (error) {
-            // Best-effort.
-          }
-        }
+        const { hit, mark, waited } = this.taskLinkAgentMarkResolve(
+          { ...span, sourcePath: filePath, liveDoc: model, doc }, { now, memo: agentMemo },
+        );
+        if (waited) this.taskLinkAgentMarksAwaitingIndex = true;
         if (!mark) {
           resolved.set(memoKey, null);
           return null;

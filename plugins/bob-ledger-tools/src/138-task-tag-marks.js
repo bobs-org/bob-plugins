@@ -733,22 +733,11 @@ function stripTaskTagMark(el) {
     } catch (error) {
       // Attribute removal is best-effort.
     }
+    paintAgentMachineTag(el, null);
     return true;
   } catch (error) {
     return false;
   }
-}
-
-function annotateAgentTagMark(el) {
-  if (el.classList) {
-    el.classList.add("bob-task-tag-mark");
-    el.classList.add(AGENT_TAG_MARK_CLASS);
-  } else {
-    el.setAttribute("class", "bob-task-tag-mark " + AGENT_TAG_MARK_CLASS);
-  }
-  el.setAttribute("aria-label", AGENT_TAG_MARK_TOOLTIP);
-  el.setAttribute("title", AGENT_TAG_MARK_TOOLTIP);
-  el.setAttribute("data-tooltip-position", "top");
 }
 
 // Listener-free mark element, so it survives Dataview's innerHTML
@@ -756,7 +745,8 @@ function annotateAgentTagMark(el) {
 // `span.bob-task-tag-mark[role="img"]` with the tooltip `aria-label`
 // and `data-tooltip-position="top"` (the glyph itself is drawn by
 // the single CSS-mask definition). Ref and checklist kinds add a
-// variant class, accessible label, and tooltip as `title`.
+// variant class, accessible label, and tooltip as `title`. The agent
+// kind's `identity` is its machine tag (`agentRequestTag`), or nothing.
 // `doc` provides `createElement` so tests can pass a fake document.
 // Never throws: bad input yields null.
 function buildTaskTagMarkElement(doc, kind, identity, inheritedEnabled) {
@@ -770,7 +760,7 @@ function buildTaskTagMarkElement(doc, kind, identity, inheritedEnabled) {
     }
     try {
       if (kind === "agent") {
-        annotateAgentTagMark(span);
+        annotateAgentTagMark(span, identity);
         span.setAttribute("role", "img");
         return span;
       }
@@ -878,20 +868,7 @@ function addTaskTagMarkReveal(dom, view) {
 // registered.
 let TaskTagMarkWidget = null;
 let RefTaskMarkWidget = null;
-let AgentTagMarkWidget = null;
 if (WidgetType && typeof WidgetType === "function") {
-  AgentTagMarkWidget = class extends WidgetType {
-    eq(other) {
-      return other instanceof AgentTagMarkWidget;
-    }
-
-    toDOM(view) {
-      if (typeof document === "undefined") return null;
-      const dom = buildTaskTagMarkElement(document, "agent");
-      addTaskTagMarkReveal(dom, view);
-      return dom;
-    }
-  };
   TaskTagMarkWidget = class extends WidgetType {
     constructor(identity, inheritedEnabled) {
       super();

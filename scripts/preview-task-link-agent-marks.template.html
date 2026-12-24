@@ -37,10 +37,17 @@
     a { color: var(--text-accent); text-decoration: underline; }
     .chip { display: inline-block; margin-inline-start: 0.5em; padding: 0.04em 0.4em; border-radius: 999px; color: var(--text-muted); background: color-mix(in srgb, var(--text-muted) 12%, transparent); font: 0.8em/1.25 system-ui, sans-serif; }
     .line-label { color: var(--text-muted); font-size: 12px; }
+    ul { margin: 8px 0; padding: 0; list-style: none; }
+    li { padding: 3px 12px; }
+    a.tag { color: var(--text-accent); text-decoration: none; }
+    /* The vault's lane tints (its tasks-enhanced snippet). */
+    li[data-task="/"] { background: color-mix(in srgb, var(--color-yellow) 14%, transparent); }
+    li[data-task="*"] { background: color-mix(in srgb, var(--color-green) 14%, transparent); }
+    li[data-task="?"] { background: color-mix(in srgb, var(--color-red) 13%, transparent); }
   </style>
   <style id="production-task-link-agent-css">__PRODUCTION_CSS__</style>
 </head>
-<body class="theme-light bob-agent-chips">
+<body class="theme-light bob-agent-chips bob-task-tag-marks">
   <main id="preview-root"></main>
   <script>
   window.__previewError = "";
@@ -55,7 +62,57 @@
       ["thin", "review_thin", "check", "Review · no evidence"],
       ["failed", "failed", "cross", "Failed"],
     ];
-    function mark([tone, state, pip, label]) {
+    const HUES = ["blue", "orange", "cyan", "yellow", "pink", "green", "purple", "red"];
+    const LANES = [" ", "/", "*", "?"];
+    const ATHENA = ["athena", "named", "blue"];
+    const APOLLO = ["apollo", "named", "orange"];
+    const ZEUS = ["zeus", "unknown", ""];
+    // The span `paintAgentMachineTag` makes.
+    function machineTag([name, kind, hue]) {
+      const tag = document.createElement("span");
+      tag.className = "bob-agent-machine-tag";
+      tag.setAttribute("data-bob-agent-machine", name);
+      tag.setAttribute("data-bob-agent-machine-kind", kind);
+      if (hue) {
+        tag.setAttribute("data-bob-agent-machine-color", hue);
+        tag.setAttribute("style", `--bob-agent-machine-color: var(--color-${hue})`);
+      }
+      return tag;
+    }
+    function requested(machine) {
+      const span = document.createElement("span");
+      span.className = "bob-task-link-agent";
+      span.setAttribute("data-bob-agent-tone", "requested");
+      span.setAttribute("data-bob-agent-state", "requested");
+      span.setAttribute("role", "img");
+      span.append(machineTag(machine));
+      return span;
+    }
+    function capsule(machine, tagName = "a") {
+      const el = document.createElement(tagName);
+      el.className = `${tagName === "a" ? "tag " : ""}bob-task-tag-mark bob-agent-tag-mark`;
+      if (tagName === "a") el.textContent = "#agent";
+      if (machine) el.append(machineTag(machine));
+      return el;
+    }
+    function row(lane, ...children) {
+      const li = document.createElement("li");
+      li.className = "task-list-item";
+      li.dataset.task = lane;
+      li.append(...children);
+      return li;
+    }
+    function list(label, ...rows) {
+      const section = document.createElement("section");
+      const title = document.createElement("div");
+      title.className = "line-label";
+      title.textContent = label;
+      const ul = document.createElement("ul");
+      ul.append(...rows);
+      section.append(title, ul);
+      return section;
+    }
+    function mark([tone, state, pip, label], machine) {
       const span = document.createElement("span");
       span.className = "bob-task-link-agent";
       span.setAttribute("data-bob-agent-tone", tone);
@@ -65,16 +122,53 @@
       span.setAttribute("tabindex", "0");
       span.setAttribute("aria-label", `bob-cli-k3 · ${label}\nClick to open the Agent Card`);
       span.setAttribute("data-tooltip-position", "top");
+      if (machine) span.append(machineTag(machine));
       return span;
     }
-    function taskLink(state) {
+    function taskLink(state, machine) {
       const wrap = document.createElement("span");
       const link = document.createElement("a");
       link.className = "internal-link";
       link.href = "#";
       link.textContent = "bob > ^task-link-agent-marks";
-      wrap.append(link, mark(state));
+      wrap.append(link, typeof state === "string" ? requested(machine) : mark(state, machine));
       return wrap;
+    }
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    // The luminance of these computed colors painted over each other.
+    function luminance(colors) {
+      canvas.clearRect(0, 0, 1, 1);
+      for (const color of colors) {
+        canvas.fillStyle = color;
+        canvas.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map((byte) => {
+        const value = byte / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    // Contrast of every machine tag against what is really behind it, and
+    // whether a tag moves its robot or its line.
+    function measure() {
+      const contrast = [...document.querySelectorAll(".bob-agent-machine-tag")].map((tag) => {
+        const behind = [];
+        for (let node = tag.parentElement; node; node = node.parentElement) behind.unshift(getComputedStyle(node).backgroundColor);
+        const [back, ink] = [luminance(behind), luminance([...behind, getComputedStyle(tag).color])];
+        const li = tag.closest("li");
+        return {
+          ratio: (Math.max(back, ink) + 0.05) / (Math.min(back, ink) + 0.05),
+          hue: tag.dataset.bobAgentMachineColor || "unknown",
+          on: `${tag.closest(".bob-agent-tag-mark") ? "capsule" : "link"} ${li ? `[${li.dataset.task}]` : tag.closest("section").className || "plain"}`,
+        };
+      }).sort((a, b) => a.ratio - b.ratio);
+      const [bare, tagged] = [...document.querySelectorAll("[data-position]")].map((item) => {
+        const host = item.querySelector(".bob-task-link-agent");
+        const [box, line, robot] = [host.getBoundingClientRect(), item.getBoundingClientRect(), getComputedStyle(host, "::before")];
+        return [box.left - line.left, box.top - line.top, box.height, line.height, parseFloat(robot.width), parseFloat(robot.left)]
+          .map((value) => Math.round(value * 100) / 100);
+      });
+      return { lowest: contrast[0], tags: contrast.length, bare, tagged };
     }
     function makeCase(label, className, text) {
       const section = document.createElement("section");
@@ -87,13 +181,17 @@
       if (text) p.appendChild(document.createTextNode(text));
       states.forEach((state, index) => {
         if (index) p.appendChild(document.createTextNode(" · "));
-        p.appendChild(taskLink(state));
+        p.appendChild(taskLink(state, [APOLLO, ATHENA, null][index % 3]));
       });
+      for (const machine of [APOLLO, ATHENA, ZEUS]) {
+        p.appendChild(document.createTextNode(" · "));
+        p.appendChild(taskLink("requested", machine));
+      }
       section.appendChild(p);
       return section;
     }
     function render(theme) {
-      document.body.className = `theme-${theme} bob-agent-chips`;
+      document.body.className = `theme-${theme} bob-agent-chips bob-task-tag-marks`;
       const root = document.querySelector("#preview-root");
       root.replaceChildren();
       const title = document.createElement("h1");
@@ -105,18 +203,28 @@
       const ledger = document.createElement("section");
       ledger.className = "ledger";
       ledger.innerHTML = '<div class="line-label">Pomodoro ledger · robot before off-clock chip</div>';
-      const row = document.createElement("p");
-      row.appendChild(document.createTextNode("🍅 "));
-      row.appendChild(taskLink(states[0]));
+      const entry = document.createElement("p");
+      entry.appendChild(document.createTextNode("🍅 "));
+      entry.appendChild(taskLink(states[0], APOLLO));
       const chip = document.createElement("span");
       chip.className = "chip";
       chip.textContent = "off-clock";
-      row.appendChild(chip);
-      ledger.appendChild(row);
+      entry.appendChild(chip);
+      ledger.appendChild(entry);
       root.appendChild(ledger);
+      root.appendChild(list("Task capsule · no machine, named, default, unknown, on every open lane",
+        ...LANES.map((lane) => row(lane, "Critique the recipe card ", capsule(null), " ", capsule(APOLLO), " ", capsule(ATHENA, "span"), " ", capsule(ZEUS)))));
+      const position = [null, APOLLO].map((machine) => {
+        const item = row(" ", taskLink(states[0], machine), " next");
+        item.dataset.position = "";
+        return item;
+      });
+      root.appendChild(list("The robot stays put with and without its machine", ...position));
+      root.appendChild(list("Every machine color, on links and capsules", ...LANES.map((lane) => row(lane,
+        ...HUES.flatMap((hue) => [mark(states[0], [hue, "named", hue]), " ", capsule([hue, "named", hue]), " "])))));
       return { marks: document.querySelectorAll(".bob-task-link-agent").length };
     }
-    window.taskLinkAgentMarksPreview = { render };
+    window.taskLinkAgentMarksPreview = { render, measure };
     window.__previewReady = true;
   })();
   </script>

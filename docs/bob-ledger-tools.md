@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.205.0 |
+| Version | 1.206.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -399,10 +399,12 @@ Marks are display-only; session toggles restore source rendering:
   `#hide` shows a grey eye-off. Tasks query results hide `#task`.
 - An exact `#agent` on a `#task` row shows a violet robot capsule labeled
   **agent** for [SASE dispatch](https://bobs-org.github.io/task-tag-marks/#agent-dispatch).
+  It names the agent's machine (`@apollo`), as do
+  [links to the task](agent-chips.md#task-link-agent-marks).
   It fades on closed rows. In Live Preview the cursor reveals the raw tag.
   In Reading view, click it to search for `#agent`. **Toggle task
-  tag marks** restores native tags. The retired `#agent_plan` and
-  `#agent_research` spellings are plain text; only `#agent` arms dispatch.
+  tag marks** restores native tags. Retired `#agent_plan` and
+  `#agent_research` are plain text.
 - Requirements wear constant-width, owner-colored diamonds: hollow pending,
   filled met, faded moot/excluded, slashed dropped, arrow carried. Clicks teach;
   toggle restores checkboxes.
@@ -413,11 +415,11 @@ Marks are display-only; session toggles restore source rendering:
   drawers. A direct `sase` fence under a task gets one `< >` mark on its
   opener, bare or bulleted. The caret reveals the source.
   With [Bob SASE](bob-sase.md), its recipe card supplies the
-  mark and reveals the block for editing. Ledger Tools still marks
-  duplicate and unfinished openers. A named opener (`sase @apollo`) wears
-  a `● apollo` pill in its configured hue after the mark; an armed task
-  without one wears a dim, borderless `● athena`, and an unknown
-  name warns dashed. Nested examples stay ordinary code.
+  mark and reveals the block for editing. Ledger Tools marks
+  duplicate and unfinished openers, but only a valid one names a machine:
+  `sase @apollo` wears an `@apollo` pill in its hue, an unnamed armed task
+  a dim `@athena`, and unknown names warn dashed. Nested examples stay
+  ordinary code.
   Fenced content never creates
   [task rows](https://bobs-org.github.io/task-anatomy/).
 - Explicit `[type:: NAME]` and legacy `[theme:: NAME]` fields show

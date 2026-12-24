@@ -77,6 +77,27 @@ const PIPS_NOTE = [
   "",
 ].join("\n");
 
+// The machine tags read these machines, never the ones of the user's own config.
+const BOB_CONFIG = [
+  "agents:",
+  "  writer: athena",
+  "  machines:",
+  "    - { name: athena, label: home server, color: blue }",
+  "    - { name: apollo, label: rendezvous server, color: orange }",
+  "",
+].join("\n");
+
+const ARMED_NOTE = [
+  "# Armed",
+  "",
+  "- [ ] #task Critique the card #agent ^critique",
+  "\t- One row before the block",
+  "\t```sase @apollo",
+  "\t#plan",
+  "\t```",
+  "",
+].join("\n");
+
 function agentNote(state, extra = {}) {
   const frontmatter = {
     agent: "bob-cli-k3", run: "run-7", state, evidence: 0,
@@ -225,6 +246,8 @@ function buildFixture(vaultDir) {
     "areas/work.md": AREA_NOTE,
     "prose.md": PROSE_NOTE,
     "pips.md": PIPS_NOTE,
+    "areas/armed.md": ARMED_NOTE,
+    "machines.md": "# Machines\n\nNext [[areas/armed#^critique]].\n",
     "2026/20261221.md": DAILY_NOTE,
     "agents/2026/bob-cli-k3.md": agentNote("running"),
     "agents/2026/check-k3.md": agentNote("running", {
@@ -260,6 +283,8 @@ function buildFixture(vaultDir) {
     area: "areas/work.md",
     prose: "prose.md",
     pips: "pips.md",
+    armed: "areas/armed.md",
+    machines: "machines.md",
     daily: "2026/20261221.md",
     tasksPlugin,
   };
@@ -271,7 +296,7 @@ function runSelfTest() {
     const parsed = parseArgs(["--self-test", "--out", tmp, "--report", path.join(tmp, "r.json")]);
     if (!parsed.selfTest) throw new Error("parseArgs did not keep --self-test");
     const fixture = buildFixture(tmp);
-    for (const relative of [fixture.area, fixture.prose, fixture.pips, fixture.daily, "agents/2026/bob-cli-k3.md"]) {
+    for (const relative of [fixture.area, fixture.prose, fixture.pips, fixture.daily, fixture.armed, fixture.machines, "agents/2026/bob-cli-k3.md"]) {
       if (!fs.existsSync(path.join(tmp, relative))) throw new Error(`fixture missing ${relative}`);
     }
     const area = fs.readFileSync(path.join(tmp, fixture.area), "utf8");
@@ -285,8 +310,12 @@ function runSelfTest() {
     if (!daily.includes("🍅 [[areas/work#^off]]")) throw new Error("daily note missing off-clock ledger row");
     const pips = fs.readFileSync(path.join(tmp, fixture.pips), "utf8");
     if (!pips.includes("^need") || !pips.includes("^fail")) throw new Error("pips note missing state links");
+    const armed = fs.readFileSync(path.join(tmp, fixture.armed), "utf8");
+    if (!armed.includes("#agent ^critique") || !armed.includes("```sase @apollo")) throw new Error("armed note missing its request");
+    if (!BOB_CONFIG.includes("name: apollo") || !BOB_CONFIG.includes("writer: athena")) throw new Error("config missing a machine");
     const styles = fs.readFileSync(path.join(repoRoot, "plugins/bob-ledger-tools/styles.css"), "utf8");
     if (!styles.includes(".bob-task-link-agent")) throw new Error("styles.css missing the agent-mark host");
+    if (!styles.includes(".bob-agent-machine-tag::before")) throw new Error("styles.css missing the machine tag");
     if (!styles.includes("body.bob-agent-chips") && !styles.includes(".bob-agent-chips")) throw new Error("styles.css missing the agent-chip gate");
     if (!styles.includes("color-mix(in srgb, var(--bob-task-link-agent-asks-color, var(--text-accent)) 14%, transparent)")) {
       throw new Error("styles.css missing the 14% Needs you capsule");
@@ -311,6 +340,8 @@ function runSelfTest() {
       "taskLinkAgentMarkActivation",
       "sweepTaskLinkAgentMarksReading",
       "scheduleTaskLinkAgentMarksRestore",
+      "agentRequestIndex",
+      "paintAgentMachineTag",
     ]) {
       if (!main.includes(symbol)) throw new Error(`built main.js missing ${symbol}`);
     }
@@ -404,7 +435,9 @@ const MARKS_PROBE = `(() => {
     pip: el.getAttribute("data-bob-agent-pip") || "",
     tone: el.getAttribute("data-bob-agent-tone") || "",
     role: el.getAttribute("role") || "",
-    width: el.getBoundingClientRect ? Math.round(el.getBoundingClientRect().width * 10) / 10 : -1,
+    machine: (el.querySelector(".bob-agent-machine-tag") || el).getAttribute("data-bob-agent-machine") || "",
+    // The robot's own box: a machine name after it makes the host wider.
+    width: Math.round(parseFloat(getComputedStyle(el, "::before").width) * 10) / 10,
     height: el.getBoundingClientRect ? Math.round(el.getBoundingClientRect().height * 10) / 10 : -1,
     visible: (() => {
       const box = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
@@ -431,6 +464,24 @@ const MARKS_PROBE = `(() => {
   const gate = document.body.classList.contains("bob-agent-chips");
   const command = Boolean(window.app && window.app.commands && window.app.commands.findCommand && window.app.commands.findCommand("bob-ledger-tools:toggle-agent-chips"));
   return { marks, gate, command };
+})()`;
+
+// The first visible capsule and link that wait for dispatch.
+const REQUEST_PROBE = `(() => {
+  const first = (selector) => Array.from(document.querySelectorAll(selector)).find((el) => {
+    const box = el.getBoundingClientRect();
+    return box.width > 0 && box.height > 0;
+  });
+  const describe = (el) => el ? {
+    machine: (el.querySelector(".bob-agent-machine-tag") || el).getAttribute("data-bob-agent-machine") || "",
+    label: el.getAttribute("aria-label") || "",
+    role: el.getAttribute("role") || "",
+    pip: el.getAttribute("data-bob-agent-pip") || "",
+  } : null;
+  return {
+    link: describe(first('.bob-task-link-agent[data-bob-agent-state="requested"]')),
+    capsule: describe(first(".bob-agent-tag-mark")),
+  };
 })()`;
 
 const AGENT_CARD_SNAPSHOT = `(() => {
@@ -495,6 +546,9 @@ async function runE2e(parsed) {
   const fixture = buildFixture(vaultDir);
   const fixtureRealPath = fs.realpathSync(vaultDir);
   seedProfileVault(profileDir, fixtureRealPath);
+  const configHome = path.join(runRoot, "config");
+  fs.mkdirSync(path.join(configHome, "bob"), { recursive: true });
+  fs.writeFileSync(path.join(configHome, "bob/config.yml"), BOB_CONFIG);
 
   const cases = [];
   const skipped = [];
@@ -511,7 +565,10 @@ async function runE2e(parsed) {
     `--remote-debugging-port=${cdpPort}`,
     "--remote-allow-origins=http://127.0.0.1/*",
     fixtureRealPath,
-  ], { cwd: fixtureRealPath, env: { ...process.env, BOB_DIR: fixtureRealPath, TMPDIR: os.tmpdir(), ELECTRON_RUN_AS_NODE: undefined }, stdio: "ignore" });
+  ], { cwd: fixtureRealPath, env: {
+    ...process.env, BOB_DIR: fixtureRealPath, BOB_CONFIG_FILE: undefined, XDG_CONFIG_HOME: configHome,
+    TMPDIR: os.tmpdir(), ELECTRON_RUN_AS_NODE: undefined,
+  }, stdio: "ignore" });
   let exitInfo = null;
   child.once("exit", (code, signal) => { exitInfo = `code=${code} signal=${signal || "none"}`; });
   let client = null;
@@ -659,6 +716,62 @@ async function runE2e(parsed) {
     const pipHeights = new Set(lpPips.map((m) => m.height));
     record("lp-pip-box", pipWidths.size === 1 && pipHeights.size === 1 && [...pipWidths][0] > 0, `w=${[...pipWidths].join(",")} h=${[...pipHeights].join(",")}`);
     record("lp-embed-excluded", lpPips.length === 7, `${lpPips.length} marks on seven pip links`);
+
+    record("lp-machine-on-robot", lpPips.some((m) => m.pip === "dashed" && m.machine === "athena"),
+      lpPips.map((m) => `${m.pip}:${m.machine}`).join(","));
+
+    // A link and its armed target, side by side: the machine shows before any
+    // agent exists and follows an unsaved edit in the other pane.
+    const requestUntil = async (done) => {
+      const deadline = Date.now() + 3000;
+      let seen = null;
+      do {
+        seen = await client.evaluate(REQUEST_PROBE);
+        if (done(seen)) return { ok: true, seen };
+        await sleep(150);
+      } while (Date.now() < deadline);
+      return { ok: false, seen };
+    };
+    const recordRequest = (name, { ok, seen }) => record(name, ok, JSON.stringify(seen));
+    const retarget = (from, to) => client.evaluate(`(() => (async () => {
+      const { workspace, vault } = window.app;
+      const isArmed = (leaf) => leaf.view && leaf.view.file && leaf.view.file.path === ${JSON.stringify(fixture.armed)};
+      let leaf = workspace.getLeavesOfType("markdown").find(isArmed);
+      if (!leaf) {
+        const current = workspace.getLeaf(false);
+        leaf = workspace.getLeaf("split");
+        await leaf.openFile(vault.getAbstractFileByPath(${JSON.stringify(fixture.armed)}), { state: { mode: "source", source: false } });
+        workspace.setActiveLeaf(current, { focus: true });
+      }
+      const editor = leaf.view.editor;
+      const at = editor.getValue().indexOf(${JSON.stringify(from)});
+      if (at < 0) return false;
+      editor.replaceRange(${JSON.stringify(to)}, editor.offsetToPos(at), editor.offsetToPos(at + ${from.length}));
+      return true;
+    })())()`);
+    await openNote(fixture.machines);
+    recordRequest("lp-requested-machine", await requestUntil(({ link }) =>
+      link && link.machine === "apollo" && link.role === "img" && !link.pip && /will run on apollo/.test(link.label)));
+    const requestClick = await clickVisibleAgentMark(client, ".markdown-source-view, .cm-editor");
+    record("lp-requested-opens-nothing", requestClick && requestClick.ok && !requestClick.card, JSON.stringify(requestClick));
+    const edited = await retarget("@apollo", "@athena");
+    const both = (machine) => ({ link, capsule }) =>
+      link && capsule && link.machine === machine && capsule.machine === machine;
+    const moved = await requestUntil(both("athena"));
+    recordRequest("lp-unsaved-machine-edit", { ok: edited && moved.ok, seen: moved.seen });
+    const lpRequest = await captureShot("e2e-task-link-agent-marks-lp-request.png");
+    record("lp-request-screenshot", lpRequest > 1000, `${lpRequest} bytes`);
+    await openNote(fixture.machines, "reading");
+    recordRequest("reading-requested-machine", await requestUntil(both("athena")));
+    await retarget("@athena", "@apollo");
+    recordRequest("reading-unsaved-machine-edit", await requestUntil(both("apollo")));
+    await client.evaluate(`(() => {
+      const { workspace } = window.app;
+      for (const leaf of workspace.getLeavesOfType("markdown")) {
+        if (leaf.view.file && leaf.view.file.path === ${JSON.stringify(fixture.armed)}) leaf.detach();
+      }
+      return true;
+    })()`);
 
     const rewritten = await client.evaluate(`(() => (async () => {
       const file = window.app.vault.getAbstractFileByPath("agents/2026/bob-cli-k3.md");

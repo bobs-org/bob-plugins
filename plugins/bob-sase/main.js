@@ -2288,7 +2288,7 @@ function saseSameCardMachine(a, b) {
   const prev = a || null;
   const next = b || null;
   if (!prev || !next) return prev === next;
-  return prev.kind === next.kind && prev.name === next.name;
+  return prev.kind === next.kind && prev.name === next.name && prev.color === next.color;
 }
 
 function saseSameCard(a, b) {
@@ -2356,8 +2356,8 @@ function saseCardBody(body, fence, tokens, visible, todos = []) {
 // One renderer for Reading View and Live Preview. Only the latter has an
 // EditorView. Keep disclosure state local to this pane through async paints.
 function saseRenderCard(root, data, view) {
-  const { fence, tokens, diagnostics, preview, todos } = data;
-  const badges = saseCardBadges(fence, preview, diagnostics);
+  const { fence, tokens, diagnostics, preview, machine, todos } = data;
+  const badges = saseCardBadges(fence, preview, diagnostics, machine);
   const expanded = root.querySelector(".bob-sase-toggle")?.getAttribute("aria-expanded") === "true";
   const fold = saseCardFold(fence, expanded);
   root.replaceChildren();
@@ -2377,7 +2377,7 @@ function saseRenderCard(root, data, view) {
   if (badges.machine) {
     const pill = header.createSpan({
       cls: "bob-sase-machine" + (badges.machine.kind === "named" ? "" : " is-" + badges.machine.kind),
-      text: "● " + badges.machine.name,
+      text: "@" + badges.machine.name,
     });
     if (badges.machine.color && TASK_SASE_MACHINE_HUE_COLORS[badges.machine.color]) {
       pill.setAttribute("style", "--bob-sase-machine-color: var(--color-"
@@ -2677,9 +2677,10 @@ function saseReadingCard(plugin, source, el, ctx) {
 // share one pill rule. Reads `agents.machines` and `agents.writer` from the
 // shared Bob config (`bob/config.yml`); every entry point never throws.
 //
-// A machine is always `● name` in its configured hue: a named fence shows
-// its machine, an armed task with a hostless fence shows a dim, borderless
-// `● <default>`, and an unknown name shows a warning style. An unarmed draft
+// A machine is always `@name` in its configured hue, as a fence spells it: a
+// named fence shows its machine, an armed task with a hostless fence shows a
+// dim, borderless `@<default>`, and an unknown name shows a warning style. `●`
+// means a running agent, so no recipe wears it. An unarmed draft
 // shows a pill only when it names a machine. Without the machines list (or
 // without a readable config) there is no pill at all.
 
@@ -2698,17 +2699,20 @@ const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
 
 const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
 
-// Code spans and wikilinks, whichever opens first. bob ignores a tag inside
-// either: a link's label can be the subject of a stranger's email.
-const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)[^`]+\1|\[\[.*?\]\]/g;
+// An armed task is open and carries a live `#agent` on its own line, by the
+// dispatch rule (bob-cli `agent_tags::line_tags`): code spans, Markdown links,
+// and wikilinks hide a tag, because a link's label can be the subject of a
+// stranger's email. The retired `#agent_plan` spellings never arm.
+const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)(?!`)[^]*?[^`]\1(?!`)|\[\[.*?\]\]|\[[^\]]*\]\([^)]*\)/g;
 
-// An armed task carries an agent tag on its own line. Tolerant of the
-// punctuation capture and the Task Card allow around a tag.
 function taskSaseOwnerArmed(ownerText) {
   try {
-    const text = String(ownerText == null ? "" : ownerText).replace(TASK_SASE_TAG_HIDDEN_SPANS, "x");
-    if (!text) return false;
-    return /(?:^|[\s(\[{])#agent(?:_plan|_research)?(?=$|[\s)\]},.;:!?])/i.test(text);
+    const text = String(ownerText == null ? "" : ownerText);
+    if (!/^\s*- \[[^xX-]\] /.test(text)) return false;
+    // A wikilink leaves no space behind: a tag glued to it stays glued.
+    const shown = text.replace(TASK_SASE_TAG_HIDDEN_SPANS,
+      (hidden) => (hidden.endsWith("]]") ? "x" : " ").repeat(hidden.length));
+    return /(?:^|\p{White_Space})#agent(?=$|[\p{White_Space}\])}:.,;!?])/iu.test(shown);
   } catch (_error) {
     return false;
   }
@@ -3063,8 +3067,10 @@ class BobSasePlugin extends Plugin {
     return views;
   }
 
+  // Scans also keep the cards' machine pills current, so they run with the
+  // language server off. Only `scan` decides whether to start it.
   schedule(path, editor, refresh = false) {
-    if (this.unloaded || !this.settings.enabled || Platform?.isMobile) return;
+    if (this.unloaded || Platform?.isMobile) return;
     const last = this.pending.get(path);
     clearTimeout(last?.timer);
     const job = { editor: editor || last?.editor, refresh: refresh || last?.refresh };
@@ -3080,7 +3086,7 @@ class BobSasePlugin extends Plugin {
   }
 
   refresh() {
-    if (this.unloaded || !this.settings.enabled || Platform?.isMobile) return;
+    if (this.unloaded || Platform?.isMobile) return;
     clearTimeout(this.layoutTimer);
     this.layoutTimer = setTimeout(() => {
       const views = this.views();
@@ -3097,19 +3103,24 @@ class BobSasePlugin extends Plugin {
     const source = view.getMode?.() === "preview" ? null : view.editor;
     const doc = source?.cm?.state?.doc ?? source?.getValue?.() ?? view.getViewData?.() ?? "";
     const fences = this.fences(doc);
-    // Refresh the machine pill config off the render path, so Live Preview
-    // paints never touch node builtins. Only after the first eligible fence,
-    // like `saseRuntime` below, and never on mobile: notes without recipes
-    // need no pill, and a failed read clears a stale one, never a card.
-    if (fences.length && !Platform?.isMobile) {
-      try {
-        this.saseMachines = taskSaseMachinesRead();
-      } catch (_error) {
-        this.saseMachines = null;
-      }
-    }
-    if (fences.length) this.connect();
+    if (fences.length) this.refreshMachines();
+    if (fences.length && this.settings.enabled) this.connect();
     this.documents?.update(path, fences, refresh);
+  }
+
+  // Read the machine list off the render path, so Live Preview paints never
+  // touch node builtins. Only after the first recipe, like `saseRuntime` below,
+  // and never on mobile: notes without recipes need no pill. Without a valid
+  // list every pill goes, because a broken one would call each machine unknown.
+  // Cards are painted before the first read, so a changed list repaints them
+  // all, with or without a language server.
+  refreshMachines() {
+    if (Platform?.isMobile) return;
+    const read = taskSaseMachinesRead();
+    const machines = read && !read.invalid && read.machines.length ? read : null;
+    if (JSON.stringify(machines) === JSON.stringify(this.saseMachines ?? null)) return;
+    this.saseMachines = machines;
+    this.schedulePaint(true);
   }
 
   // The first recipe and the warm start share one server. `undefined` means
@@ -3160,15 +3171,20 @@ class BobSasePlugin extends Plugin {
   }
 
   // Coalesce replies for all the blocks in a note. Repaint split panes
-  // together without touching their selection or scheduling another sync.
+  // together without touching their selection or scheduling another sync. One
+  // `reset` reaches every editor, even when it joins a paint already waiting.
   schedulePaint(reset = false) {
-    if (this.unloaded || this.paintTimer) return;
+    if (this.unloaded) return;
+    this.paintReset ||= reset;
+    if (this.paintTimer) return;
     this.paintTimer = setTimeout(() => {
+      const everywhere = this.paintReset;
       this.paintTimer = null;
+      this.paintReset = false;
       for (const paint of this.readingCards) paint();
       for (const { view } of this.app.workspace.getLeavesOfType("markdown")) {
         const cm = view?.editor?.cm;
-        if (!cm?.dispatch || cm.destroyed || (!reset && !this.documents?.notes.has(view.file?.path))) continue;
+        if (!cm?.dispatch || cm.destroyed || (!everywhere && !this.documents?.notes.has(view.file?.path))) continue;
         cm.dispatch({ effects: this.editor.refresh.of(null) });
       }
     }, 0);
@@ -3177,6 +3193,7 @@ class BobSasePlugin extends Plugin {
   cancelScans() {
     clearTimeout(this.paintTimer);
     this.paintTimer = null;
+    this.paintReset = false;
     clearTimeout(this.layoutTimer);
     for (const job of this.pending.values()) clearTimeout(job.timer);
     this.pending.clear();
@@ -3199,7 +3216,7 @@ module.exports.helpers = {
   saseSnippet, saseEdits, saseCompletionEdits, saseQuickFixes, saseIssuesAt, saseCompletionKey,
   saseToken, saseRequestFor, saseKeyChoice, saseReplyApplies, saseRows, saseQueries, saseNarrow, saseChoose,
   saseWindow, saseLabelParts, saseDocLines, saseKind,
-  saseCardBadges, saseCardBody, saseSameCard, saseTodos, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
+  saseCardBadges, saseCardData, saseRenderCard, saseCardBody, saseSameCard, saseTodos, saseCardFold, saseCardOffset, saseMatchesDigest, saseReadingIndex,
   saseUri, saseProject, taskSaseOwnerArmed, taskSaseMachinesNormalize, taskSaseMachinePillFor,
   taskSaseMachinesRead, taskSaseMachinePill, taskSaseMachineTitle, SaseFrames, SaseRpc, SaseClient, SaseDocuments,
 };

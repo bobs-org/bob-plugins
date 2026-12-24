@@ -9,6 +9,8 @@ const { pathToFileURL } = require("node:url");
 
 const repoRoot = path.resolve(__dirname, "..");
 const pluginRoot = path.join(repoRoot, "plugins/bob-ledger-tools");
+const MARKS = 65;
+const MIN_CONTRAST = 4.5;
 
 function parseArgs(argv) {
   const args = { out: path.join("/tmp", "bob-task-link-agent-marks-preview") };
@@ -200,22 +202,32 @@ async function main() {
   const htmlFile = path.join(args.out, "index.html");
   fs.writeFileSync(htmlFile, makeHtml({ css }));
   const matrix = [];
+  const problems = [];
   let browserName = "Chromium";
   const page = await openPreviewPage(htmlFile);
   try {
     const { client } = page;
     browserName = page.version;
     await client.call("Emulation.setDeviceMetricsOverride", {
-      width: 1100, height: 1800, deviceScaleFactor: 1, mobile: false,
+      width: 1100, height: 1500, deviceScaleFactor: 1, mobile: false,
     });
     for (const theme of ["light", "dark"]) {
       for (const zoom of [100, 200]) {
         await client.evaluate(`window.taskLinkAgentMarksPreview.render(${JSON.stringify(theme)}); document.documentElement.style.zoom = "${zoom}%";`);
         const screenshot = path.join(args.out, `${theme}-${zoom}.png`);
         await capturePage(client, screenshot);
-        const entry = { theme, zoom, marks: await client.evaluate("document.querySelectorAll('.bob-task-link-agent').length"), screenshot: path.basename(screenshot) };
-        if (entry.marks !== 22) throw new Error(`${theme} ${zoom}% rendered ${entry.marks} marks, expected 22`);
+        const entry = {
+          theme, zoom, marks: await client.evaluate("document.querySelectorAll('.bob-task-link-agent').length"),
+          ...await client.evaluate("window.taskLinkAgentMarksPreview.measure()"), screenshot: path.basename(screenshot),
+        };
         matrix.push(entry);
+        if (entry.marks !== MARKS) problems.push(`${theme} ${zoom}% rendered ${entry.marks} marks, expected ${MARKS}`);
+        if (entry.lowest.ratio < MIN_CONTRAST) {
+          problems.push(`${theme} ${zoom}%: ${entry.lowest.hue} on ${entry.lowest.on} is ${entry.lowest.ratio.toFixed(2)}:1`);
+        }
+        if (JSON.stringify(entry.bare) !== JSON.stringify(entry.tagged)) {
+          problems.push(`${theme} ${zoom}%: a machine moves the robot from ${entry.bare} to ${entry.tagged}`);
+        }
       }
     }
     await client.call("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
@@ -237,17 +249,21 @@ async function main() {
     "",
     `- Browser: ${summary.browser}.`,
     `- Renderer checkout revision: ${summary.rendererRevision}.`,
-    "- Fixtures: plain prose, In Progress lane wash, callout, and a Pomodoro ledger row next to an off-clock chip.",
+    "- Fixtures: plain prose, In Progress lane wash, callout, a Pomodoro ledger row next to an off-clock chip,",
+    "  task capsules on every open lane, and every machine color.",
     "- Matrix: every pip in light and dark at 100% and 200% zoom, plus forced colors.",
+    `- Checked: machine names have at least ${MIN_CONTRAST}:1 contrast and never move their robot.`,
     "",
-    "| Theme | Zoom | Marks | Screenshot |",
-    "| --- | ---: | ---: | --- |",
-    ...matrix.map((entry) => `| ${entry.theme} | ${entry.zoom}% | ${entry.marks} | ${entry.screenshot} |`),
+    "| Theme | Zoom | Marks | Lowest contrast | Screenshot |",
+    "| --- | ---: | ---: | --- | --- |",
+    ...matrix.map(({ theme, zoom, marks, lowest, screenshot }) => `| ${theme} | ${zoom}% | ${marks} | ${
+      lowest ? `${lowest.ratio.toFixed(2)}:1, ${lowest.hue} on ${lowest.on}` : ""} | ${screenshot} |`),
     "",
   ];
   fs.writeFileSync(path.join(args.out, "summary.md"), `${lines.join("\n")}\n`);
   console.log(`Task-link agent marks preview written to ${args.out}`);
   console.log(`${matrix.length} screenshot renders across light, dark, and forced colors.`);
+  if (problems.length) throw new Error(problems.join("\n"));
 }
 
 if (require.main === module) {

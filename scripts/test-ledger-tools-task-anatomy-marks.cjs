@@ -352,7 +352,7 @@ test("opener rows pill the fence machine, ghost the default, and warn on unknown
   assert.equal(li.getAttribute("data-bob-sase-machine-color"), null);
   // Stylesheet contract: one pill after the opener in both views, hued by
   // machine color, dim for the default ghost, dashed for unknown names.
-  assert.match(STYLES, /li\[data-bob-sase-machine\]::after \{\n {2}content: "● " attr\(data-bob-sase-machine\);/);
+  assert.match(STYLES, /li\[data-bob-sase-machine\]::after \{\n {2}content: "@" attr\(data-bob-sase-machine\);/);
   assert.match(STYLES, /li\[data-bob-sase-machine-color="orange"\]::after \{\n {2}color: var\(--color-orange\);\n\}/);
   assert.match(STYLES, /li\[data-bob-sase-machine-kind="default"\]::after \{\n {2}border-color: transparent;\n {2}opacity: 0\.7;\n\}/);
   assert.match(STYLES, /li\[data-bob-sase-machine-kind="unknown"\]::after \{\n {2}border-style: dashed;/);

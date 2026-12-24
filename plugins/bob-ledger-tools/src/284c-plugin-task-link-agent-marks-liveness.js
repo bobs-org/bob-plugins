@@ -1,10 +1,58 @@
-// --- Task link agent marks: restore and view connection -----------------
-// Sibling of `284b-plugin-task-link-agent-marks.js`. Visibility, focus, and
+// --- Task link agent marks: resolver, restore and view connection --------
+// Sibling of `284b-plugin-task-link-agent-marks.js`. Both views' paints and
+// activations and the command fallback share `taskLinkAgentMarkResolve`, so a
+// link shows, opens and announces the same thing. Visibility, focus, and
 // popout restoration refresh independently of the two-minute tick window.
 // `view.dom` missing counts as connected (test fakes); `isConnected === false`
 // is detached. Dispose is owned by `teardownTaskLinkAgentMarks`.
 
 class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
+  // The mark of the link `{ linkpath, blockId, sourcePath }`, as `{ hit, mark,
+  // waited }`. An editor also passes `liveDoc` and its CodeMirror `doc`, whose
+  // unsaved text answers for its own note. `waited` means that Obsidian's index
+  // may know more later. `memo` holds the agent notes and the machine list of
+  // one pass. Never throws.
+  taskLinkAgentMarkResolve(link, { now, memo = new Map() } = {}) {
+    let hit = null;
+    let mark = null;
+    let waited = false;
+    try {
+      const { linkpath, blockId, sourcePath, liveDoc } = link;
+      hit = this.taskLinkAgentTargetResolve({ linkpath, blockId, sourcePath, liveDoc });
+      if (!hit) return { hit: null, mark, waited: true };
+      const agents = [];
+      for (const token of hit.agents || []) {
+        const facts = this.agentNoteFacts(token.pathPart, hit.targetPath, memo);
+        if (!facts || facts.unindexed === true) waited = true;
+        agents.push({ token, facts });
+      }
+      const machines = typeof this.agentMachines === "function" ? this.agentMachines(memo) : null;
+      const request = machines ? this.taskLinkAgentMarkRequest(hit, link) : null;
+      mark = taskLinkAgentMarkModel({
+        agents, request, machines, now: now || this.taskLinkAgentMarksNow(), clickPolicy: "every_run",
+      });
+    } catch (error) {
+      // A link without its mark is still a link.
+    }
+    return { hit, mark, waited };
+  }
+
+  // The target's own request for dispatch, or null. An unknown note has none
+  // yet: asking queues one read, and its answer repaints the marks.
+  taskLinkAgentMarkRequest(hit, { blockId, sourcePath, liveDoc, doc }) {
+    try {
+      if (hit.state === "done" || hit.state === "cancelled") return null;
+      if (doc && liveDoc && sameVaultPath(hit.targetPath, sourcePath)) {
+        const lines = liveDoc.blocks.get(blockId) || [];
+        return (lines.length === 1 && agentRequestsForDoc(doc).get(lines[0])) || null;
+      }
+      const found = this.taskTodoFind(hit.targetPath, { blockId });
+      return found ? found.request : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
   taskLinkAgentMarksViewConnected(view) {
     try {
       if (!view || typeof view !== "object") return false;
@@ -93,13 +141,13 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
         return null;
       }
       let liveDoc = null;
+      const doc = (editor && editor.cm && editor.cm.state && editor.cm.state.doc) || null;
       try {
-        const cmDoc = editor && editor.cm && editor.cm.state && editor.cm.state.doc;
-        if (cmDoc && typeof this.taskLinkMarkDocModelFor === "function") {
-          liveDoc = this.taskLinkMarkDocModelFor(cmDoc, sourcePath);
-        } else if (cmDoc && typeof taskLinkMarkLiveDocModel === "function") {
+        if (doc && typeof this.taskLinkMarkDocModelFor === "function") {
+          liveDoc = this.taskLinkMarkDocModelFor(doc, sourcePath);
+        } else if (doc && typeof taskLinkMarkLiveDocModel === "function") {
           liveDoc = taskLinkMarkLiveDocModel(
-            typeof cmDoc.toString === "function" ? cmDoc.toString() : String(cmDoc),
+            typeof doc.toString === "function" ? doc.toString() : String(doc),
             sourcePath,
           );
         }
@@ -187,29 +235,7 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
             this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line)) {
             continue;
           }
-          const hit = typeof this.taskLinkAgentTargetResolve === "function"
-            ? this.taskLinkAgentTargetResolve({
-              linkpath: span.linkpath,
-              blockId: span.blockId,
-              sourcePath,
-              liveDoc,
-            })
-            : null;
-          if (!hit) {
-            continue;
-          }
-          const agents = [];
-          for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-            try {
-              const facts = typeof this.agentNoteFacts === "function"
-                ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
-                : null;
-              agents.push({ token, facts });
-            } catch (error) {
-              continue;
-            }
-          }
-          const mark = taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" });
+          const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc }, { now, memo });
           if (mark && mark.armed) {
             return {
               pathPart: mark.agent.pathPart,

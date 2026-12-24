@@ -451,32 +451,7 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
         ? this.taskLinkMarkReadingLinkSpec(anchor)
         : null;
       if (!sourcePath || !spec) return null;
-      const hit = typeof this.taskLinkAgentTargetResolve === "function"
-        ? this.taskLinkAgentTargetResolve({
-          linkpath: spec.linkpath,
-          blockId: spec.blockId,
-          sourcePath,
-        })
-        : null;
-      if (!hit) return null;
-      const memo = new Map();
-      const agents = [];
-      for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-        try {
-          const facts = typeof this.agentNoteFacts === "function"
-            ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
-            : null;
-          agents.push({ token, facts });
-        } catch (error) {
-          continue;
-        }
-      }
-      const now = typeof this.taskLinkAgentMarksNow === "function"
-        ? this.taskLinkAgentMarksNow()
-        : new Date();
-      const mark = typeof taskLinkAgentMarkModel === "function"
-        ? taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" })
-        : null;
+      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...spec, sourcePath });
       if (!mark || !mark.armed) return null;
       if (action === "note") {
         if (typeof this.taskLinkAgentMarkOpenLink === "function") {
@@ -503,51 +478,9 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       const resolved = options && options.resolved instanceof Map ? options.resolved : null;
       const cacheKey = String(sourcePath) + "\u0000" + spec.linkpath + "\u0000" + spec.blockId;
       if (resolved && resolved.has(cacheKey)) return resolved.get(cacheKey);
-      let hit = null;
-      try {
-        hit = typeof this.taskLinkAgentTargetResolve === "function"
-          ? this.taskLinkAgentTargetResolve({
-            linkpath: spec.linkpath,
-            blockId: spec.blockId,
-            sourcePath,
-          })
-          : null;
-      } catch (error) {
-        hit = null;
-      }
-      if (!hit) {
-        try { this.taskLinkAgentMarksAwaitingIndex = true; } catch (error) { /* best-effort */ }
-        if (resolved) resolved.set(cacheKey, null);
-        return null;
-      }
-      const agentMemo = options && options.agentMemo instanceof Map ? options.agentMemo : new Map();
-      const agents = [];
-      let waited = false;
-      for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-        try {
-          const facts = typeof this.agentNoteFacts === "function"
-            ? this.agentNoteFacts(token.pathPart, hit.targetPath, agentMemo)
-            : null;
-          if (!facts || facts.unindexed === true) waited = true;
-          agents.push({ token, facts });
-        } catch (error) {
-          continue;
-        }
-      }
-      const now = options && options.now || (typeof this.taskLinkAgentMarksNow === "function"
-        ? this.taskLinkAgentMarksNow()
-        : new Date());
-      let mark = null;
-      try {
-        mark = typeof taskLinkAgentMarkModel === "function"
-          ? taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" })
-          : null;
-      } catch (error) {
-        mark = null;
-      }
-      if (waited) {
-        try { this.taskLinkAgentMarksAwaitingIndex = true; } catch (error) { /* best-effort */ }
-      }
+      const { now, agentMemo: memo } = options || {};
+      const { hit, mark, waited } = this.taskLinkAgentMarkResolve({ ...spec, sourcePath }, { now, memo });
+      if (waited) this.taskLinkAgentMarksAwaitingIndex = true;
       const entry = mark ? { hit, mark } : null;
       if (resolved) resolved.set(cacheKey, entry);
       return entry;

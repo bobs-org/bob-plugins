@@ -131,7 +131,7 @@ class BobLedgerToolsTaskTagMarksMixin {
         update(u) {
           try {
             if (plugin.taskTagMarkShouldRebuild(u)) {
-              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildTaskTagMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null) });
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildTaskTagMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null), extraDirtyLines: agentTagDirtyLineNumbers });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -304,6 +304,7 @@ class BobLedgerToolsTaskTagMarksMixin {
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
+      const agentTagFor = agentRequestTagger(this);
       for (const line of lineFacts.lines) {
         try {
             try {
@@ -405,7 +406,7 @@ class BobLedgerToolsTaskTagMarksMixin {
                               : source && source.kind === "hide"
                                 ? new HideTagMarkWidget()
                                 : source.kind === "agent"
-                                  ? new AgentTagMarkWidget()
+                                  ? new AgentTagMarkWidget(agentTagFor(agentRequestsForDoc(doc).get(line.number - 1)))
                                   : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
@@ -557,8 +558,9 @@ class BobLedgerToolsTaskTagMarksMixin {
   }
 
   renderTaskTagMarksIn(el, ctx) {
-    if (!this.taskTagMarksEnabled || !el || !ctx) return;
-    this.annotateTaskTagMarksIn(el, ctx);
+    if (!el || !ctx) return;
+    if (this.taskTagMarksEnabled) this.annotateTaskTagMarksIn(el, ctx);
+    else this.annotateAgentSection(el, this.taskTagMarkCandidateAnchors(el), ctx);
   }
 
   annotateTaskTagMarksInDocument() {
@@ -587,9 +589,48 @@ class BobLedgerToolsTaskTagMarksMixin {
     return null;
   }
 
+  // The request a rendered row makes, or null when its source line is not
+  // certain. Only a post-processor's `ctx` can map a row, so its answer is kept
+  // for a later toggle.
+  agentTagReadingRequest(row, root, ctx) {
+    if (!(this.agentTagRequests instanceof WeakMap)) this.agentTagRequests = new WeakMap();
+    if (ctx && typeof ctx.getSectionInfo === "function") {
+      let request = null;
+      try {
+        const info = ctx.getSectionInfo(row) || ctx.getSectionInfo(root);
+        const { lines, requests } = agentRequestsForText(info.text);
+        const at = this.taskAnatomyReadingSectionLine(row, info, lines);
+        request = (at && requests.get(at.lineIndex)) || null;
+      } catch (error) {
+        request = null;
+      }
+      this.agentTagRequests.set(row, request);
+    }
+    return this.agentTagRequests.get(row) || null;
+  }
+
+  // Tasks replaces the original anchors asynchronously. Revisit only this
+  // section after the replacement, never the entire document.
+  annotateAgentSection(root, anchors, ctx) {
+    try {
+      if (!anchors.some((anchor) => anchor.textContent === AGENT_TAG_TEXT)) return 0;
+      const marked = this.annotateAgentTagsIn(root, anchors, ctx);
+      if (ctx && marked && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (root.isConnected) this.annotateAgentTagsIn(root, this.taskTagMarkCandidateAnchors(root), ctx);
+        });
+      }
+      return marked;
+    } catch (error) {
+      // Detached or malformed sections keep their native tags.
+      return 0;
+    }
+  }
+
   // Group by nearest list item. An agent tag may precede #task, and a
-  // nested task must never arm a parent or an untracked checklist.
-  annotateAgentTagsIn(root, anchors) {
+  // nested task must never arm a parent or an untracked checklist. While
+  // marks are off this only records each row's request.
+  annotateAgentTagsIn(root, anchors, ctx = null) {
     const tracked = new Set();
     const agents = [];
     for (const anchor of anchors) {
@@ -598,10 +639,12 @@ class BobLedgerToolsTaskTagMarksMixin {
       if (anchor.textContent === TASK_TAG_MARK_TEXT) tracked.add(row);
       else agents.push({ anchor, row });
     }
+    const agentTagFor = agentRequestTagger(this);
     let count = 0;
     for (const { anchor, row } of agents) {
       if (!tracked.has(row)) continue;
-      annotateAgentTagMark(anchor);
+      const request = this.agentTagReadingRequest(row, root, ctx);
+      if (this.taskTagMarksEnabled) annotateAgentTagMark(anchor, agentTagFor(request));
       count++;
     }
     return count;
@@ -611,12 +654,10 @@ class BobLedgerToolsTaskTagMarksMixin {
     let count = 0;
     const anchors = this.taskTagMarkCandidateAnchors(root);
     const inherited = this.inheritedTaskTypesEnabled === true;
-    let hasAgent = false;
     for (const anchor of anchors) {
       try {
-        if (anchor.textContent === AGENT_TAG_TEXT) {
-          hasAgent = true;
-        } else if (taskTagMarkElementEligible(anchor, root)) {
+        if (anchor.textContent === AGENT_TAG_TEXT) continue;
+        if (taskTagMarkElementEligible(anchor, root)) {
           const identity = this.taskTagIdentityForRenderedAnchor(anchor, ctx);
           if (this.annotateTaskTagAnchor(anchor, identity, inherited, ctx, root)) count++;
         } else if (hideTagMarkElementEligible(anchor, root) && annotateHideTagMark(anchor)) {
@@ -626,24 +667,7 @@ class BobLedgerToolsTaskTagMarksMixin {
         // Ignore a malformed anchor without losing the rest of the section.
       }
     }
-    if (hasAgent) {
-      try {
-        const marked = this.annotateAgentTagsIn(root, anchors);
-        count += marked;
-        // Tasks replaces the original anchors asynchronously. Revisit only
-        // this section after the replacement, never the entire document.
-        if (ctx && marked && typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => {
-            if (this.taskTagMarksEnabled && root.isConnected) {
-              this.annotateAgentTagsIn(root, this.taskTagMarkCandidateAnchors(root));
-            }
-          });
-        }
-      } catch (error) {
-        // Detached or malformed sections keep their native tags.
-      }
-    }
-    return count;
+    return count + this.annotateAgentSection(root, anchors, ctx);
   }
 
   stripTaskTagMarksInDocument() {

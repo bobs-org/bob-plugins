@@ -3411,7 +3411,7 @@
   font-size: var(--font-ui-small);
 }
 
-/* Machine pill: `● name` in the machine's configured hue. The default ghost
+/* Machine pill: `@name` in the machine's configured hue. The default ghost
  * is dim and borderless; an unknown name warns with a dashed outline. */
 .bob-task-card-delegate-machine {
   color: var(--bob-task-card-delegate-machine-color, var(--text-muted));

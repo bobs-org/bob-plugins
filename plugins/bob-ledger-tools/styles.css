@@ -3274,8 +3274,8 @@ li.task-list-item[data-task="-"] .bob-task-tag-mark.bob-hide-tag-mark,
   opacity: 0.75;
 }
 
-/* The native #agent link stays selectable in the zero-width middle
-   column. Only the robot and label contribute to the capsule width. */
+/* The native #agent link stays selectable in the zero-width second
+   column. Only the robot, the label and the machine tag add width. */
 body.bob-task-tag-marks :is(.HyperMD-task-line, li.task-list-item) {
   --bob-agent-tag-ink: color-mix(in srgb, var(--color-purple, #a882ff) 78%, var(--text-normal));
   --bob-agent-tag-tone: var(--bob-agent-tag-ink);
@@ -3292,7 +3292,7 @@ body.bob-task-tag-marks :is(.HyperMD-task-line, li.task-list-item):is([data-task
 body.bob-task-tag-marks .bob-task-tag-mark.bob-agent-tag-mark,
 body.bob-task-tag-marks a.tag.bob-task-tag-mark.bob-agent-tag-mark {
   display: inline-grid;
-  grid-template-columns: 1.12em 0 max-content;
+  grid-template-columns: 1.12em 0 max-content auto;
   align-items: center;
   width: auto;
   height: auto;
@@ -3327,6 +3327,23 @@ body.bob-task-tag-marks .bob-agent-tag-mark::after {
   margin-left: 0.2em;
   color: var(--bob-agent-tag-foreground);
   font-weight: 600;
+}
+
+.bob-agent-tag-mark .bob-agent-machine-tag {
+  grid-area: 1 / 4;
+  margin-left: 0.4em;
+  font-size: inherit;
+}
+
+/* Forced text would reveal the native link's transparent `#agent`. */
+@media (forced-colors: active) {
+  body.bob-task-tag-marks .bob-task-tag-mark.bob-agent-tag-mark,
+  body.bob-task-tag-marks a.tag.bob-task-tag-mark.bob-agent-tag-mark {
+    --bob-agent-tag-foreground: CanvasText;
+    forced-color-adjust: none;
+    background-color: Canvas;
+    border-color: CanvasText;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -9717,13 +9734,13 @@ body.bob-task-anatomy-marks [data-bob-anatomy-role="sase-block"] {
   --bob-anatomy-ink: var(--bob-anatomy-ink-sase-block);
   --bob-anatomy-opacity: var(--bob-anatomy-opacity-sase-block);
 }
-/* Opener-row machine pill: `● name` after the `< >` glyph, in the machine's
+/* Opener-row machine pill: `@name` after the `< >` glyph, in the machine's
  * configured hue. The default ghost is dim and borderless; an unknown name
  * warns with a dashed outline. Identity stays shape plus word, never color
  * alone. */
 body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine]::after,
 body.bob-task-anatomy-marks li[data-bob-sase-machine]::after {
-  content: "● " attr(data-bob-sase-machine);
+  content: "@" attr(data-bob-sase-machine);
   margin-inline-start: 0.5em;
   border: 1px solid currentColor;
   border-radius: 999px;
@@ -10924,8 +10941,10 @@ body:not(.bob-mail-link-marks) .bob-gmail-open-hint {
 }
 
 /* Task-link agent marks (docs/agent-chips.md#task-link-agent-marks): a
-   position-free robot plus state pip after active-agent task links. Every pip
-   keeps the same box; tone hooks tint the mask without carrying its meaning. */
+   position-free robot plus state pip after active-agent task links, then the
+   machine tag. Every pip keeps the same box; tone hooks tint the mask without
+   carrying its meaning. `contain` keeps the tag's text from becoming the
+   host's baseline, so the robot sits in one place with or without a tag. */
 body {
   --bob-task-link-agent-ink: color-mix(in srgb, var(--text-muted) 70%, var(--text-normal));
   --bob-task-link-agent-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16' fill='none'%3E%3Cdefs%3E%3Cmask id='n'%3E%3Crect width='20' height='16' fill='white'/%3E%3Ccircle cx='16' cy='12' r='5.2' fill='black'/%3E%3C/mask%3E%3C/defs%3E%3Cpath d='M4.8 5.4h6.4a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-2.2 2.2H4.8a2.2 2.2 0 0 1-2.2-2.2V7.6a2.2 2.2 0 0 1 2.2-2.2z M8 5.4V2.6 M6 8.6v1.4 M10 8.6v1.4' stroke='white' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round' mask='url(%23n)'/%3E%3C/svg%3E");
@@ -10940,8 +10959,9 @@ body {
 .bob-task-link-agent {
   position: relative;
   display: inline-block;
-  width: 1.25em;
+  contain: layout;
   height: 1em;
+  padding: 0 0 0 1.25em;
   margin-inline: 0.2em 0.06em;
   line-height: 1;
   vertical-align: -0.14em;
@@ -10956,13 +10976,28 @@ body {
 .bob-task-link-agent::before,
 .bob-task-link-agent::after {
   position: absolute;
-  inset: 0;
+  inset: 0 auto 0 0;
+  width: 1.25em;
   content: "";
   pointer-events: none;
 }
 
 .bob-task-link-agent[role="button"] {
   cursor: pointer;
+}
+
+.bob-task-link-agent .bob-agent-machine-tag {
+  margin-inline: 0.2em 0.15em;
+}
+
+/* Armed for dispatch, no agent yet: the machine alone. */
+.bob-task-link-agent[data-bob-agent-state="requested"] {
+  padding: 0;
+}
+
+.bob-task-link-agent[data-bob-agent-state="requested"]::before,
+.bob-task-link-agent[data-bob-agent-state="requested"]::after {
+  content: none;
 }
 
 .bob-task-link-agent::before {
@@ -11137,6 +11172,53 @@ body:not(.bob-agent-chips) .bob-agent-chip {
   color: var(--text-warning, var(--color-orange));
   text-decoration: underline dotted;
   text-underline-offset: 0.2em;
+}
+
+/* `@apollo`: where an agent runs or will run, inside an `#agent` capsule or
+   after a task link. The span is empty, so copying and searching never see it.
+   Its ink mixes the machine's hue into the text color until it reaches 4.5:1
+   on plain, lane-tinted and capsule grounds. Bright hues are the hard ones on
+   a light page, deep hues on a dark one. */
+.bob-agent-machine-tag {
+  --bob-agent-machine-share: 40%;
+  color: color-mix(in srgb, var(--bob-agent-machine-color, var(--text-muted)) var(--bob-agent-machine-share), var(--text-normal));
+  font-family: var(--font-interface);
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.theme-light .bob-agent-machine-tag:is([data-bob-agent-machine-color="orange"], [data-bob-agent-machine-kind="unknown"]) {
+  --bob-agent-machine-share: 50%;
+}
+
+.theme-light .bob-agent-machine-tag:is([data-bob-agent-machine-color="blue"], [data-bob-agent-machine-color="purple"], [data-bob-agent-machine-color="pink"], [data-bob-agent-machine-color="red"]) {
+  --bob-agent-machine-share: 68%;
+}
+
+.theme-dark .bob-agent-machine-tag {
+  --bob-agent-machine-share: 75%;
+}
+
+.theme-dark .bob-agent-machine-tag:is([data-bob-agent-machine-color="blue"], [data-bob-agent-machine-color="purple"], [data-bob-agent-machine-color="red"]) {
+  --bob-agent-machine-share: 35%;
+}
+
+.bob-agent-machine-tag::before {
+  content: "@" attr(data-bob-agent-machine);
+}
+
+.bob-agent-machine-tag[data-bob-agent-machine-kind="unknown"] {
+  --bob-agent-machine-color: var(--text-warning, var(--color-orange));
+  text-decoration: underline dotted;
+  text-underline-offset: 0.2em;
+}
+
+@media (forced-colors: active) {
+  .bob-agent-machine-tag {
+    forced-color-adjust: none;
+    color: CanvasText;
+  }
 }
 
 /* Glyph: at rest the alias's `🤖` yields to the stroke robot in the link's

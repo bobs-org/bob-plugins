@@ -2,10 +2,11 @@
 // Bob stamps the claiming machine on a dispatch note as sparse
 // `dispatch_host`; `host` stays the machine that was observed running it. A
 // note without `dispatch_host` belongs to the default machine
-// (`agents.writer`), exactly like bob-cli `require_note_owner`. Names and hues
-// come from `agents.machines` through the shared pill fragment (`264p`), so a
-// chip, the Agent Card, and a recipe fence always agree. Without that list no
-// surface names a machine. Pure apart from the one config read; never throws.
+// (`agents.writer`), exactly like bob-cli `require_note_owner`. A manual bind
+// has no assignment, only the `host` it was seen on. Names and hues come from
+// `agents.machines` through the shared pill fragment (`264p`), so a chip, the
+// Agent Card, and a recipe fence always agree. Without that list no surface
+// names a machine. Pure apart from the one config read; never throws.
 
 const AGENT_MACHINE_CLASS = "bob-agent-machine";
 const AGENT_MACHINE_NAME_MAX = 24;
@@ -51,12 +52,21 @@ function agentMachineFor(dispatchHost, config) {
   }
 }
 
-// Facts with their assigned `machine`. Only a readable dispatch note has one,
-// so a manual bind's facts, and every model built from them, never change.
+// The configured machine a manual bind was seen on. Any other host is nobody's
+// mistake (a laptop, say), so it names no machine rather than an unknown one.
+function agentBindMachineFor(host, config) {
+  const machine = agentMachineSlug(host) ? agentMachineFor(host, config) : null;
+  return machine && machine.kind === "named" ? machine : null;
+}
+
+// Facts with their `machine`: the one a readable dispatch note is assigned to,
+// or the configured one a manual bind was seen on.
 function agentFactsWithMachine(facts, config) {
   try {
-    if (!facts || facts.damaged || facts.unindexed || facts.origin !== "dispatch") return facts;
-    const machine = agentMachineFor(facts.dispatchHost, config);
+    if (!facts || facts.damaged || facts.unindexed) return facts;
+    const machine = facts.origin === "dispatch"
+      ? agentMachineFor(facts.dispatchHost, config)
+      : facts.origin === "bind" ? agentBindMachineFor(facts.host, config) : null;
     return machine ? Object.freeze({ ...facts, machine }) : facts;
   } catch (_error) {
     return facts;

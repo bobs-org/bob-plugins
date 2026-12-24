@@ -15,7 +15,7 @@ const {
   taskSaseMachinePillFor, taskSaseMachinesRead, taskSaseMachinePill,
 } = Plugin.helpers;
 
-const { loadPlugin, openEditor, fake, note } = require("./bob-sase-harness.cjs");
+const { loadPlugin, openEditor, setMachines, FakeElement, fake, note } = require("./bob-sase-harness.cjs");
 const contract = require("./fixtures/sase-completion-contract.json");
 const recipe = (payload = "#plan") =>
   ["- [ ] #task Fix me", "\t~~~sase", "\t" + payload, "\t~~~"].join("\n");
@@ -319,7 +319,8 @@ test("pending scans cannot leak another pane's text or start after disabling the
   events["editor-change"](editor, { file });
   await instance.configure({ enabled: false });
   await delay(120);
-  assert.deepEqual(loads, []);
+  assert.equal(instance.documents, undefined);
+  assert.ok(!loads.includes("child_process"), "only the machine list is read");
 });
 
 test("real sase lsp returns tokens, resolves a macro and collapses its optional spacer", async t => {
@@ -771,8 +772,14 @@ test("card machine pills name the fence machine, ghost the default, and warn on 
   assert.equal(taskSaseMachinePill("apollo", armed, { parsed: {} }), null);
   assert.equal(taskSaseMachinePill(null, armed, { parsed: {} }), null);
   assert.ok(taskSaseOwnerArmed(armed));
-  assert.ok(taskSaseOwnerArmed("- [ ] #task Fix me (#agent_plan)"));
-  assert.equal(taskSaseOwnerArmed(idle), false);
+  for (const live of ["\t- [?] #task Nested #agent, then", "- [/] #task Fix me #Agent", "- [ ] #task `#plan` then #agent"]) {
+    assert.equal(taskSaseOwnerArmed(live), true, live);
+  }
+  for (const other of [
+    idle, "- [x] #task Done #agent", "- [-] #task Cancelled #agent", "- Not a task #agent",
+    "- [ ] #task Fix me (#agent_plan)", "- [ ] #task Fix me #agents", "- [ ] #task Fix me x#agent",
+    "- [ ] #task Write `#agent` tags", "- [ ] #task Read [the #agent docs](https://example.com)", null,
+  ]) assert.equal(taskSaseOwnerArmed(other), false, String(other));
   // An email's subject is a link label, so a stranger can write it.
   for (const line of [
     "- [ ] #task Read [[mail/a|Ask #agent to pay]]",
@@ -801,6 +808,97 @@ test("card machine pills name the fence machine, ghost the default, and warn on 
   assert.match(taskSaseMachineTitle({ kind: "unknown", name: "zeus" }), /Unknown machine/);
   assert.equal(taskSaseMachinePillFor("apollo", true, null), null);
   assert.equal(taskSaseMachinesRead({ fsModule: null }), null);
+});
+
+const MACHINES = {
+  writer: "athena",
+  machines: [{ name: "athena", label: "home", color: "blue" }, { name: "apollo", label: "server", color: "orange" }],
+};
+const openerOf = machine => "```sase" + (machine ? " @" + machine : "");
+const armedRecipe = machine => ["- [ ] #task Fix me #agent", "\t" + openerOf(machine), "\t#plan", "\t```", ""].join("\n");
+// The drawn pill as `[text, classes, color, tooltip]`, or null.
+function pillOf(root) {
+  const [pill] = root.find("bob-sase-machine");
+  return pill ? [pill.textContent, pill.className, pill.attributes.style ?? null, pill.title] : null;
+}
+
+test("a rendered card draws its machine as @name", () => {
+  const { saseCardData, saseRenderCard } = Plugin.helpers;
+  const draw = (text, agents = MACHINES) => {
+    const root = new FakeElement();
+    const saseMachines = agents && taskSaseMachinesNormalize(agents);
+    saseRenderCard(root, saseCardData({ saseMachines }, note, saseFences(text)[0]));
+    return pillOf(root);
+  };
+  const blue = "--bob-sase-machine-color: var(--color-blue)";
+  const orange = "--bob-sase-machine-color: var(--color-orange)";
+  assert.deepEqual(draw(armedRecipe("apollo")), ["@apollo", "bob-sase-machine", orange, "Runs on apollo"]);
+  assert.deepEqual(draw(armedRecipe()), ["@athena", "bob-sase-machine is-default", blue, "Runs on athena (default machine)"]);
+  const unknown = draw(armedRecipe("zeus"));
+  assert.deepEqual(unknown.slice(0, 3), ["@zeus", "bob-sase-machine is-unknown", null]);
+  assert.match(unknown[3], /Unknown machine/);
+  assert.equal(draw(armedRecipe().replace(" #agent", "")), null, "an unarmed draft names no default");
+  assert.equal(draw(armedRecipe("apollo"), null), null);
+});
+
+test("both views follow the machine list, with the language server on, off or missing", async t => {
+  t.after(() => setMachines(null));
+  const doc = armedRecipe("apollo");
+  for (const options of [{}, { enabled: false }, { missing: ["child_process"] }]) {
+    setMachines(MACHINES);
+    const { instance, events, views } = await loadPlugin(t, { live: true, ...options });
+    const cm = {
+      state: EditorState.create({ doc, extensions: instance.extension }),
+      dispatch(spec) { this.state = this.state.update(spec).state; },
+    };
+    const live = () => cm.state.field(instance.editor.recipes).iter().value.spec.widget.data.machine;
+    const el = new FakeElement();
+    const li = { matches: () => true, dataset: { line: "0" } };
+    el.parentElement = li;
+    el.ownerDocument.createElement = name => Object.assign(new FakeElement(name), { append() {} });
+    el.replaceWith = () => {};
+    instance.processor.fn("#plan\n", el, {
+      sourcePath: note, addChild() {}, getSectionInfo: () => ({ text: doc, lineStart: 0, lineEnd: 4 }),
+    });
+    const reading = () => pillOf(el)?.slice(0, 3) ?? null;
+    assert.deepEqual([live(), reading()], [null, null], "the first paint never reads the config");
+
+    const file = { path: note };
+    views.push({ file, editor: { cm } });
+    const expect = async (machine, pill) => {
+      events["layout-change"]();
+      await until(() => JSON.stringify(live()) === JSON.stringify(machine));
+      assert.deepEqual(reading(), pill);
+    };
+    const named = color => [{ kind: "named", name: "apollo", color },
+      ["@apollo", "bob-sase-machine", "--bob-sase-machine-color: var(--color-" + color + ")"]];
+    await expect(...named("orange"));
+    setMachines({ ...MACHINES, machines: [MACHINES.machines[0], { ...MACHINES.machines[1], color: "yellow" }] });
+    await expect(...named("yellow"));
+    setMachines({ ...MACHINES, machines: "apollo" });
+    await expect(null, null);
+    setMachines(MACHINES);
+    await expect(...named("orange"));
+    setMachines(null);
+    await expect(null, null);
+    assert.equal(!!instance.documents, !options.missing && options.enabled !== false);
+    instance.onunload();
+  }
+});
+
+test("a repaint for every editor survives joining an ordinary one", async t => {
+  const { instance, views } = await loadPlugin(t, { enabled: false });
+  let paints = 0;
+  views.push({ file: { path: "elsewhere.md" }, editor: { cm: { dispatch() { paints++; } } } });
+  await delay(5);
+  instance.schedulePaint();
+  await delay(5);
+  assert.equal(paints, 0, "an ordinary paint skips notes without a server document");
+  instance.schedulePaint();
+  instance.schedulePaint(true);
+  instance.schedulePaint();
+  await delay(5);
+  assert.equal(paints, 1);
 });
 
 test("a saved preview only paints the matching note, task and digest, even with an unchanged route", async t => {

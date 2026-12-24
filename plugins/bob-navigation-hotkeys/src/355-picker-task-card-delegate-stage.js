@@ -380,7 +380,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     if (pill) {
       const badge = header.createSpan({
         cls: "bob-task-card-delegate-machine" + (pill.kind === "named" ? "" : " is-" + pill.kind),
-        text: "● " + pill.name,
+        text: "@" + pill.name,
       });
       if (pill.color && TASK_SASE_MACHINE_HUE_COLORS[pill.color]) {
         badge.setAttribute("style", "--bob-task-card-delegate-machine-color: var(--color-"

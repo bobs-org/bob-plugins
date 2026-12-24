@@ -281,7 +281,7 @@
   background: color-mix(in srgb, currentColor 11%, transparent);
   font-weight: 500;
 }
-/* Machine pill: `● name` in the machine's configured hue, right after the
+/* Machine pill: `@name` in the machine's configured hue, right after the
  * project badge. The default ghost is dim and borderless; an unknown name
  * warns with a dashed outline. */
 .bob-sase-machine {

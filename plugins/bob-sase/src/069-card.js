@@ -39,7 +39,7 @@ function saseSameCardMachine(a, b) {
   const prev = a || null;
   const next = b || null;
   if (!prev || !next) return prev === next;
-  return prev.kind === next.kind && prev.name === next.name;
+  return prev.kind === next.kind && prev.name === next.name && prev.color === next.color;
 }
 
 function saseSameCard(a, b) {
@@ -107,8 +107,8 @@ function saseCardBody(body, fence, tokens, visible, todos = []) {
 // One renderer for Reading View and Live Preview. Only the latter has an
 // EditorView. Keep disclosure state local to this pane through async paints.
 function saseRenderCard(root, data, view) {
-  const { fence, tokens, diagnostics, preview, todos } = data;
-  const badges = saseCardBadges(fence, preview, diagnostics);
+  const { fence, tokens, diagnostics, preview, machine, todos } = data;
+  const badges = saseCardBadges(fence, preview, diagnostics, machine);
   const expanded = root.querySelector(".bob-sase-toggle")?.getAttribute("aria-expanded") === "true";
   const fold = saseCardFold(fence, expanded);
   root.replaceChildren();
@@ -128,7 +128,7 @@ function saseRenderCard(root, data, view) {
   if (badges.machine) {
     const pill = header.createSpan({
       cls: "bob-sase-machine" + (badges.machine.kind === "named" ? "" : " is-" + badges.machine.kind),
-      text: "● " + badges.machine.name,
+      text: "@" + badges.machine.name,
     });
     if (badges.machine.color && TASK_SASE_MACHINE_HUE_COLORS[badges.machine.color]) {
       pill.setAttribute("style", "--bob-sase-machine-color: var(--color-"

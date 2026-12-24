@@ -804,7 +804,7 @@ test("the Delegate banner names the fence machine and ghosts the default on arme
   named.plugin.saseMachineOptions = { parsed };
   pressKey(named.picker, "d");
   await tick();
-  assert.match(collectText(named.picker.contentEl), /● apollo/);
+  assert.match(collectText(named.picker.contentEl), /@apollo/);
 
   const ghost = openPickerHarness({
     lineText: ARMED, content: ARMED + block("#plan"), previewRunner: preview("plan"),
@@ -812,7 +812,7 @@ test("the Delegate banner names the fence machine and ghosts the default on arme
   ghost.plugin.saseMachineOptions = { parsed };
   pressKey(ghost.picker, "d");
   await tick();
-  assert.match(collectText(ghost.picker.contentEl), /● athena/);
+  assert.match(collectText(ghost.picker.contentEl), /@athena/);
 
   const idle = openPickerHarness({
     lineText: TASK, content: TASK + block("#plan"), previewRunner: preview("plan"),
@@ -820,7 +820,7 @@ test("the Delegate banner names the fence machine and ghosts the default on arme
   idle.plugin.saseMachineOptions = { parsed };
   pressKey(idle.picker, "d");
   await tick();
-  assert.doesNotMatch(collectText(idle.picker.contentEl), /● (apollo|athena)/);
+  assert.doesNotMatch(collectText(idle.picker.contentEl), /@(apollo|athena)/);
 });
 
 test("a change during review or inbox routing cancels both edits", async () => {

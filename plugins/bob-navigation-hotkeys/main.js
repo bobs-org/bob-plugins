@@ -87041,9 +87041,10 @@ function taskCardDelegateWrite(editor, contents, { updated, cursor }) {
 // share one pill rule. Reads `agents.machines` and `agents.writer` from the
 // shared Bob config (`bob/config.yml`); every entry point never throws.
 //
-// A machine is always `● name` in its configured hue: a named fence shows
-// its machine, an armed task with a hostless fence shows a dim, borderless
-// `● <default>`, and an unknown name shows a warning style. An unarmed draft
+// A machine is always `@name` in its configured hue, as a fence spells it: a
+// named fence shows its machine, an armed task with a hostless fence shows a
+// dim, borderless `@<default>`, and an unknown name shows a warning style. `●`
+// means a running agent, so no recipe wears it. An unarmed draft
 // shows a pill only when it names a machine. Without the machines list (or
 // without a readable config) there is no pill at all.
 
@@ -87062,17 +87063,20 @@ const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
 
 const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
 
-// Code spans and wikilinks, whichever opens first. bob ignores a tag inside
-// either: a link's label can be the subject of a stranger's email.
-const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)[^`]+\1|\[\[.*?\]\]/g;
+// An armed task is open and carries a live `#agent` on its own line, by the
+// dispatch rule (bob-cli `agent_tags::line_tags`): code spans, Markdown links,
+// and wikilinks hide a tag, because a link's label can be the subject of a
+// stranger's email. The retired `#agent_plan` spellings never arm.
+const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)(?!`)[^]*?[^`]\1(?!`)|\[\[.*?\]\]|\[[^\]]*\]\([^)]*\)/g;
 
-// An armed task carries an agent tag on its own line. Tolerant of the
-// punctuation capture and the Task Card allow around a tag.
 function taskSaseOwnerArmed(ownerText) {
   try {
-    const text = String(ownerText == null ? "" : ownerText).replace(TASK_SASE_TAG_HIDDEN_SPANS, "x");
-    if (!text) return false;
-    return /(?:^|[\s(\[{])#agent(?:_plan|_research)?(?=$|[\s)\]},.;:!?])/i.test(text);
+    const text = String(ownerText == null ? "" : ownerText);
+    if (!/^\s*- \[[^xX-]\] /.test(text)) return false;
+    // A wikilink leaves no space behind: a tag glued to it stays glued.
+    const shown = text.replace(TASK_SASE_TAG_HIDDEN_SPANS,
+      (hidden) => (hidden.endsWith("]]") ? "x" : " ").repeat(hidden.length));
+    return /(?:^|\p{White_Space})#agent(?=$|[\p{White_Space}\])}:.,;!?])/iu.test(shown);
   } catch (_error) {
     return false;
   }
@@ -93329,7 +93333,7 @@ class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal
     if (pill) {
       const badge = header.createSpan({
         cls: "bob-task-card-delegate-machine" + (pill.kind === "named" ? "" : " is-" + pill.kind),
-        text: "● " + pill.name,
+        text: "@" + pill.name,
       });
       if (pill.color && TASK_SASE_MACHINE_HUE_COLORS[pill.color]) {
         badge.setAttribute("style", "--bob-task-card-delegate-machine-color: var(--color-"

@@ -27065,22 +27065,11 @@ function stripTaskTagMark(el) {
     } catch (error) {
       // Attribute removal is best-effort.
     }
+    paintAgentMachineTag(el, null);
     return true;
   } catch (error) {
     return false;
   }
-}
-
-function annotateAgentTagMark(el) {
-  if (el.classList) {
-    el.classList.add("bob-task-tag-mark");
-    el.classList.add(AGENT_TAG_MARK_CLASS);
-  } else {
-    el.setAttribute("class", "bob-task-tag-mark " + AGENT_TAG_MARK_CLASS);
-  }
-  el.setAttribute("aria-label", AGENT_TAG_MARK_TOOLTIP);
-  el.setAttribute("title", AGENT_TAG_MARK_TOOLTIP);
-  el.setAttribute("data-tooltip-position", "top");
 }
 
 // Listener-free mark element, so it survives Dataview's innerHTML
@@ -27088,7 +27077,8 @@ function annotateAgentTagMark(el) {
 // `span.bob-task-tag-mark[role="img"]` with the tooltip `aria-label`
 // and `data-tooltip-position="top"` (the glyph itself is drawn by
 // the single CSS-mask definition). Ref and checklist kinds add a
-// variant class, accessible label, and tooltip as `title`.
+// variant class, accessible label, and tooltip as `title`. The agent
+// kind's `identity` is its machine tag (`agentRequestTag`), or nothing.
 // `doc` provides `createElement` so tests can pass a fake document.
 // Never throws: bad input yields null.
 function buildTaskTagMarkElement(doc, kind, identity, inheritedEnabled) {
@@ -27102,7 +27092,7 @@ function buildTaskTagMarkElement(doc, kind, identity, inheritedEnabled) {
     }
     try {
       if (kind === "agent") {
-        annotateAgentTagMark(span);
+        annotateAgentTagMark(span, identity);
         span.setAttribute("role", "img");
         return span;
       }
@@ -27210,20 +27200,7 @@ function addTaskTagMarkReveal(dom, view) {
 // registered.
 let TaskTagMarkWidget = null;
 let RefTaskMarkWidget = null;
-let AgentTagMarkWidget = null;
 if (WidgetType && typeof WidgetType === "function") {
-  AgentTagMarkWidget = class extends WidgetType {
-    eq(other) {
-      return other instanceof AgentTagMarkWidget;
-    }
-
-    toDOM(view) {
-      if (typeof document === "undefined") return null;
-      const dom = buildTaskTagMarkElement(document, "agent");
-      addTaskTagMarkReveal(dom, view);
-      return dom;
-    }
-  };
   TaskTagMarkWidget = class extends WidgetType {
     constructor(identity, inheritedEnabled) {
       super();
@@ -27318,6 +27295,227 @@ if (WidgetType && typeof WidgetType === "function") {
             : null;
         return fallback;
       }
+      addTaskTagMarkReveal(dom, view);
+      return dom;
+    }
+  };
+}
+// ---- src/138c-agent-requests.js ----
+// --- Agent requests: the machine an armed task will run on -----------------
+// An open `#task` whose own line carries a live `#agent` is a request for
+// SASE dispatch. Its machine is the one its direct `sase` block names, else the
+// default. The task's capsule (`264`) and links to the task (`149a`) both draw
+// it as `@apollo`, from the one tag and the one sentence built here. Owned by
+// bob-cli `docs/task-tag-marks.md`, "Agent dispatch".
+//
+// An invalid block names no machine at all: the default would promise a run
+// that dispatch will refuse. Every helper is synchronous and never throws.
+
+const AGENT_MACHINE_TAG_CLASS = "bob-agent-machine-tag";
+const AGENT_MACHINE_TAG_ATTR = "data-bob-agent-machine";
+const AGENT_MACHINE_TAG_KIND_ATTR = "data-bob-agent-machine-kind";
+const AGENT_MACHINE_TAG_COLOR_ATTR = "data-bob-agent-machine-color";
+const AGENT_REQUESTS_NONE = Object.freeze(new Map());
+
+function agentRequestsPossible(text) {
+  return /#agent/i.test(String(text || ""));
+}
+
+// Zero-based task line → `{ recipe: "none" | "valid" | "invalid", machine,
+// blocked }`, for armed open tasks only. `lines` and `markdown` are a note's
+// physical lines and their `taskMarkdownIndex`.
+function agentRequestIndex(lines, markdown) {
+  try {
+    const requests = new Map();
+    for (const [index, task] of markdown.tasks) {
+      if (TASK_TODO_CLOSED.has(task.statusSymbol) || !taskTodoHasAgentTag(lines[index])) continue;
+      const owned = markdown.saseByOwner.has(index);
+      const fence = owned ? taskTodoRecipe(markdown, index) : null;
+      requests.set(index, Object.freeze({
+        recipe: fence ? "valid" : owned ? "invalid" : "none",
+        machine: (fence && fence.machine) || null,
+        blocked: task.statusSymbol === "?",
+      }));
+    }
+    return requests;
+  } catch (error) {
+    return AGENT_REQUESTS_NONE;
+  }
+}
+
+// The last text asked for, as `{ text, lines, requests }`. Reading view asks
+// once per rendered row, and every section of a note passes the same text.
+let agentRequestsLastText = null;
+
+function agentRequestsForText(text) {
+  if (!agentRequestsLastText || agentRequestsLastText.text !== text) {
+    const lines = text.split(/\r\n?|\n/);
+    const requests = agentRequestsPossible(text)
+      ? agentRequestIndex(lines, taskMarkdownIndex(lines, TASK_ANATOMY_DEFAULT_FILTER))
+      : AGENT_REQUESTS_NONE;
+    agentRequestsLastText = { text, lines, requests };
+  }
+  return agentRequestsLastText;
+}
+
+// The same for a CodeMirror document, built once per version from the note
+// model the anatomy and TODO marks share.
+function agentRequestsForDoc(doc) {
+  try {
+    return editorDocumentIndex(doc, "agentRequests", (facts) => {
+      if (!agentRequestsPossible(facts ? facts.text() : doc.toString())) return AGENT_REQUESTS_NONE;
+      const note = taskAnatomyNoteModelForDoc(doc);
+      return note ? agentRequestIndex(note.texts, note.markdown) : AGENT_REQUESTS_NONE;
+    }) || AGENT_REQUESTS_NONE;
+  } catch (error) {
+    return AGENT_REQUESTS_NONE;
+  }
+}
+
+// Everything a tag shows about a request, for comparing two answers.
+function agentRequestKey(request) {
+  return request ? [request.recipe, request.machine || "", request.blocked ? "blocked" : ""].join("|") : "";
+}
+
+// `{ name, kind, color }`, or null when no machine can be named. `config` is
+// `agentMachines()`, which is null without a valid list.
+function agentRequestMachine(request, config) {
+  try {
+    if (!request || request.recipe === "invalid" || !config || config.invalid) return null;
+    const pill = taskSaseMachinePillFor(request.machine, true, config);
+    if (!pill) return null;
+    return Object.freeze({
+      name: pill.kind === "unknown" ? agentChipTrim(pill.name, AGENT_MACHINE_NAME_MAX) : pill.name,
+      kind: pill.kind,
+      color: pill.color,
+    });
+  } catch (error) {
+    return null;
+  }
+}
+
+function agentRequestSentence(request, machine) {
+  if (machine.kind === "unknown") {
+    return `Unknown machine "${machine.name}" · fix the name on the sase block`;
+  }
+  return "Will run on " + machine.name +
+    (machine.kind === "default" ? " (default machine)" : "") +
+    (request.blocked ? " once unblocked" : "");
+}
+
+// What a surface draws for a request: its machine and the tooltip sentence,
+// or null for no tag.
+function agentRequestTag(request, config) {
+  try {
+    const machine = agentRequestMachine(request, config);
+    return machine ? Object.freeze({ machine, sentence: agentRequestSentence(request, machine) }) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// `request → tag` for one paint pass, which reads the machine list at most once.
+function agentRequestTagger(plugin) {
+  const memo = new Map();
+  return (request) => request && typeof plugin.agentMachines === "function"
+    ? agentRequestTag(request, plugin.agentMachines(memo))
+    : null;
+}
+
+// The sentence after a lead such as `Armed for SASE dispatch · `.
+function agentRequestClause(tag) {
+  return tag.sentence.charAt(0).toLowerCase() + tag.sentence.slice(1);
+}
+
+// --- The tag element ---------------------------------------------------------
+
+function agentMachineTagOf(host) {
+  for (const node of Array.from((host && host.childNodes) || [])) {
+    const name = node && typeof node.getAttribute === "function" ? node.getAttribute("class") : "";
+    if (String(name || "").split(/\s+/).includes(AGENT_MACHINE_TAG_CLASS)) return node;
+  }
+  return null;
+}
+
+// Give `host` exactly the tag for `machine`, or none. The span stays empty and
+// CSS draws `@name`, so copying, searching and tag matching never see it.
+function paintAgentMachineTag(host, machine) {
+  try {
+    const known = agentMachineTagOf(host);
+    if (!machine) {
+      if (known) host.removeChild(known);
+      return null;
+    }
+    const doc = host.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const tag = known || doc.createElement("span");
+    tag.setAttribute("class", AGENT_MACHINE_TAG_CLASS);
+    tag.setAttribute(AGENT_MACHINE_TAG_ATTR, machine.name);
+    tag.setAttribute(AGENT_MACHINE_TAG_KIND_ATTR, machine.kind);
+    const hue = machine.color ? TASK_SASE_MACHINE_HUE_COLORS[machine.color] : "";
+    for (const [name, value] of [["style", agentMachineStyle(machine)], [AGENT_MACHINE_TAG_COLOR_ATTR, hue]]) {
+      if (value) tag.setAttribute(name, value);
+      else if (typeof tag.removeAttribute === "function") tag.removeAttribute(name);
+    }
+    if (!known) host.appendChild(tag);
+    return tag;
+  } catch (error) {
+    return null;
+  }
+}
+
+// --- The `#agent` capsule ----------------------------------------------------
+
+function agentTagMarkTooltip(tag) {
+  const [armed, toggle] = AGENT_TAG_MARK_TOOLTIP.split("\n");
+  return tag ? [armed, tag.sentence, toggle].join("\n") : AGENT_TAG_MARK_TOOLTIP;
+}
+
+// Dress a native `a.tag` or a widget host as the capsule. `tag` names the
+// machine; without one the capsule stands alone.
+function annotateAgentTagMark(el, tag = null) {
+  if (el.classList) {
+    el.classList.add("bob-task-tag-mark");
+    el.classList.add(AGENT_TAG_MARK_CLASS);
+  } else {
+    el.setAttribute("class", "bob-task-tag-mark " + AGENT_TAG_MARK_CLASS);
+  }
+  const tooltip = agentTagMarkTooltip(tag);
+  el.setAttribute("aria-label", tooltip);
+  el.setAttribute("title", tooltip);
+  el.setAttribute("data-tooltip-position", "top");
+  paintAgentMachineTag(el, tag && tag.machine);
+}
+
+// Visible lines whose capsule may have changed though their own text did not:
+// the machine comes from the lines below, and an opener can be bulleted or
+// indented too deeply for the shared fence check.
+function agentTagDirtyLineNumbers(update, currentSet) {
+  const facts = editorDocumentFacts(update.view.state.doc);
+  return Array.from(currentSet).filter((number) => {
+    const line = facts && facts.line(number);
+    return Boolean(line && line.text.includes(AGENT_TAG_TEXT));
+  });
+}
+
+// Two capsules are equal only when they name the same machine, in the same
+// color and words. The tooltip holds the name, so a rename is covered too.
+let AgentTagMarkWidget = null;
+if (WidgetType && typeof WidgetType === "function") {
+  AgentTagMarkWidget = class extends WidgetType {
+    constructor(tag) {
+      super();
+      this.tag = tag || null;
+      const { kind = "", color = "" } = (tag && tag.machine) || {};
+      this.key = [kind, color || "", agentTagMarkTooltip(tag)].join("|");
+    }
+
+    eq(other) {
+      return other instanceof AgentTagMarkWidget && other.key === this.key;
+    }
+
+    toDOM(view) {
+      if (typeof document === "undefined") return null;
+      const dom = buildTaskTagMarkElement(document, "agent", this.tag);
       addTaskTagMarkReveal(dom, view);
       return dom;
     }
@@ -39501,11 +39699,11 @@ if (typeof WidgetType === "function") {
 // The chip reads agent-note frontmatter (bob-cli `docs/agents.md`, v1) only
 // through Obsidian's metadata cache: it runs no subprocess and never writes.
 // Identity is shape plus a state word, never color alone. Every helper is
-// synchronous and never throws. The sentence-case words (Queued, Needs you,
-// Held, Checking, and a `· reason`) render only from states and keys that
-// only the dispatch loop writes, so a manual bind's chip never changes. For
-// the same reason only a dispatch run's chip (`origin: dispatch`) is armed to
-// open the view-only Agent Card (`142n`, `271l`).
+// synchronous and never throws. Queued, Needs you, Held, Checking, and a
+// `· reason` render only from states and keys that only the dispatch loop
+// writes, so a manual bind's chip never shows them. It can name the machine it
+// was seen on (`142p`). Only a dispatch run's chip (`origin: dispatch`) is
+// armed to open the view-only Agent Card (`142n`, `271l`).
 
 const AGENT_CHIP_SIDE = 1;
 const AGENT_CHIP_CLASS = "bob-agent-chip";
@@ -41819,10 +42017,11 @@ function agentPlanOptionInputs(plan, view, option, values) {
 // Bob stamps the claiming machine on a dispatch note as sparse
 // `dispatch_host`; `host` stays the machine that was observed running it. A
 // note without `dispatch_host` belongs to the default machine
-// (`agents.writer`), exactly like bob-cli `require_note_owner`. Names and hues
-// come from `agents.machines` through the shared pill fragment (`264p`), so a
-// chip, the Agent Card, and a recipe fence always agree. Without that list no
-// surface names a machine. Pure apart from the one config read; never throws.
+// (`agents.writer`), exactly like bob-cli `require_note_owner`. A manual bind
+// has no assignment, only the `host` it was seen on. Names and hues come from
+// `agents.machines` through the shared pill fragment (`264p`), so a chip, the
+// Agent Card, and a recipe fence always agree. Without that list no surface
+// names a machine. Pure apart from the one config read; never throws.
 
 const AGENT_MACHINE_CLASS = "bob-agent-machine";
 const AGENT_MACHINE_NAME_MAX = 24;
@@ -41868,12 +42067,21 @@ function agentMachineFor(dispatchHost, config) {
   }
 }
 
-// Facts with their assigned `machine`. Only a readable dispatch note has one,
-// so a manual bind's facts, and every model built from them, never change.
+// The configured machine a manual bind was seen on. Any other host is nobody's
+// mistake (a laptop, say), so it names no machine rather than an unknown one.
+function agentBindMachineFor(host, config) {
+  const machine = agentMachineSlug(host) ? agentMachineFor(host, config) : null;
+  return machine && machine.kind === "named" ? machine : null;
+}
+
+// Facts with their `machine`: the one a readable dispatch note is assigned to,
+// or the configured one a manual bind was seen on.
 function agentFactsWithMachine(facts, config) {
   try {
-    if (!facts || facts.damaged || facts.unindexed || facts.origin !== "dispatch") return facts;
-    const machine = agentMachineFor(facts.dispatchHost, config);
+    if (!facts || facts.damaged || facts.unindexed) return facts;
+    const machine = facts.origin === "dispatch"
+      ? agentMachineFor(facts.dispatchHost, config)
+      : facts.origin === "bind" ? agentBindMachineFor(facts.host, config) : null;
     return machine ? Object.freeze({ ...facts, machine }) : facts;
   } catch (_error) {
     return facts;
@@ -52772,7 +52980,10 @@ if (WidgetType && typeof WidgetType === "function") {
 // ---- src/149a-task-link-agent-marks.js ----
 // --- Task-link agent marks: pure state model and host -------------------
 // The mark borrows `agentChipModel` for its words and tone, and the Agents
-// Dash attention order for selecting one active link on the target task.
+// Dash attention order for selecting one active link on the target task. After
+// the robot comes `@apollo`, the machine that agent runs on. A target that is
+// only waiting for dispatch shows the machine alone, in the `requested` state:
+// no agent exists yet, so there is no robot, no pip and nothing to open.
 // It is display-only: no disk reads, writes, or navigation happen here.
 
 const TASK_LINK_AGENT_MARK_PIPS = Object.freeze({
@@ -52818,6 +53029,20 @@ function taskLinkAgentMarkRank(state) {
   }
 }
 
+// The mark of a task with a request and no active agent.
+function taskLinkAgentRequestedModel(tag) {
+  const { machine } = tag;
+  const tooltip = "Armed for SASE dispatch · " + agentRequestClause(tag);
+  const state = "requested";
+  return Object.freeze({
+    pip: null, tone: state, state, tooltip, agent: null, more: 0, armed: false, machine,
+    key: JSON.stringify([state, machine.name, machine.kind, machine.color, tooltip]),
+  });
+}
+
+// `agents` are the target's agent links as `{ token, facts }`. `request` is its
+// `agentRequestIndex` entry, or null, and `machines` the list that names it.
+// An active agent always wins: its machine is a fact, the request only a plan.
 function taskLinkAgentMarkModel(input) {
   try {
     const options = input && typeof input === "object" ? input : {};
@@ -52838,7 +53063,8 @@ function taskLinkAgentMarkModel(input) {
         continue;
       }
     }
-    if (candidates.length === 0) return null;
+    const requested = agentRequestTag(options.request, options.machines);
+    if (candidates.length === 0) return requested ? taskLinkAgentRequestedModel(requested) : null;
     let winner = null;
     for (const candidate of candidates) {
       if (!winner || candidate.rank <= winner.rank) winner = candidate;
@@ -52856,53 +53082,57 @@ function taskLinkAgentMarkModel(input) {
       .replace(/:{2,}/gu, ":")];
     const more = candidates.length - 1;
     if (more > 0) tooltipLines.push("+" + String(more) + " more agent" + (more === 1 ? "" : "s") + " on this task");
+    if (requested) tooltipLines.push("Armed again · " + agentRequestClause(requested));
     if (armed) tooltipLines.push("Click to open the Agent Card");
     const state = String(winner.chip.state || winner.facts.state || "");
     const tone = String(winner.chip.tone || "");
     const tooltip = tooltipLines.join("\n");
+    const machine = winner.facts.machine || null;
     const key = JSON.stringify([
       winner.pip, tone, state, agent.pathPart, agent.stem, agent.origin, more, armed, tooltip,
+      machine && [machine.name, machine.kind, machine.color],
     ]);
-    return Object.freeze({ pip: winner.pip, tone, state, tooltip, key, agent, more, armed });
+    return Object.freeze({ pip: winner.pip, tone, state, tooltip, key, agent, more, armed, machine });
   } catch (error) {
     return null;
   }
+}
+
+// Only a request may go without a pip, and only while it names a machine.
+function taskLinkAgentMarkIsDrawable(model) {
+  return Boolean(model) &&
+    (taskLinkAgentMarkPipIsValid(model.pip) || Boolean(model.state === "requested" && model.machine));
 }
 
 function buildTaskLinkAgentMarkElement(doc, model) {
   try {
-    if (!doc || typeof doc.createElement !== "function" || !model || !taskLinkAgentMarkPipIsValid(model.pip)) return null;
+    if (!doc || typeof doc.createElement !== "function" || !taskLinkAgentMarkIsDrawable(model)) return null;
     const host = doc.createElement("span");
     host.setAttribute("class", "bob-task-link-agent");
-    host.setAttribute("data-bob-agent-state", String(model.state || ""));
-    host.setAttribute("data-bob-agent-tone", String(model.tone || ""));
-    host.setAttribute("data-bob-agent-pip", String(model.pip));
-    host.setAttribute("aria-label", String(model.tooltip || "Agent mark"));
-    host.setAttribute("data-tooltip-position", "top");
-    if (model.armed) {
-      host.setAttribute("role", "button");
-      host.setAttribute("tabindex", "0");
-    } else {
-      host.setAttribute("role", "img");
-    }
     host.textContent = "";
-    return host;
+    return paintTaskLinkAgentMarkElement(host, model) ? host : null;
   } catch (error) {
     return null;
   }
 }
 
+// Reading view reuses its hosts, so every attribute and the machine tag are
+// set or removed here, whichever state the host had before.
 function paintTaskLinkAgentMarkElement(host, model) {
   try {
-    if (!host || !model || typeof host.setAttribute !== "function" || !taskLinkAgentMarkPipIsValid(model.pip)) return false;
+    if (!host || typeof host.setAttribute !== "function" || !taskLinkAgentMarkIsDrawable(model)) return false;
+    const set = (name, value) => {
+      if (value) host.setAttribute(name, value);
+      else if (typeof host.removeAttribute === "function") host.removeAttribute(name);
+    };
     host.setAttribute("data-bob-agent-state", String(model.state || ""));
     host.setAttribute("data-bob-agent-tone", String(model.tone || ""));
-    host.setAttribute("data-bob-agent-pip", String(model.pip));
+    set("data-bob-agent-pip", model.pip);
     host.setAttribute("aria-label", String(model.tooltip || "Agent mark"));
     host.setAttribute("data-tooltip-position", "top");
     host.setAttribute("role", model.armed ? "button" : "img");
-    if (model.armed) host.setAttribute("tabindex", "0");
-    else if (typeof host.removeAttribute === "function") host.removeAttribute("tabindex");
+    set("tabindex", model.armed ? "0" : "");
+    paintAgentMachineTag(host, model.machine);
     return true;
   } catch (error) {
     return false;
@@ -219908,7 +220138,7 @@ class BobLedgerToolsTaskTagMarksMixin {
         update(u) {
           try {
             if (plugin.taskTagMarkShouldRebuild(u)) {
-              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildTaskTagMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null) });
+              this.decorations = updateTaskMarkDecorations(plugin, this.decorations, u, this, "buildTaskTagMarkDecorations", { selectionSensitive: true, refresh: (typeof ensureTaskTagMarksRefresh === "function" ? ensureTaskTagMarksRefresh() : null), extraDirtyLines: agentTagDirtyLineNumbers });
             }
           } catch (error) {
             // Keep previous decorations on failure.
@@ -220081,6 +220311,7 @@ class BobLedgerToolsTaskTagMarksMixin {
       if (!doc || typeof doc.lineAt !== "function") {
         return builder.finish();
       }
+      const agentTagFor = agentRequestTagger(this);
       for (const line of lineFacts.lines) {
         try {
             try {
@@ -220182,7 +220413,7 @@ class BobLedgerToolsTaskTagMarksMixin {
                               : source && source.kind === "hide"
                                 ? new HideTagMarkWidget()
                                 : source.kind === "agent"
-                                  ? new AgentTagMarkWidget()
+                                  ? new AgentTagMarkWidget(agentTagFor(agentRequestsForDoc(doc).get(line.number - 1)))
                                   : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
@@ -220334,8 +220565,9 @@ class BobLedgerToolsTaskTagMarksMixin {
   }
 
   renderTaskTagMarksIn(el, ctx) {
-    if (!this.taskTagMarksEnabled || !el || !ctx) return;
-    this.annotateTaskTagMarksIn(el, ctx);
+    if (!el || !ctx) return;
+    if (this.taskTagMarksEnabled) this.annotateTaskTagMarksIn(el, ctx);
+    else this.annotateAgentSection(el, this.taskTagMarkCandidateAnchors(el), ctx);
   }
 
   annotateTaskTagMarksInDocument() {
@@ -220364,9 +220596,48 @@ class BobLedgerToolsTaskTagMarksMixin {
     return null;
   }
 
+  // The request a rendered row makes, or null when its source line is not
+  // certain. Only a post-processor's `ctx` can map a row, so its answer is kept
+  // for a later toggle.
+  agentTagReadingRequest(row, root, ctx) {
+    if (!(this.agentTagRequests instanceof WeakMap)) this.agentTagRequests = new WeakMap();
+    if (ctx && typeof ctx.getSectionInfo === "function") {
+      let request = null;
+      try {
+        const info = ctx.getSectionInfo(row) || ctx.getSectionInfo(root);
+        const { lines, requests } = agentRequestsForText(info.text);
+        const at = this.taskAnatomyReadingSectionLine(row, info, lines);
+        request = (at && requests.get(at.lineIndex)) || null;
+      } catch (error) {
+        request = null;
+      }
+      this.agentTagRequests.set(row, request);
+    }
+    return this.agentTagRequests.get(row) || null;
+  }
+
+  // Tasks replaces the original anchors asynchronously. Revisit only this
+  // section after the replacement, never the entire document.
+  annotateAgentSection(root, anchors, ctx) {
+    try {
+      if (!anchors.some((anchor) => anchor.textContent === AGENT_TAG_TEXT)) return 0;
+      const marked = this.annotateAgentTagsIn(root, anchors, ctx);
+      if (ctx && marked && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (root.isConnected) this.annotateAgentTagsIn(root, this.taskTagMarkCandidateAnchors(root), ctx);
+        });
+      }
+      return marked;
+    } catch (error) {
+      // Detached or malformed sections keep their native tags.
+      return 0;
+    }
+  }
+
   // Group by nearest list item. An agent tag may precede #task, and a
-  // nested task must never arm a parent or an untracked checklist.
-  annotateAgentTagsIn(root, anchors) {
+  // nested task must never arm a parent or an untracked checklist. While
+  // marks are off this only records each row's request.
+  annotateAgentTagsIn(root, anchors, ctx = null) {
     const tracked = new Set();
     const agents = [];
     for (const anchor of anchors) {
@@ -220375,10 +220646,12 @@ class BobLedgerToolsTaskTagMarksMixin {
       if (anchor.textContent === TASK_TAG_MARK_TEXT) tracked.add(row);
       else agents.push({ anchor, row });
     }
+    const agentTagFor = agentRequestTagger(this);
     let count = 0;
     for (const { anchor, row } of agents) {
       if (!tracked.has(row)) continue;
-      annotateAgentTagMark(anchor);
+      const request = this.agentTagReadingRequest(row, root, ctx);
+      if (this.taskTagMarksEnabled) annotateAgentTagMark(anchor, agentTagFor(request));
       count++;
     }
     return count;
@@ -220388,12 +220661,10 @@ class BobLedgerToolsTaskTagMarksMixin {
     let count = 0;
     const anchors = this.taskTagMarkCandidateAnchors(root);
     const inherited = this.inheritedTaskTypesEnabled === true;
-    let hasAgent = false;
     for (const anchor of anchors) {
       try {
-        if (anchor.textContent === AGENT_TAG_TEXT) {
-          hasAgent = true;
-        } else if (taskTagMarkElementEligible(anchor, root)) {
+        if (anchor.textContent === AGENT_TAG_TEXT) continue;
+        if (taskTagMarkElementEligible(anchor, root)) {
           const identity = this.taskTagIdentityForRenderedAnchor(anchor, ctx);
           if (this.annotateTaskTagAnchor(anchor, identity, inherited, ctx, root)) count++;
         } else if (hideTagMarkElementEligible(anchor, root) && annotateHideTagMark(anchor)) {
@@ -220403,24 +220674,7 @@ class BobLedgerToolsTaskTagMarksMixin {
         // Ignore a malformed anchor without losing the rest of the section.
       }
     }
-    if (hasAgent) {
-      try {
-        const marked = this.annotateAgentTagsIn(root, anchors);
-        count += marked;
-        // Tasks replaces the original anchors asynchronously. Revisit only
-        // this section after the replacement, never the entire document.
-        if (ctx && marked && typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => {
-            if (this.taskTagMarksEnabled && root.isConnected) {
-              this.annotateAgentTagsIn(root, this.taskTagMarkCandidateAnchors(root));
-            }
-          });
-        }
-      } catch (error) {
-        // Detached or malformed sections keep their native tags.
-      }
-    }
-    return count;
+    return count + this.annotateAgentSection(root, anchors, ctx);
   }
 
   stripTaskTagMarksInDocument() {
@@ -222784,17 +223038,19 @@ function taskTodoCollect(note, records) {
   }
 }
 
+// What a scan reads: the note model, or only its lines and Markdown index when
+// there is nothing to count and the tasks themselves are all that is wanted.
+function taskTodoNoteModel(contents, options) {
+  if (contents.includes(TASK_TODO_WORD)) return taskAnatomyNoteModel(contents, options);
+  const texts = contents.split(/\r\n?|\n/);
+  return { texts, markdown: taskMarkdownIndex(texts, taskAnatomyOptions(options).globalFilter) };
+}
+
 // The records of a whole note, or null when the scan failed.
 function taskTodosScan(contents, options) {
   try {
     if (typeof contents !== "string") return null;
-    if (!contents.includes(TASK_TODO_WORD)) {
-      // Nothing to count: only the tasks themselves are wanted.
-      const texts = contents.split(/\r\n?|\n/);
-      const { globalFilter } = taskAnatomyOptions(options);
-      return taskTodosFromModel({ texts, markdown: taskMarkdownIndex(texts, globalFilter) });
-    }
-    return taskTodosFromModel(taskAnatomyNoteModel(contents, options));
+    return taskTodosFromModel(taskTodoNoteModel(contents, options));
   } catch (error) {
     return null;
   }
@@ -222826,13 +223082,14 @@ function taskTodoDocText(doc) {
 }
 
 // Every task's record for one CodeMirror document, or null when the scan
-// failed. Shares the anatomy marks' note model.
+// failed. Shares the note model that the anatomy marks and agent requests read.
 function taskTodoRecordsForDoc(doc) {
   if (TASK_TODOS_DOC_RECORDS.has(doc)) return TASK_TODOS_DOC_RECORDS.get(doc);
   let records = null;
   try {
     const text = taskTodoDocText(doc);
-    const note = text.includes(TASK_TODO_WORD) ? taskAnatomyNoteModelForDoc(doc) : null;
+    const shared = text.includes(TASK_TODO_WORD) || agentRequestsPossible(text);
+    const note = shared ? taskAnatomyNoteModelForDoc(doc) : null;
     records = note ? taskTodosFromModel(note) : taskTodosScan(text);
   } catch (error) {
     records = null;
@@ -222864,14 +223121,16 @@ function taskTodosForDoc(doc) {
   }
 }
 // ---- src/264a-plugin-task-todos-store.js ----
-// --- Task TODO counts for other notes ---------------------------------------
+// --- Task TODO counts and agent requests for other notes --------------------
 // `BobLedgerToolsTaskTodoStoreMixin`, installed in `310-install-methods.js`.
-// A link, a chip or a query row shows the count of a task in another note.
+// A link, a chip or a query row shows the count of a task in another note, and
+// a link's agent mark names the machine that task's `#agent` will run on.
 // The answer for a note is, in order: the text of its open editor, the scan
 // cached for the file's current revision, or unknown. Unknown shows nothing,
 // because a stale count is worse than none. A miss queues one `cachedRead`
 // per note, outside rendering; when an answer changes, the views that draw
-// counts repaint and `api.taskTodos.onChange` listeners hear about it.
+// counts repaint and `api.taskTodos.onChange` listeners hear about it. A changed
+// request repaints the agent marks alone: it is not a TODO change.
 //
 // A scan uses the contract's fixed `#task` filter and Gmail folder, so no
 // setting can change a cached answer; the marks toggle only hides it.
@@ -222883,20 +223142,27 @@ const TASK_TODO_STORE_KEEP_MS = 60 * 1000;
 const TASK_TODO_STORE_READS = 8;
 const TASK_TODO_STORE_EDIT_MS = 120;
 const TASK_TODO_STORE_READ_MS = 16;
+// Told the views a request, then lost track of the note. No note signs like
+// this, so the next answer repaints, even one without a request.
+const TASK_TODO_REQUESTS_LOST = "\u0000";
 
-// The answers one version of a note gives. Entries are `{ record, text }`,
-// where `text` is the task's raw source line. An ID or a line that more than
-// one place carries maps to null: it names no task. `signature` covers
-// everything a count shows, so equal signatures need no repaint. `blocks` and
-// `lines` come from the task-link marks' note model, which makes an ID
-// ambiguous here exactly when it is for a status ring.
-function taskTodoNoteIndex(records, { blocks, lines }) {
+// The answers one version of a note gives. Entries are `{ record, text,
+// request }`, where `text` is the task's raw source line and `request` its
+// `agentRequestIndex` entry, or null. An ID or a line that more than one place
+// carries maps to null: it names no task. `signature` covers everything a count
+// shows, and `requestSignature` everything a link's machine tag shows, so equal
+// signatures need no repaint. `blocks` and `lines` come from the task-link
+// marks' note model, which makes an ID ambiguous here exactly when it is for a
+// status ring.
+function taskTodoNoteIndex(records, { blocks, lines }, requests) {
   const byId = new Map();
   const byLine = new Map();
   const byText = new Map();
   const shown = [];
+  const requested = [];
   for (const record of records) {
-    const entry = Object.freeze({ record, text: lines[record.line - 1] });
+    const request = requests.get(record.line - 1) || null;
+    const entry = Object.freeze({ record, text: lines[record.line - 1], request });
     const { blockId } = record;
     byLine.set(record.line, entry);
     let named = true;
@@ -222904,6 +223170,7 @@ function taskTodoNoteIndex(records, { blocks, lines }) {
       const at = blocks.get(blockId);
       named = Boolean(at) && at.length === 1 && at[0] === record.line - 1;
       byId.set(blockId, named ? entry : null);
+      if (named && request) requested.push(blockId + "\n" + agentRequestKey(request));
     }
     const key = entry.text.trimEnd();
     byText.set(key, byText.has(key) ? null : entry);
@@ -222912,14 +223179,20 @@ function taskTodoNoteIndex(records, { blocks, lines }) {
       shown.push([blockId || key, record.count, record.armed, ...excerpts].join("\n"));
     }
   }
-  return Object.freeze({ byId, byLine, byText, signature: shown.join("\u0000") });
+  return Object.freeze({
+    byId, byLine, byText, signature: shown.join("\u0000"), requestSignature: requested.join("\n"),
+  });
 }
 
 // Null when the scan failed: no answer, rather than a wrong one.
 function taskTodoNoteForText(text, path) {
   try {
     const contents = text.replace(/\r\n?/g, "\n");
-    return taskTodoNoteIndex(taskTodosScan(contents), taskLinkMarkLiveDocModel(contents, path));
+    const model = taskTodoNoteModel(contents);
+    const requests = agentRequestsPossible(contents)
+      ? agentRequestIndex(model.texts, model.markdown)
+      : AGENT_REQUESTS_NONE;
+    return taskTodoNoteIndex(taskTodosFromModel(model), taskLinkMarkLiveDocModel(contents, path), requests);
   } catch (error) {
     return null;
   }
@@ -222975,7 +223248,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
 
   // --- Lookups ---------------------------------------------------------------
 
-  // The task a link or a query row names, as `{ record, text }`. Null when
+  // The task a link or a query row names, as an index entry. Null when
   // the note is unknown, and when nothing in it, or more than one thing,
   // answers to the name. A block ID never falls back to a line. A row without
   // one is found by its source text, which moves with the task; a bare line
@@ -223010,8 +223283,13 @@ class BobLedgerToolsTaskTodoStoreMixin {
     const note = this.taskTodoCurrentNote(path, entry) || null;
     // `told` is what the views were last told, so a later answer that differs
     // repaints them. Whoever asks now learns that the note is unknown.
-    if (!note) entry.told = null;
-    else if (entry.told === undefined) entry.told = note.signature;
+    if (!note) {
+      entry.told = null;
+      entry.toldRequests = entry.toldRequests ? TASK_TODO_REQUESTS_LOST : null;
+    } else if (entry.told === undefined) {
+      entry.told = note.signature;
+      entry.toldRequests = note.requestSignature;
+    }
     return note;
   }
 
@@ -223049,7 +223327,9 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (known !== undefined) return known;
     let note = null;
     try {
-      note = taskTodoNoteIndex(taskTodoRecordsForDoc(doc), this.taskLinkMarkDocModelFor(doc, path));
+      note = taskTodoNoteIndex(
+        taskTodoRecordsForDoc(doc), this.taskLinkMarkDocModelFor(doc, path), agentRequestsForDoc(doc),
+      );
     } catch (error) {
       note = null;
     }
@@ -223180,10 +223460,14 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (!entries) return;
     const paths = [];
     let repaint = false;
+    let repaintAgents = false;
     for (const path of this.taskTodoChanged) {
       const entry = entries.get(path);
       const note = entry && this.taskTodoCurrentNote(path, entry);
       if (!entry || note === undefined) continue;
+      const requests = note ? note.requestSignature : null;
+      if ((requests || "") !== (entry.toldRequests || "")) repaintAgents = true;
+      entry.toldRequests = requests;
       const signature = note ? note.signature : null;
       const told = entry.told;
       if (signature === told) continue;
@@ -223194,6 +223478,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
     }
     this.taskTodoChanged.clear();
     if (repaint) this.scheduleTaskTodoLinksRefresh();
+    if (repaintAgents) this.scheduleTaskLinkAgentMarksRefresh();
     if (!paths.length) return;
     for (const listener of Array.from(this.taskTodoListeners)) {
       try {
@@ -224685,6 +224970,14 @@ const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   rotten: "🥀",
   reopen: "📬",
 });
+// Whether this opener starts the one valid recipe its task owns. Any other
+// opener keeps its brackets but names no machine: dispatch refuses the block, so
+// nothing will run there.
+function taskAnatomyIsRecipe(markdown, row) {
+  const recipe = row && row.fence && markdown ? taskTodoRecipe(markdown, row.ownerLine) : null;
+  return Boolean(recipe) && recipe.openIndex === row.fence.openIndex;
+}
+
 // Opener-row machine pill attributes, shared by the Live Preview marker row
 // and the Reading row. Null when no pill applies: an unarmed draft shows a
 // pill only when the fence names a machine.
@@ -225142,7 +225435,8 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           // paints: a claimed fence shows the recipe card's badge instead,
           // and a caret reveals the raw opener text.
           let pill = null;
-          if (widget && !claimed && !onCaret) {
+          if (widget && !claimed && !onCaret &&
+              taskAnatomyIsRecipe(taskAnatomyNoteModelForDoc(view.state.doc)?.markdown, row)) {
             pill = this.taskAnatomySasePillForRow(view, row);
           }
           const attributes = this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex));
@@ -225374,9 +225668,12 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         let model = sectionCache.get(cacheKey);
         if (!model) {
           const lines = info.text.split(/\r?\n/);
-          const rows = taskAnatomyForest(info.text);
+          let note = { rows: [], markdown: null };
+          try { note = taskAnatomyNoteModel(info.text); } catch (error) { /* no rows to mark */ }
+          const { rows, markdown } = note;
           model = {
             lines,
+            markdown,
             byLine: new Map(rows.map((row) => [row.lineIndex, row])),
             counts: this.taskAnatomyBuildCounts(rows),
           };
@@ -225390,11 +225687,10 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           if (row.role !== "sase-block" || row.fence.list) continue;
           li = this.taskAnatomyBareFenceRow(li);
         }
-        // A Reading card replaces a well-formed fence, so the opener row
-        // carries the pill only where no card renders: invalid or unclosed
-        // fences, whose raw code block stays visible.
+        // With Bob SASE a card replaces the recipe and names its machine. The
+        // opener row carries the pill only without one.
         let pill = null;
-        if (row.role === "sase-block" && row.fence && (row.fence.invalid || row.fence.closeIndex === null)) {
+        if (taskAnatomyIsRecipe(model.markdown, row) && !this.app?.plugins?.plugins?.["bob-sase"]) {
           pill = taskAnatomySasePillAttrs(model.lines[row.ownerLine], row.fence.machine, this.saseMachineOptions);
         }
         this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex), pill });
@@ -225437,9 +225733,10 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
 // share one pill rule. Reads `agents.machines` and `agents.writer` from the
 // shared Bob config (`bob/config.yml`); every entry point never throws.
 //
-// A machine is always `● name` in its configured hue: a named fence shows
-// its machine, an armed task with a hostless fence shows a dim, borderless
-// `● <default>`, and an unknown name shows a warning style. An unarmed draft
+// A machine is always `@name` in its configured hue, as a fence spells it: a
+// named fence shows its machine, an armed task with a hostless fence shows a
+// dim, borderless `@<default>`, and an unknown name shows a warning style. `●`
+// means a running agent, so no recipe wears it. An unarmed draft
 // shows a pill only when it names a machine. Without the machines list (or
 // without a readable config) there is no pill at all.
 
@@ -225458,17 +225755,20 @@ const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
 
 const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
 
-// Code spans and wikilinks, whichever opens first. bob ignores a tag inside
-// either: a link's label can be the subject of a stranger's email.
-const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)[^`]+\1|\[\[.*?\]\]/g;
+// An armed task is open and carries a live `#agent` on its own line, by the
+// dispatch rule (bob-cli `agent_tags::line_tags`): code spans, Markdown links,
+// and wikilinks hide a tag, because a link's label can be the subject of a
+// stranger's email. The retired `#agent_plan` spellings never arm.
+const TASK_SASE_TAG_HIDDEN_SPANS = /(`+)(?!`)[^]*?[^`]\1(?!`)|\[\[.*?\]\]|\[[^\]]*\]\([^)]*\)/g;
 
-// An armed task carries an agent tag on its own line. Tolerant of the
-// punctuation capture and the Task Card allow around a tag.
 function taskSaseOwnerArmed(ownerText) {
   try {
-    const text = String(ownerText == null ? "" : ownerText).replace(TASK_SASE_TAG_HIDDEN_SPANS, "x");
-    if (!text) return false;
-    return /(?:^|[\s(\[{])#agent(?:_plan|_research)?(?=$|[\s)\]},.;:!?])/i.test(text);
+    const text = String(ownerText == null ? "" : ownerText);
+    if (!/^\s*- \[[^xX-]\] /.test(text)) return false;
+    // A wikilink leaves no space behind: a tag glued to it stays glued.
+    const shown = text.replace(TASK_SASE_TAG_HIDDEN_SPANS,
+      (hidden) => (hidden.endsWith("]]") ? "x" : " ").repeat(hidden.length));
+    return /(?:^|\p{White_Space})#agent(?=$|[\p{White_Space}\])}:.,;!?])/iu.test(shown);
   } catch (_error) {
     return false;
   }
@@ -268593,40 +268893,7 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line.text)) {
         return null;
       }
-      let hit = null;
-      try {
-        hit = typeof this.taskLinkAgentTargetResolve === "function"
-          ? this.taskLinkAgentTargetResolve({
-            linkpath: span.linkpath,
-            blockId: span.blockId,
-            sourcePath,
-            liveDoc,
-          })
-          : null;
-      } catch (error) {
-        hit = null;
-      }
-      if (!hit) {
-        return null;
-      }
-      const memo = new Map();
-      const agents = [];
-      for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-        try {
-          const facts = typeof this.agentNoteFacts === "function"
-            ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
-            : null;
-          agents.push({ token, facts });
-        } catch (error) {
-          continue;
-        }
-      }
-      let mark = null;
-      try {
-        mark = taskLinkAgentMarkModel({ agents, now: this.taskLinkAgentMarksNow(), clickPolicy: "every_run" });
-      } catch (error) {
-        mark = null;
-      }
+      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc });
       if (!mark || !mark.armed) {
         return null;
       }
@@ -268709,56 +268976,10 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
         if (resolved.has(memoKey)) {
           return resolved.get(memoKey);
         }
-        let hit = null;
-        try {
-          hit = typeof this.taskLinkAgentTargetResolve === "function"
-            ? this.taskLinkAgentTargetResolve({
-              linkpath: span.linkpath,
-              blockId: span.blockId,
-              sourcePath: filePath,
-              liveDoc: model,
-            })
-            : null;
-        } catch (error) {
-          hit = null;
-        }
-        if (!hit) {
-          try {
-            this.taskLinkAgentMarksAwaitingIndex = true;
-          } catch (error) {
-            // Awaiting bookkeeping is best-effort.
-          }
-          resolved.set(memoKey, null);
-          return null;
-        }
-        const agents = [];
-        let waited = false;
-        for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-          try {
-            const facts = typeof this.agentNoteFacts === "function"
-              ? this.agentNoteFacts(token.pathPart, hit.targetPath, agentMemo)
-              : null;
-            if (!facts || facts.unindexed === true) {
-              waited = true;
-            }
-            agents.push({ token, facts });
-          } catch (error) {
-            continue;
-          }
-        }
-        let mark = null;
-        try {
-          mark = taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" });
-        } catch (error) {
-          mark = null;
-        }
-        if (waited) {
-          try {
-            this.taskLinkAgentMarksAwaitingIndex = true;
-          } catch (error) {
-            // Best-effort.
-          }
-        }
+        const { hit, mark, waited } = this.taskLinkAgentMarkResolve(
+          { ...span, sourcePath: filePath, liveDoc: model, doc }, { now, memo: agentMemo },
+        );
+        if (waited) this.taskLinkAgentMarksAwaitingIndex = true;
         if (!mark) {
           resolved.set(memoKey, null);
           return null;
@@ -269002,13 +269223,61 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
   }
 }
 // ---- src/284c-plugin-task-link-agent-marks-liveness.js ----
-// --- Task link agent marks: restore and view connection -----------------
-// Sibling of `284b-plugin-task-link-agent-marks.js`. Visibility, focus, and
+// --- Task link agent marks: resolver, restore and view connection --------
+// Sibling of `284b-plugin-task-link-agent-marks.js`. Both views' paints and
+// activations and the command fallback share `taskLinkAgentMarkResolve`, so a
+// link shows, opens and announces the same thing. Visibility, focus, and
 // popout restoration refresh independently of the two-minute tick window.
 // `view.dom` missing counts as connected (test fakes); `isConnected === false`
 // is detached. Dispose is owned by `teardownTaskLinkAgentMarks`.
 
 class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
+  // The mark of the link `{ linkpath, blockId, sourcePath }`, as `{ hit, mark,
+  // waited }`. An editor also passes `liveDoc` and its CodeMirror `doc`, whose
+  // unsaved text answers for its own note. `waited` means that Obsidian's index
+  // may know more later. `memo` holds the agent notes and the machine list of
+  // one pass. Never throws.
+  taskLinkAgentMarkResolve(link, { now, memo = new Map() } = {}) {
+    let hit = null;
+    let mark = null;
+    let waited = false;
+    try {
+      const { linkpath, blockId, sourcePath, liveDoc } = link;
+      hit = this.taskLinkAgentTargetResolve({ linkpath, blockId, sourcePath, liveDoc });
+      if (!hit) return { hit: null, mark, waited: true };
+      const agents = [];
+      for (const token of hit.agents || []) {
+        const facts = this.agentNoteFacts(token.pathPart, hit.targetPath, memo);
+        if (!facts || facts.unindexed === true) waited = true;
+        agents.push({ token, facts });
+      }
+      const machines = typeof this.agentMachines === "function" ? this.agentMachines(memo) : null;
+      const request = machines ? this.taskLinkAgentMarkRequest(hit, link) : null;
+      mark = taskLinkAgentMarkModel({
+        agents, request, machines, now: now || this.taskLinkAgentMarksNow(), clickPolicy: "every_run",
+      });
+    } catch (error) {
+      // A link without its mark is still a link.
+    }
+    return { hit, mark, waited };
+  }
+
+  // The target's own request for dispatch, or null. An unknown note has none
+  // yet: asking queues one read, and its answer repaints the marks.
+  taskLinkAgentMarkRequest(hit, { blockId, sourcePath, liveDoc, doc }) {
+    try {
+      if (hit.state === "done" || hit.state === "cancelled") return null;
+      if (doc && liveDoc && sameVaultPath(hit.targetPath, sourcePath)) {
+        const lines = liveDoc.blocks.get(blockId) || [];
+        return (lines.length === 1 && agentRequestsForDoc(doc).get(lines[0])) || null;
+      }
+      const found = this.taskTodoFind(hit.targetPath, { blockId });
+      return found ? found.request : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
   taskLinkAgentMarksViewConnected(view) {
     try {
       if (!view || typeof view !== "object") return false;
@@ -269097,13 +269366,13 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
         return null;
       }
       let liveDoc = null;
+      const doc = (editor && editor.cm && editor.cm.state && editor.cm.state.doc) || null;
       try {
-        const cmDoc = editor && editor.cm && editor.cm.state && editor.cm.state.doc;
-        if (cmDoc && typeof this.taskLinkMarkDocModelFor === "function") {
-          liveDoc = this.taskLinkMarkDocModelFor(cmDoc, sourcePath);
-        } else if (cmDoc && typeof taskLinkMarkLiveDocModel === "function") {
+        if (doc && typeof this.taskLinkMarkDocModelFor === "function") {
+          liveDoc = this.taskLinkMarkDocModelFor(doc, sourcePath);
+        } else if (doc && typeof taskLinkMarkLiveDocModel === "function") {
           liveDoc = taskLinkMarkLiveDocModel(
-            typeof cmDoc.toString === "function" ? cmDoc.toString() : String(cmDoc),
+            typeof doc.toString === "function" ? doc.toString() : String(doc),
             sourcePath,
           );
         }
@@ -269191,29 +269460,7 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
             this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line)) {
             continue;
           }
-          const hit = typeof this.taskLinkAgentTargetResolve === "function"
-            ? this.taskLinkAgentTargetResolve({
-              linkpath: span.linkpath,
-              blockId: span.blockId,
-              sourcePath,
-              liveDoc,
-            })
-            : null;
-          if (!hit) {
-            continue;
-          }
-          const agents = [];
-          for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-            try {
-              const facts = typeof this.agentNoteFacts === "function"
-                ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
-                : null;
-              agents.push({ token, facts });
-            } catch (error) {
-              continue;
-            }
-          }
-          const mark = taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" });
+          const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc }, { now, memo });
           if (mark && mark.armed) {
             return {
               pathPart: mark.agent.pathPart,
@@ -270984,32 +271231,7 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
         ? this.taskLinkMarkReadingLinkSpec(anchor)
         : null;
       if (!sourcePath || !spec) return null;
-      const hit = typeof this.taskLinkAgentTargetResolve === "function"
-        ? this.taskLinkAgentTargetResolve({
-          linkpath: spec.linkpath,
-          blockId: spec.blockId,
-          sourcePath,
-        })
-        : null;
-      if (!hit) return null;
-      const memo = new Map();
-      const agents = [];
-      for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-        try {
-          const facts = typeof this.agentNoteFacts === "function"
-            ? this.agentNoteFacts(token.pathPart, hit.targetPath, memo)
-            : null;
-          agents.push({ token, facts });
-        } catch (error) {
-          continue;
-        }
-      }
-      const now = typeof this.taskLinkAgentMarksNow === "function"
-        ? this.taskLinkAgentMarksNow()
-        : new Date();
-      const mark = typeof taskLinkAgentMarkModel === "function"
-        ? taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" })
-        : null;
+      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...spec, sourcePath });
       if (!mark || !mark.armed) return null;
       if (action === "note") {
         if (typeof this.taskLinkAgentMarkOpenLink === "function") {
@@ -271036,51 +271258,9 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       const resolved = options && options.resolved instanceof Map ? options.resolved : null;
       const cacheKey = String(sourcePath) + "\u0000" + spec.linkpath + "\u0000" + spec.blockId;
       if (resolved && resolved.has(cacheKey)) return resolved.get(cacheKey);
-      let hit = null;
-      try {
-        hit = typeof this.taskLinkAgentTargetResolve === "function"
-          ? this.taskLinkAgentTargetResolve({
-            linkpath: spec.linkpath,
-            blockId: spec.blockId,
-            sourcePath,
-          })
-          : null;
-      } catch (error) {
-        hit = null;
-      }
-      if (!hit) {
-        try { this.taskLinkAgentMarksAwaitingIndex = true; } catch (error) { /* best-effort */ }
-        if (resolved) resolved.set(cacheKey, null);
-        return null;
-      }
-      const agentMemo = options && options.agentMemo instanceof Map ? options.agentMemo : new Map();
-      const agents = [];
-      let waited = false;
-      for (const token of Array.isArray(hit.agents) ? hit.agents : []) {
-        try {
-          const facts = typeof this.agentNoteFacts === "function"
-            ? this.agentNoteFacts(token.pathPart, hit.targetPath, agentMemo)
-            : null;
-          if (!facts || facts.unindexed === true) waited = true;
-          agents.push({ token, facts });
-        } catch (error) {
-          continue;
-        }
-      }
-      const now = options && options.now || (typeof this.taskLinkAgentMarksNow === "function"
-        ? this.taskLinkAgentMarksNow()
-        : new Date());
-      let mark = null;
-      try {
-        mark = typeof taskLinkAgentMarkModel === "function"
-          ? taskLinkAgentMarkModel({ agents, now, clickPolicy: "every_run" })
-          : null;
-      } catch (error) {
-        mark = null;
-      }
-      if (waited) {
-        try { this.taskLinkAgentMarksAwaitingIndex = true; } catch (error) { /* best-effort */ }
-      }
+      const { now, agentMemo: memo } = options || {};
+      const { hit, mark, waited } = this.taskLinkAgentMarkResolve({ ...spec, sourcePath }, { now, memo });
+      if (waited) this.taskLinkAgentMarksAwaitingIndex = true;
       const entry = mark ? { hit, mark } : null;
       if (resolved) resolved.set(cacheKey, entry);
       return entry;
@@ -312477,6 +312657,13 @@ try {
       agentChipProgressText,
       agentChipWordCount,
       agentChipModel,
+      AGENT_MACHINE_TAG_CLASS,
+      agentRequestIndex,
+      agentRequestsForText,
+      agentRequestsForDoc,
+      agentRequestMachine,
+      agentRequestTag,
+      paintAgentMachineTag,
       agentMachineSlug,
       agentMachineFor,
       agentFactsWithMachine,

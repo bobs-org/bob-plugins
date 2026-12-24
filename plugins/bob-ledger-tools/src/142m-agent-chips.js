@@ -4,11 +4,11 @@
 // The chip reads agent-note frontmatter (bob-cli `docs/agents.md`, v1) only
 // through Obsidian's metadata cache: it runs no subprocess and never writes.
 // Identity is shape plus a state word, never color alone. Every helper is
-// synchronous and never throws. The sentence-case words (Queued, Needs you,
-// Held, Checking, and a `· reason`) render only from states and keys that
-// only the dispatch loop writes, so a manual bind's chip never changes. For
-// the same reason only a dispatch run's chip (`origin: dispatch`) is armed to
-// open the view-only Agent Card (`142n`, `271l`).
+// synchronous and never throws. Queued, Needs you, Held, Checking, and a
+// `· reason` render only from states and keys that only the dispatch loop
+// writes, so a manual bind's chip never shows them. It can name the machine it
+// was seen on (`142p`). Only a dispatch run's chip (`origin: dispatch`) is
+// armed to open the view-only Agent Card (`142n`, `271l`).
 
 const AGENT_CHIP_SIDE = 1;
 const AGENT_CHIP_CLASS = "bob-agent-chip";

@@ -23,6 +23,14 @@ const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   rotten: "🥀",
   reopen: "📬",
 });
+// Whether this opener starts the one valid recipe its task owns. Any other
+// opener keeps its brackets but names no machine: dispatch refuses the block, so
+// nothing will run there.
+function taskAnatomyIsRecipe(markdown, row) {
+  const recipe = row && row.fence && markdown ? taskTodoRecipe(markdown, row.ownerLine) : null;
+  return Boolean(recipe) && recipe.openIndex === row.fence.openIndex;
+}
+
 // Opener-row machine pill attributes, shared by the Live Preview marker row
 // and the Reading row. Null when no pill applies: an unarmed draft shows a
 // pill only when the fence names a machine.
@@ -480,7 +488,8 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           // paints: a claimed fence shows the recipe card's badge instead,
           // and a caret reveals the raw opener text.
           let pill = null;
-          if (widget && !claimed && !onCaret) {
+          if (widget && !claimed && !onCaret &&
+              taskAnatomyIsRecipe(taskAnatomyNoteModelForDoc(view.state.doc)?.markdown, row)) {
             pill = this.taskAnatomySasePillForRow(view, row);
           }
           const attributes = this.taskAnatomyMarkAttributes(row, counts.get(row.lineIndex));
@@ -712,9 +721,12 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         let model = sectionCache.get(cacheKey);
         if (!model) {
           const lines = info.text.split(/\r?\n/);
-          const rows = taskAnatomyForest(info.text);
+          let note = { rows: [], markdown: null };
+          try { note = taskAnatomyNoteModel(info.text); } catch (error) { /* no rows to mark */ }
+          const { rows, markdown } = note;
           model = {
             lines,
+            markdown,
             byLine: new Map(rows.map((row) => [row.lineIndex, row])),
             counts: this.taskAnatomyBuildCounts(rows),
           };
@@ -728,11 +740,10 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           if (row.role !== "sase-block" || row.fence.list) continue;
           li = this.taskAnatomyBareFenceRow(li);
         }
-        // A Reading card replaces a well-formed fence, so the opener row
-        // carries the pill only where no card renders: invalid or unclosed
-        // fences, whose raw code block stays visible.
+        // With Bob SASE a card replaces the recipe and names its machine. The
+        // opener row carries the pill only without one.
         let pill = null;
-        if (row.role === "sase-block" && row.fence && (row.fence.invalid || row.fence.closeIndex === null)) {
+        if (taskAnatomyIsRecipe(model.markdown, row) && !this.app?.plugins?.plugins?.["bob-sase"]) {
           pill = taskAnatomySasePillAttrs(model.lines[row.ownerLine], row.fence.machine, this.saseMachineOptions);
         }
         this.taskAnatomyRenderedModels.set(li, { row, count: model.counts.get(row.lineIndex), pill });

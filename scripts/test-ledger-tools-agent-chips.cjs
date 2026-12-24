@@ -261,7 +261,7 @@ test("AC5a: a dispatch chip names its assigned machine right after the state wor
   assert.equal(on("running", { observed_at: OBSERVED(4) }).tooltip, "sase-1yx.9 · Checking apollo · last seen running 4m ago");
 });
 
-test("AC5b: dispatch_host names the machine, host never does, and no list means no name", () => {
+test("AC5b: dispatch_host names a dispatched run's machine, host never does, and no list means no name", () => {
   const seenElsewhere = machineModelFor({ ...DISPATCH, state: "queued", dispatch_host: "apollo", host: "athena" });
   assert.equal(seenElsewhere.text, "◌ Queued for apollo");
   const unstamped = machineModelFor({ ...DISPATCH, state: "queued", host: "apollo" });
@@ -272,16 +272,34 @@ test("AC5b: dispatch_host names the machine, host never does, and no list means 
   assert.equal(gone.machine.kind, "unknown");
   assert.match(gone.tooltip, /zeus-local is not a configured machine/);
 
-  // The list is the switch: without it, and for every manual bind, nothing changes.
+  // The list is the switch: without it nothing changes.
   const stamped = { ...DISPATCH, state: "queued", dispatch_host: "apollo" };
   for (const config of [null, { machines: [], defaultName: null, invalid: true }]) {
     assert.deepEqual(machineModelFor(stamped, config), h.agentChipModel(factsFor(stamped), NOW, "x"));
     assert.equal(machineModelFor(stamped, config).text, "◌ Queued");
   }
-  assert.deepEqual(machineModelFor({ ...RUNNING, dispatch_host: "apollo" }), h.agentChipModel(factsFor(RUNNING), NOW, "x"));
   assert.equal(h.agentMachineSlug("Athena.Local"), "athena-local");
   assert.equal(h.agentMachineSlug("-mac_mini-"), "mac_mini");
   assert.equal(h.agentMachineSlug("..."), "");
+});
+
+test("AC5c: a manual bind names the configured machine it was seen on, and nothing else", () => {
+  assert.equal(RUNNING.origin, "bind");
+  const seenOn = (host, extra = {}) => machineModelFor({ ...RUNNING, host, ...extra });
+  assert.equal(seenOn("athena").text, "● Running on athena · 12m");
+  assert.equal(seenOn("Apollo").text, "● Running on apollo · 12m");
+  assert.deepEqual({ ...seenOn("apollo").machine }, { name: "apollo", kind: "named", color: "orange" });
+  assert.equal(machineModelFor({ ...REVIEW, host: "athena" }).text, "✓ Review · athena · 3");
+  assert.equal(seenOn("apollo").card, false, "a manual chip stays passive");
+  // A laptop is no mistake, a missing host is no default, and a stray dispatch
+  // stamp is no assignment.
+  const plain = h.agentChipModel(factsFor({ ...RUNNING, host: "" }), NOW, "x");
+  for (const model of [seenOn("work-laptop"), seenOn(""), seenOn("", { dispatch_host: "apollo" })]) {
+    assert.equal(model.text, plain.text);
+    assert.equal(model.machine, plain.machine);
+  }
+  assert.equal(seenOn("athena", { dispatch_host: "apollo" }).machine.name, "athena");
+  assert.equal(machineModelFor({ ...RUNNING, host: "athena" }, null).text, "● 12m");
 });
 
 test("AC6: the state word is always in the label or tooltip, and shapes differ by state", () => {

@@ -1,5 +1,5 @@
 "use strict";
-require("./hermetic-bob-env.cjs");
+const { CONFIG_HOME } = require("./hermetic-bob-env.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -9,6 +9,17 @@ const { ChangeSet, EditorState, StateField, Transaction } = require("@codemirror
 const fake = path.join(__dirname, "fake-sase.cjs");
 const note = "A #1/é.md";
 
+// The machines Bob's shared config lists, or no config at all. JSON is YAML, so
+// the fake `parseYaml` below can read it.
+function setMachines(agents) {
+  const file = path.join(CONFIG_HOME, "bob", "config.yml");
+  fs.rmSync(file, { force: true });
+  if (!agents) return;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ agents }));
+}
+
+// `missing` is true for no node modules at all, or a list of the absent ones.
 async function loadPlugin(t, { mobile = false, missing = false, live = false, enabled, editorSuggest } = {}) {
   const editorInfoField = StateField.define({ create: () => ({ file: { path: note } }), update: v => v });
   const editorLivePreviewField = StateField.define({ create: () => live, update: v => v });
@@ -38,10 +49,15 @@ async function loadPlugin(t, { mobile = false, missing = false, live = false, en
     register(modifiers, key, run) { this.keys[[...modifiers, key].join("+")] = run; }
   }
   const load = name => {
-    if (name === "obsidian") return { Platform: { isMobile: mobile }, Scope, Component, MarkdownRenderer, editorInfoField, editorLivePreviewField };
+    if (name === "obsidian") {
+      return {
+        Platform: { isMobile: mobile }, Scope, Component, MarkdownRenderer, editorInfoField, editorLivePreviewField,
+        MarkdownRenderChild: class { register() {} }, parseYaml: JSON.parse,
+      };
+    }
     if (name.startsWith("@codemirror/")) return require(name);
     loads.push(name);
-    if (missing) throw Error("Unavailable");
+    if (missing === true || (missing && missing.includes(name))) throw Error("Unavailable");
     return require(name);
   };
   new Function("require", "module", compiled)(load, pluginModule);
@@ -66,13 +82,13 @@ async function loadPlugin(t, { mobile = false, missing = false, live = false, en
   return { instance, events, views, loads, renders };
 }
 
-// Just enough DOM for the completion menu.
+// Just enough DOM for the completion menu and the recipe card.
 class FakeElement extends EventTarget {
   constructor(tag = "div") {
     super();
     Object.assign(this, {
       tag, children: [], attributes: {}, className: "", own: "", parent: null, style: {}, hidden: false,
-      scrollTop: 0, clientHeight: 160, offsetHeight: 20,
+      scrollTop: 0, clientHeight: 160, offsetHeight: 20, dataset: {}, classList: { toggle() {} },
     });
     this.ownerDocument = { createElement: name => new FakeElement(name), documentElement: { clientHeight: 800 } };
   }
@@ -93,6 +109,10 @@ class FakeElement extends EventTarget {
     return el;
   }
   createDiv(options) { return this.createEl("div", options); }
+  createSpan(options) { return this.createEl("span", options); }
+  createSvg(tag) { return this.createEl(tag); }
+  append(text) { this.createEl("text", { text }); }
+  querySelector(selector) { return this.find(selector.slice(1))[0] ?? null; }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
   remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1); }
@@ -258,4 +278,4 @@ async function open(t, payload, config = {}, { ready = true, doc = recipe(payloa
   };
 }
 
-module.exports = { loadPlugin, openEditor, open, recipe, until, fake, note };
+module.exports = { loadPlugin, openEditor, open, recipe, until, setMachines, FakeElement, fake, note };

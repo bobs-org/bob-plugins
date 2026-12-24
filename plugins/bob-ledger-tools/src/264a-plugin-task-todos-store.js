@@ -1,11 +1,13 @@
-// --- Task TODO counts for other notes ---------------------------------------
+// --- Task TODO counts and agent requests for other notes --------------------
 // `BobLedgerToolsTaskTodoStoreMixin`, installed in `310-install-methods.js`.
-// A link, a chip or a query row shows the count of a task in another note.
+// A link, a chip or a query row shows the count of a task in another note, and
+// a link's agent mark names the machine that task's `#agent` will run on.
 // The answer for a note is, in order: the text of its open editor, the scan
 // cached for the file's current revision, or unknown. Unknown shows nothing,
 // because a stale count is worse than none. A miss queues one `cachedRead`
 // per note, outside rendering; when an answer changes, the views that draw
-// counts repaint and `api.taskTodos.onChange` listeners hear about it.
+// counts repaint and `api.taskTodos.onChange` listeners hear about it. A changed
+// request repaints the agent marks alone: it is not a TODO change.
 //
 // A scan uses the contract's fixed `#task` filter and Gmail folder, so no
 // setting can change a cached answer; the marks toggle only hides it.
@@ -17,20 +19,27 @@ const TASK_TODO_STORE_KEEP_MS = 60 * 1000;
 const TASK_TODO_STORE_READS = 8;
 const TASK_TODO_STORE_EDIT_MS = 120;
 const TASK_TODO_STORE_READ_MS = 16;
+// Told the views a request, then lost track of the note. No note signs like
+// this, so the next answer repaints, even one without a request.
+const TASK_TODO_REQUESTS_LOST = "\u0000";
 
-// The answers one version of a note gives. Entries are `{ record, text }`,
-// where `text` is the task's raw source line. An ID or a line that more than
-// one place carries maps to null: it names no task. `signature` covers
-// everything a count shows, so equal signatures need no repaint. `blocks` and
-// `lines` come from the task-link marks' note model, which makes an ID
-// ambiguous here exactly when it is for a status ring.
-function taskTodoNoteIndex(records, { blocks, lines }) {
+// The answers one version of a note gives. Entries are `{ record, text,
+// request }`, where `text` is the task's raw source line and `request` its
+// `agentRequestIndex` entry, or null. An ID or a line that more than one place
+// carries maps to null: it names no task. `signature` covers everything a count
+// shows, and `requestSignature` everything a link's machine tag shows, so equal
+// signatures need no repaint. `blocks` and `lines` come from the task-link
+// marks' note model, which makes an ID ambiguous here exactly when it is for a
+// status ring.
+function taskTodoNoteIndex(records, { blocks, lines }, requests) {
   const byId = new Map();
   const byLine = new Map();
   const byText = new Map();
   const shown = [];
+  const requested = [];
   for (const record of records) {
-    const entry = Object.freeze({ record, text: lines[record.line - 1] });
+    const request = requests.get(record.line - 1) || null;
+    const entry = Object.freeze({ record, text: lines[record.line - 1], request });
     const { blockId } = record;
     byLine.set(record.line, entry);
     let named = true;
@@ -38,6 +47,7 @@ function taskTodoNoteIndex(records, { blocks, lines }) {
       const at = blocks.get(blockId);
       named = Boolean(at) && at.length === 1 && at[0] === record.line - 1;
       byId.set(blockId, named ? entry : null);
+      if (named && request) requested.push(blockId + "\n" + agentRequestKey(request));
     }
     const key = entry.text.trimEnd();
     byText.set(key, byText.has(key) ? null : entry);
@@ -46,14 +56,20 @@ function taskTodoNoteIndex(records, { blocks, lines }) {
       shown.push([blockId || key, record.count, record.armed, ...excerpts].join("\n"));
     }
   }
-  return Object.freeze({ byId, byLine, byText, signature: shown.join("\u0000") });
+  return Object.freeze({
+    byId, byLine, byText, signature: shown.join("\u0000"), requestSignature: requested.join("\n"),
+  });
 }
 
 // Null when the scan failed: no answer, rather than a wrong one.
 function taskTodoNoteForText(text, path) {
   try {
     const contents = text.replace(/\r\n?/g, "\n");
-    return taskTodoNoteIndex(taskTodosScan(contents), taskLinkMarkLiveDocModel(contents, path));
+    const model = taskTodoNoteModel(contents);
+    const requests = agentRequestsPossible(contents)
+      ? agentRequestIndex(model.texts, model.markdown)
+      : AGENT_REQUESTS_NONE;
+    return taskTodoNoteIndex(taskTodosFromModel(model), taskLinkMarkLiveDocModel(contents, path), requests);
   } catch (error) {
     return null;
   }
@@ -109,7 +125,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
 
   // --- Lookups ---------------------------------------------------------------
 
-  // The task a link or a query row names, as `{ record, text }`. Null when
+  // The task a link or a query row names, as an index entry. Null when
   // the note is unknown, and when nothing in it, or more than one thing,
   // answers to the name. A block ID never falls back to a line. A row without
   // one is found by its source text, which moves with the task; a bare line
@@ -144,8 +160,13 @@ class BobLedgerToolsTaskTodoStoreMixin {
     const note = this.taskTodoCurrentNote(path, entry) || null;
     // `told` is what the views were last told, so a later answer that differs
     // repaints them. Whoever asks now learns that the note is unknown.
-    if (!note) entry.told = null;
-    else if (entry.told === undefined) entry.told = note.signature;
+    if (!note) {
+      entry.told = null;
+      entry.toldRequests = entry.toldRequests ? TASK_TODO_REQUESTS_LOST : null;
+    } else if (entry.told === undefined) {
+      entry.told = note.signature;
+      entry.toldRequests = note.requestSignature;
+    }
     return note;
   }
 
@@ -183,7 +204,9 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (known !== undefined) return known;
     let note = null;
     try {
-      note = taskTodoNoteIndex(taskTodoRecordsForDoc(doc), this.taskLinkMarkDocModelFor(doc, path));
+      note = taskTodoNoteIndex(
+        taskTodoRecordsForDoc(doc), this.taskLinkMarkDocModelFor(doc, path), agentRequestsForDoc(doc),
+      );
     } catch (error) {
       note = null;
     }
@@ -314,10 +337,14 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (!entries) return;
     const paths = [];
     let repaint = false;
+    let repaintAgents = false;
     for (const path of this.taskTodoChanged) {
       const entry = entries.get(path);
       const note = entry && this.taskTodoCurrentNote(path, entry);
       if (!entry || note === undefined) continue;
+      const requests = note ? note.requestSignature : null;
+      if ((requests || "") !== (entry.toldRequests || "")) repaintAgents = true;
+      entry.toldRequests = requests;
       const signature = note ? note.signature : null;
       const told = entry.told;
       if (signature === told) continue;
@@ -328,6 +355,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
     }
     this.taskTodoChanged.clear();
     if (repaint) this.scheduleTaskTodoLinksRefresh();
+    if (repaintAgents) this.scheduleTaskLinkAgentMarksRefresh();
     if (!paths.length) return;
     for (const listener of Array.from(this.taskTodoListeners)) {
       try {

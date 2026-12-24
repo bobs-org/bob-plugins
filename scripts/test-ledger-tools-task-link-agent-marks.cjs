@@ -42,12 +42,24 @@ const token = (stem) => ({ pathPart: `agents/2026/${stem}`, stem });
 const facts = (state, extra = {}) => h.agentNoteFactsFromFrontmatter({ ...BASE, state, ...extra });
 
 function fakeDoc() {
-  return { createElement: () => ({
-    attrs: {}, textContent: "unset",
+  const doc = { createElement: () => ({
+    attrs: {}, textContent: "unset", childNodes: [], ownerDocument: doc,
+    getAttribute(name) { return this.attrs[name] ?? null; },
     setAttribute(name, value) { this.attrs[name] = String(value); },
     removeAttribute(name) { delete this.attrs[name]; },
+    appendChild(child) { this.childNodes.push(child); return child; },
+    removeChild(child) { this.childNodes = this.childNodes.filter((node) => node !== child); return child; },
   }) };
+  return doc;
 }
+
+const MACHINES = {
+  machines: [{ name: "athena", label: "home", color: "blue" }, { name: "apollo", label: "server", color: "orange" }],
+  defaultName: "athena", invalid: false,
+};
+const requestFor = (opener, mark = " ") => h.agentRequestsForText(
+  `- [${mark}] #task Fix #agent ^fix\n\t${opener}\n\t#plan\n\t\`\`\``,
+).requests.get(0);
 
 function resolver({ cache, tasks = [], duplicates = [] } = {}) {
   const plugin = Object.create(LedgerToolsPlugin.prototype);
@@ -156,6 +168,62 @@ test("host has the approved accessible semantics and paints in place", () => {
   assert.equal(widget.eq(new h.TaskLinkAgentMarkWidget({ ...model, armed: false })), false);
 });
 
+test("a request without an active agent is a machine alone; an active agent keeps its own machine", () => {
+  const mark = (request, agents = [], machines = MACHINES) => h.taskLinkAgentMarkModel({ agents, request, machines, now: NOW });
+  const requested = mark(requestFor("```sase @apollo"));
+  assert.deepEqual({ ...requested, key: null, machine: { ...requested.machine } }, {
+    pip: null, tone: "requested", state: "requested", agent: null, more: 0, armed: false, key: null,
+    tooltip: "Armed for SASE dispatch · will run on apollo",
+    machine: { name: "apollo", kind: "named", color: "orange" },
+  });
+  assert.equal(mark(requestFor("```sase", "?")).tooltip,
+    "Armed for SASE dispatch · will run on athena (default machine) once unblocked");
+  assert.equal(mark(requestFor("```sase @zeus")).tooltip,
+    'Armed for SASE dispatch · unknown machine "zeus" · fix the name on the sase block');
+  for (const none of [mark(null), mark(requestFor("```sase @")), mark(requestFor("```sase @apollo"), [], null)]) {
+    assert.equal(none, null);
+  }
+
+  const on = (name) => h.agentFactsWithMachine(facts("running", { origin: "dispatch", dispatch_host: name }), MACHINES);
+  const running = mark(requestFor("```sase @apollo"), [{ token: token("k3"), facts: on("athena") }]);
+  assert.deepEqual([running.state, running.pip, running.machine.name], ["running", "dot", "athena"]);
+  assert.deepEqual(running.tooltip.split("\n").slice(1), ["Armed again · will run on apollo", "Click to open the Agent Card"]);
+  const alone = mark(null, [{ token: token("k3"), facts: on("athena") }]);
+  assert.doesNotMatch(alone.tooltip, /Armed again/);
+  const two = mark(null, [{ token: token("a"), facts: on("athena") }, { token: token("b"), facts: on("apollo") }]);
+  assert.deepEqual([two.agent.stem, two.machine.name], ["b", "apollo"], "the tag follows the winning agent");
+
+  const recolored = { ...MACHINES, machines: MACHINES.machines.map((machine) => ({ ...machine, color: "green" })) };
+  const keys = [requested, mark(requestFor("```sase @athena")), mark(requestFor("```sase")),
+    mark(requestFor("```sase @apollo"), [], recolored), running, alone].map(({ key }) => key);
+  assert.equal(new Set(keys).size, keys.length, "name, kind, color and state all repaint");
+});
+
+test("one host moves between a request and a run without leftovers", () => {
+  const on = (machine) => h.taskLinkAgentMarkModel({
+    agents: [{ token: token("k3"), facts: h.agentFactsWithMachine(facts("running", { host: machine }), MACHINES) }], now: NOW,
+  });
+  const requested = h.taskLinkAgentMarkModel({ request: requestFor("```sase @apollo"), machines: MACHINES, now: NOW });
+  const host = h.buildTaskLinkAgentMarkElement(fakeDoc(), requested);
+  const seen = () => [host.attrs["data-bob-agent-state"], host.attrs["data-bob-agent-pip"], host.attrs.role,
+    host.attrs.tabindex, ...host.childNodes.map((tag) => tag.attrs["data-bob-agent-machine"])];
+  assert.deepEqual(seen(), ["requested", undefined, "img", undefined, "apollo"]);
+  assert.equal(host.textContent, "", "nothing to copy");
+  const [tag] = host.childNodes;
+  assert.ok(h.paintTaskLinkAgentMarkElement(host, on("athena")));
+  assert.deepEqual(seen(), ["running", "dot", "button", "0", "athena"]);
+  assert.equal(host.childNodes[0], tag);
+  assert.ok(h.paintTaskLinkAgentMarkElement(host, on("a-laptop")));
+  assert.deepEqual(seen(), ["running", "dot", "button", "0"]);
+  assert.ok(h.paintTaskLinkAgentMarkElement(host, requested));
+  assert.deepEqual(seen(), ["requested", undefined, "img", undefined, "apollo"]);
+
+  for (const broken of [{ ...requested, machine: null }, { ...on("athena"), pip: null }, null]) {
+    assert.equal(h.buildTaskLinkAgentMarkElement(fakeDoc(), broken), null);
+    assert.equal(h.paintTaskLinkAgentMarkElement(host, broken), false);
+  }
+});
+
 test("TR1–TR16: enriched resolver preserves task verdicts and returns target-line agent links", () => {
   const cache = {
     blocks: { fix: { id: "^fix", position: { start: { line: 3 } } } },
@@ -251,10 +319,11 @@ test("CSS declares quiet masks, agent-chip gate, forced colors, and reduced moti
   const section = css.slice(css.indexOf("/* Task-link agent marks"), css.indexOf("/* Agent chips"));
   for (const text of ["--bob-task-link-agent-glyph", "--bob-task-link-agent-pip-dashed", "body:not(.bob-agent-chips)",
     "forced-colors: active", "prefers-reduced-motion: reduce", "cursor: pointer", "CanvasText",
-    "width: 1.25em", "height: 1em",
+    "width: 1.25em", "height: 1em", "contain: layout",
     "color-mix(in srgb, var(--bob-task-link-agent-asks-color, var(--text-accent)) 14%, transparent)"]) {
     assert.ok(section.includes(text), `CSS includes ${text}`);
   }
+  assert.ok(css.includes('.bob-agent-machine-tag::before {\n  content: "@" attr(data-bob-agent-machine);\n}'));
   assert.ok(section.includes('.bob-task-link-agent[data-bob-agent-tone="asks"]'), "asks host has a quiet capsule");
 });
 

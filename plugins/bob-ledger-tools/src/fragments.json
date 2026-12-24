@@ -56,6 +56,7 @@
   "137-progress-marks.js",
   "137-ledger-type-marks.js",
   "138-task-tag-marks.js",
+  "138c-agent-requests.js",
   "138b-chapter-task-marks.js",
   "138-checklist-task-marks.js",
   "138-prj-hide-marks.js",

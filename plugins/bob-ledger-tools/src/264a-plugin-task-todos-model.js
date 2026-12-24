@@ -271,17 +271,19 @@ function taskTodoCollect(note, records) {
   }
 }
 
+// What a scan reads: the note model, or only its lines and Markdown index when
+// there is nothing to count and the tasks themselves are all that is wanted.
+function taskTodoNoteModel(contents, options) {
+  if (contents.includes(TASK_TODO_WORD)) return taskAnatomyNoteModel(contents, options);
+  const texts = contents.split(/\r\n?|\n/);
+  return { texts, markdown: taskMarkdownIndex(texts, taskAnatomyOptions(options).globalFilter) };
+}
+
 // The records of a whole note, or null when the scan failed.
 function taskTodosScan(contents, options) {
   try {
     if (typeof contents !== "string") return null;
-    if (!contents.includes(TASK_TODO_WORD)) {
-      // Nothing to count: only the tasks themselves are wanted.
-      const texts = contents.split(/\r\n?|\n/);
-      const { globalFilter } = taskAnatomyOptions(options);
-      return taskTodosFromModel({ texts, markdown: taskMarkdownIndex(texts, globalFilter) });
-    }
-    return taskTodosFromModel(taskAnatomyNoteModel(contents, options));
+    return taskTodosFromModel(taskTodoNoteModel(contents, options));
   } catch (error) {
     return null;
   }
@@ -313,13 +315,14 @@ function taskTodoDocText(doc) {
 }
 
 // Every task's record for one CodeMirror document, or null when the scan
-// failed. Shares the anatomy marks' note model.
+// failed. Shares the note model that the anatomy marks and agent requests read.
 function taskTodoRecordsForDoc(doc) {
   if (TASK_TODOS_DOC_RECORDS.has(doc)) return TASK_TODOS_DOC_RECORDS.get(doc);
   let records = null;
   try {
     const text = taskTodoDocText(doc);
-    const note = text.includes(TASK_TODO_WORD) ? taskAnatomyNoteModelForDoc(doc) : null;
+    const shared = text.includes(TASK_TODO_WORD) || agentRequestsPossible(text);
+    const note = shared ? taskAnatomyNoteModelForDoc(doc) : null;
     records = note ? taskTodosFromModel(note) : taskTodosScan(text);
   } catch (error) {
     records = null;

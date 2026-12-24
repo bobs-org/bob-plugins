@@ -310,8 +310,8 @@ function planTaskLaneBatch(content, session, options = {}) {
 // Build the lane Notice. Budget suffixes come from the ledger-tools api v2
 // read before the write, adjusted by the number of tasks that changed,
 // because the Tasks cache lags behind the write. They are omitted when the
-// api is unavailable. Over-cap counts gain a red dot plus the weekly-review
-// hint.
+// api is unavailable, and REVIEW shows only when one of its tasks moved.
+// Over-cap counts gain a red dot plus the lane's hint.
 function buildLaneToggleNotice(details = {}) {
   const mode = details.mode === "release" ? "release" : "commit";
   const changed = Math.max(
@@ -335,76 +335,34 @@ function buildLaneToggleNotice(details = {}) {
   if (blocked > 0) {
     text += ` · ${blocked} Blocked skipped — Blocked is derived`;
   }
-  const budgets = details.laneBudgets || null;
-  const parts = [];
-  if (
-    budgets &&
-    budgets.next &&
-    Number.isFinite(Math.floor(Number(budgets.next.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.next.cap)))
-  ) {
-    const delta =
-      mode === "release"
-        ? -Math.max(
-            0,
-            Math.floor(numericOrDefault(details.releasedNextCount, changed)),
-          )
-        : changed;
-    void delta;
-    const nextAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.next.count)) +
-        (mode === "release"
-          ? -Math.floor(numericOrDefault(details.releasedNextCount, 0))
-          : changed),
-    );
-    const nextCap = Math.floor(Number(budgets.next.cap));
-    parts.push(`NEXT ${nextAfter}/${nextCap}`);
-    if (nextAfter > nextCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  if (
-    budgets &&
-    budgets.pending &&
-    Number.isFinite(Math.floor(Number(budgets.pending.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.pending.cap)))
-  ) {
-    const pendingAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.pending.count)) +
-        (mode === "release"
-          ? -Math.floor(numericOrDefault(details.releasedPendingCount, 0))
-          : 0),
-    );
-    const pendingCap = Math.floor(Number(budgets.pending.cap));
-    parts.push(`PENDING ${pendingAfter}/${pendingCap}`);
-    if (pendingAfter > pendingCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  // Deduplicate the prune hint when both lanes are over.
-  const deduped = [];
-  let hintSeen = false;
-  for (const part of parts) {
-    if (part.includes("prune at the weekly review")) {
-      if (hintSeen) {
-        continue;
-      }
-      hintSeen = true;
-    }
-    deduped.push(part);
-  }
-  if (deduped.length > 0) {
-    text += ` · ${deduped.join(" · ")}`;
-  }
-  return text;
+  const budgets = details.laneBudgets || {};
+  const released = (value) =>
+    mode === "release" ? Math.floor(numericOrDefault(value, 0)) : 0;
+  const releasedReview = released(details.releasedReviewCount);
+  return text + laneBudgetSuffix([
+    {
+      label: "NEXT",
+      budget: budgets.next,
+      delta: mode === "release" ? -released(details.releasedNextCount) : changed,
+      hint: LANE_PRUNE_HINT,
+    },
+    ...reviewLaneSuffixEntry(budgets, releasedReview, -releasedReview),
+    {
+      label: "PENDING",
+      budget: budgets.pending,
+      delta: -released(details.releasedPendingCount),
+      hint: LANE_PRUNE_HINT,
+    },
+  ]);
 }
 
 // Read the ledger-tools lane budgets for the Notice, or null when the api
 // is missing, older than v2, or unusable. Never throws and never awaits:
-// callers read synchronously before the write.
-function readLaneBudgets(app) {
+// callers read synchronously before the write. When ledger-tools has the REVIEW
+// lane, `review` holds its budget (null while it is unavailable) and
+// `reviewTargets` the `targets` in it, read in the same moment so the counts and
+// the moves agree. `path` is the note for targets that do not carry their own.
+function readLaneBudgets(app, targets = [], path = "") {
   try {
     const plugins = app && app.plugins && app.plugins.plugins;
     const holder = plugins && plugins["bob-ledger-tools"];
@@ -445,7 +403,18 @@ function readLaneBudgets(app) {
     if (!cleanNext && !cleanPending) {
       return null;
     }
-    return Object.freeze({ next: cleanNext, pending: cleanPending });
+    const isInReview = getLedgerIsInReview(app);
+    if (!isInReview) {
+      return Object.freeze({ next: cleanNext, pending: cleanPending });
+    }
+    const review =
+      typeof api.reviewBudget === "function" ? api.reviewBudget() : null;
+    return Object.freeze({
+      next: cleanNext,
+      pending: cleanPending,
+      review: review && review.count !== null ? clean(review) : null,
+      reviewTargets: readReviewLaneTargets(isInReview, targets, path),
+    });
   } catch (error) {
     return null;
   }

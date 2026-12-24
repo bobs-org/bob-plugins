@@ -3622,6 +3622,14 @@
   );
 }
 
+/* The REVIEW badge's blue. The tint sets it apart from READY, which is also
+   blue unless the vault picks another color for it. */
+.bob-task-card-chip.is-lane-review {
+  color: var(--color-blue);
+  background: color-mix(in srgb, var(--color-blue) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-blue) 45%, transparent);
+}
+
 .bob-task-card-chip.is-lane-ready {
   color: var(--task-status-todo, var(--color-blue));
   border-color: color-mix(

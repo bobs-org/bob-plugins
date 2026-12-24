@@ -37,7 +37,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       new Notice("Current note changed; no tasks were updated");
       return false;
     }
-    const laneBudgets = readLaneBudgets(this.app);
+    const laneBudgets = readLaneBudgets(this.app, resolution.targets);
     let groups = groupLinkPickerTargetsByNote(resolution.targets);
     if (groups.length === 0) {
       new Notice("Could not update task; no tasks were updated");
@@ -200,8 +200,6 @@ class BobNavigationHotkeysLaneReviewMixin {
     let changedTaskCount = 0;
     let workLogWrittenCount = 0;
     let blockedSkipped = 0;
-    let releasedNextCount = 0;
-    let releasedPendingCount = 0;
     let mode = "commit";
     for (const { plan } of planned) {
       changedTaskCount += plan.changedTaskCount;
@@ -209,13 +207,6 @@ class BobNavigationHotkeysLaneReviewMixin {
       blockedSkipped += plan.blockedSkipped;
       if (plan.mode === "release") {
         mode = "release";
-      }
-      for (const entry of plan.released || []) {
-        if (entry.fromStatus === "*") {
-          releasedNextCount += 1;
-        } else if (entry.fromStatus === "/") {
-          releasedPendingCount += 1;
-        }
       }
     }
     if (summary && workLogWrittenCount > 0) {
@@ -235,8 +226,10 @@ class BobNavigationHotkeysLaneReviewMixin {
         changedTaskCount,
         blockedSkipped,
         unlinkedFromToday: removedPomodoroLinkCount,
-        releasedNextCount,
-        releasedPendingCount,
+        ...countReleasedLanes(
+          planned.map(({ group, plan }) => ({ path: group.path, plan })),
+          laneBudgets,
+        ),
         laneBudgets,
       }),
     );

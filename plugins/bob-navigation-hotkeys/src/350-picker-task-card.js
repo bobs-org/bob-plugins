@@ -80,6 +80,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       random: this.priorityRandom,
       freshnessApi: this.getTaskCardFreshnessApi(),
       blockMarks: getLedgerBlockMarksApi(this.app),
+      isInReview: getLedgerIsInReview(this.app),
       frozenRecommendation: this.getTaskCardFrozenRecommendation(),
       selectedRowId: this.taskCardSelectedRowId,
       taskCache,

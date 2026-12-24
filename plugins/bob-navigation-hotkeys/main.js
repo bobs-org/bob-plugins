@@ -61379,6 +61379,121 @@ async function navGroupsAfterPrompt(groups, readNote) {
   }
   return out;
 }
+// ---- src/229-review-lane.js ----
+// --- REVIEW lane in notices and on the Task Card -----------------------------
+// A `[/]` task whose linked agent waits on Bryan is in REVIEW, and every other
+// `[/]` task is PENDING. Bob Ledger Tools owns that rule (`api.isInReview`);
+// this file only asks. Without it, or with an older ledger-tools, every `[/]`
+// task is PENDING. Every function is synchronous and never throws.
+const LANE_PRUNE_HINT = "prune at the weekly review";
+const LANE_REVIEW_HINT = "walk them with ]a";
+
+// `(rawLine, path) => boolean`, or null when ledger-tools cannot say. It asks
+// about the line as `[/]`, so a task about to start gets the lane it lands in.
+function getLedgerIsInReview(app) {
+  try {
+    const plugins = app && app.plugins && app.plugins.plugins;
+    const holder = plugins && plugins["bob-ledger-tools"];
+    const api = holder && holder.api;
+    if (!api || typeof api.isInReview !== "function") {
+      return null;
+    }
+    return (rawLine, path) => {
+      try {
+        const originalMarkdown = replaceObsidianTaskCheckboxStatus(rawLine, "/");
+        return api.isInReview({ originalMarkdown, path }) === true;
+      } catch (error) {
+        return false;
+      }
+    };
+  } catch (error) {
+    return null;
+  }
+}
+
+function reviewLaneTargetKey(path, line) {
+  return `${path || ""}::${line}`;
+}
+
+// The targets whose `[/]` line is, or would be, in REVIEW. `path` is the note
+// for targets that do not carry their own.
+function readReviewLaneTargets(isInReview, targets, path) {
+  const keys = new Set();
+  for (const target of Array.isArray(targets) ? targets : []) {
+    const rawLine = String((target && target.rawLine) || "");
+    const status = getObsidianTaskCheckboxStatus(rawLine);
+    if (status !== "/" && status !== "*") {
+      continue;
+    }
+    const notePath = String(target.path || path || "");
+    if (isInReview(rawLine, notePath)) {
+      keys.add(reviewLaneTargetKey(notePath, target.line));
+    }
+  }
+  return keys;
+}
+
+// How many of one note's lane moves left or entered REVIEW. `laneBudgets` must
+// come from a `readLaneBudgets` call that was given the same targets.
+function countReviewLaneMoves(laneBudgets, path, moves) {
+  const keys = laneBudgets && laneBudgets.reviewTargets;
+  if (!(keys instanceof Set) || !Array.isArray(moves)) {
+    return 0;
+  }
+  return moves.filter(
+    (move) =>
+      (move.fromStatus === "/" || move.toStatus === "/") &&
+      keys.has(reviewLaneTargetKey(path, move.line)),
+  ).length;
+}
+
+// The released tasks of every planned note, counted by the lane each one left.
+function countReleasedLanes(planned, laneBudgets) {
+  let releasedNextCount = 0;
+  let releasedPendingCount = 0;
+  let releasedReviewCount = 0;
+  for (const { path, plan } of planned) {
+    const released = plan.released || [];
+    const inProgress = released.filter((entry) => entry.fromStatus === "/").length;
+    const review = countReviewLaneMoves(laneBudgets, path, released);
+    releasedNextCount += released.filter((entry) => entry.fromStatus === "*").length;
+    releasedReviewCount += review;
+    releasedPendingCount += inProgress - review;
+  }
+  return { releasedNextCount, releasedPendingCount, releasedReviewCount };
+}
+
+// ` · LANE after/cap` for each lane with a budget, in the order given, plus a
+// red dot and one copy of the lane's hint when it ends over its cap.
+function laneBudgetSuffix(lanes) {
+  const parts = [];
+  const hints = new Set();
+  for (const { label, budget, delta, hint } of lanes) {
+    if (!budget) {
+      continue;
+    }
+    const count = Math.floor(Number(budget.count));
+    const cap = Math.floor(Number(budget.cap));
+    if (!Number.isFinite(count) || !Number.isFinite(cap)) {
+      continue;
+    }
+    const after = Math.max(0, count + delta);
+    parts.push(`${label} ${after}/${cap}`);
+    if (after > cap && !hints.has(hint)) {
+      hints.add(hint);
+      parts.push(`🔴 · ${hint}`);
+    }
+  }
+  return parts.length > 0 ? ` · ${parts.join(" · ")}` : "";
+}
+
+// The REVIEW entry for `laneBudgetSuffix`, or nothing when none of its tasks
+// moved.
+function reviewLaneSuffixEntry(laneBudgets, moved, delta) {
+  return moved > 0
+    ? [{ label: "REVIEW", budget: laneBudgets && laneBudgets.review, delta, hint: LANE_REVIEW_HINT }]
+    : [];
+}
 // ---- src/230-schedule-review.js ----
 function planScheduleReview(options = {}) {
   const dateItem = options.dateItem || null;
@@ -61692,8 +61807,8 @@ function planTaskLaneBatch(content, session, options = {}) {
 // Build the lane Notice. Budget suffixes come from the ledger-tools api v2
 // read before the write, adjusted by the number of tasks that changed,
 // because the Tasks cache lags behind the write. They are omitted when the
-// api is unavailable. Over-cap counts gain a red dot plus the weekly-review
-// hint.
+// api is unavailable, and REVIEW shows only when one of its tasks moved.
+// Over-cap counts gain a red dot plus the lane's hint.
 function buildLaneToggleNotice(details = {}) {
   const mode = details.mode === "release" ? "release" : "commit";
   const changed = Math.max(
@@ -61717,76 +61832,34 @@ function buildLaneToggleNotice(details = {}) {
   if (blocked > 0) {
     text += ` · ${blocked} Blocked skipped — Blocked is derived`;
   }
-  const budgets = details.laneBudgets || null;
-  const parts = [];
-  if (
-    budgets &&
-    budgets.next &&
-    Number.isFinite(Math.floor(Number(budgets.next.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.next.cap)))
-  ) {
-    const delta =
-      mode === "release"
-        ? -Math.max(
-            0,
-            Math.floor(numericOrDefault(details.releasedNextCount, changed)),
-          )
-        : changed;
-    void delta;
-    const nextAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.next.count)) +
-        (mode === "release"
-          ? -Math.floor(numericOrDefault(details.releasedNextCount, 0))
-          : changed),
-    );
-    const nextCap = Math.floor(Number(budgets.next.cap));
-    parts.push(`NEXT ${nextAfter}/${nextCap}`);
-    if (nextAfter > nextCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  if (
-    budgets &&
-    budgets.pending &&
-    Number.isFinite(Math.floor(Number(budgets.pending.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.pending.cap)))
-  ) {
-    const pendingAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.pending.count)) +
-        (mode === "release"
-          ? -Math.floor(numericOrDefault(details.releasedPendingCount, 0))
-          : 0),
-    );
-    const pendingCap = Math.floor(Number(budgets.pending.cap));
-    parts.push(`PENDING ${pendingAfter}/${pendingCap}`);
-    if (pendingAfter > pendingCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  // Deduplicate the prune hint when both lanes are over.
-  const deduped = [];
-  let hintSeen = false;
-  for (const part of parts) {
-    if (part.includes("prune at the weekly review")) {
-      if (hintSeen) {
-        continue;
-      }
-      hintSeen = true;
-    }
-    deduped.push(part);
-  }
-  if (deduped.length > 0) {
-    text += ` · ${deduped.join(" · ")}`;
-  }
-  return text;
+  const budgets = details.laneBudgets || {};
+  const released = (value) =>
+    mode === "release" ? Math.floor(numericOrDefault(value, 0)) : 0;
+  const releasedReview = released(details.releasedReviewCount);
+  return text + laneBudgetSuffix([
+    {
+      label: "NEXT",
+      budget: budgets.next,
+      delta: mode === "release" ? -released(details.releasedNextCount) : changed,
+      hint: LANE_PRUNE_HINT,
+    },
+    ...reviewLaneSuffixEntry(budgets, releasedReview, -releasedReview),
+    {
+      label: "PENDING",
+      budget: budgets.pending,
+      delta: -released(details.releasedPendingCount),
+      hint: LANE_PRUNE_HINT,
+    },
+  ]);
 }
 
 // Read the ledger-tools lane budgets for the Notice, or null when the api
 // is missing, older than v2, or unusable. Never throws and never awaits:
-// callers read synchronously before the write.
-function readLaneBudgets(app) {
+// callers read synchronously before the write. When ledger-tools has the REVIEW
+// lane, `review` holds its budget (null while it is unavailable) and
+// `reviewTargets` the `targets` in it, read in the same moment so the counts and
+// the moves agree. `path` is the note for targets that do not carry their own.
+function readLaneBudgets(app, targets = [], path = "") {
   try {
     const plugins = app && app.plugins && app.plugins.plugins;
     const holder = plugins && plugins["bob-ledger-tools"];
@@ -61827,7 +61900,18 @@ function readLaneBudgets(app) {
     if (!cleanNext && !cleanPending) {
       return null;
     }
-    return Object.freeze({ next: cleanNext, pending: cleanPending });
+    const isInReview = getLedgerIsInReview(app);
+    if (!isInReview) {
+      return Object.freeze({ next: cleanNext, pending: cleanPending });
+    }
+    const review =
+      typeof api.reviewBudget === "function" ? api.reviewBudget() : null;
+    return Object.freeze({
+      next: cleanNext,
+      pending: cleanPending,
+      review: review && review.count !== null ? clean(review) : null,
+      reviewTargets: readReviewLaneTargets(isInReview, targets, path),
+    });
   } catch (error) {
     return null;
   }
@@ -64375,6 +64459,8 @@ function planTaskLinkLaneBatch(content, session, options = {}) {
 // and `→ Next · <task|N tasks>` with `· logged` suffixes, skip counts, and
 // PENDING/NEXT budget suffixes from `readLaneBudgets` adjusted by the moved
 // count for both lanes (over-cap lanes gain Alt+N's 🔴 weekly-review hint).
+// `reviewMoveCount` of the moved tasks left or entered REVIEW instead of
+// PENDING; REVIEW shows only when it is above 0.
 function buildTaskLinkLaneNotice(details = {}) {
   const mode = details.mode === "pause" ? "pause" : "start";
   const changed = Math.max(
@@ -64420,58 +64506,24 @@ function buildTaskLinkLaneNotice(details = {}) {
   if (closed > 0) {
     text += ` · ${closed} already closed`;
   }
-  const budgets = details.laneBudgets || null;
-  const parts = [];
-  if (
-    budgets &&
-    budgets.pending &&
-    Number.isFinite(Math.floor(Number(budgets.pending.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.pending.cap)))
-  ) {
-    const pendingAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.pending.count)) +
-        (mode === "start" ? changed : -changed),
-    );
-    const pendingCap = Math.floor(Number(budgets.pending.cap));
-    parts.push(`PENDING ${pendingAfter}/${pendingCap}`);
-    if (pendingAfter > pendingCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  if (
-    budgets &&
-    budgets.next &&
-    Number.isFinite(Math.floor(Number(budgets.next.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.next.cap)))
-  ) {
-    const nextAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.next.count)) +
-        (mode === "start" ? -changed : changed),
-    );
-    const nextCap = Math.floor(Number(budgets.next.cap));
-    parts.push(`NEXT ${nextAfter}/${nextCap}`);
-    if (nextAfter > nextCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  // Deduplicate the prune hint when both lanes are over.
-  const deduped = [];
-  let hintSeen = false;
-  for (const part of parts) {
-    if (part.includes("prune at the weekly review")) {
-      if (hintSeen) {
-        continue;
-      }
-      hintSeen = true;
-    }
-    deduped.push(part);
-  }
-  if (deduped.length > 0) {
-    text += ` · ${deduped.join(" · ")}`;
-  }
-  return text;
+  const budgets = details.laneBudgets || {};
+  const review = Math.floor(numericOrDefault(details.reviewMoveCount, 0));
+  const direction = mode === "start" ? 1 : -1;
+  return text + laneBudgetSuffix([
+    ...reviewLaneSuffixEntry(budgets, review, direction * review),
+    {
+      label: "PENDING",
+      budget: budgets.pending,
+      delta: direction * (changed - review),
+      hint: LANE_PRUNE_HINT,
+    },
+    {
+      label: "NEXT",
+      budget: budgets.next,
+      delta: -direction * changed,
+      hint: LANE_PRUNE_HINT,
+    },
+  ]);
 }
 
 // Pure state for the Move to Next prompt: normalized summary, the Work Log
@@ -82064,6 +82116,7 @@ function planTaskCard(context = {}) {
     filePath: context.filePath || "",
     blockMarks: context.blockMarks || null,
     chainLast: context.chainLast || null,
+    isInReview: context.isInReview || null,
     schedule: scheduleProjection,
     priorityStrip,
     mixedMetadata: frozenMixedMetadata,
@@ -82134,14 +82187,15 @@ function planTaskCard(context = {}) {
   });
 }
 
-function getTaskCardLaneChipLabel(status) {
+// `inReview` is for a `[/]` task whose agent waits on Bryan.
+function getTaskCardLaneChipLabel(status, inReview = false) {
   switch (String(status ?? "")) {
     case " ":
       return "READY";
     case "*":
       return "NEXT";
     case "/":
-      return "PENDING";
+      return inReview ? "REVIEW" : "PENDING";
     case "?":
       return "BLOCKED";
     default:
@@ -87364,19 +87418,23 @@ function buildTaskCardHeader(details = {}) {
   const fullTitle = lineText ? cleanTaskDisplayText(lineText) : "";
   const filePath = String(details.filePath || "");
   const note = getVaultPathBasenameWithoutExtension(filePath);
-  const statusFromTargets = Array.isArray(session.targets)
-    ? session.targets.map((target) =>
-        getObsidianTaskCheckboxStatus((target && target.rawLine) || ""),
-      )
+  const labelsFromTargets = Array.isArray(session.targets)
+    ? session.targets.map((target) => {
+        const rawLine = String((target && target.rawLine) || "");
+        const status = getObsidianTaskCheckboxStatus(rawLine);
+        const inReview =
+          status === "/" &&
+          typeof details.isInReview === "function" &&
+          details.isInReview(rawLine, String(target.path || filePath)) === true;
+        return getTaskCardLaneChipLabel(status, inReview);
+      })
     : [];
-  const statuses = Array.isArray(session.statuses) && session.statuses.length > 0
-    ? session.statuses
-    : statusFromTargets.length > 0
-      ? statusFromTargets
-      : [session.currentStatus];
-  const laneLabels = Array.from(
-    new Set(statuses.map(getTaskCardLaneChipLabel).filter(Boolean)),
-  );
+  const statusLabels = Array.isArray(session.statuses) && session.statuses.length > 0
+    ? session.statuses.map((status) => getTaskCardLaneChipLabel(status))
+    : labelsFromTargets.length > 0
+      ? labelsFromTargets
+      : [getTaskCardLaneChipLabel(session.currentStatus)];
+  const laneLabels = Array.from(new Set(statusLabels.filter(Boolean)));
   const lane =
     laneLabels.length === 0
       ? null
@@ -88477,7 +88535,9 @@ function renderTaskCardView(container, model, options = {}) {
               ? " is-lane-ready"
               : text === "BLOCKED"
                 ? " is-lane-blocked"
-                : "";
+                : text === "REVIEW"
+                  ? " is-lane-review"
+                  : "";
       const dateTone =
         headerModel.schedule &&
         headerModel.schedule.overdue &&
@@ -89256,6 +89316,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       random: this.priorityRandom,
       freshnessApi: this.getTaskCardFreshnessApi(),
       blockMarks: getLedgerBlockMarksApi(this.app),
+      isInReview: getLedgerIsInReview(this.app),
       frozenRecommendation: this.getTaskCardFrozenRecommendation(),
       selectedRowId: this.taskCardSelectedRowId,
       taskCache,
@@ -120407,7 +120468,7 @@ class BobNavigationHotkeysLinkCommitLaneMixin {
     const activeView = this.getActiveMarkdownView();
     const filePath =
       activeView && activeView.file ? activeView.file.path : null;
-    const laneBudgets = readLaneBudgets(this.app);
+    const laneBudgets = readLaneBudgets(this.app, session.targets, filePath);
     // Decide commit vs release from statuses before any prompt.
     const probe = planTaskLaneBatch(content, session, {});
     if (!probe.valid) {
@@ -120603,19 +120664,12 @@ class BobNavigationHotkeysLinkCommitLaneMixin {
     if (pomodoroPruneFailed) {
       new Notice("Lane updated; Pomodoro links not removed");
     }
-    const releasedNextCount = plan.released.filter(
-      (entry) => entry.fromStatus === "*",
-    ).length;
-    const releasedPendingCount = plan.released.filter(
-      (entry) => entry.fromStatus === "/",
-    ).length;
     const laneNoticeText = buildLaneToggleNotice({
       mode: plan.mode,
       changedTaskCount: plan.changedTaskCount,
       blockedSkipped: plan.blockedSkipped,
       unlinkedFromToday: removedPomodoroLinkCount,
-      releasedNextCount,
-      releasedPendingCount,
+      ...countReleasedLanes([{ path: filePath, plan }], laneBudgets),
       laneBudgets,
     });
     const sourceLines = String(content || "").split(/\r?\n/);
@@ -120897,7 +120951,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       new Notice("Current note changed; no tasks were updated");
       return false;
     }
-    const laneBudgets = readLaneBudgets(this.app);
+    const laneBudgets = readLaneBudgets(this.app, resolution.targets);
     let groups = groupLinkPickerTargetsByNote(resolution.targets);
     if (groups.length === 0) {
       new Notice("Could not update task; no tasks were updated");
@@ -121060,8 +121114,6 @@ class BobNavigationHotkeysLaneReviewMixin {
     let changedTaskCount = 0;
     let workLogWrittenCount = 0;
     let blockedSkipped = 0;
-    let releasedNextCount = 0;
-    let releasedPendingCount = 0;
     let mode = "commit";
     for (const { plan } of planned) {
       changedTaskCount += plan.changedTaskCount;
@@ -121069,13 +121121,6 @@ class BobNavigationHotkeysLaneReviewMixin {
       blockedSkipped += plan.blockedSkipped;
       if (plan.mode === "release") {
         mode = "release";
-      }
-      for (const entry of plan.released || []) {
-        if (entry.fromStatus === "*") {
-          releasedNextCount += 1;
-        } else if (entry.fromStatus === "/") {
-          releasedPendingCount += 1;
-        }
       }
     }
     if (summary && workLogWrittenCount > 0) {
@@ -121095,8 +121140,10 @@ class BobNavigationHotkeysLaneReviewMixin {
         changedTaskCount,
         blockedSkipped,
         unlinkedFromToday: removedPomodoroLinkCount,
-        releasedNextCount,
-        releasedPendingCount,
+        ...countReleasedLanes(
+          planned.map(({ group, plan }) => ({ path: group.path, plan })),
+          laneBudgets,
+        ),
         laneBudgets,
       }),
     );
@@ -121906,7 +121953,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
           taskLinkLaneRefusalFor(firstStatus),
         );
       }
-      const laneBudgets = readLaneBudgets(this.app);
+      const laneBudgets = readLaneBudgets(this.app, resolution.targets);
       let summary = "";
       if (mode === "pause") {
         const pausable = resolution.targets.filter(
@@ -121978,6 +122025,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
         return fail("stale", "A linked note changed; no tasks were updated");
       }
       let changed = 0;
+      let reviewMoveCount = 0;
       let workLogWrittenCount = 0;
       let readySkipped = 0;
       let blockedSkipped = 0;
@@ -121993,6 +122041,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
       }
       for (const { group, plan } of planned) {
         changed += plan.moved.length;
+        reviewMoveCount += countReviewLaneMoves(laneBudgets, group.path, plan.moved);
         workLogWrittenCount += plan.workLogWrittenCount;
         readySkipped += plan.readySkipped;
         blockedSkipped += plan.blockedSkipped;
@@ -122027,6 +122076,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
           readySkipped,
           blockedSkipped,
           closedSkipped,
+          reviewMoveCount,
           laneBudgets,
         }),
       );
@@ -131316,7 +131366,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         new Notice("Could not update task; no tasks were updated");
         return false;
       }
-      const laneBudgets = readLaneBudgets(this.app);
+      const laneBudgets = readLaneBudgets(this.app, resolved);
       const groups = await this.linkSessionGroups(resolved);
       const planned = [];
       for (const group of groups) {
@@ -131391,21 +131441,12 @@ class BobNavigationHotkeysDecayCancelMixin {
       }
       let changedTaskCount = 0;
       let blockedSkipped = 0;
-      let releasedNextCount = 0;
-      let releasedPendingCount = 0;
       let mode = "commit";
       for (const { plan } of planned) {
         changedTaskCount += plan.changedTaskCount;
         blockedSkipped += plan.blockedSkipped;
         if (plan.mode === "release") {
           mode = "release";
-        }
-        for (const entry of plan.released || []) {
-          if (entry.fromStatus === "*") {
-            releasedNextCount += 1;
-          } else if (entry.fromStatus === "/") {
-            releasedPendingCount += 1;
-          }
         }
       }
       const removedPomodoroLinkCount =
@@ -131420,8 +131461,10 @@ class BobNavigationHotkeysDecayCancelMixin {
           changedTaskCount,
           blockedSkipped,
           unlinkedFromToday: removedPomodoroLinkCount,
-          releasedNextCount,
-          releasedPendingCount,
+          ...countReleasedLanes(
+            planned.map(({ group, plan }) => ({ path: group.path, plan })),
+            laneBudgets,
+          ),
           laneBudgets,
         }),
       );
@@ -131474,7 +131517,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       new Notice(writeContext.error);
       return false;
     }
-    const laneBudgets = readLaneBudgets(this.app);
+    const laneBudgets = readLaneBudgets(this.app, session.targets, filePath);
     const plan = planTaskLaneBatch(writeContext.content, session, {
       summary,
       stampText,
@@ -131589,20 +131632,13 @@ class BobNavigationHotkeysDecayCancelMixin {
           : 0;
       }
     }
-    const releasedNextCount = plan.released.filter(
-      (entry) => entry.fromStatus === "*",
-    ).length;
-    const releasedPendingCount = plan.released.filter(
-      (entry) => entry.fromStatus === "/",
-    ).length;
     new Notice(
       buildLaneToggleNotice({
         mode: plan.mode,
         changedTaskCount: plan.changedTaskCount,
         blockedSkipped: plan.blockedSkipped,
         unlinkedFromToday: removedPomodoroLinkCount,
-        releasedNextCount,
-        releasedPendingCount,
+        ...countReleasedLanes([{ path: filePath, plan }], laneBudgets),
         laneBudgets,
       }),
     );
@@ -183592,4 +183628,12 @@ Object.assign(module.exports.helpers, {
 Object.assign(module.exports.helpers, {
   collapseVimJumpAnswerDetour,
   vimJumpAnswerDetour,
+});
+// ---- src/767-review-lane-exports.js ----
+// REVIEW lane helpers. Sibling fragment so `700-exports.js` stays within the
+// 1000-line ceiling.
+Object.assign(module.exports.helpers, {
+  countReleasedLanes,
+  countReviewLaneMoves,
+  getLedgerIsInReview,
 });

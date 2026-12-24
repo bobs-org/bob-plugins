@@ -215,7 +215,9 @@ function renderTaskCardView(container, model, options = {}) {
               ? " is-lane-ready"
               : text === "BLOCKED"
                 ? " is-lane-blocked"
-                : "";
+                : text === "REVIEW"
+                  ? " is-lane-review"
+                  : "";
       const dateTone =
         headerModel.schedule &&
         headerModel.schedule.overdue &&

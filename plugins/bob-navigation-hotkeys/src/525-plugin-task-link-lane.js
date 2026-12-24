@@ -96,7 +96,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
           taskLinkLaneRefusalFor(firstStatus),
         );
       }
-      const laneBudgets = readLaneBudgets(this.app);
+      const laneBudgets = readLaneBudgets(this.app, resolution.targets);
       let summary = "";
       if (mode === "pause") {
         const pausable = resolution.targets.filter(
@@ -168,6 +168,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
         return fail("stale", "A linked note changed; no tasks were updated");
       }
       let changed = 0;
+      let reviewMoveCount = 0;
       let workLogWrittenCount = 0;
       let readySkipped = 0;
       let blockedSkipped = 0;
@@ -183,6 +184,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
       }
       for (const { group, plan } of planned) {
         changed += plan.moved.length;
+        reviewMoveCount += countReviewLaneMoves(laneBudgets, group.path, plan.moved);
         workLogWrittenCount += plan.workLogWrittenCount;
         readySkipped += plan.readySkipped;
         blockedSkipped += plan.blockedSkipped;
@@ -217,6 +219,7 @@ class BobNavigationHotkeysTaskLinkLaneMixin {
           readySkipped,
           blockedSkipped,
           closedSkipped,
+          reviewMoveCount,
           laneBudgets,
         }),
       );

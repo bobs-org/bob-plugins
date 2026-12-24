@@ -127,6 +127,7 @@
   "219-plugin-project-subtree-writers.js",
   "220-property-targets.js",
   "221-prompt-sibling-edits.js",
+  "229-review-lane.js",
   "230-schedule-review.js",
   "240-cancel-and-lanes.js",
   "241-relation-cancel-effects.js",
@@ -433,5 +434,6 @@
   "763-safe-app-reload-exports.js",
   "764-agent-walk-exports.js",
   "765-relation-label-exports.js",
-  "766-review-answer-jump-exports.js"
+  "766-review-answer-jump-exports.js",
+  "767-review-lane-exports.js"
 ]

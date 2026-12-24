@@ -128,6 +128,35 @@ test("isInReview reads line text and a path, and never throws", (t) => {
   assert.equal(Object.create(LedgerToolsPlugin.prototype).reviewLaneGroup(task), null);
 });
 
+test("navigation's lane notices split `[/]` tasks by the real API", (t) => {
+  const { helpers: nav } = require("../plugins/bob-navigation-hotkeys/main.js");
+  const vault = makeVault(t, { notes: THREE });
+  vault.loadToday();
+  vault.app.plugins.plugins["bob-ledger-tools"] = vault.plugin;
+  const lines = THREE["work.md"].split("\n").slice(0, 3);
+  const read = (symbol) => nav.readLaneBudgets(
+    vault.app,
+    lines.map((line, at) => ({ line: at, rawLine: line.replace("[/]", `[${symbol}]`) })),
+    "work.md",
+  );
+  const budgets = read("/");
+  // The whole lane, Today included: Back, Broken, and Planned.
+  assert.deepEqual([budgets.review.count, budgets.pending.count], [3, 1]);
+  const released = lines.map((_, line) => ({ line, fromStatus: "/" }));
+  assert.deepEqual(
+    nav.countReleasedLanes([{ path: "work.md", plan: { released } }], budgets),
+    { releasedNextCount: 0, releasedPendingCount: 1, releasedReviewCount: 2 },
+  );
+  // Starting a Next task asks about the `[/]` line it is about to become.
+  const started = lines.map((_, line) => ({ line, fromStatus: "*", toStatus: "/" }));
+  assert.equal(nav.countReviewLaneMoves(read("*"), "work.md", started), 2);
+  vault.setConfig("{ not json");
+  vault.plugin.agentWalkMinuteTick();
+  const refused = read("/");
+  assert.deepEqual([refused.review, refused.pending.count], [null, 4]);
+  assert.equal(nav.countReviewLaneMoves(refused, "work.md", released), 0);
+});
+
 test("answers are remembered until an agent note or the config changes", (t) => {
   const vault = makeVault(t, { notes: THREE });
   const { api } = vault.plugin;

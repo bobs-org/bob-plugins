@@ -114,6 +114,11 @@ Counted sessions identify their N+1-item scope and mixed values. Task Links
 show `via Task Link` and name their target notes. Each priority level shows
 its exact ISO date; batches show a date span and per-target details.
 
+The lane chip reads READY, NEXT, PENDING, or BLOCKED. An In Progress task whose
+agent waits on you reads REVIEW, in the blue of its
+[badge](agent-walk.md#the-review-lane). Without a Bob Ledger Tools that has that
+lane, it reads PENDING.
+
 For a single Blocked target, the header's BLOCKED lane chip carries the
 shared blocked-reason miniature (through the bob-ledger-tools
 `api.blockMarks` v1 namespace) with the tooltip words on hover, and a

@@ -432,7 +432,7 @@ class BobNavigationHotkeysDecayCancelMixin {
         new Notice("Could not update task; no tasks were updated");
         return false;
       }
-      const laneBudgets = readLaneBudgets(this.app);
+      const laneBudgets = readLaneBudgets(this.app, resolved);
       const groups = await this.linkSessionGroups(resolved);
       const planned = [];
       for (const group of groups) {
@@ -507,21 +507,12 @@ class BobNavigationHotkeysDecayCancelMixin {
       }
       let changedTaskCount = 0;
       let blockedSkipped = 0;
-      let releasedNextCount = 0;
-      let releasedPendingCount = 0;
       let mode = "commit";
       for (const { plan } of planned) {
         changedTaskCount += plan.changedTaskCount;
         blockedSkipped += plan.blockedSkipped;
         if (plan.mode === "release") {
           mode = "release";
-        }
-        for (const entry of plan.released || []) {
-          if (entry.fromStatus === "*") {
-            releasedNextCount += 1;
-          } else if (entry.fromStatus === "/") {
-            releasedPendingCount += 1;
-          }
         }
       }
       const removedPomodoroLinkCount =
@@ -536,8 +527,10 @@ class BobNavigationHotkeysDecayCancelMixin {
           changedTaskCount,
           blockedSkipped,
           unlinkedFromToday: removedPomodoroLinkCount,
-          releasedNextCount,
-          releasedPendingCount,
+          ...countReleasedLanes(
+            planned.map(({ group, plan }) => ({ path: group.path, plan })),
+            laneBudgets,
+          ),
           laneBudgets,
         }),
       );
@@ -590,7 +583,7 @@ class BobNavigationHotkeysDecayCancelMixin {
       new Notice(writeContext.error);
       return false;
     }
-    const laneBudgets = readLaneBudgets(this.app);
+    const laneBudgets = readLaneBudgets(this.app, session.targets, filePath);
     const plan = planTaskLaneBatch(writeContext.content, session, {
       summary,
       stampText,
@@ -705,20 +698,13 @@ class BobNavigationHotkeysDecayCancelMixin {
           : 0;
       }
     }
-    const releasedNextCount = plan.released.filter(
-      (entry) => entry.fromStatus === "*",
-    ).length;
-    const releasedPendingCount = plan.released.filter(
-      (entry) => entry.fromStatus === "/",
-    ).length;
     new Notice(
       buildLaneToggleNotice({
         mode: plan.mode,
         changedTaskCount: plan.changedTaskCount,
         blockedSkipped: plan.blockedSkipped,
         unlinkedFromToday: removedPomodoroLinkCount,
-        releasedNextCount,
-        releasedPendingCount,
+        ...countReleasedLanes([{ path: filePath, plan }], laneBudgets),
         laneBudgets,
       }),
     );

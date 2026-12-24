@@ -282,6 +282,8 @@ function planTaskLinkLaneBatch(content, session, options = {}) {
 // and `→ Next · <task|N tasks>` with `· logged` suffixes, skip counts, and
 // PENDING/NEXT budget suffixes from `readLaneBudgets` adjusted by the moved
 // count for both lanes (over-cap lanes gain Alt+N's 🔴 weekly-review hint).
+// `reviewMoveCount` of the moved tasks left or entered REVIEW instead of
+// PENDING; REVIEW shows only when it is above 0.
 function buildTaskLinkLaneNotice(details = {}) {
   const mode = details.mode === "pause" ? "pause" : "start";
   const changed = Math.max(
@@ -327,58 +329,24 @@ function buildTaskLinkLaneNotice(details = {}) {
   if (closed > 0) {
     text += ` · ${closed} already closed`;
   }
-  const budgets = details.laneBudgets || null;
-  const parts = [];
-  if (
-    budgets &&
-    budgets.pending &&
-    Number.isFinite(Math.floor(Number(budgets.pending.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.pending.cap)))
-  ) {
-    const pendingAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.pending.count)) +
-        (mode === "start" ? changed : -changed),
-    );
-    const pendingCap = Math.floor(Number(budgets.pending.cap));
-    parts.push(`PENDING ${pendingAfter}/${pendingCap}`);
-    if (pendingAfter > pendingCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  if (
-    budgets &&
-    budgets.next &&
-    Number.isFinite(Math.floor(Number(budgets.next.count))) &&
-    Number.isFinite(Math.floor(Number(budgets.next.cap)))
-  ) {
-    const nextAfter = Math.max(
-      0,
-      Math.floor(Number(budgets.next.count)) +
-        (mode === "start" ? -changed : changed),
-    );
-    const nextCap = Math.floor(Number(budgets.next.cap));
-    parts.push(`NEXT ${nextAfter}/${nextCap}`);
-    if (nextAfter > nextCap) {
-      parts.push("🔴 · prune at the weekly review");
-    }
-  }
-  // Deduplicate the prune hint when both lanes are over.
-  const deduped = [];
-  let hintSeen = false;
-  for (const part of parts) {
-    if (part.includes("prune at the weekly review")) {
-      if (hintSeen) {
-        continue;
-      }
-      hintSeen = true;
-    }
-    deduped.push(part);
-  }
-  if (deduped.length > 0) {
-    text += ` · ${deduped.join(" · ")}`;
-  }
-  return text;
+  const budgets = details.laneBudgets || {};
+  const review = Math.floor(numericOrDefault(details.reviewMoveCount, 0));
+  const direction = mode === "start" ? 1 : -1;
+  return text + laneBudgetSuffix([
+    ...reviewLaneSuffixEntry(budgets, review, direction * review),
+    {
+      label: "PENDING",
+      budget: budgets.pending,
+      delta: direction * (changed - review),
+      hint: LANE_PRUNE_HINT,
+    },
+    {
+      label: "NEXT",
+      budget: budgets.next,
+      delta: -direction * changed,
+      hint: LANE_PRUNE_HINT,
+    },
+  ]);
 }
 
 // Pure state for the Move to Next prompt: normalized summary, the Work Log

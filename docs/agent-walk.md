@@ -80,6 +80,9 @@ in exactly one of the two.
   in PENDING for the moment.
 - When Bob refuses the `agents:` config, the badge shows `REVIEW –`, its tooltip
   says why, and every `[/]` task counts as PENDING.
+- Release, start, and pause notices count these tasks in REVIEW instead of
+  PENDING, and name REVIEW only when one of them moved. Starting one puts it
+  straight back in REVIEW. The Task Card's lane chip says REVIEW too.
 - Open Tasks lists reload when an agent's answer changes which tasks wait. Other
   saves reload no list.
 

@@ -741,7 +741,7 @@ class BobNavigationHotkeysLinkCommitLaneMixin {
     const activeView = this.getActiveMarkdownView();
     const filePath =
       activeView && activeView.file ? activeView.file.path : null;
-    const laneBudgets = readLaneBudgets(this.app);
+    const laneBudgets = readLaneBudgets(this.app, session.targets, filePath);
     // Decide commit vs release from statuses before any prompt.
     const probe = planTaskLaneBatch(content, session, {});
     if (!probe.valid) {
@@ -937,19 +937,12 @@ class BobNavigationHotkeysLinkCommitLaneMixin {
     if (pomodoroPruneFailed) {
       new Notice("Lane updated; Pomodoro links not removed");
     }
-    const releasedNextCount = plan.released.filter(
-      (entry) => entry.fromStatus === "*",
-    ).length;
-    const releasedPendingCount = plan.released.filter(
-      (entry) => entry.fromStatus === "/",
-    ).length;
     const laneNoticeText = buildLaneToggleNotice({
       mode: plan.mode,
       changedTaskCount: plan.changedTaskCount,
       blockedSkipped: plan.blockedSkipped,
       unlinkedFromToday: removedPomodoroLinkCount,
-      releasedNextCount,
-      releasedPendingCount,
+      ...countReleasedLanes([{ path: filePath, plan }], laneBudgets),
       laneBudgets,
     });
     const sourceLines = String(content || "").split(/\r?\n/);

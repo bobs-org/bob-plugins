@@ -4,19 +4,23 @@ function buildTaskCardHeader(details = {}) {
   const fullTitle = lineText ? cleanTaskDisplayText(lineText) : "";
   const filePath = String(details.filePath || "");
   const note = getVaultPathBasenameWithoutExtension(filePath);
-  const statusFromTargets = Array.isArray(session.targets)
-    ? session.targets.map((target) =>
-        getObsidianTaskCheckboxStatus((target && target.rawLine) || ""),
-      )
+  const labelsFromTargets = Array.isArray(session.targets)
+    ? session.targets.map((target) => {
+        const rawLine = String((target && target.rawLine) || "");
+        const status = getObsidianTaskCheckboxStatus(rawLine);
+        const inReview =
+          status === "/" &&
+          typeof details.isInReview === "function" &&
+          details.isInReview(rawLine, String(target.path || filePath)) === true;
+        return getTaskCardLaneChipLabel(status, inReview);
+      })
     : [];
-  const statuses = Array.isArray(session.statuses) && session.statuses.length > 0
-    ? session.statuses
-    : statusFromTargets.length > 0
-      ? statusFromTargets
-      : [session.currentStatus];
-  const laneLabels = Array.from(
-    new Set(statuses.map(getTaskCardLaneChipLabel).filter(Boolean)),
-  );
+  const statusLabels = Array.isArray(session.statuses) && session.statuses.length > 0
+    ? session.statuses.map((status) => getTaskCardLaneChipLabel(status))
+    : labelsFromTargets.length > 0
+      ? labelsFromTargets
+      : [getTaskCardLaneChipLabel(session.currentStatus)];
+  const laneLabels = Array.from(new Set(statusLabels.filter(Boolean)));
   const lane =
     laneLabels.length === 0
       ? null

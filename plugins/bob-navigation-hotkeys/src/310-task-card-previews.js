@@ -813,6 +813,7 @@ function planTaskCard(context = {}) {
     filePath: context.filePath || "",
     blockMarks: context.blockMarks || null,
     chainLast: context.chainLast || null,
+    isInReview: context.isInReview || null,
     schedule: scheduleProjection,
     priorityStrip,
     mixedMetadata: frozenMixedMetadata,
@@ -883,14 +884,15 @@ function planTaskCard(context = {}) {
   });
 }
 
-function getTaskCardLaneChipLabel(status) {
+// `inReview` is for a `[/]` task whose agent waits on Bryan.
+function getTaskCardLaneChipLabel(status, inReview = false) {
   switch (String(status ?? "")) {
     case " ":
       return "READY";
     case "*":
       return "NEXT";
     case "/":
-      return "PENDING";
+      return inReview ? "REVIEW" : "PENDING";
     case "?":
       return "BLOCKED";
     default:

@@ -159,9 +159,13 @@ function albumSchemaRuleValueInput(doc, host, name, target, value, model, disabl
   notebookSetText(caption, "Value");
   row.appendChild(caption);
   let input;
-  const choices = String(target?.kind || "") === "area"
-    ? (Array.isArray(model?.areaChoices) ? model.areaChoices : [])
-    : (Array.isArray(target?.choices) ? target.choices : []);
+  const homes = albumSchemaHomeChoices(model, target);
+  let choices = homes || (Array.isArray(target?.choices) ? target.choices : []);
+  // A rule may name a closed project, which is not on offer. Without its own
+  // option the select would go blank and saving would drop the rule.
+  if (homes && target.kind === "root" && value && !homes.some((choice) => choice.value === value)) {
+    choices = [...homes, { value, label: value }];
+  }
   if (choices.length) {
     input = notebookCreateEl(doc, "select", "bob-album-schema-input");
     const blank = notebookCreateEl(doc, "option", "");
@@ -171,7 +175,7 @@ function albumSchemaRuleValueInput(doc, host, name, target, value, model, disabl
     choices.forEach((choice, index) => {
       const option = notebookCreateEl(doc, "option", "");
       option.setAttribute("value", String(choice.value || ""));
-      const prefix = String(target?.kind || "") === "area" ? `${index + 1}. ` : "";
+      const prefix = homes ? `${index + 1}. ` : "";
       notebookSetText(option, `${prefix}${choice.label || choice.value}`);
       input.appendChild(option);
     });
@@ -364,7 +368,9 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
     albumSchemaStageBuildEl = function albumSchemaStageBuildRules(stage, model, options, doc) {
       const panel = build.call(this, stage, model, options, doc);
       if (!panel) return panel;
-      if (stage?.kind === "field-add" && model?.rootAlbum === true && model?.areaFieldCapable === true) {
+      // An album that files by root has its one home field already.
+      const filesByRoot = (model?.fields || []).some((field) => field.kind === "root" && albumSchemaIsHomeField(model, field));
+      if (stage?.kind === "field-add" && model?.rootAlbum === true && model?.areaFieldCapable === true && !filesByRoot) {
         const kind = panel.querySelector?.('[data-schema-input="newFieldKind"]');
         const hasArea = Array.from(kind?.querySelectorAll?.("option") || []).some((option) => option.value === "area");
         if (kind && !hasArea) {

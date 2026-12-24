@@ -260,6 +260,7 @@ try {
       albumSchemaRuleOps,
       albumSchemaRuleCanonical,
       albumSchemaRuleAreaChoices,
+      albumRootChoices,
       albumSchemaCardTrail,
       albumSchemaCardRegion,
       albumSchemaCardStageKey,

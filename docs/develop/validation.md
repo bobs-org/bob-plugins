@@ -467,6 +467,19 @@ Accept & close, and a failed close that ends with one record.
 BOB_BIN=/path/to/bob npm run test:e2e:question-close -- --out /tmp/question-close-look
 ```
 
+## Record root e2e
+
+`scripts/obsidian-record-root-e2e.cjs` checks an album that
+[files its records by root](https://bobs-org.github.io/reference/plugins/record-card/#areas-and-roots),
+with real keys over the same kind of vault. It checks the walk's group names and tints,
+moves a record to another root by its code, and undoes that; every note must then be the
+same byte for byte. It also reads the Schema Card. `BOB_BIN` must have
+`album_root_field_v1`.
+
+```bash
+BOB_BIN=/path/to/bob npm run test:e2e:record-root -- --out /tmp/record-root-look
+```
+
 ## Conflict Card preview and e2e
 
 `scripts/preview-conflicts.cjs` draws the [Conflict Card](https://bobs-org.github.io/reference/plugins/bob-conflicts/#the-conflict-card)

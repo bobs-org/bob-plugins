@@ -1,12 +1,13 @@
 // Album Schema Card walk_by toggle: `w` queues walk_by.set through the
 // existing guarded preview/apply pipeline. Eligible single-value choices
-// fields set the walk; the current walk field unsets it.
+// fields set the walk; the current walk field unsets it. On a root album the
+// `area` or `root` field steps through authored, disabled, and the default.
 Object.assign(AlbumSchemaCardModal.prototype, {
   schemaWalkEligible(field) {
     if (!field || field.list === true) return false;
     if (field.kind === "choices") return true;
-    return field.kind === "area" && this.schemaModel?.rootAlbum === true
-      && this.schemaModel?.areaFieldCapable === true;
+    return albumSchemaIsHomeField(this.schemaModel, field)
+      && (field.kind !== "area" || this.schemaModel?.areaFieldCapable === true);
   },
 
   schemaToggleWalkSelected(event) {
@@ -25,7 +26,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       return;
     }
     let next = field.key;
-    if (this.schemaModel?.rootAlbum === true && field.kind === "area") {
+    if (albumSchemaIsHomeField(this.schemaModel, field)) {
       const origin = String(this.schemaModel.walkByOrigin || "none");
       if (origin === "root_default") next = field.key;
       else if (origin === "authored" && this.schemaModel.walkBy === field.key) next = false;

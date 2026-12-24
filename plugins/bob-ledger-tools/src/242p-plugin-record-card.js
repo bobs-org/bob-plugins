@@ -72,7 +72,7 @@ class RecordCardModal extends RecordCardModalBase {
       ? recordCardTargetByKey(this.recordTargets(), this.stage.field)
       : target;
     const reportField = recordCardFieldFromReport(this.latestReport, choiceTarget && choiceTarget.key);
-    const allChoices = choiceTarget && choiceTarget.kind === "choices"
+    const allChoices = recordCardPicksByCode(choiceTarget)
       ? recordCardChoiceList(choiceTarget.field, reportField)
       : [];
     const visibleChoices = this.stage && this.stage.kind === "choices"
@@ -102,7 +102,7 @@ class RecordCardModal extends RecordCardModalBase {
   recordPaintOptions() {
     const target = this.recordSelected();
     const reportField = recordCardFieldFromReport(this.latestReport, target && target.key);
-    const allChoices = target && target.kind === "choices"
+    const allChoices = recordCardPicksByCode(target)
       ? recordCardChoiceList(target.field, reportField)
       : [];
     const visibleChoices = recordCardFilterChoices(allChoices, this.choiceFilter, this.choiceDigitPrefix);

@@ -162,6 +162,31 @@ function openCard(entryOverrides = {}) {
   const modal = plugin.openAlbumSchemaCard(model, "eat.md").modal;
   return { app, plugin, state, model, modal, entry };
 }
+// An album that files by root, with a rule that names a closed project.
+function openRootRulesCard(capable = true) {
+  const { app, plugin, state } = fixture(album({
+    root_album: true, schema_fingerprint: "sha256:root-rules",
+    fields: [
+      { key: "status", label: "Status", kind: "choices", list: false, always_sets: ["root"], choices: [
+        { value: "work", label: "Work", count: 2, rules: { set: { root: "[[bob]]" } } },
+        { value: "done", label: "Done", count: 3, rules: { set: { root: "[[attic]]" } } },
+      ] },
+      { key: "root", label: "Root", kind: "root", list: false, required: true },
+    ],
+  }));
+  state.report.capabilities = ["album_choice_rules_v1", "album_area_field_v1", "root_albums_v1", ...(capable ? ["album_root_field_v1"] : [])];
+  state.report.roots = [
+    { link: "[[body]]", note: "body.md", title: "Body", kind: "area", area: "Body" },
+    { link: "[[bob]]", note: "bob.md", title: "Bob", kind: "project", area: "Body" },
+  ];
+  plugin.apiAreasReport = async () => ({ report: { areas: [] } });
+  plugin.apiAlbumUpdatePreview = async () => ({ ok: true, report: { ok: true, consequence: "preview", per_op: [] } });
+  plugin.apiAlbumSubscribe = () => () => {};
+  const model = helpers.albumHeaderModel(state.report, "eat.md", {
+    sourcePath: "eat.md", metadataCache: app.metadataCache, vault: app.vault,
+  });
+  return { model, modal: plugin.openAlbumSchemaCard(model, "eat.md").modal };
+}
 function openRulesCard() {
   const entry = album({
     root_album: true,
@@ -309,6 +334,47 @@ test("Schema Card authors capability-gated choice rules, always sets, and area v
   modal.schemaStage("field-add", "add-field");
   assert.ok(modal.schemaInput("newFieldKind").querySelectorAll("option").some((option) => option.getAttribute("value") === "area"),
     "root albums can add an area field when that capability is present");
+  modal.close();
+});
+
+const optionValues = (select) => select.querySelectorAll("option").map((option) => option.getAttribute("value"));
+
+test("Schema Card locks a root field, names its rule values, and offers no second home field", async () => {
+  const { model, modal } = openRootRulesCard();
+  await pause(0);
+  const pills = (key) => (modal.contentEl.querySelector(`[data-target-key="field:${key}"]`)
+    ?.querySelectorAll(".bob-album-schema-pill") || []).map((pill) => pill.textContent);
+  assert.deepEqual(pills("root"), ["required", "root", "🔒 root identity"], "the kind and the lock");
+  assert.equal(helpers.albumHeaderPresentField(model.fields[1], model).rootLocked, true);
+  const glosses = modal.contentEl.querySelectorAll(".bob-album-schema-rule-gloss").map((node) => node.textContent).join(" ");
+  assert.match(glosses, /→ ● Bob/);
+  assert.match(glosses, /attic/, "a closed project keeps its link");
+
+  modal.schemaStage("choice", "choice:status:work");
+  assert.deepEqual(optionValues(modal.schemaInput("ruleValue0")), ["", "[[body]]", "[[bob]]"]);
+  modal.schemaCancelStage();
+  modal.schemaStage("choice", "choice:status:done");
+  assert.deepEqual(optionValues(modal.schemaInput("ruleValue0")), ["", "[[body]]", "[[bob]]", "[[attic]]"],
+    "editing the choice cannot drop a rule that names a closed project");
+  modal.schemaCancelStage();
+
+  modal.schemaStage("field-add", "add-field");
+  const kinds = optionValues(modal.schemaInput("newFieldKind"));
+  assert.equal(kinds.includes("root"), false);
+  assert.equal(kinds.includes("area"), false);
+  modal.close();
+});
+
+test("without album_root_field_v1 the Schema Card treats a root field as an unknown kind", async () => {
+  const { model, modal } = openRootRulesCard(false);
+  await pause(0);
+  assert.equal(model.rootChoices, null);
+  assert.equal(helpers.albumHeaderPresentField(model.fields[1], model).rootLocked, false);
+  modal.schemaStage("choice", "choice:status:work");
+  assert.notEqual(modal.schemaInput("ruleValue0").tagName, "SELECT");
+  modal.schemaCancelStage();
+  modal.schemaStage("field-add", "add-field");
+  assert.ok(optionValues(modal.schemaInput("newFieldKind")).includes("area"), "the add-field list is as it was");
   modal.close();
 });
 

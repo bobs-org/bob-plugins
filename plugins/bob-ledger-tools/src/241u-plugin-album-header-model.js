@@ -277,6 +277,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const walkEditable = capabilities.includes("record_walk_groups_v1");
   const choiceRulesCapable = capabilities.includes("album_choice_rules_v1");
   const areaFieldCapable = capabilities.includes("album_area_field_v1");
+  const rootFieldCapable = albumRootFieldCapable(report);
   const rootAlbumsCapable = capabilities.includes("root_albums_v1");
   const walkByRaw = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
   const walkByEffective = typeof entry.walk_by_effective === "string" && entry.walk_by_effective.trim()
@@ -313,6 +314,8 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     rootAlbum: rootAlbumsCapable && entry.root_album === true,
     choiceRulesCapable,
     areaFieldCapable,
+    rootFieldCapable,
+    rootChoices: fields.some((field) => field.kind === "root") ? albumRootChoices(report) : null,
     rootAlbumsCapable,
     walkByLabel: walkBy ? albumHeaderFieldLabel(fields, walkBy) : "",
     walkEditable,
@@ -443,6 +446,7 @@ function albumHeaderSignature(model, extra = {}) {
     ancestryMessage: model.ancestryMessage,
     datedNotes: model.datedNotes,
     groupingClause: model.groupingClause,
+    rootFieldCapable: model.rootFieldCapable === true,
     walkBy: model.walkBy || null,
     walkByRaw: model.walkByRaw || null,
     walkByEffective: model.walkByEffective || null,

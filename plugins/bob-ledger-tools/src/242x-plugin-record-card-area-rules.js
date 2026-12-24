@@ -1,4 +1,4 @@
-// Area picks and choice-rule cascades for the Record Card. Bob owns every
+// Area and root picks and choice-rule cascades for the Record Card. Bob owns every
 // validation and write through the existing guarded record update session.
 function recordCardAreaPath(value) {
   return String(typeof value === "string" ? value : value?.path || "")
@@ -55,6 +55,53 @@ function recordCardAreaChoices(report, album) {
   });
 }
 
+// The open roots in bob's order, for a `values: root` field. Codes are padded:
+// a vault has more than nine.
+function recordCardRootChoices(report, album, options = {}) {
+  const roots = albumRootChoices(report);
+  if (!roots) return null;
+  // Either the walk or the index can group by another field.
+  const counts = new Map([album?.groups, album?.walk?.groups].flatMap((groups) => (Array.isArray(groups) ? groups : []))
+    .map((group) => [group?.value, group?.count]));
+  const width = String(roots.length).length;
+  return roots.map((root, index) => {
+    const count = counts.get(root.value);
+    return {
+      ...root,
+      code: String(index + 1).padStart(width, "0"),
+      hue: notebookHostHueName(root.note, options.metadataCache, options.vault) || "",
+      description: "",
+      count: Number.isInteger(count) ? count : null,
+    };
+  });
+}
+
+// The modal's roots, rebuilt only when a new album report arrives. Null when
+// this bob has no root field.
+function recordCardModalRoots(modal) {
+  const report = modal?.recordPlugin?.albumReportState?.()?.report || null;
+  if (modal.rootChoicesReport !== report) {
+    const app = modal.recordPlugin?.app;
+    modal.rootChoicesReport = report;
+    modal.rootChoices = recordCardRootChoices(report, recordWalkReportAlbum(report, modal.albumPath), {
+      metadataCache: app?.metadataCache, vault: app?.vault,
+    });
+  }
+  return modal.rootChoices || null;
+}
+
+// The row to start on when the stored root is not on offer. A project that
+// moved starts on the root above it. A closed or deleted root starts on no
+// row, so Enter cannot move the record to whichever root comes first.
+function recordCardStoredRootPick(modal, target) {
+  const choices = target?.field?.kind === "root" ? target.field.homeChoices : null;
+  if (!choices || recordCardIsEmptyRuleTarget(target)
+    || choices.some((choice) => choice.value === target.value)) return null;
+  const album = recordWalkReportAlbum(modal.rootChoicesReport, modal.albumPath);
+  const above = recordWalkReportedGroups(album).get(recordWalkStem(modal.recordPath));
+  return choices.some((choice) => choice.value === above) ? above : "";
+}
+
 function recordCardRulesEnabled(modal) {
   const caps = Array.isArray(modal?.latestReport?.capabilities) ? modal.latestReport.capabilities : [];
   return modal?.sheetModel?.gate?.album?.choiceRulesCapable === true || caps.includes("album_choice_rules_v1");
@@ -91,14 +138,14 @@ function recordCardRuleOps(target, choice, value) {
   return ops;
 }
 
-function recordCardRuleGloss(choice, fields, areas) {
+function recordCardRuleGloss(choice, fields, homes) {
   const rules = choice?.rules || {};
   const rows = [];
   const set = rules.set && typeof rules.set === "object" ? rules.set : {};
   for (const [key, value] of Object.entries(set)) {
     const field = (fields || []).find((row) => row?.key === key);
     let label = String(value ?? "");
-    if (field?.kind === "area") label = areas.find((row) => row.value === label)?.label || label;
+    if (field?.kind === "area" || field?.kind === "root") label = homes.find((row) => row.value === label)?.label || label;
     else {
       const item = (field?.choices || []).find((row) => String(row.value || "") === label);
       if (item) label = String(item.label || item.value);
@@ -156,10 +203,11 @@ function recordCardOpenRequired(modal, source, ops, keys) {
   try {
     const proto = RecordCardModal.prototype;
     const baseStageKind = recordCardStageKindFor;
-    recordCardStageKindFor = (field) => field?.kind === "area" && field.list !== true ? "choices" : baseStageKind(field);
+    recordCardStageKindFor = (field) => (field?.kind === "area" || Array.isArray(field?.homeChoices)) && field.list !== true
+      ? "choices" : baseStageKind(field);
     const baseChoices = recordCardChoiceList;
     recordCardChoiceList = function recordCardChoiceListAreas(field, reportField) {
-      if (field?.kind === "area" && Array.isArray(field.areaChoices)) return field.areaChoices.slice();
+      if (Array.isArray(field?.homeChoices)) return field.homeChoices.slice();
       return baseChoices(field, reportField);
     };
     const baseTargets = proto.recordTargets;
@@ -167,13 +215,13 @@ function recordCardOpenRequired(modal, source, ops, keys) {
       const rows = baseTargets.call(this);
       const enabled = recordCardRulesEnabled(this);
       return rows.map((target) => {
-        const field = target.field?.kind === "area"
-          ? { ...target.field, areaChoices: this.areaChoices || [] }
-          : target.field;
+        const homeChoices = target.field?.kind === "area" ? this.areaChoices || []
+          : target.field?.kind === "root" ? recordCardModalRoots(this) : null;
+        const field = homeChoices ? { ...target.field, homeChoices } : target.field;
         return {
           ...target,
           field,
-          stageKind: field?.kind === "area" && field.list !== true ? "choices" : target.stageKind,
+          stageKind: homeChoices && field.list !== true ? "choices" : target.stageKind,
           ruleBy: enabled ? recordCardActiveRule(rows, target.key) : null,
         };
       });
@@ -183,6 +231,13 @@ function recordCardOpenRequired(modal, source, ops, keys) {
     proto.recordOpenStage = function recordOpenAreaRule(kind, key = this.selectedKey, options = {}) {
       if (recordCardRedirectRule(this, recordCardTargetByKey(this.recordTargets(), key))) return false;
       const result = open.call(this, kind, key, options);
+      if (result && this.stage?.kind === "choices" && !options.filter && !options.prefix && !options.selectedChoice) {
+        const pick = recordCardStoredRootPick(this, recordCardTargetByKey(this.recordTargets(), key));
+        if (pick !== null && pick !== this.selectedChoice) {
+          this.selectedChoice = pick;
+          this.paintRecordCard();
+        }
+      }
       if (result && this.rulePendingSource && this.rulePendingField === key) {
         this.stageNote = this.ruleStageNote;
         this.paintRecordCard();
@@ -285,18 +340,19 @@ function recordCardOpenRequired(modal, source, ops, keys) {
     proto.recordPaintOptions = function recordPaintAreaRuleOptions(...args) {
       const options = paint.apply(this, args) || {};
       const target = this.stage ? recordCardTargetByKey(this.recordTargets(), this.stage.field) : this.recordSelected();
-      if (target?.field?.kind === "area" && this.stage?.kind === "choices") {
-        options.choiceListLabel = "Areas";
-        options.choiceFilterLabel = "Filter areas";
-        const allAreas = recordCardChoiceList(target.field, options.reportField);
-        options.visibleChoices = recordCardFilterChoices(allAreas, this.choiceFilter, this.choiceDigitPrefix);
+      if (target?.field?.homeChoices && this.stage?.kind === "choices") {
+        const roots = target.field.kind === "root";
+        options.choiceListLabel = roots ? "Roots" : "Areas";
+        options.choiceFilterLabel = roots ? "Filter roots" : "Filter areas";
+        const homes = recordCardChoiceList(target.field, options.reportField);
+        options.visibleChoices = recordCardFilterChoices(homes, this.choiceFilter, this.choiceDigitPrefix);
       }
       if (this.rulePendingSource && target?.key === this.rulePendingField) options.stageNote = this.ruleStageNote;
       const album = this.sheetModel?.gate?.album;
       const fields = Array.isArray(album?.fields) ? album.fields : [];
-      const areas = this.areaChoices || [];
+      const homes = [...(this.areaChoices || []), ...(recordCardModalRoots(this) || [])];
       options.visibleChoices = (options.visibleChoices || []).map((choice) => ({
-        ...choice, ruleGloss: recordCardRulesEnabled(this) ? recordCardRuleGloss(choice, fields, areas) : [],
+        ...choice, ruleGloss: recordCardRulesEnabled(this) ? recordCardRuleGloss(choice, fields, homes) : [],
       }));
       return options;
     };

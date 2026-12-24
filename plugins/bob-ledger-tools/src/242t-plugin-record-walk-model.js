@@ -58,13 +58,73 @@ function recordWalkTitleOrder(records) {
   });
 }
 
-function recordWalkGroupingConfig(album) {
+// What grouping needs from the whole report: the roots on offer, or null when
+// this bob has no root field.
+function recordWalkGroupingOptions(report) {
+  return { roots: albumRootChoices(report) };
+}
+
+// The group bob filed each record under, by stem. `walk.order` lists the same
+// records as `walk.groups`, in the same order.
+function recordWalkReportedGroups(album) {
+  const order = Array.isArray(album?.walk?.order) ? album.walk.order : [];
+  const byStem = new Map();
+  let start = 0;
+  for (const group of Array.isArray(album?.walk?.groups) ? album.walk.groups : []) {
+    const count = Number.isInteger(group?.count) && group.count > 0 ? group.count : 0;
+    const value = group?.value == null ? null : String(group.value);
+    for (const stem of order.slice(start, start + count)) byStem.set(String(stem), value);
+    start += count;
+  }
+  return byStem;
+}
+
+// Root groups in bob's root order. bob lists only the roots in use, so the
+// others on offer are slotted in: a record that was just moved to one is named
+// before the next report arrives.
+function recordWalkRootGroups(album, roots) {
+  const choices = (Array.isArray(album?.walk?.groups) ? album.walk.groups : [])
+    .filter((group) => group?.value != null)
+    .map((group) => ({ value: String(group.value), label: String(group.label || group.value) }));
+  let at = 0;
+  for (const root of roots) {
+    const known = choices.findIndex((choice) => choice.value === root.value);
+    if (known < 0) choices.splice(at, 0, { value: root.value, label: root.label });
+    at = (known < 0 ? at : known) + 1;
+  }
+  return choices;
+}
+
+// The root group of one record. A stored link that names no group belongs to a
+// project that moved under another root, or to a deleted note; bob's report
+// says which.
+function recordWalkRootGroupValue(member, config) {
+  const link = recordWalkGroupValue(member, config.key);
+  if (link === null) return null;
+  const target = recordWalkAreaLinkTarget(link).toLowerCase();
+  const named = config.choices.find((choice) => recordWalkAreaLinkTarget(choice.value).toLowerCase() === target);
+  if (named) return named.value;
+  const reported = config.reported.get(String(member?.stem || recordWalkStem(member?.path)));
+  return config.choices.some((choice) => choice.value === reported) ? reported : null;
+}
+
+function recordWalkGroupingConfig(album, options = {}) {
   const walkBy = typeof album?.walk_by_effective === "string" && album.walk_by_effective.trim()
     ? album.walk_by_effective.trim()
     : (typeof album?.walk_by === "string" ? album.walk_by.trim() : "");
   if (!walkBy) return null;
   const field = (Array.isArray(album?.fields) ? album.fields : [])
     .find((candidate) => candidate && candidate.key === walkBy);
+  if (field?.kind === "root" && field.list !== true && Array.isArray(options.roots)) {
+    return {
+      key: walkBy,
+      field,
+      root: true,
+      choices: recordWalkRootGroups(album, options.roots),
+      reported: recordWalkReportedGroups(album),
+      unavailable: false,
+    };
+  }
   const areaField = field?.kind === "area" && field.list !== true;
   if (!field || field.list === true || (field.kind && field.kind !== "choices" && !areaField)
     || (!areaField && !Array.isArray(field.choices))) {
@@ -115,9 +175,10 @@ function recordWalkAreaLinkTarget(value) {
 
 function recordWalkResolveAreaHue(input, path, group, frontmatter, albumReport) {
   if (!group?.field) return "";
-  const config = recordWalkGroupingConfig(albumReport);
+  const config = recordWalkGroupingConfig(albumReport, recordWalkGroupingOptions(input.report));
   const walkIsArea = config?.area === true || config?.field?.kind === "area";
-  const link = recordWalkGroupValue({ frontmatter }, group.field);
+  // A root group is tinted by its root, whatever its records have stored.
+  const link = config?.root === true ? group.value : recordWalkGroupValue({ frontmatter }, group.field);
   if (!walkIsArea && !link) return "";
   const target = recordWalkAreaLinkTarget(link);
   if (!target) return "";
@@ -137,9 +198,9 @@ function recordWalkPublicMember(member) {
   };
 }
 
-function recordWalkGroupProjection(records, album) {
+function recordWalkGroupProjection(records, album, options = {}) {
   const rows = Array.isArray(records) ? records.slice() : [];
-  const config = recordWalkGroupingConfig(album);
+  const config = recordWalkGroupingConfig(album, options);
   if (!config) return { field: null, unavailable: false, groups: [], ordered: recordWalkTitleOrder(rows) };
   if (config.unavailable) return { field: config.key, unavailable: true, groups: [], ordered: recordWalkTitleOrder(rows) };
 
@@ -148,7 +209,8 @@ function recordWalkGroupProjection(records, album) {
   const byValue = new Map(choices.map((choice) => [choice.value, choice]));
   const needs = [];
   for (const member of sorted) {
-    const value = recordWalkGroupValue(member, config.key);
+    const value = config.root === true
+      ? recordWalkRootGroupValue(member, config) : recordWalkGroupValue(member, config.key);
     const choice = value === null ? null : byValue.get(value);
     if (choice) choice.members.push(member);
     else needs.push(member);
@@ -237,8 +299,8 @@ function recordWalkGroupProjection(records, album) {
   return { field: config.key, unavailable: false, groups, ordered };
 }
 
-function recordWalkOrder(records, album) {
-  return recordWalkGroupProjection(records, album).ordered;
+function recordWalkOrder(records, album, options = {}) {
+  return recordWalkGroupProjection(records, album, options).ordered;
 }
 
 function recordWalkInertText(value) {
@@ -295,8 +357,8 @@ function recordWalkMemberTitle(record) {
   return title || recordWalkHumanizeStem(record && record.stem);
 }
 
-function recordWalkRenderLines(album, records, grouping) {
-  const ordered = recordWalkOrder(records, grouping).map((record) => ({
+function recordWalkRenderLines(album, records, grouping, options = {}) {
+  const ordered = recordWalkOrder(records, grouping, options).map((record) => ({
     ...record,
     stem: String(record.stem || recordWalkStem(record.path)),
     title: recordWalkMemberTitle(record),
@@ -504,7 +566,8 @@ function recordWalkModel(input = {}) {
 
   const albumReport = recordWalkReportAlbum(input.report, albumPath);
   const capabilities = Array.isArray(input.report?.capabilities) ? input.report.capabilities : [];
-  const grouping = recordWalkGroupProjection([], albumReport);
+  const groupingOptions = recordWalkGroupingOptions(input.report);
+  const grouping = recordWalkGroupProjection([], albumReport, groupingOptions);
   const frontmatterHasWalkBy = Object.prototype.hasOwnProperty.call(albumFrontmatter, "walk_by");
   const effectiveWalkBy = albumReport?.walk_by_effective || albumReport?.walk_by || null;
   const groupingUnavailable = (frontmatterHasWalkBy
@@ -530,7 +593,7 @@ function recordWalkModel(input = {}) {
     });
   const projection = groupingUnavailable
     ? recordWalkGroupProjection(members, null)
-    : recordWalkGroupProjection(members, albumReport);
+    : recordWalkGroupProjection(members, albumReport, groupingOptions);
   const ordered = projection.ordered;
   const positionIndex = ordered.findIndex((member) => member.path === path);
   if (positionIndex < 0 || ordered.length === 0) return null;
@@ -558,7 +621,7 @@ function recordWalkModel(input = {}) {
   const next = total > 1 ? ordered[(positionIndex + 1) % total] : null;
   const slot = { path, stem: recordWalkStem(path), title: recordWalkFileTitle(activeFile, input.metadataCache, activeFrontmatter) };
   const slotIndex = ordered.findIndex((member) => member.path === path);
-  const canonical = recordWalkRenderLines(album, members, groupingUnavailable ? null : albumReport)[slotIndex];
+  const canonical = recordWalkRenderLines(album, members, groupingUnavailable ? null : albumReport, groupingOptions)[slotIndex];
   const sourceText = typeof input.sourceText === "string" ? input.sourceText : null;
   let classification = null;
   let state = "syncing";

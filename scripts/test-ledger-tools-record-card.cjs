@@ -361,6 +361,50 @@ async function openAreaRuleCard() {
   return { ...world, opened, modal: opened.modal };
 }
 
+// An album whose one home field is `values: root`. Eleven roots are on offer,
+// so codes take two digits.
+async function openRootCard({ value = "[[dev]]", capable = true, groups } = {}) {
+  const entry = albumEntry({
+    root_album: true, group_field: "root", index_by: null,
+    walk_by: null, walk_by_effective: "root", walk_by_origin: "root_default",
+    fields: [field("root", "root", { required: true }), field("notes", "text")],
+    walk: { state: "current", order: ["fries", "smashburger", "tacos"], groups: groups || [
+      { value: "[[dev]]", label: "Dev", count: 2 }, { value: "[[bob]]", label: "Bob", count: 1 },
+    ] },
+  });
+  const show = showReport({ fields: entry.fields });
+  const property = (root) => ({
+    key: "root", label: "Root", kind: "root", required: true, state: root ? "set" : "missing",
+    value: root, display: String(root || "").replace(/[[\]]/g, ""), line: 5,
+  });
+  show.record.properties = [
+    property(value), { key: "notes", label: "Notes", kind: "text", state: "none", value: null, display: "", line: null },
+  ];
+  const capabilities = ["record_values_v1", "album_choice_rules_v1", "root_albums_v1", ...(capable ? ["album_root_field_v1"] : [])];
+  const world = fixture({
+    albums: [entry],
+    show: { ok: true, report: show },
+    apply: { ok: true, report: applyReport({
+      changed: ["root"], consequence: "Root dev → bob",
+      inverse_ops: [{ op: "field.set", field: "root", value }], properties: [property("[[bob]]")],
+    }) },
+    reportExtra: { capabilities, roots: [
+      { link: "[[dev]]", note: "dev.md", title: "Dev", kind: "area", area: "Dev" },
+      { link: "[[bob]]", note: "bob.md", title: "Bob", kind: "project", area: "Dev" },
+      { link: "[[gtd]]", note: "gtd.md", title: "GTD", kind: "area", area: "GTD" },
+      ...Array.from({ length: 8 }, (_, i) => ({ link: `[[p${i}]]`, note: `p${i}.md`, title: `Project ${i}`, kind: "project", area: "GTD" })),
+    ] },
+    extraCaches: {
+      "dev.md": { frontmatter: { type: "[[area]]", color: "blue", root_parent: true } },
+      "bob.md": { frontmatter: { type: "[[project]]", parent: "[[dev]]" } },
+      "gtd.md": { frontmatter: { type: "[[area]]", color: "green", root_parent: true } },
+    },
+  });
+  const { modal } = await world.plugin.openRecordCard({ filePath: "eat/smashburger.md", field: "root" });
+  await pause(0);
+  return { ...world, modal };
+}
+
 function keyEvent(key, extra = {}) {
   return { type: "keydown", key, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...extra };
 }
@@ -451,6 +495,63 @@ test("root Record Card picks ordered areas and commits choice set/require cascad
   modal.recordOpenStage("choices", "area");
   assert.equal(modal.stage, null, "editing a locked target redirects to its controller");
   assert.equal(modal.selectedKey, "status");
+  modal.close();
+});
+
+test("the Record Card picks a root from bob's list, and Undo puts the old one back", async () => {
+  const { plugin, modal } = await openRootCard();
+  modal.recordOpenStage("choices", "root");
+  const options = modal.recordPaintOptions();
+  assert.deepEqual([options.choiceListLabel, options.choiceFilterLabel], ["Roots", "Filter roots"]);
+  assert.deepEqual(
+    options.visibleChoices.slice(0, 4).map((row) => [row.code, row.value, row.label, row.hue, row.count, row.ancestorLabels.join()]),
+    [
+      ["01", "[[dev]]", "Dev", "blue", 2, ""],
+      ["02", "[[bob]]", "Bob", "blue", 1, "Dev"],
+      ["03", "[[gtd]]", "GTD", "green", null, ""],
+      ["04", "[[p0]]", "Project 0", "", null, "GTD"],
+    ],
+  );
+  assert.equal(options.visibleChoices.length, 11);
+  assert.equal(modal.selectedChoice, "[[dev]]", "the picker starts on the stored root");
+  const bob = modal.contentEl.querySelectorAll(".bob-record-card-choice").find((row) => row.textContent.includes("Bob"));
+  assert.match(bob.querySelector(".bob-record-card-choice-crumb").textContent, /Dev/);
+
+  const digit = (key) => modal.recordOnKeyDown(keyEvent(key, {
+    target: modal.contentEl.querySelector("[data-record-input='choice-filter']"),
+  }));
+  digit("0");
+  assert.equal(plugin._applies.length, 0);
+  assert.ok(helpers.recordCardHintItems(modal.recordStatusModel()).some((item) => item.keys === "01–09"));
+  digit("2");
+  await pause(0);
+  assert.deepEqual(plugin._applies.map((apply) => apply.ops), [[{ op: "field.set", field: "root", value: "[[bob]]" }]]);
+  await modal.recordUndo();
+  assert.deepEqual(plugin._applies.at(-1).ops, [{ op: "field.set", field: "root", value: "[[dev]]" }]);
+  modal.close();
+});
+
+test("a stored root that is not on offer never lets Enter move the record by surprise", async () => {
+  const start = async (options) => {
+    const { modal } = await openRootCard(options);
+    modal.recordOpenStage("choices", "root");
+    modal.close();
+    return modal.selectedChoice;
+  };
+  assert.equal(await start({ value: "[[bob_goals]]", groups: [{ value: "[[bob]]", label: "Bob", count: 3 }] }), "[[bob]]",
+    "a project that moved starts on the root above it");
+  assert.equal(await start({ value: "[[attic]]", groups: [{ value: "[[attic]]", label: "Attic", count: 3 }] }), "",
+    "a closed root starts on no row");
+  assert.equal(await start({ value: "[[gone]]", groups: [{ value: null, label: "⚠️ Needs root", count: 3 }] }), "",
+    "a deleted root starts on no row");
+  assert.equal(await start({ value: null }), "[[dev]]", "a record without a root starts on the first one");
+});
+
+test("without album_root_field_v1 the root row keeps its text editor", async () => {
+  const { modal } = await openRootCard({ capable: false });
+  const target = modal.recordTargets().find((row) => row.key === "root");
+  assert.equal(target.field.homeChoices, undefined);
+  assert.equal(target.stageKind, helpers.recordCardStageKindFor({ kind: "text" }));
   modal.close();
 });
 

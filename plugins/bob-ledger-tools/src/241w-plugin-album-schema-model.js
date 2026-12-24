@@ -77,6 +77,21 @@ function albumHeaderFilledText(field, records) {
   return `set on ${field.filled} of ${records}`;
 }
 
+// The one field that says where a root album's records belong: `area`, or
+// `root` on a bob that has it. bob keeps it required and refuses to remove it.
+function albumSchemaIsHomeField(model, field) {
+  const kind = String(field?.kind || "");
+  return model?.rootAlbum === true
+    && (kind === "area" || (kind === "root" && model.rootFieldCapable === true));
+}
+
+// The notes a home field can name, or null for every other field.
+function albumSchemaHomeChoices(model, field) {
+  const kind = String(field?.kind || "");
+  if (kind === "area") return Array.isArray(model?.areaChoices) ? model.areaChoices : [];
+  return kind === "root" && Array.isArray(model?.rootChoices) ? model.rootChoices : null;
+}
+
 function albumHeaderPresentField(field, model) {
   const key = String(field?.key || "");
   const indexBy = String(model?.indexBy || "");
@@ -85,7 +100,8 @@ function albumHeaderPresentField(field, model) {
   // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
   // owns the write path, so neither flag queues an op.
   const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
-  const walkModeText = model?.rootAlbum === true && String(field?.kind || "") === "area"
+  const homeField = albumSchemaIsHomeField(model, field);
+  const walkModeText = homeField
     ? (model.walkByDisabled === true
       ? "Walk by: Flat (disabled)"
       : (model.walkBy === key
@@ -120,7 +136,7 @@ function albumHeaderPresentField(field, model) {
   return {
     ...field,
     kindText: albumHeaderKindText(field),
-    rootLocked: model?.rootAlbum === true && String(field?.kind || "") === "area",
+    rootLocked: homeField,
     filledText: albumHeaderFilledText(field, model?.records),
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),

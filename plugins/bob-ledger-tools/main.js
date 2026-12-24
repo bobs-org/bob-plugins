@@ -95059,6 +95059,39 @@ function albumSliceShape(slice) {
     albumJsonString(slice.first_record_path);
 }
 
+// A `values: root` field files a record under an area or a project that is its
+// own root. Only bob knows which notes qualify, so every surface reads them
+// from `roots[]`, and does nothing for the field without this capability.
+const ALBUM_ROOT_FIELD_CAPABILITY = "album_root_field_v1";
+
+function albumRootFieldCapable(report) {
+  return Array.isArray(report?.capabilities) && report.capabilities.includes(ALBUM_ROOT_FIELD_CAPABILITY);
+}
+
+// The open roots a record can take, in bob's root order. Null with an older
+// bob; malformed rows are left out and never fail the list.
+function albumReportRoots(report) {
+  if (!albumRootFieldCapable(report)) return null;
+  return (Array.isArray(report.roots) ? report.roots : []).filter((root) => (
+    albumJsonObject(root) &&
+    albumJsonString(root.link) &&
+    albumJsonString(root.note) &&
+    typeof root.title === "string" &&
+    (root.area === undefined || albumNullableString(root.area))
+  ));
+}
+
+// Those roots as picker choices: a project shows its area as a breadcrumb.
+function albumRootChoices(report) {
+  const roots = albumReportRoots(report);
+  return roots && roots.map((root) => ({
+    value: root.link,
+    label: root.title || albumReportPath(root.note).split("/").pop().replace(/\.md$/i, ""),
+    note: albumReportPath(root.note),
+    ancestorLabels: root.kind === "project" && root.area ? [root.area] : [],
+  }));
+}
+
 function albumIndexSlices(albums) {
   const slicesByAreaPath = new Map();
   for (const album of Array.isArray(albums) ? albums : []) {
@@ -184209,6 +184242,7 @@ function albumHeaderModel(report, sourcePath, options = {}) {
   const walkEditable = capabilities.includes("record_walk_groups_v1");
   const choiceRulesCapable = capabilities.includes("album_choice_rules_v1");
   const areaFieldCapable = capabilities.includes("album_area_field_v1");
+  const rootFieldCapable = albumRootFieldCapable(report);
   const rootAlbumsCapable = capabilities.includes("root_albums_v1");
   const walkByRaw = typeof entry.walk_by === "string" && entry.walk_by.trim() ? entry.walk_by.trim() : null;
   const walkByEffective = typeof entry.walk_by_effective === "string" && entry.walk_by_effective.trim()
@@ -184245,6 +184279,8 @@ function albumHeaderModel(report, sourcePath, options = {}) {
     rootAlbum: rootAlbumsCapable && entry.root_album === true,
     choiceRulesCapable,
     areaFieldCapable,
+    rootFieldCapable,
+    rootChoices: fields.some((field) => field.kind === "root") ? albumRootChoices(report) : null,
     rootAlbumsCapable,
     walkByLabel: walkBy ? albumHeaderFieldLabel(fields, walkBy) : "",
     walkEditable,
@@ -184375,6 +184411,7 @@ function albumHeaderSignature(model, extra = {}) {
     ancestryMessage: model.ancestryMessage,
     datedNotes: model.datedNotes,
     groupingClause: model.groupingClause,
+    rootFieldCapable: model.rootFieldCapable === true,
     walkBy: model.walkBy || null,
     walkByRaw: model.walkByRaw || null,
     walkByEffective: model.walkByEffective || null,
@@ -184479,6 +184516,21 @@ function albumHeaderFilledText(field, records) {
   return `set on ${field.filled} of ${records}`;
 }
 
+// The one field that says where a root album's records belong: `area`, or
+// `root` on a bob that has it. bob keeps it required and refuses to remove it.
+function albumSchemaIsHomeField(model, field) {
+  const kind = String(field?.kind || "");
+  return model?.rootAlbum === true
+    && (kind === "area" || (kind === "root" && model.rootFieldCapable === true));
+}
+
+// The notes a home field can name, or null for every other field.
+function albumSchemaHomeChoices(model, field) {
+  const kind = String(field?.kind || "");
+  if (kind === "area") return Array.isArray(model?.areaChoices) ? model.areaChoices : [];
+  return kind === "root" && Array.isArray(model?.rootChoices) ? model.rootChoices : null;
+}
+
 function albumHeaderPresentField(field, model) {
   const key = String(field?.key || "");
   const indexBy = String(model?.indexBy || "");
@@ -184487,7 +184539,8 @@ function albumHeaderPresentField(field, model) {
   // cabinet's grouping vocabulary. Both are display-only; the `w` gesture
   // owns the write path, so neither flag queues an op.
   const groupsWalk = Boolean(key) && key === String(model?.walkBy || "");
-  const walkModeText = model?.rootAlbum === true && String(field?.kind || "") === "area"
+  const homeField = albumSchemaIsHomeField(model, field);
+  const walkModeText = homeField
     ? (model.walkByDisabled === true
       ? "Walk by: Flat (disabled)"
       : (model.walkBy === key
@@ -184522,7 +184575,7 @@ function albumHeaderPresentField(field, model) {
   return {
     ...field,
     kindText: albumHeaderKindText(field),
-    rootLocked: model?.rootAlbum === true && String(field?.kind || "") === "area",
+    rootLocked: homeField,
     filledText: albumHeaderFilledText(field, model?.records),
     groupsIndex: Boolean(key) && key === indexBy,
     subgroupsIndex: Boolean(key) && key !== indexBy && facets.includes(key),
@@ -187587,10 +187640,10 @@ function albumSchemaRuleValueLabel(model, fieldKey, value) {
     .find((candidate) => String(candidate?.key || "") === String(fieldKey || ""));
   if (!field) return String(value ?? "");
   const text = String(value ?? "");
-  if (String(field.kind || "") === "area") {
-    const areas = Array.isArray(model?.areaChoices) ? model.areaChoices : [];
-    const area = areas.find((candidate) => String(candidate.value || "") === text);
-    return area?.label || text;
+  const homes = albumSchemaHomeChoices(model, field);
+  if (homes) {
+    const home = homes.find((candidate) => String(candidate.value || "") === text);
+    return home?.label || text;
   }
   const choice = (Array.isArray(field.choices) ? field.choices : [])
     .find((candidate) => String(candidate?.value || "") === text);
@@ -190870,13 +190923,14 @@ Object.assign(AlbumSchemaCardModal.prototype, {
 // ---- src/241yg-plugin-album-schema-walk-by.js ----
 // Album Schema Card walk_by toggle: `w` queues walk_by.set through the
 // existing guarded preview/apply pipeline. Eligible single-value choices
-// fields set the walk; the current walk field unsets it.
+// fields set the walk; the current walk field unsets it. On a root album the
+// `area` or `root` field steps through authored, disabled, and the default.
 Object.assign(AlbumSchemaCardModal.prototype, {
   schemaWalkEligible(field) {
     if (!field || field.list === true) return false;
     if (field.kind === "choices") return true;
-    return field.kind === "area" && this.schemaModel?.rootAlbum === true
-      && this.schemaModel?.areaFieldCapable === true;
+    return albumSchemaIsHomeField(this.schemaModel, field)
+      && (field.kind !== "area" || this.schemaModel?.areaFieldCapable === true);
   },
 
   schemaToggleWalkSelected(event) {
@@ -190895,7 +190949,7 @@ Object.assign(AlbumSchemaCardModal.prototype, {
       return;
     }
     let next = field.key;
-    if (this.schemaModel?.rootAlbum === true && field.kind === "area") {
+    if (albumSchemaIsHomeField(this.schemaModel, field)) {
       const origin = String(this.schemaModel.walkByOrigin || "none");
       if (origin === "root_default") next = field.key;
       else if (origin === "authored" && this.schemaModel.walkBy === field.key) next = false;
@@ -196864,9 +196918,13 @@ function albumSchemaRuleValueInput(doc, host, name, target, value, model, disabl
   notebookSetText(caption, "Value");
   row.appendChild(caption);
   let input;
-  const choices = String(target?.kind || "") === "area"
-    ? (Array.isArray(model?.areaChoices) ? model.areaChoices : [])
-    : (Array.isArray(target?.choices) ? target.choices : []);
+  const homes = albumSchemaHomeChoices(model, target);
+  let choices = homes || (Array.isArray(target?.choices) ? target.choices : []);
+  // A rule may name a closed project, which is not on offer. Without its own
+  // option the select would go blank and saving would drop the rule.
+  if (homes && target.kind === "root" && value && !homes.some((choice) => choice.value === value)) {
+    choices = [...homes, { value, label: value }];
+  }
   if (choices.length) {
     input = notebookCreateEl(doc, "select", "bob-album-schema-input");
     const blank = notebookCreateEl(doc, "option", "");
@@ -196876,7 +196934,7 @@ function albumSchemaRuleValueInput(doc, host, name, target, value, model, disabl
     choices.forEach((choice, index) => {
       const option = notebookCreateEl(doc, "option", "");
       option.setAttribute("value", String(choice.value || ""));
-      const prefix = String(target?.kind || "") === "area" ? `${index + 1}. ` : "";
+      const prefix = homes ? `${index + 1}. ` : "";
       notebookSetText(option, `${prefix}${choice.label || choice.value}`);
       input.appendChild(option);
     });
@@ -197069,7 +197127,9 @@ function albumSchemaRuleMergeChoice(op, stage, target, rules) {
     albumSchemaStageBuildEl = function albumSchemaStageBuildRules(stage, model, options, doc) {
       const panel = build.call(this, stage, model, options, doc);
       if (!panel) return panel;
-      if (stage?.kind === "field-add" && model?.rootAlbum === true && model?.areaFieldCapable === true) {
+      // An album that files by root has its one home field already.
+      const filesByRoot = (model?.fields || []).some((field) => field.kind === "root" && albumSchemaIsHomeField(model, field));
+      if (stage?.kind === "field-add" && model?.rootAlbum === true && model?.areaFieldCapable === true && !filesByRoot) {
         const kind = panel.querySelector?.('[data-schema-input="newFieldKind"]');
         const hasArea = Array.from(kind?.querySelectorAll?.("option") || []).some((option) => option.value === "area");
         if (kind && !hasArea) {
@@ -198206,13 +198266,73 @@ function recordWalkTitleOrder(records) {
   });
 }
 
-function recordWalkGroupingConfig(album) {
+// What grouping needs from the whole report: the roots on offer, or null when
+// this bob has no root field.
+function recordWalkGroupingOptions(report) {
+  return { roots: albumRootChoices(report) };
+}
+
+// The group bob filed each record under, by stem. `walk.order` lists the same
+// records as `walk.groups`, in the same order.
+function recordWalkReportedGroups(album) {
+  const order = Array.isArray(album?.walk?.order) ? album.walk.order : [];
+  const byStem = new Map();
+  let start = 0;
+  for (const group of Array.isArray(album?.walk?.groups) ? album.walk.groups : []) {
+    const count = Number.isInteger(group?.count) && group.count > 0 ? group.count : 0;
+    const value = group?.value == null ? null : String(group.value);
+    for (const stem of order.slice(start, start + count)) byStem.set(String(stem), value);
+    start += count;
+  }
+  return byStem;
+}
+
+// Root groups in bob's root order. bob lists only the roots in use, so the
+// others on offer are slotted in: a record that was just moved to one is named
+// before the next report arrives.
+function recordWalkRootGroups(album, roots) {
+  const choices = (Array.isArray(album?.walk?.groups) ? album.walk.groups : [])
+    .filter((group) => group?.value != null)
+    .map((group) => ({ value: String(group.value), label: String(group.label || group.value) }));
+  let at = 0;
+  for (const root of roots) {
+    const known = choices.findIndex((choice) => choice.value === root.value);
+    if (known < 0) choices.splice(at, 0, { value: root.value, label: root.label });
+    at = (known < 0 ? at : known) + 1;
+  }
+  return choices;
+}
+
+// The root group of one record. A stored link that names no group belongs to a
+// project that moved under another root, or to a deleted note; bob's report
+// says which.
+function recordWalkRootGroupValue(member, config) {
+  const link = recordWalkGroupValue(member, config.key);
+  if (link === null) return null;
+  const target = recordWalkAreaLinkTarget(link).toLowerCase();
+  const named = config.choices.find((choice) => recordWalkAreaLinkTarget(choice.value).toLowerCase() === target);
+  if (named) return named.value;
+  const reported = config.reported.get(String(member?.stem || recordWalkStem(member?.path)));
+  return config.choices.some((choice) => choice.value === reported) ? reported : null;
+}
+
+function recordWalkGroupingConfig(album, options = {}) {
   const walkBy = typeof album?.walk_by_effective === "string" && album.walk_by_effective.trim()
     ? album.walk_by_effective.trim()
     : (typeof album?.walk_by === "string" ? album.walk_by.trim() : "");
   if (!walkBy) return null;
   const field = (Array.isArray(album?.fields) ? album.fields : [])
     .find((candidate) => candidate && candidate.key === walkBy);
+  if (field?.kind === "root" && field.list !== true && Array.isArray(options.roots)) {
+    return {
+      key: walkBy,
+      field,
+      root: true,
+      choices: recordWalkRootGroups(album, options.roots),
+      reported: recordWalkReportedGroups(album),
+      unavailable: false,
+    };
+  }
   const areaField = field?.kind === "area" && field.list !== true;
   if (!field || field.list === true || (field.kind && field.kind !== "choices" && !areaField)
     || (!areaField && !Array.isArray(field.choices))) {
@@ -198263,9 +198383,10 @@ function recordWalkAreaLinkTarget(value) {
 
 function recordWalkResolveAreaHue(input, path, group, frontmatter, albumReport) {
   if (!group?.field) return "";
-  const config = recordWalkGroupingConfig(albumReport);
+  const config = recordWalkGroupingConfig(albumReport, recordWalkGroupingOptions(input.report));
   const walkIsArea = config?.area === true || config?.field?.kind === "area";
-  const link = recordWalkGroupValue({ frontmatter }, group.field);
+  // A root group is tinted by its root, whatever its records have stored.
+  const link = config?.root === true ? group.value : recordWalkGroupValue({ frontmatter }, group.field);
   if (!walkIsArea && !link) return "";
   const target = recordWalkAreaLinkTarget(link);
   if (!target) return "";
@@ -198285,9 +198406,9 @@ function recordWalkPublicMember(member) {
   };
 }
 
-function recordWalkGroupProjection(records, album) {
+function recordWalkGroupProjection(records, album, options = {}) {
   const rows = Array.isArray(records) ? records.slice() : [];
-  const config = recordWalkGroupingConfig(album);
+  const config = recordWalkGroupingConfig(album, options);
   if (!config) return { field: null, unavailable: false, groups: [], ordered: recordWalkTitleOrder(rows) };
   if (config.unavailable) return { field: config.key, unavailable: true, groups: [], ordered: recordWalkTitleOrder(rows) };
 
@@ -198296,7 +198417,8 @@ function recordWalkGroupProjection(records, album) {
   const byValue = new Map(choices.map((choice) => [choice.value, choice]));
   const needs = [];
   for (const member of sorted) {
-    const value = recordWalkGroupValue(member, config.key);
+    const value = config.root === true
+      ? recordWalkRootGroupValue(member, config) : recordWalkGroupValue(member, config.key);
     const choice = value === null ? null : byValue.get(value);
     if (choice) choice.members.push(member);
     else needs.push(member);
@@ -198385,8 +198507,8 @@ function recordWalkGroupProjection(records, album) {
   return { field: config.key, unavailable: false, groups, ordered };
 }
 
-function recordWalkOrder(records, album) {
-  return recordWalkGroupProjection(records, album).ordered;
+function recordWalkOrder(records, album, options = {}) {
+  return recordWalkGroupProjection(records, album, options).ordered;
 }
 
 function recordWalkInertText(value) {
@@ -198443,8 +198565,8 @@ function recordWalkMemberTitle(record) {
   return title || recordWalkHumanizeStem(record && record.stem);
 }
 
-function recordWalkRenderLines(album, records, grouping) {
-  const ordered = recordWalkOrder(records, grouping).map((record) => ({
+function recordWalkRenderLines(album, records, grouping, options = {}) {
+  const ordered = recordWalkOrder(records, grouping, options).map((record) => ({
     ...record,
     stem: String(record.stem || recordWalkStem(record.path)),
     title: recordWalkMemberTitle(record),
@@ -198652,7 +198774,8 @@ function recordWalkModel(input = {}) {
 
   const albumReport = recordWalkReportAlbum(input.report, albumPath);
   const capabilities = Array.isArray(input.report?.capabilities) ? input.report.capabilities : [];
-  const grouping = recordWalkGroupProjection([], albumReport);
+  const groupingOptions = recordWalkGroupingOptions(input.report);
+  const grouping = recordWalkGroupProjection([], albumReport, groupingOptions);
   const frontmatterHasWalkBy = Object.prototype.hasOwnProperty.call(albumFrontmatter, "walk_by");
   const effectiveWalkBy = albumReport?.walk_by_effective || albumReport?.walk_by || null;
   const groupingUnavailable = (frontmatterHasWalkBy
@@ -198678,7 +198801,7 @@ function recordWalkModel(input = {}) {
     });
   const projection = groupingUnavailable
     ? recordWalkGroupProjection(members, null)
-    : recordWalkGroupProjection(members, albumReport);
+    : recordWalkGroupProjection(members, albumReport, groupingOptions);
   const ordered = projection.ordered;
   const positionIndex = ordered.findIndex((member) => member.path === path);
   if (positionIndex < 0 || ordered.length === 0) return null;
@@ -198706,7 +198829,7 @@ function recordWalkModel(input = {}) {
   const next = total > 1 ? ordered[(positionIndex + 1) % total] : null;
   const slot = { path, stem: recordWalkStem(path), title: recordWalkFileTitle(activeFile, input.metadataCache, activeFrontmatter) };
   const slotIndex = ordered.findIndex((member) => member.path === path);
-  const canonical = recordWalkRenderLines(album, members, groupingUnavailable ? null : albumReport)[slotIndex];
+  const canonical = recordWalkRenderLines(album, members, groupingUnavailable ? null : albumReport, groupingOptions)[slotIndex];
   const sourceText = typeof input.sourceText === "string" ? input.sourceText : null;
   let classification = null;
   let state = "syncing";
@@ -204988,6 +205111,13 @@ function recordCardFieldKind(field) {
   return kind || "text";
 }
 
+// Fields whose rows can be picked by typing their code. The `area` picker
+// shows codes but takes only the arrows, the filter and a click.
+function recordCardPicksByCode(target) {
+  return target?.kind === "choices"
+    || (target?.field?.kind === "root" && Array.isArray(target.field.homeChoices));
+}
+
 function recordCardStageKindFor(field) {
   if (!field) return "text";
   if (field.list === true) return "list";
@@ -205309,7 +205439,7 @@ function recordCardHintItems(state) {
     ];
   }
   const items = [{ keys: "j/k", label: "fields" }];
-  if (target && target.kind === "choices" && writable) {
+  if (recordCardPicksByCode(target) && writable) {
     items.push({ keys: "⏎", label: "choices", action: "open-stage" });
     if (state.choiceCodeRange) items.push({ keys: state.choiceCodeRange, label: "pick" });
   } else if (target && writable && target.stageKind) {
@@ -206248,7 +206378,7 @@ class RecordCardModal extends RecordCardModalBase {
       ? recordCardTargetByKey(this.recordTargets(), this.stage.field)
       : target;
     const reportField = recordCardFieldFromReport(this.latestReport, choiceTarget && choiceTarget.key);
-    const allChoices = choiceTarget && choiceTarget.kind === "choices"
+    const allChoices = recordCardPicksByCode(choiceTarget)
       ? recordCardChoiceList(choiceTarget.field, reportField)
       : [];
     const visibleChoices = this.stage && this.stage.kind === "choices"
@@ -206278,7 +206408,7 @@ class RecordCardModal extends RecordCardModalBase {
   recordPaintOptions() {
     const target = this.recordSelected();
     const reportField = recordCardFieldFromReport(this.latestReport, target && target.key);
-    const allChoices = target && target.kind === "choices"
+    const allChoices = recordCardPicksByCode(target)
       ? recordCardChoiceList(target.field, reportField)
       : [];
     const visibleChoices = recordCardFilterChoices(allChoices, this.choiceFilter, this.choiceDigitPrefix);
@@ -207622,11 +207752,11 @@ Object.assign(RecordCardModal.prototype, {
     const reportField = recordCardFieldFromReport(this.latestReport, target && target.key);
     const stageTarget = this.stage ? recordCardTargetByKey(this.recordTargets(), this.stage.field) : target;
     const stageReportField = stageTarget ? recordCardFieldFromReport(this.latestReport, stageTarget.key) : reportField;
-    const choiceTarget = stageTarget && stageTarget.kind === "choices" ? stageTarget : target;
+    const choiceTarget = recordCardPicksByCode(stageTarget) ? stageTarget : target;
     const choiceReportField = choiceTarget
       ? recordCardFieldFromReport(this.latestReport, choiceTarget.key)
       : reportField;
-    const allChoices = choiceTarget && choiceTarget.kind === "choices"
+    const allChoices = recordCardPicksByCode(choiceTarget)
       ? recordCardChoiceList(choiceTarget.field, choiceReportField)
       : [];
     const visibleChoices = recordCardFilterChoices(allChoices, this.choiceFilter, this.choiceDigitPrefix);
@@ -208154,7 +208284,7 @@ Object.assign(RecordCardModal.prototype, {
       ? recordCardTargetByKey(this.recordTargets(), this.stage.field)
       : this.recordSelected();
     if (!target) return;
-    if (target.kind !== "choices") {
+    if (!recordCardPicksByCode(target)) {
       if (!fromStage) {
         this.statusKind = "refusal";
         this.refusalMessage = typeof RECORD_CARD_DIGIT_TEACH !== "undefined"
@@ -313613,6 +313743,7 @@ try {
       albumSchemaRuleOps,
       albumSchemaRuleCanonical,
       albumSchemaRuleAreaChoices,
+      albumRootChoices,
       albumSchemaCardTrail,
       albumSchemaCardRegion,
       albumSchemaCardStageKey,
@@ -314826,6 +314957,7 @@ try {
       recordCardWritable,
       recordCardBuildEl,
       recordCardAreaChoices,
+      recordCardRootChoices,
       recordCardRegion,
       recordCardSuggestValues,
       recordCardFilterSuggest,
@@ -314862,6 +314994,7 @@ try {
       RECORD_WALK_CAPABILITY,
       RECORD_WALK_GROUP_CAPABILITY,
       recordWalkGroupingConfig,
+      recordWalkGroupingOptions,
       recordWalkGroupProjection,
       recordWalkGroupValue,
       recordWalkOrder,
@@ -317348,7 +317481,7 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/242x-plugin-record-card-area-rules.js ----
-// Area picks and choice-rule cascades for the Record Card. Bob owns every
+// Area and root picks and choice-rule cascades for the Record Card. Bob owns every
 // validation and write through the existing guarded record update session.
 function recordCardAreaPath(value) {
   return String(typeof value === "string" ? value : value?.path || "")
@@ -317405,6 +317538,53 @@ function recordCardAreaChoices(report, album) {
   });
 }
 
+// The open roots in bob's order, for a `values: root` field. Codes are padded:
+// a vault has more than nine.
+function recordCardRootChoices(report, album, options = {}) {
+  const roots = albumRootChoices(report);
+  if (!roots) return null;
+  // Either the walk or the index can group by another field.
+  const counts = new Map([album?.groups, album?.walk?.groups].flatMap((groups) => (Array.isArray(groups) ? groups : []))
+    .map((group) => [group?.value, group?.count]));
+  const width = String(roots.length).length;
+  return roots.map((root, index) => {
+    const count = counts.get(root.value);
+    return {
+      ...root,
+      code: String(index + 1).padStart(width, "0"),
+      hue: notebookHostHueName(root.note, options.metadataCache, options.vault) || "",
+      description: "",
+      count: Number.isInteger(count) ? count : null,
+    };
+  });
+}
+
+// The modal's roots, rebuilt only when a new album report arrives. Null when
+// this bob has no root field.
+function recordCardModalRoots(modal) {
+  const report = modal?.recordPlugin?.albumReportState?.()?.report || null;
+  if (modal.rootChoicesReport !== report) {
+    const app = modal.recordPlugin?.app;
+    modal.rootChoicesReport = report;
+    modal.rootChoices = recordCardRootChoices(report, recordWalkReportAlbum(report, modal.albumPath), {
+      metadataCache: app?.metadataCache, vault: app?.vault,
+    });
+  }
+  return modal.rootChoices || null;
+}
+
+// The row to start on when the stored root is not on offer. A project that
+// moved starts on the root above it. A closed or deleted root starts on no
+// row, so Enter cannot move the record to whichever root comes first.
+function recordCardStoredRootPick(modal, target) {
+  const choices = target?.field?.kind === "root" ? target.field.homeChoices : null;
+  if (!choices || recordCardIsEmptyRuleTarget(target)
+    || choices.some((choice) => choice.value === target.value)) return null;
+  const album = recordWalkReportAlbum(modal.rootChoicesReport, modal.albumPath);
+  const above = recordWalkReportedGroups(album).get(recordWalkStem(modal.recordPath));
+  return choices.some((choice) => choice.value === above) ? above : "";
+}
+
 function recordCardRulesEnabled(modal) {
   const caps = Array.isArray(modal?.latestReport?.capabilities) ? modal.latestReport.capabilities : [];
   return modal?.sheetModel?.gate?.album?.choiceRulesCapable === true || caps.includes("album_choice_rules_v1");
@@ -317441,14 +317621,14 @@ function recordCardRuleOps(target, choice, value) {
   return ops;
 }
 
-function recordCardRuleGloss(choice, fields, areas) {
+function recordCardRuleGloss(choice, fields, homes) {
   const rules = choice?.rules || {};
   const rows = [];
   const set = rules.set && typeof rules.set === "object" ? rules.set : {};
   for (const [key, value] of Object.entries(set)) {
     const field = (fields || []).find((row) => row?.key === key);
     let label = String(value ?? "");
-    if (field?.kind === "area") label = areas.find((row) => row.value === label)?.label || label;
+    if (field?.kind === "area" || field?.kind === "root") label = homes.find((row) => row.value === label)?.label || label;
     else {
       const item = (field?.choices || []).find((row) => String(row.value || "") === label);
       if (item) label = String(item.label || item.value);
@@ -317506,10 +317686,11 @@ function recordCardOpenRequired(modal, source, ops, keys) {
   try {
     const proto = RecordCardModal.prototype;
     const baseStageKind = recordCardStageKindFor;
-    recordCardStageKindFor = (field) => field?.kind === "area" && field.list !== true ? "choices" : baseStageKind(field);
+    recordCardStageKindFor = (field) => (field?.kind === "area" || Array.isArray(field?.homeChoices)) && field.list !== true
+      ? "choices" : baseStageKind(field);
     const baseChoices = recordCardChoiceList;
     recordCardChoiceList = function recordCardChoiceListAreas(field, reportField) {
-      if (field?.kind === "area" && Array.isArray(field.areaChoices)) return field.areaChoices.slice();
+      if (Array.isArray(field?.homeChoices)) return field.homeChoices.slice();
       return baseChoices(field, reportField);
     };
     const baseTargets = proto.recordTargets;
@@ -317517,13 +317698,13 @@ function recordCardOpenRequired(modal, source, ops, keys) {
       const rows = baseTargets.call(this);
       const enabled = recordCardRulesEnabled(this);
       return rows.map((target) => {
-        const field = target.field?.kind === "area"
-          ? { ...target.field, areaChoices: this.areaChoices || [] }
-          : target.field;
+        const homeChoices = target.field?.kind === "area" ? this.areaChoices || []
+          : target.field?.kind === "root" ? recordCardModalRoots(this) : null;
+        const field = homeChoices ? { ...target.field, homeChoices } : target.field;
         return {
           ...target,
           field,
-          stageKind: field?.kind === "area" && field.list !== true ? "choices" : target.stageKind,
+          stageKind: homeChoices && field.list !== true ? "choices" : target.stageKind,
           ruleBy: enabled ? recordCardActiveRule(rows, target.key) : null,
         };
       });
@@ -317533,6 +317714,13 @@ function recordCardOpenRequired(modal, source, ops, keys) {
     proto.recordOpenStage = function recordOpenAreaRule(kind, key = this.selectedKey, options = {}) {
       if (recordCardRedirectRule(this, recordCardTargetByKey(this.recordTargets(), key))) return false;
       const result = open.call(this, kind, key, options);
+      if (result && this.stage?.kind === "choices" && !options.filter && !options.prefix && !options.selectedChoice) {
+        const pick = recordCardStoredRootPick(this, recordCardTargetByKey(this.recordTargets(), key));
+        if (pick !== null && pick !== this.selectedChoice) {
+          this.selectedChoice = pick;
+          this.paintRecordCard();
+        }
+      }
       if (result && this.rulePendingSource && this.rulePendingField === key) {
         this.stageNote = this.ruleStageNote;
         this.paintRecordCard();
@@ -317635,18 +317823,19 @@ function recordCardOpenRequired(modal, source, ops, keys) {
     proto.recordPaintOptions = function recordPaintAreaRuleOptions(...args) {
       const options = paint.apply(this, args) || {};
       const target = this.stage ? recordCardTargetByKey(this.recordTargets(), this.stage.field) : this.recordSelected();
-      if (target?.field?.kind === "area" && this.stage?.kind === "choices") {
-        options.choiceListLabel = "Areas";
-        options.choiceFilterLabel = "Filter areas";
-        const allAreas = recordCardChoiceList(target.field, options.reportField);
-        options.visibleChoices = recordCardFilterChoices(allAreas, this.choiceFilter, this.choiceDigitPrefix);
+      if (target?.field?.homeChoices && this.stage?.kind === "choices") {
+        const roots = target.field.kind === "root";
+        options.choiceListLabel = roots ? "Roots" : "Areas";
+        options.choiceFilterLabel = roots ? "Filter roots" : "Filter areas";
+        const homes = recordCardChoiceList(target.field, options.reportField);
+        options.visibleChoices = recordCardFilterChoices(homes, this.choiceFilter, this.choiceDigitPrefix);
       }
       if (this.rulePendingSource && target?.key === this.rulePendingField) options.stageNote = this.ruleStageNote;
       const album = this.sheetModel?.gate?.album;
       const fields = Array.isArray(album?.fields) ? album.fields : [];
-      const areas = this.areaChoices || [];
+      const homes = [...(this.areaChoices || []), ...(recordCardModalRoots(this) || [])];
       options.visibleChoices = (options.visibleChoices || []).map((choice) => ({
-        ...choice, ruleGloss: recordCardRulesEnabled(this) ? recordCardRuleGloss(choice, fields, areas) : [],
+        ...choice, ruleGloss: recordCardRulesEnabled(this) ? recordCardRuleGloss(choice, fields, homes) : [],
       }));
       return options;
     };

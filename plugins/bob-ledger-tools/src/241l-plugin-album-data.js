@@ -356,6 +356,39 @@ function albumSliceShape(slice) {
     albumJsonString(slice.first_record_path);
 }
 
+// A `values: root` field files a record under an area or a project that is its
+// own root. Only bob knows which notes qualify, so every surface reads them
+// from `roots[]`, and does nothing for the field without this capability.
+const ALBUM_ROOT_FIELD_CAPABILITY = "album_root_field_v1";
+
+function albumRootFieldCapable(report) {
+  return Array.isArray(report?.capabilities) && report.capabilities.includes(ALBUM_ROOT_FIELD_CAPABILITY);
+}
+
+// The open roots a record can take, in bob's root order. Null with an older
+// bob; malformed rows are left out and never fail the list.
+function albumReportRoots(report) {
+  if (!albumRootFieldCapable(report)) return null;
+  return (Array.isArray(report.roots) ? report.roots : []).filter((root) => (
+    albumJsonObject(root) &&
+    albumJsonString(root.link) &&
+    albumJsonString(root.note) &&
+    typeof root.title === "string" &&
+    (root.area === undefined || albumNullableString(root.area))
+  ));
+}
+
+// Those roots as picker choices: a project shows its area as a breadcrumb.
+function albumRootChoices(report) {
+  const roots = albumReportRoots(report);
+  return roots && roots.map((root) => ({
+    value: root.link,
+    label: root.title || albumReportPath(root.note).split("/").pop().replace(/\.md$/i, ""),
+    note: albumReportPath(root.note),
+    ancestorLabels: root.kind === "project" && root.area ? [root.area] : [],
+  }));
+}
+
 function albumIndexSlices(albums) {
   const slicesByAreaPath = new Map();
   for (const album of Array.isArray(albums) ? albums : []) {

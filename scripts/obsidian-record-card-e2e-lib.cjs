@@ -226,21 +226,29 @@ function assertNativeVisibility(probe, expected) {
   return true;
 }
 
+// Bob also asks for a sentence on each field and choice. The compact fixture
+// schemas skip those, so only these warnings may come on top of the findings.
+const DESCRIPTION_WARNINGS = new Set(["album_field_description_missing", "album_choice_description_missing"]);
+
+function unexplainedFindings(findings) {
+  return findings.filter(({ code, severity }) => severity !== "warning" || !DESCRIPTION_WARNINGS.has(code));
+}
+
 function isExpectedFixtureAlbumSync(result) {
   const report = result?.report;
   if (!result || result.exitCode !== 1 || result.signal || report?.command !== "sync" ||
       report.ok !== false || report.schema_version !== 1) return false;
-  if (report.counts?.errors !== 2 || report.counts?.damaged !== 1 || report.counts?.warnings !== 0 ||
+  if (report.counts?.errors !== 2 || report.counts?.damaged !== 1 ||
       report.sync?.pre !== "ok" || report.sync?.post !== "ok" ||
       !Array.isArray(report.io_errors) || report.io_errors.length !== 0 ||
-      !Array.isArray(report.findings) || report.findings.length !== 3) return false;
-  const findings = report.findings.map(({ code, path, severity }) => [path, code, severity].join("\u0000")).sort();
+      !Array.isArray(report.findings)) return false;
+  const findings = unexplainedFindings(report.findings).map(({ code, path, severity }) => [path, code, severity].join("\u0000")).sort();
   const expected = [
     ["broken.md", "album_index_damaged", "error"],
     ["broken.md", "album_schema_invalid", "error"],
     ["misfiled.md", "album_child_reparent", "info"],
   ].map((row) => row.join("\u0000")).sort();
-  return findings.every((finding, index) => finding === expected[index]);
+  return findings.length === expected.length && findings.every((finding, index) => finding === expected[index]);
 }
 
 function isExpectedFixtureAlbumList(result) {
@@ -250,11 +258,11 @@ function isExpectedFixtureAlbumList(result) {
       !Array.isArray(result.args) || result.args.length !== expectedArgs.length ||
       !result.args.every((arg, index) => arg === expectedArgs[index]) ||
       report?.schema_version !== 1 || report.ok !== false ||
-      report.counts?.errors !== 2 || report.counts?.warnings !== 0 ||
+      report.counts?.errors !== 2 ||
       report.counts?.records !== 10 ||
       !Array.isArray(report.capabilities) || !report.capabilities.includes("record_values_v1") ||
       !Array.isArray(report.albums)) return false;
-  const issues = report.albums.flatMap((album) => (album.issues || []).map(({ code, path, severity }) =>
+  const issues = report.albums.flatMap((album) => unexplainedFindings(album.issues || []).map(({ code, path, severity }) =>
     [path, code, severity].join("\u0000"))).sort();
   const expected = [
     ["broken.md", "album_index_damaged", "error"],

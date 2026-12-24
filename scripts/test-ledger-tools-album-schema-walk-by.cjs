@@ -301,6 +301,42 @@ test("w cycles a root area between explicit, disabled, and root-default modes", 
   }
 });
 
+const rootFields = [...zettelFields(), { key: "root", label: "Root", kind: "root", list: false, required: true, choices: [] }];
+const rootReport = (...more) => ({ capabilities: [CAPABILITY, "root_albums_v1", ...more], roots: [] });
+
+test("w cycles a root field like an area, and its pill names the mode", () => {
+  const cases = [
+    [{ walk_by: null, walk_by_effective: "root", walk_by_origin: "root_default" }, "root", /root default/i],
+    [{ walk_by: "root", walk_by_effective: "root", walk_by_origin: "authored" }, false, /Root/],
+    [{ walk_by: false, walk_by_effective: null, walk_by_origin: "disabled" }, null, /Flat \(disabled\)/],
+  ];
+  for (const [entry, expected, text] of cases) {
+    const { modal, drafts, model } = openCard({ root_album: true, fields: rootFields, ...entry }, { report: rootReport("album_root_field_v1") });
+    const row = helpers.albumHeaderPresentField(model.fields.find((field) => field.key === "root"), model);
+    assert.equal(row.kindText, "root");
+    assert.equal(row.rootLocked, true);
+    assert.match(row.walkModeText, text);
+    modal.schemaSelect("field:root");
+    press(modal, "field:root", { key: "w" });
+    assert.deepEqual(drafts.at(-1), [{ op: "walk_by.set", field: expected }]);
+    modal.close();
+  }
+});
+
+test("without album_root_field_v1, or off the vault root, a root field has no lock and no walk toggle", () => {
+  for (const [entry, capabilities] of [[{ root_album: true }, rootReport()], [{ root_album: false }, rootReport("album_root_field_v1")]]) {
+    const { modal, drafts, model } = openCard({ fields: rootFields, ...entry }, { report: capabilities });
+    const row = helpers.albumHeaderPresentField(model.fields.find((field) => field.key === "root"), model);
+    assert.equal(row.rootLocked, false);
+    assert.equal(row.walkModeText, helpers.albumHeaderPresentField(model.fields.find((field) => field.key === "claim"), model).walkModeText);
+    modal.schemaSelect("field:root");
+    press(modal, "field:root", { key: "w" });
+    assert.equal(drafts.length, 0);
+    assert.match(announceText(modal), /Record walks group only by a single-value choices field/);
+    modal.close();
+  }
+});
+
 test("w on a text field or list choices field teaches and does not draft or spawn", () => {
   const { modal, drafts, previews } = openCard();
   const before = previews.length;

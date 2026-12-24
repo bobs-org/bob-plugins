@@ -84,10 +84,10 @@ function albumSchemaRuleValueLabel(model, fieldKey, value) {
     .find((candidate) => String(candidate?.key || "") === String(fieldKey || ""));
   if (!field) return String(value ?? "");
   const text = String(value ?? "");
-  if (String(field.kind || "") === "area") {
-    const areas = Array.isArray(model?.areaChoices) ? model.areaChoices : [];
-    const area = areas.find((candidate) => String(candidate.value || "") === text);
-    return area?.label || text;
+  const homes = albumSchemaHomeChoices(model, field);
+  if (homes) {
+    const home = homes.find((candidate) => String(candidate.value || "") === text);
+    return home?.label || text;
   }
   const choice = (Array.isArray(field.choices) ? field.choices : [])
     .find((candidate) => String(candidate?.value || "") === text);

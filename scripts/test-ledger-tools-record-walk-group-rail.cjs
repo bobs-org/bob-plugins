@@ -223,7 +223,7 @@ function ticks(rail) {
   return rail.querySelectorAll(".bob-property-card-group-tick").map((tick) => tick.getAttribute("data-state"));
 }
 
-function areaRootAlbumWorld() {
+function areaRootAlbumWorld({ key = "area", more = [], roots } = {}) {
   const records = [
     { path: "podcasts/alpha.md", title: "Alpha", area: "[[dev]]" },
     { path: "podcasts/bravo.md", title: "Bravo", area: "[[dev]]" },
@@ -235,24 +235,25 @@ function areaRootAlbumWorld() {
     ["podcasts.md", { type: "[[album]]", title: "Podcasts", parent: "[[root]]", walk_by: "area" }],
     ...records.map((record) => [record.path, {
       type: "[[record]]", parent: "[[podcasts]]", title: record.title,
-      ...(record.area ? { area: record.area } : {}),
+      ...(record.area ? { [key]: record.area } : {}),
     }]),
   ]);
   const files = new Map([...frontmatter.keys()].map((path) => [path, { path, extension: "md" }]));
   const album = {
     path: "podcasts.md", stem: "podcasts", title: "Podcasts", emoji: "🎙️",
     parent: "[[root]]", issues: [], index: { state: "current" },
-    walk_by: "area", walk_by_effective: "area",
-    fields: [{ key: "area", kind: "area", list: false, label: "Area" }],
+    walk_by: key, walk_by_effective: key,
+    fields: [{ key, kind: key, list: false, label: key === "area" ? "Area" : "Root" }],
     walk: { state: "current", groups: [
       { value: "[[dev]]", label: "Dev" },
-      { value: null, label: "Needs area" },
+      { value: null, label: `Needs ${key}` },
     ] },
   };
-  const capabilities = ["record_values_v1", "record_walk_v1", "record_walk_groups_v1"];
+  const capabilities = ["record_values_v1", "record_walk_v1", "record_walk_groups_v1", ...more];
   const report = helpers.albumIndexReport({
-    schema_version: 1, ok: true, albums: [album], catalogs: [], counts: {}, capabilities,
+    schema_version: 1, ok: true, albums: [album], catalogs: [], counts: {}, capabilities, roots,
   });
+  const walkOptions = helpers.recordWalkGroupingOptions(report);
   const sources = new Map();
   const app = {
     vault: {
@@ -275,8 +276,8 @@ function areaRootAlbumWorld() {
     path: record.path, stem: record.path.slice("podcasts/".length, -3), title: record.title,
     frontmatter: frontmatter.get(record.path),
   }));
-  const lines = helpers.recordWalkRenderLines({ stem: "podcasts", title: "Podcasts" }, members, album);
-  const ordered = helpers.recordWalkGroupProjection(members, album).ordered.map((member) => member.path);
+  const lines = helpers.recordWalkRenderLines({ stem: "podcasts", title: "Podcasts" }, members, album, walkOptions);
+  const ordered = helpers.recordWalkGroupProjection(members, album, walkOptions).ordered.map((member) => member.path);
   ordered.forEach((path, index) => {
     sources.set(path, `---\ntype: "[[record]]"\nparent: "[[podcasts]]"\n---\n\n${lines[index]}\n`);
   });
@@ -312,6 +313,28 @@ test("area-walked root-album rails stamp the area hue on the rail and group row"
   assert.equal(missing.album.hue, "");
   const missingRail = helpers.recordWalkRailBuildEl(missing, {}, world.doc);
   assert.equal(missingRail.getAttribute("data-root-hue"), "");
+});
+
+test("root-walked rails name and tint the root, only with album_root_field_v1", () => {
+  const roots = [{ link: "[[dev]]", note: "dev.md", title: "Dev", kind: "area", area: "Dev" }];
+  const world = areaRootAlbumWorld({ key: "root", more: ["album_root_field_v1"], roots });
+  const walk = world.walk("podcasts/alpha.md");
+  assert.equal(walk.state, "ok");
+  assert.equal(walk.groupRail.fieldLabel, "Root");
+  const rail = helpers.recordWalkRailBuildEl(walk, {}, world.doc);
+  assert.equal(rail.getAttribute("data-root-hue"), "blue");
+  const row = groupRow(rail);
+  assert.equal(row.getAttribute("data-root-hue"), "blue");
+  assert.equal(row.getAttribute("aria-label"), "Root groups");
+  assert.match(row.textContent, /Needs root/, "the arms name the next group");
+  const missing = helpers.recordWalkRailBuildEl(world.walk("podcasts/needs.md"), {}, world.doc);
+  assert.equal(missing.getAttribute("data-root-hue"), "");
+  assert.match(groupRow(missing).textContent, /Dev/);
+
+  const older = areaRootAlbumWorld({ key: "root", roots });
+  const flat = helpers.recordWalkRailBuildEl(older.walk("podcasts/alpha.md"), {}, older.doc);
+  assert.equal(groupRow(flat), null);
+  assert.equal(flat.getAttribute("data-root-hue") || "", "");
 });
 
 test("first member of a one-member first group: wrapping prev arm, next group head, no centre, and no thumb track", () => {

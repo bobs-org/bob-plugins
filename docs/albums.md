@@ -113,8 +113,10 @@ label), whose tooltip reads `Record walk: grouped by Section, then title`;
 records show the matching group row on their walk rail.
 The album card editor sets and unsets `walk_by` with `w` on a single-value
 choices field; the preview lists the re-planned walk lines before Enter.
-On a root album, `w` covers a required scalar `area` field (`values: area`);
-`root_default` walks by area until authored or disabled. `r` on a selected
+On a root album, `w` covers the required scalar `area` or
+[`root` field](https://bobs-org.github.io/records/#root-fields) (`root` needs
+`album_root_field_v1`); `root_default` walks by it until authored or disabled.
+It wears `🔒 root identity`. `＋ field` offers no `root`; add it in YAML. `r` on a selected
 choice opens the **When selected** rule builder (`rules.set` / `rules.require`).
 Choices stages offer **Always sets** (`always_sets`) for other fields filled
 when that field is set.

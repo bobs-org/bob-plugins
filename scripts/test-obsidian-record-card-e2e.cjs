@@ -279,6 +279,11 @@ test("fixture album sync accepts only its exact malformed-schema and outside-fol
     },
   };
   assert.equal(isExpectedFixtureAlbumSync(expected), true);
+  const withFinding = (code, severity) => ({ ...expected, report: { ...expected.report,
+    counts: { ...expected.report.counts, warnings: 1 }, findings: [...expected.report.findings, { path: "movies.md", code, severity }] } });
+  assert.equal(isExpectedFixtureAlbumSync(withFinding("album_field_description_missing", "warning")), true);
+  assert.equal(isExpectedFixtureAlbumSync(withFinding("album_field_description_missing", "error")), false);
+  assert.equal(isExpectedFixtureAlbumSync(withFinding("album_surprise", "warning")), false);
   assert.equal(isExpectedFixtureAlbumSync({ ...expected, exitCode: 0 }), false);
   assert.equal(isExpectedFixtureAlbumSync({
     ...expected,
@@ -313,6 +318,11 @@ test("fixture album list accepts only its exact findings while requiring record_
     },
   };
   assert.equal(isExpectedFixtureAlbumList(expected), true);
+  const withIssue = (code) => ({ ...expected, report: { ...expected.report, albums: [
+    ...expected.report.albums, { path: "eat.md", issues: [{ path: "eat.md", code, severity: "warning" }] },
+  ] } });
+  assert.equal(isExpectedFixtureAlbumList(withIssue("album_choice_description_missing")), true);
+  assert.equal(isExpectedFixtureAlbumList(withIssue("album_surprise")), false);
   assert.equal(isExpectedFixtureAlbumList({ ...expected, exitCode: 1 }), false);
   assert.equal(isExpectedFixtureAlbumList({ ...expected, args: ["albums", "sync", "-f", "json"] }), false);
   assert.equal(isExpectedFixtureAlbumList({

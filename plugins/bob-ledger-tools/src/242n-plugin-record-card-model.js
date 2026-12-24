@@ -34,6 +34,13 @@ function recordCardFieldKind(field) {
   return kind || "text";
 }
 
+// Fields whose rows can be picked by typing their code. The `area` picker
+// shows codes but takes only the arrows, the filter and a click.
+function recordCardPicksByCode(target) {
+  return target?.kind === "choices"
+    || (target?.field?.kind === "root" && Array.isArray(target.field.homeChoices));
+}
+
 function recordCardStageKindFor(field) {
   if (!field) return "text";
   if (field.list === true) return "list";
@@ -355,7 +362,7 @@ function recordCardHintItems(state) {
     ];
   }
   const items = [{ keys: "j/k", label: "fields" }];
-  if (target && target.kind === "choices" && writable) {
+  if (recordCardPicksByCode(target) && writable) {
     items.push({ keys: "⏎", label: "choices", action: "open-stage" });
     if (state.choiceCodeRange) items.push({ keys: state.choiceCodeRange, label: "pick" });
   } else if (target && writable && target.stageKind) {

@@ -5,11 +5,11 @@ Object.assign(RecordCardModal.prototype, {
     const reportField = recordCardFieldFromReport(this.latestReport, target && target.key);
     const stageTarget = this.stage ? recordCardTargetByKey(this.recordTargets(), this.stage.field) : target;
     const stageReportField = stageTarget ? recordCardFieldFromReport(this.latestReport, stageTarget.key) : reportField;
-    const choiceTarget = stageTarget && stageTarget.kind === "choices" ? stageTarget : target;
+    const choiceTarget = recordCardPicksByCode(stageTarget) ? stageTarget : target;
     const choiceReportField = choiceTarget
       ? recordCardFieldFromReport(this.latestReport, choiceTarget.key)
       : reportField;
-    const allChoices = choiceTarget && choiceTarget.kind === "choices"
+    const allChoices = recordCardPicksByCode(choiceTarget)
       ? recordCardChoiceList(choiceTarget.field, choiceReportField)
       : [];
     const visibleChoices = recordCardFilterChoices(allChoices, this.choiceFilter, this.choiceDigitPrefix);
@@ -537,7 +537,7 @@ Object.assign(RecordCardModal.prototype, {
       ? recordCardTargetByKey(this.recordTargets(), this.stage.field)
       : this.recordSelected();
     if (!target) return;
-    if (target.kind !== "choices") {
+    if (!recordCardPicksByCode(target)) {
       if (!fromStage) {
         this.statusKind = "refusal";
         this.refusalMessage = typeof RECORD_CARD_DIGIT_TEACH !== "undefined"

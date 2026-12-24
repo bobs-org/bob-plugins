@@ -104,6 +104,11 @@ underline and `· not in vault` and only explains itself; navigation never
 creates records. Below 28rem the row becomes `⏮ 🛑 Intro … 🏁 Conclusion ⏭`.
 Ungrouped, single-group, and syncing walks keep the line.
 
+On a root album that walks by area or by root, the rail and the group row take
+that area's hue. A group walked by [root](#areas-and-roots) has the name of its
+root, as bob files it: a project that moved is under the root above it, and a
+deleted one is under `⚠️ Needs root`.
+
 Below 28rem the rail becomes `‹ 3/104 ›`, retaining full accessible names
 and at least 32px link targets. Collapsing the card keeps the rail. Links
 have visible keyboard focus and page previews. Ordinary arm clicks use the
@@ -201,13 +206,25 @@ the label carries the sentence as its tooltip and `aria-description`, the
 ghost reads `Add <Label> — <sentence>`, and the missing pill reads
 `<Label> is required — <sentence>`; undescribed fields add nothing.
 
+### Areas and roots
+
 On a root album, a required scalar `area` field (`values: area`) paints as an
 area picker. Inbox notes stay out of the list. Each choice shows that area's
-slice count from the album report. Choice rules (`rules.set` / `rules.require`)
-cascade into later fields: a value filled by a rule shows a gloss and stays
-locked until you change the source choice; a `require` rule opens the required
-field's stage so both save together. Root albums walk by `area` automatically
-when `walk_by` is unset (`walk_by_origin: root_default`).
+slice count from the album report.
+
+A [`root` field](https://bobs-org.github.io/records/#root-fields) (`values: root`)
+opens the same picker with bob's open roots, in bob's order. A project shows its
+area above its name, and each root shows its hue and how many records it has.
+[Typing a code](#choices) works here too. When the stored root is not on offer,
+the picker starts on the root above a project that moved, and on no row for a
+closed or deleted one. This needs `album_root_field_v1`; without it the field
+is edited as text.
+
+Choice rules (`rules.set` / `rules.require`) cascade into later fields: a value
+filled by a rule shows a gloss and stays locked until you change the source
+choice; a `require` rule opens the required field's stage so both save together.
+Root albums walk by their `area` or `root` field when `walk_by` is unset
+(`walk_by_origin: root_default`).
 
 When the album sets `walk_by`, the walk field wears a small `WALK` tag after
 its label and its valid value chip carries a ring in the rail's accent, so the
@@ -325,7 +342,7 @@ only), and accept are unchanged.
 | Shift+J / Shift+K | Step to the adjacent schema field including ghosts, clamp at the ends with a bump and `No next field` / `No previous field`, and announce `<Label>, field N of M`. Inert in stages, inputs, menus, and IME; never writes. All actions offers Previous/Next field. |
 | Home / End | First or last field. |
 | Enter | Open the selected field's stage. |
-| Digit on a choices row | With fewer than 10 choices, one digit picks and saves. From 10 choices, the first digit opens the choices stage filtered to its code prefix; the next digit picks and saves. Elsewhere a digit does nothing and teaches `Digits pick a choice on choice fields`. |
+| Digit on a choices or root row | With fewer than 10 choices, one digit picks and saves. From 10 choices, the first digit opens the choices stage filtered to its code prefix; the next digit picks and saves. Elsewhere a digit does nothing and teaches `Digits pick a choice on choice fields`. |
 | `t` on a date | Set today in the local calendar date. |
 | Ctrl+D | Unset an optional field. Required fields refuse, for example `Status is required — pick one of 6 choices`. |
 | `u` / Ctrl+Z | Undo the last save for this record path. |

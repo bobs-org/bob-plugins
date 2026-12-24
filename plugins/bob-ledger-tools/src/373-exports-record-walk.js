@@ -13,6 +13,7 @@ try {
       RECORD_WALK_CAPABILITY,
       RECORD_WALK_GROUP_CAPABILITY,
       recordWalkGroupingConfig,
+      recordWalkGroupingOptions,
       recordWalkGroupProjection,
       recordWalkGroupValue,
       recordWalkOrder,

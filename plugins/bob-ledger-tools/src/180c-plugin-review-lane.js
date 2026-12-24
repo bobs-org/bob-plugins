@@ -121,23 +121,42 @@ class BobLedgerToolsReviewLaneMixin {
     return { count: null, cap, over: false };
   }
 
+  // The waiting agents linked from `[/]` rows, by note path. Remembered until an
+  // answer can change, but not while a note is still being indexed.
+  reviewLaneWaitingLinks() {
+    const answers = this.reviewLaneAnswers();
+    if (answers.waiting) return answers.waiting;
+    const waiting = new Map();
+    const tasks = this.reviewLaneTasks();
+    let settled = Boolean(tasks);
+    for (const task of tasks || []) {
+      const { linkPath, unindexed } = this.reviewLaneRow(task);
+      if (unindexed) settled = false;
+      if (!linkPath) continue;
+      const path = planTaskPath(task);
+      if (!waiting.has(path)) waiting.set(path, new Set());
+      waiting.get(path).add(linkPath);
+    }
+    if (settled) answers.waiting = waiting;
+    return waiting;
+  }
+
   // What the lists and badges were last painted from: the waiting agents
   // linked from `[/]` rows. Links, not line numbers, so typing in a note never
   // reloads every list. Tasks reloads by itself when a task line changes.
   reviewLaneKey() {
-    const tasks = this.reviewLaneTasks();
-    if (!tasks) return this.reviewLaneLastKey;
+    if (!this.reviewLaneTasks()) return this.reviewLaneLastKey;
     if (!this.reviewLaneSettled()) return REVIEW_LANE_LOADING;
     if (this.reviewLaneProblem() !== null) return "unavailable";
     const links = new Set();
-    for (const task of tasks) {
-      const { linkPath } = this.reviewLaneRow(task);
-      if (linkPath) links.add(linkPath);
+    for (const waiting of this.reviewLaneWaitingLinks().values()) {
+      for (const linkPath of waiting) links.add(linkPath);
     }
     return ["ready", ...[...links].sort()].join("\n");
   }
 
   refreshReviewLane() {
+    this.refreshReviewRows();
     const key = this.reviewLaneKey();
     if (key === this.reviewLaneLastKey) return false;
     this.reviewLaneLastKey = key;

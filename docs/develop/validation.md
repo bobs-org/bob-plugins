@@ -407,6 +407,22 @@ xvfb-run -a node --experimental-websocket scripts/obsidian-task-todos-e2e.cjs \
   --tasks ~/bob/.obsidian/plugins/obsidian-tasks-plugin
 ```
 
+## REVIEW rows e2e
+
+`scripts/obsidian-review-rows-e2e.cjs` checks the
+[REVIEW row look](https://bobs-org.github.io/reference/plugins/agent-walk/#the-review-lane)
+in an isolated vault, in light and dark. It covers Live Preview, Reading view, and a
+Tasks list in each: nested rows, the caret's line, an unsaved edit, a return and a
+redo, agent chips off, and unload. It also checks that TODAY, REVIEW, PENDING, NEXT,
+and READY share one line at the width of Bryan's Mac window.
+
+It copies the Tasks plugin and `task-statuses.css` out of `--vault` (default `~/bob`)
+and only reads that vault. `--out` saves the screenshots.
+
+```bash
+npm run test:e2e:review-rows -- --out /tmp/review-rows-look
+```
+
 ## Agent TODO question e2e
 
 `scripts/obsidian-agent-todos-e2e.cjs` checks when Bob

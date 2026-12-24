@@ -74,6 +74,10 @@ in exactly one of the two.
   kind: `39 waiting on you: 38 to review · 1 failed. 2 more in TODAY.`
 - It leaves out tasks in TODAY, snoozed tasks, and waiting tasks that are not
   `[/]`, so it can be lower than the count on `a`.
+- A waiting `[/]` row is blue with an eye in its checkbox, where other `[/]` rows
+  are yellow. It looks the same in Live Preview, in Reading view, and in Tasks
+  lists, and with agent chips off. Waiting rows in TODAY get the look too.
+  Subtasks keep their own color.
 - `]w` skips REVIEW tasks, so no two walks stop at the same one.
 - At startup, REVIEW and PENDING show `–` until every agent note linked from a
   `[/]` task is indexed. After that, a note still being indexed leaves its task

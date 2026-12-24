@@ -142,6 +142,7 @@
   "180a-plugin-today-walk.js",
   "180b-plugin-agent-walk.js",
   "180c-plugin-review-lane.js",
+  "180d-plugin-review-rows.js",
   "181-plugin-plan-budget-off-clock.js",
   "190-plugin-note-ready.js",
   "200-plugin-dashboard.js",

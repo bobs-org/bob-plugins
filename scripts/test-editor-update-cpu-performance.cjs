@@ -742,6 +742,8 @@ const EXPANDED_HOTSPOTS = [
   "createRelationChipExtension",
   "createNoReplyPillExtension",
   "createAgentChipsExtension",
+  // Reads each visible line for the REVIEW lane's answer, which it remembers.
+  "createReviewRowsExtension",
   // Ends at one text check per document version in a note without a TODO; the
   // fast-path test below pins that.
   "createTaskTodoMarkExtension",

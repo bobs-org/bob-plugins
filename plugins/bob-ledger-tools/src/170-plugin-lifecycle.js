@@ -303,8 +303,13 @@ class BobLedgerToolsPlugin extends Plugin {
           new Date(),
           caps,
           "pending",
+          (task) => this.reviewLaneGroup(task),
         );
       },
+      // REVIEW lane (`180c`): `[/]` tasks whose linked agent waits on Bryan.
+      // `isInReview` reads the line text of any `{ originalMarkdown, path }`.
+      isInReview: (task) => this.reviewLaneGroup(task) !== null,
+      reviewBudget: () => this.reviewBudget(),
       dashboardLaneBudget: (lane) => this.dashboardLaneBudget(lane),
       laneWalk: this.laneWalkApi(),
       todayWalk: this.todayWalkApi(),
@@ -354,7 +359,7 @@ class BobLedgerToolsPlugin extends Plugin {
       answers: this.answerCardApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap
-      // tone): shared count-to-limit colors for TODAY, PENDING, NEXT, and READY.
+      // tone): shared count-to-limit colors for TODAY, REVIEW, PENDING, NEXT, and READY.
       // Additive: top-level api stays v3. Every member is synchronous
       // and never throws.
       workBadges: Object.freeze({

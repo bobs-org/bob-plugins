@@ -362,7 +362,7 @@ function laneWalkerFooterView(queue, options = {}) {
     const groups = total > 0
       ? laneWalkerFooterGroups({ pending, next, ready }, caps, currentLane)
       : review > 0
-        ? [{ key: "review", label: "REVIEW", count: String(review) }]
+        ? [{ key: "review", label: "NEW/ROTTEN", count: String(review) }]
         : [];
     const groupsText = groups
       .map((group) => `${group.label} ${group.count}`)
@@ -431,7 +431,7 @@ function laneWalkerFooterView(queue, options = {}) {
       total > 0 ? `${total} tasks off today's plan` : "",
       total > 0 ? laneRows.join(" · ") : "",
       today > 0 ? `TODAY ${today} already planned` : "",
-      review > 0 ? `REVIEW ${review} wait in ]s` : "",
+      review > 0 ? `NEW/ROTTEN ${review} wait in ]s` : "",
       current && workLog ? laneWalkerFooterWorkLogLabel(workLog) : "",
       current && quickRoll && typeof quickRoll.compact === "string"
         ? quickRoll.compact

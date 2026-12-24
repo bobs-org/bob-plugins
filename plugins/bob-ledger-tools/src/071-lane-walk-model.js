@@ -8,7 +8,7 @@
 // compare), then 1-based line, so each lane walks top to bottom through
 // each note and the lanes appear in dash order. A task that matches more
 // than one lane lands only in the first one (PENDING, then NEXT, then
-// READY).
+// READY). REVIEW rows (`073a`) are never here: `]a` already walks them.
 
 function laneWalkLaneOrder(lane) {
   if (lane === "ready") {
@@ -100,7 +100,8 @@ function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
 
 // Pure queue over Tasks-plugin task objects. `now` sets the local day for
 // future-schedule exclusion; `isToday` is the caller's Today predicate.
-// `options.isReviewBucket` is the same READY gate the chip uses. Returns
+// `options.isReviewBucket` is the same READY gate the chip uses, and
+// `options.reviewGroupOf` keeps REVIEW rows out of PENDING. Returns
 // a frozen `{ entries, counts }` where each entry carries
 // `{ key, path, line, lineNumber, originalMarkdown, text, blockId, lane,
 // laneLabel, created, rank, total, laneRank, laneTotal }` and `counts` is
@@ -125,6 +126,7 @@ function laneWalkQueueFromTasks(tasks, now, isToday, options = {}) {
     options && typeof options.isReviewBucket === "function"
       ? options.isReviewBucket
       : null;
+  const reviewGroupOf = options ? options.reviewGroupOf : null;
   const built = [];
   const claimed = new Set();
   let todayPending = 0;
@@ -136,7 +138,7 @@ function laneWalkQueueFromTasks(tasks, now, isToday, options = {}) {
   for (let index = 0; index < list.length; index += 1) {
     const task = list[index];
     let lane = null;
-    if (dashboardLaneSectionVisible(task, list, todayDay, "pending")) {
+    if (dashboardLaneSectionVisible(task, list, todayDay, "pending", reviewGroupOf)) {
       lane = "pending";
     } else if (dashboardLaneSectionVisible(task, list, todayDay, "next")) {
       lane = "next";

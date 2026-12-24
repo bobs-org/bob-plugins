@@ -478,10 +478,8 @@ class BobLedgerToolsTodayLocationMixin {
         const { caps, invalid } = loadPlanCaps();
         const tasks = planBlockTasks(this.app);
         const nextDashboard = this.dashboardLaneBudget("next", paintDay);
-        const pendingDashboard = this.dashboardLaneBudget(
-          "pending",
-          paintDay,
-        );
+        const pendingDashboard = this.dashboardLaneBudget("pending", paintDay);
+        const reviewDashboard = this.dashboardLaneBudget("review", paintDay);
         if (this.planPaintGens.get(el) !== paintGen) {
           return;
         }
@@ -534,6 +532,8 @@ class BobLedgerToolsTodayLocationMixin {
           review: planReview,
           nextDashboard,
           pendingDashboard,
+          reviewDashboard,
+          reviewGroupOf: (task) => this.reviewLaneGroup(task),
           hueFor: (key, name) => this.pomodoroThemeHueFor(key, name),
           themeConfigured: (key) => this.pomodoroThemeIsConfigured(key),
           themeSimilarTo: (name) => this.pomodoroThemeSimilarTo(name),
@@ -551,7 +551,7 @@ class BobLedgerToolsTodayLocationMixin {
         container.setAttribute("role", "status");
         container.setAttribute(
           "aria-label",
-          `${model.planText}, ${model.pendingText}, ${model.nextText}, ${model.readyText}${
+          `${model.planText}, ${model.reviewText}, ${model.pendingText}, ${model.nextText}, ${model.readyText}${
             model.budget.status === "over" ? ", over plan" : ""
           }`,
         );
@@ -568,25 +568,19 @@ class BobLedgerToolsTodayLocationMixin {
         this.paintSnoozedPlanChip(container, model.snoozedMeter, model.targetPath);
         const paintSource =
           typeof sourcePath === "string" ? sourcePath : "";
-        try {
-          this.paintDashboardLaneElement(
-            container,
-            "pending",
-            pendingDashboard,
-            { sourcePath: paintSource, invalid },
-          );
-        } catch (error) {
-          // The PENDING badge degrades; other chips stay.
-        }
-        try {
-          this.paintDashboardLaneElement(
-            container,
-            "next",
-            nextDashboard,
-            { sourcePath: paintSource, invalid },
-          );
-        } catch (error) {
-          // The NEXT badge degrades; other chips stay.
+        for (const [lane, budget] of [
+          ["review", reviewDashboard],
+          ["pending", pendingDashboard],
+          ["next", nextDashboard],
+        ]) {
+          try {
+            this.paintDashboardLaneElement(container, lane, budget, {
+              sourcePath: paintSource,
+              invalid,
+            });
+          } catch (error) {
+            // One lane badge degrades; other chips stay.
+          }
         }
         try {
           this.paintReadyElement(container, model.ready ? { count: model.ready.count, cap: model.ready.cap, over: model.ready.over, lane: model.lane || null } : { count: null, cap: effectivePlanCaps(caps).maxReady }, {

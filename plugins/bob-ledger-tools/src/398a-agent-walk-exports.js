@@ -1,4 +1,4 @@
-// Agent Walk test helpers (`073`, `123b`, `180b`). Never throws.
+// Agent Walk and REVIEW lane test helpers (`073`, `073a`, `123b`, `180b`). Never throws.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
@@ -8,7 +8,9 @@ try {
       agentWalkIsLivePath,
       agentWalkLinks,
       agentWalkQueueFromTasks,
+      agentWalkWaitingAgent,
       agentWalkerFooterView,
+      dashboardLaneInfo,
       freshnessFooterPaintAgentAttributes,
       walkerFooterPushAgentAttention,
     });

@@ -1,0 +1,181 @@
+// --- REVIEW lane runtime (api.isInReview, api.reviewBudget) ------------------
+// Joins live Tasks with the agent walk's config and note facts (`180b`), and
+// repaints when an agent comes back. It never writes. A return changes no task
+// line, so Tasks has no reason to re-read its lists; this lane tells it, but
+// only when the set of waiting agents linked from `[/]` rows really changed.
+//
+// REVIEW and PENDING both show `–` until every agent note linked from a `[/]`
+// row is indexed, or until Obsidian's first `resolved`. After that a note still
+// being indexed leaves its task in PENDING for the moment, so claiming an agent
+// never makes the badges flicker.
+const REVIEW_LANE_REFRESH = "review-lane";
+// Sooner than the 150 ms badge debounce, so one agent event paints once.
+const REVIEW_LANE_REFRESH_MS = 100;
+const REVIEW_LANE_LOADING = "loading";
+const REVIEW_LANE_NOT_WAITING = Object.freeze({ group: null, linkPath: null, unindexed: false });
+
+class BobLedgerToolsReviewLaneMixin {
+  // Answers for the current agent config and note generation. Its identity
+  // changes whenever an answer could, so other memos use it as a key.
+  reviewLaneAnswers() {
+    const config = this.agentWalkConfig || this.agentWalkRefreshConfig();
+    const generation = this.agentWalkGeneration || 0;
+    const current = this.reviewLaneMemo;
+    if (current && current.config === config && current.generation === generation) return current;
+    this.reviewLaneMemo = { config, generation, rows: new Map() };
+    return this.reviewLaneMemo;
+  }
+
+  // One row's answer, from its line text and path alone: `{ group, linkPath,
+  // unindexed }`. Never throws; when Bob cannot tell, the row is not waiting.
+  reviewLaneRow(task) {
+    try {
+      const line = task && typeof task.originalMarkdown === "string" ? task.originalMarkdown : "";
+      if (!line.includes("[[") || !REVIEW_LANE_LINE_RE.test(line)) return REVIEW_LANE_NOT_WAITING;
+      const { config, rows } = this.reviewLaneAnswers();
+      if (!config || !config.ok) return REVIEW_LANE_NOT_WAITING;
+      const path = planTaskPath(task);
+      const key = `${path}\n${line}`;
+      const known = rows.get(key);
+      if (known) return known;
+      let unindexed = false;
+      const vault = this.app.vault;
+      const winner = agentWalkWaitingAgent(
+        line,
+        path,
+        (linkPath) => this.agentWalkFacts(linkPath, config.machines),
+        {
+          folder: config.folder,
+          hasRootNote: (stem) => Boolean(vault.getAbstractFileByPath(`${stem}.md`)),
+          onUnindexed: () => { unindexed = true; },
+        },
+      );
+      const row = Object.freeze({
+        group: winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null,
+        linkPath: winner ? winner.link.linkPath : null,
+        unindexed,
+      });
+      // A note can finish indexing without an event of its own.
+      if (!unindexed) rows.set(key, row);
+      return row;
+    } catch (error) {
+      return REVIEW_LANE_NOT_WAITING;
+    }
+  }
+
+  // The agent-walk group a `[/]` task waits in, or null.
+  reviewLaneGroup(task) {
+    return this.reviewLaneRow(task).group;
+  }
+
+  // Tasks' own list once its cache is warm, else null.
+  reviewLaneTasks() {
+    const tasks = planBlockTasks(this.app);
+    const state = this.tasksCacheState();
+    return Array.isArray(tasks) && (typeof state !== "string" || state === "Warm") ? tasks : null;
+  }
+
+  // Whether the startup wait is over. Once true, it stays true.
+  reviewLaneSettled() {
+    if (this.reviewLaneHasSettled) return true;
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && workspace.layoutReady === false) return false;
+      const tasks = this.reviewLaneTasks();
+      if (!tasks || tasks.some((task) => this.reviewLaneRow(task).unindexed)) return false;
+    } catch (error) {
+      // Nothing left to wait for: rows Bob cannot read stay in PENDING.
+    }
+    this.reviewLaneSettle();
+    return true;
+  }
+
+  reviewLaneSettle() {
+    if (this.reviewLaneHasSettled) return;
+    this.reviewLaneHasSettled = true;
+    this.scheduleReviewLaneRefresh();
+  }
+
+  // Why REVIEW has no count although nothing is loading: Bob's message for an
+  // `agents:` config it refuses. Null while the lane is available.
+  reviewLaneProblem() {
+    const { config } = this.reviewLaneAnswers();
+    if (config && config.ok) return null;
+    return config ? config.message : "the agents config could not be read";
+  }
+
+  // The whole REVIEW lane as `{ count, cap, over }`, Today included. An
+  // unavailable lane has a null count, never 0.
+  reviewBudget(now = new Date()) {
+    let cap = DASHBOARD_LANES.review.fallbackCap;
+    try {
+      const { caps } = loadPlanCaps();
+      cap = effectivePlanCaps(caps).maxReview;
+      const tasks = this.reviewLaneTasks();
+      if (tasks && this.reviewLaneSettled() && this.reviewLaneProblem() === null) {
+        return laneBudgetFromTasks(tasks, now, caps, "review", (task) => this.reviewLaneGroup(task));
+      }
+    } catch (error) {
+      // Unavailable below.
+    }
+    return { count: null, cap, over: false };
+  }
+
+  // What the lists and badges were last painted from: the waiting agents
+  // linked from `[/]` rows. Links, not line numbers, so typing in a note never
+  // reloads every list. Tasks reloads by itself when a task line changes.
+  reviewLaneKey() {
+    const tasks = this.reviewLaneTasks();
+    if (!tasks) return this.reviewLaneLastKey;
+    if (!this.reviewLaneSettled()) return REVIEW_LANE_LOADING;
+    if (this.reviewLaneProblem() !== null) return "unavailable";
+    const links = new Set();
+    for (const task of tasks) {
+      const { linkPath } = this.reviewLaneRow(task);
+      if (linkPath) links.add(linkPath);
+    }
+    return ["ready", ...[...links].sort()].join("\n");
+  }
+
+  refreshReviewLane() {
+    const key = this.reviewLaneKey();
+    if (key === this.reviewLaneLastKey) return false;
+    this.reviewLaneLastKey = key;
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.trigger === "function") workspace.trigger(TODAY_RELOAD_EVENT);
+    } catch (error) {
+      // The badges below still repaint; the lists follow the next Tasks update.
+    }
+    this.schedulePlanBlockRerender();
+    this.scheduleFreshnessStatusBar();
+    return true;
+  }
+
+  scheduleReviewLaneRefresh(options = {}) {
+    try {
+      const refresh = () => this.refreshReviewLane();
+      if (this.burstRefreshScheduleLane(REVIEW_LANE_REFRESH, "reviewLaneRefreshTimer", refresh, options)) return;
+      if (this.reviewLaneRefreshTimer !== null && this.reviewLaneRefreshTimer !== undefined) return;
+      const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout
+        : setTimeout;
+      this.reviewLaneRefreshTimer = schedule(() => {
+        this.reviewLaneRefreshTimer = null;
+        this.burstRefreshRunLane(REVIEW_LANE_REFRESH, refresh);
+      }, REVIEW_LANE_REFRESH_MS);
+    } catch (error) {
+      // No timer host; the next Tasks update repaints.
+    }
+  }
+
+  resetReviewLane() {
+    if (this.reviewLaneRefreshTimer !== null && this.reviewLaneRefreshTimer !== undefined) {
+      clearTimeout(this.reviewLaneRefreshTimer);
+    }
+    this.reviewLaneRefreshTimer = null;
+    this.reviewLaneMemo = null;
+    this.reviewLaneHasSettled = false;
+    this.reviewLaneLastKey = REVIEW_LANE_LOADING;
+  }
+}

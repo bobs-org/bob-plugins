@@ -81,7 +81,7 @@ they run through Bob Ledger Tools' [`snapshots`](#snapshots-v1) service.
 The root `bob-ledger-tools.api` is version 3. It shares live
 planning data and presentation helpers: `caps`,
 `planBudget`, `todayKeys`, `isToday`,
-`todayRank`, `nextBudget`, `pendingBudget`,
+`todayRank`, `isInReview`, `nextBudget`, `pendingBudget`, `reviewBudget`,
 `dashboardLaneBudget`, `renderDashboardLaneBadge`,
 `readyBudget`, `renderReadyBadge`, and
 `renderReviewChip`. With `content` supplied,
@@ -91,6 +91,14 @@ synchronously; without it, the API reads the target note asynchronously.
 either identity field is missing or the Today ledger cache is not ready.
 `todayRank(task)` returns that task's zero-based index in the cached Today
 ledger, or `Number.MAX_SAFE_INTEGER` when the task has no rank.
+
+`isInReview(task)` says whether a `[/]` line is in the
+[REVIEW lane](https://bobs-org.github.io/reference/plugins/agent-walk/#the-review-lane): its own line links an agent
+that waits on Bryan. It reads only `originalMarkdown` and `path`, so a caller can
+ask about a line it is about to write. It returns false for any other status and
+whenever it cannot tell, and never throws. It does not check whether the lane
+shows the task (hidden, blocked, or scheduled later); Tasks queries and the
+budgets do that themselves.
 
 `isSnoozedToday(task)` and `isPlannedToday(task)` are additive readers:
 Today remains ledger-derived, while planned-today also includes live Asleep,
@@ -478,20 +486,25 @@ The read-only `readyBudget()` returns
 `{ count, cap, over }`; unavailable Tasks data or an unready cache
 returns a null count. `dashboardLaneBudget(lane)` returns
 `{ section, lane, cap, over, today }` with null section/lane when
-unavailable. Here `pending` selects Tasks status `IN_PROGRESS` and `next`
-selects status symbol `*`. The section count excludes Today; badges use it
+unavailable. Here `next` selects status symbol `*`, while `review` and `pending`
+split Tasks status `IN_PROGRESS` by `isInReview`. `review` adds `groups`, its
+section count per agent-walk group, or `reason` when Bob refuses the `agents:`
+config. The section count excludes Today; badges use it
 for color and turn over only when `section > cap`. Whole-lane pressure remains
 in the tooltip. The no-argument `pendingBudget()` and `nextBudget()` keep
-whole-lane counts for existing callers. Render helpers accept a host and
+whole-lane counts for existing callers, and `pendingBudget()` leaves out REVIEW.
+`reviewBudget()` is REVIEW's whole lane, with a null count while it is
+unavailable. `renderDashboardLaneBadge` takes the same three lanes. Render helpers accept a host and
 optional source-path/component context so mounted views can refresh with their
 lifecycle.
 
 `laneWalk.queue()` returns `{ available, reason?, date?, entries, counts? }`
 with `entries` in walk order and `counts` per lane. Each entry carries its
 key, path, line, text, block ID, lane, and ranks. PENDING / NEXT share the
-lane-budget gate; READY adds the freshness gate, so entry counts match the
+lane-budget gate, so REVIEW rows are in no lane here; READY adds the freshness gate, so entry counts match the
 budgets on the same snapshot. The call reports `reason` when unavailable,
-memoizes on Tasks, date, Today, and freshness identity, and never throws.
+memoizes on Tasks, date, Today, agent-note, and freshness identity, and never
+throws. The reason is `agents` while the startup wait for agent notes lasts.
 
 `todayWalk.queue()` returns `{ available, reason?, date?, dailyPath?, entries,
 groups, ledgerMap, counts }` (frozen; `{ available: false, reason: "tasks" |

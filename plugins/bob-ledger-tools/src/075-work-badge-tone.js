@@ -1,5 +1,5 @@
 // --- Work badge tones -------------------------------------------------------
-// Shared count-to-limit presentation for TODAY, PENDING, NEXT, and READY.
+// Shared count-to-limit presentation for TODAY, REVIEW, PENDING, NEXT, and READY.
 // Precedence (exact comparisons, never rounded percentages):
 // n === 0 -> grey, 0 < n < 2L/5 -> blue, 2L/5 <= n < 3L/5 -> green,
 // 3L/5 <= n < 4L/5 -> yellow, 4L/5 <= n < L -> orange, n === L -> magenta, n > L -> red.

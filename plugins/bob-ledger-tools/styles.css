@@ -65,6 +65,10 @@ a.bob-plan-chip:focus-visible {
   --bob-plan-accent: var(--task-status-in-progress, var(--color-orange, #d9822b));
 }
 
+.bob-plan-in-review {
+  --bob-plan-accent: var(--color-blue, #4f8ef7);
+}
+
 .bob-plan-next {
   --bob-plan-accent: var(--task-status-next, var(--color-green, #3f8f5f));
 }
@@ -91,6 +95,7 @@ a.bob-plan-ready:hover {
    the spans instead take on the block's single-tone style, so READY
    reads like `PENDING n/10` (see the daily-block section below). */
 .bob-plan-ready .bob-plan-ready-label,
+.bob-plan-in-review .bob-plan-ready-label,
 .bob-plan-pending .bob-plan-ready-label,
 .bob-plan-next .bob-plan-ready-label {
   color: var(--text-muted);
@@ -101,6 +106,7 @@ a.bob-plan-ready:hover {
 }
 
 .bob-plan-ready .bob-plan-ready-value,
+.bob-plan-in-review .bob-plan-ready-value,
 .bob-plan-pending .bob-plan-ready-value,
 .bob-plan-next .bob-plan-ready-value {
   color: var(--bob-plan-accent);
@@ -115,8 +121,8 @@ a.bob-plan-ready:hover {
   --bob-plan-accent: var(--task-status-blocked, var(--color-red, #c65367));
 }
 
-/* Work badge tones: shared count-to-limit colors for TODAY, PENDING,
-   NEXT, and READY. These override the old per-lane accents and any Work
+/* Work badge tones: shared count-to-limit colors for TODAY, REVIEW,
+   PENDING, NEXT, and READY. These override the old per-lane accents and any Work
    excess marker at equal specificity by source order. Never derived
    from --task-status-*, which gives different meanings to the same hue. Magenta
    marks a count exactly at its limit, and no other Bob chip uses that hue.
@@ -180,6 +186,7 @@ a.bob-plan-ready:hover {
    single-tone chip language (one dark small-caps run like
    `PENDING 50/10`); the accent only tints border and background. */
 .bob-plan .bob-plan-ready,
+.bob-plan .bob-plan-in-review,
 .bob-plan .bob-plan-pending,
 .bob-plan .bob-plan-next,
 .bob-plan .bob-plan-crowded,
@@ -194,6 +201,8 @@ a.bob-plan-ready:hover {
 
 .bob-plan .bob-plan-ready .bob-plan-ready-label,
 .bob-plan .bob-plan-ready .bob-plan-ready-value,
+.bob-plan .bob-plan-in-review .bob-plan-ready-label,
+.bob-plan .bob-plan-in-review .bob-plan-ready-value,
 .bob-plan .bob-plan-pending .bob-plan-ready-label,
 .bob-plan .bob-plan-pending .bob-plan-ready-value,
 .bob-plan .bob-plan-next .bob-plan-ready-label,
@@ -213,6 +222,7 @@ a.bob-plan-ready:hover {
 /* A real (no-break) word space instead of the flex gap, so the
    label/value spacing equals the lane chips' `PENDING 50/10`. */
 .bob-plan .bob-plan-ready .bob-plan-ready-value::before,
+.bob-plan .bob-plan-in-review .bob-plan-ready-value::before,
 .bob-plan .bob-plan-pending .bob-plan-ready-value::before,
 .bob-plan .bob-plan-next .bob-plan-ready-value::before,
 .bob-plan .bob-plan-crowded .bob-plan-ready-value::before,

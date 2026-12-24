@@ -5751,6 +5751,7 @@ const PLAN_LINT_INVENTORY_LABEL = "inventory_label_open";
 const PLAN_LINT_SUBHEADING = "subheading_in_pomodoros";
 const PLAN_LINT_NEXT_CAP = "next_cap_exceeded";
 const PLAN_LINT_PENDING_CAP = "pending_cap_exceeded";
+const PLAN_LINT_REVIEW_CAP = "review_cap_exceeded";
 // Emitted only by the bob-ledger-tools `bob-plan` block: `bob plan` has
 // no native READY count.
 const PLAN_LINT_READY_CAP = "ready_cap_exceeded";
@@ -5770,6 +5771,7 @@ function defaultPlanCaps() {
     maxLinks: 10,
     maxNext: 15,
     maxPending: 10,
+    maxReview: 8,
     maxReady: 100,
     maxReadyPerNote: 5,
     exempt: ["PLAN"],
@@ -5839,6 +5841,7 @@ function effectivePlanCaps(caps) {
     maxLinks: planCapOrDefault(raw.maxLinks, defaults.maxLinks),
     maxNext: planCapOrDefault(raw.maxNext, defaults.maxNext),
     maxPending: planCapOrDefault(raw.maxPending, defaults.maxPending),
+    maxReview: planCapOrDefault(raw.maxReview, defaults.maxReview),
     maxReady: planReadyCapOrDefault(raw.maxReady, defaults.maxReady),
     maxReadyPerNote: planPerNoteCapOrDefault(
       raw.maxReadyPerNote,
@@ -6010,6 +6013,7 @@ function coercePlanCaps(block) {
     maxLinks: cap("max_links", "maxLinks", defaults.maxLinks),
     maxNext: cap("max_next", "maxNext", defaults.maxNext),
     maxPending: cap("max_pending", "maxPending", defaults.maxPending),
+    maxReview: cap("max_review", "maxReview", defaults.maxReview),
     maxReady: readyCap("max_ready", "maxReady", defaults.maxReady),
     maxReadyPerNote: perNoteCap(
       "max_ready_per_note",
@@ -7310,36 +7314,25 @@ function planLaneVisible(task, list, todayDay) {
   return true;
 }
 
-// A lane budget over Tasks-plugin task objects: `"next"` is symbol `*`,
-// `"pending"` is type IN_PROGRESS. Visibility matches the dash defaults
-// (`docs/plan.md`, "Lanes"), counting the whole lane, Today included.
-function laneBudgetFromTasks(tasks, today, caps, lane) {
+// A lane budget over Tasks-plugin task objects: `"next"` is symbol `*`, and
+// type IN_PROGRESS is split between `"review"` and `"pending"` by
+// `reviewGroupOf` (`073a`), so the two always add up to every visible `[/]`
+// task. Visibility matches the dash defaults (`docs/plan.md`, "Lanes"),
+// counting the whole lane, Today included.
+function laneBudgetFromTasks(tasks, today, caps, lane, reviewGroupOf) {
   const effective = effectivePlanCaps(caps);
   const list = Array.isArray(tasks) ? tasks : [];
   const todayDay = planDayNumber(today === undefined ? new Date() : today);
   let count = 0;
   for (const task of list) {
-    if (!planLaneVisible(task, list, todayDay)) {
-      continue;
+    if (
+      planLaneVisible(task, list, todayDay) &&
+      dashboardLaneStatusMatches(task, lane, reviewGroupOf)
+    ) {
+      count += 1;
     }
-    if (lane === "next") {
-      if (planTaskStatusSymbol(task) !== "*") {
-        continue;
-      }
-    } else if (lane === "pending") {
-      const type =
-        task && task.status && typeof task.status === "object"
-          ? task.status.type
-          : null;
-      if (type !== "IN_PROGRESS") {
-        continue;
-      }
-    } else {
-      continue;
-    }
-    count += 1;
   }
-  const cap = lane === "pending" ? effective.maxPending : effective.maxNext;
+  const cap = effective[(dashboardLaneInfo(lane) || DASHBOARD_LANES.next).capKey];
   return { count, cap, over: count > cap };
 }
 
@@ -8980,26 +8973,27 @@ function readyTaskVisible(task, todayDay) {
   return dashboardSectionBaseVisible(task, todayDay, READY_DASH_PATH);
 }
 
-// Dashboard PENDING/NEXT section membership: the dash section model
+// Dashboard REVIEW/PENDING/NEXT section membership: the dash section model
 // excludes TODAY and dash.md itself plus the shared base visibility
 // (templates, conflicts, hide, future schedules), dependency-blocked
-// tasks, and done tasks. Status uses IN_PROGRESS for PENDING and symbol
-// `*` for NEXT; the standard configured statuses are unchanged.
-function dashboardLaneStatusMatches(task, lane) {
+// tasks, and done tasks. Status uses symbol `*` for NEXT and IN_PROGRESS for
+// REVIEW and PENDING, which `reviewGroupOf` tells apart (`073a`).
+function dashboardLaneStatusMatches(task, lane, reviewGroupOf) {
   if (lane === "next") {
     return planTaskStatusSymbol(task) === "*";
   }
-  if (lane === "pending") {
+  if (lane === "pending" || lane === "review") {
     const status =
       task && task.status && typeof task.status === "object"
         ? task.status
         : null;
-    return status !== null && status.type === "IN_PROGRESS";
+    return status !== null && status.type === "IN_PROGRESS" &&
+      reviewLaneSplitMatches(task, lane, reviewGroupOf);
   }
   return false;
 }
 
-function dashboardLaneSectionVisible(task, list, todayDay, lane) {
+function dashboardLaneSectionVisible(task, list, todayDay, lane, reviewGroupOf) {
   if (!dashboardSectionBaseVisible(task, todayDay, READY_DASH_PATH)) {
     return false;
   }
@@ -9009,36 +9003,42 @@ function dashboardLaneSectionVisible(task, list, todayDay, lane) {
   if (planTaskIsBlocked(task, list)) {
     return false;
   }
-  return dashboardLaneStatusMatches(task, lane);
+  return dashboardLaneStatusMatches(task, lane, reviewGroupOf);
 }
 
 // Pure dashboard section budget over Tasks-plugin task objects.
 // `isToday` is the caller's Today predicate. Returns
-// `{ section, lane, cap, over, today }` with integers when available.
+// `{ section, lane, cap, over, today }` with integers when available;
+// REVIEW adds `groups`, its section count per agent-walk group.
 // Throws when `isToday` throws so callers degrade to unavailable rather
 // than a partially gated zero.
-function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnoozed) {
-  if (lane !== "pending" && lane !== "next") {
+function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnoozed, reviewGroupOf) {
+  const info = dashboardLaneInfo(lane);
+  if (!info) {
     throw new Error(`unknown lane: ${lane}`);
+  }
+  if (lane === "review" && typeof reviewGroupOf !== "function") {
+    throw new Error("REVIEW needs the agent notes");
   }
   const effective = effectivePlanCaps(caps);
   const list = Array.isArray(tasks) ? tasks : [];
   const todayDay = planDayNumber(today === undefined ? new Date() : today);
   const isTodayPredicate =
     typeof isToday === "function" ? isToday : () => false;
-  // The dashboard PENDING/NEXT sections exclude planned-today
+  // The dashboard lane sections exclude planned-today
   // (`isToday || isSnoozedToday`, `docs/plan.md` "Snoozed forecast").
   // The whole-lane count keeps its usual lane predicate with Today
   // included, so it never swings during the day.
   const isSnoozedPredicate =
     typeof isSnoozed === "function" ? isSnoozed : () => false;
-  const cap = lane === "pending" ? effective.maxPending : effective.maxNext;
-  const whole = laneBudgetFromTasks(list, today, effective, lane);
+  const cap = effective[info.capKey];
+  const whole = laneBudgetFromTasks(list, today, effective, lane, reviewGroupOf);
+  const groups = { needs_you: 0, failed: 0, review: 0 };
   let section = 0;
   let todayInLane = 0;
   let snoozedInLane = 0;
   for (const task of list) {
-    if (!dashboardLaneSectionVisible(task, list, todayDay, lane)) {
+    if (!dashboardLaneSectionVisible(task, list, todayDay, lane, reviewGroupOf)) {
       continue;
     }
     let todayFlag = false;
@@ -9062,6 +9062,9 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
       continue;
     }
     section += 1;
+    if (lane === "review") {
+      groups[reviewGroupOf(task)] += 1;
+    }
   }
   return {
     section,
@@ -9072,6 +9075,7 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
     snoozed: snoozedInLane,
     cap,
     over: whole.over,
+    ...(lane === "review" ? { groups } : {}),
   };
 }
 
@@ -9080,13 +9084,11 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
 // The badge shows and colors the section count against its cap; whole-lane
 // pressure remains separately labeled in the tooltip and accessible label.
 function dashboardLaneBadgeModel(budget, lane) {
-  const label = lane === "next" ? "NEXT" : "PENDING";
+  const { label, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
   const cap =
     budget && Number.isInteger(budget.cap) && budget.cap >= 1
       ? budget.cap
-      : lane === "next"
-        ? 15
-        : 10;
+      : fallbackCap;
   const section =
     budget &&
     (typeof budget.section === "number" || budget.section === null)
@@ -9126,6 +9128,7 @@ function dashboardLaneBadgeModel(budget, lane) {
       today: null,
       cap,
       tone: null,
+      ...(lane === "review" ? reviewLaneUnavailableText(budget) : {}),
     };
   }
   const sectionOver = section > cap;
@@ -9154,6 +9157,7 @@ function dashboardLaneBadgeModel(budget, lane) {
     today: todayText,
     cap,
     tone: workBadgeTone(section, cap),
+    ...(lane === "review" ? reviewLaneBadgeText(budget, section, cap, todayText) : {}),
   };
 }
 
@@ -9473,8 +9477,8 @@ function setReadyAnchorContent(anchor, model, options = {}) {
     return;
   }
   // bob-cli-3d fix: keep the caller's chip-kind class instead of
-  // hard-coding `bob-plan-ready`. Callers pass `{ kind: "pending" }`,
-  // `{ kind: "next" }`, `{ kind: "crowded" }`, `{ kind: "projects" }`,
+  // hard-coding `bob-plan-ready`. Callers pass `{ kind: "in-review" }`,
+  // `{ kind: "pending" }`, `{ kind: "next" }`, `{ kind: "crowded" }`, `{ kind: "projects" }`,
   // or `{ kind: "references" }`; the default stays "ready" so existing
   // callers are unchanged. `model.kind` is honored as a fallback for
   // models that carry it.
@@ -9485,6 +9489,7 @@ function setReadyAnchorContent(anchor, model, options = {}) {
         ? model.kind
         : "ready";
   const kind =
+    rawKind === "in-review" ||
     rawKind === "pending" ||
     rawKind === "next" ||
     rawKind === "crowded" ||
@@ -9757,7 +9762,7 @@ function paintReviewElement(host, kind, review) {
 // compare), then 1-based line, so each lane walks top to bottom through
 // each note and the lanes appear in dash order. A task that matches more
 // than one lane lands only in the first one (PENDING, then NEXT, then
-// READY).
+// READY). REVIEW rows (`073a`) are never here: `]a` already walks them.
 
 function laneWalkLaneOrder(lane) {
   if (lane === "ready") {
@@ -9849,7 +9854,8 @@ function laneWalkEntryFromTask(task, index, list, todayDay, todayFlag, lane) {
 
 // Pure queue over Tasks-plugin task objects. `now` sets the local day for
 // future-schedule exclusion; `isToday` is the caller's Today predicate.
-// `options.isReviewBucket` is the same READY gate the chip uses. Returns
+// `options.isReviewBucket` is the same READY gate the chip uses, and
+// `options.reviewGroupOf` keeps REVIEW rows out of PENDING. Returns
 // a frozen `{ entries, counts }` where each entry carries
 // `{ key, path, line, lineNumber, originalMarkdown, text, blockId, lane,
 // laneLabel, created, rank, total, laneRank, laneTotal }` and `counts` is
@@ -9874,6 +9880,7 @@ function laneWalkQueueFromTasks(tasks, now, isToday, options = {}) {
     options && typeof options.isReviewBucket === "function"
       ? options.isReviewBucket
       : null;
+  const reviewGroupOf = options ? options.reviewGroupOf : null;
   const built = [];
   const claimed = new Set();
   let todayPending = 0;
@@ -9885,7 +9892,7 @@ function laneWalkQueueFromTasks(tasks, now, isToday, options = {}) {
   for (let index = 0; index < list.length; index += 1) {
     const task = list[index];
     let lane = null;
-    if (dashboardLaneSectionVisible(task, list, todayDay, "pending")) {
+    if (dashboardLaneSectionVisible(task, list, todayDay, "pending", reviewGroupOf)) {
       lane = "pending";
     } else if (dashboardLaneSectionVisible(task, list, todayDay, "next")) {
       lane = "next";
@@ -10702,6 +10709,29 @@ function agentWalkGroupIndex(facts) {
   return AGENT_WALK_GROUPS[rank].key !== "needs_you" && facts.changeRequest ? -1 : rank;
 }
 
+// The agent that makes a line wait on Bryan: `{ link, facts, groupIndex }` for
+// the most urgent one it links (a later link wins a tie), or null. The walk
+// and the REVIEW lane both ask here, each after its own status test.
+// `options` is `{ folder, hasRootNote, onUnindexed }`; the last one hears each
+// linked note whose metadata is still loading.
+function agentWalkWaitingAgent(line, path, factsFor, options = {}) {
+  if (!line.includes("[[")) return null;
+  const links = agentWalkLinks(line, options.folder || AGENT_WALK_DEFAULT_FOLDER);
+  if (!links.length || !agentWalkHasTaskTag(line)) return null;
+  if (!agentWalkIsLivePath(path, options.hasRootNote)) return null;
+  let winner = null;
+  for (const link of links) {
+    const facts = factsFor(link.linkPath);
+    if (facts && facts.unindexed) {
+      if (typeof options.onUnindexed === "function") options.onUnindexed(link.linkPath);
+      continue;
+    }
+    const groupIndex = agentWalkGroupIndex(facts);
+    if (groupIndex >= 0 && (!winner || groupIndex <= winner.groupIndex)) winner = { link, facts, groupIndex };
+  }
+  return winner;
+}
+
 function agentWalkLabel(counts) {
   const parts = [];
   if (counts.needs_you > 0) parts.push(`${counts.needs_you} ${counts.needs_you === 1 ? "needs" : "need"} you`);
@@ -10720,27 +10750,19 @@ function agentWalkLabel(counts) {
 // column where "Open agent card" opens that agent.
 function agentWalkQueueFromTasks(tasks, factsFor, options = {}) {
   const list = Array.isArray(tasks) ? tasks : [];
-  const folder = options.folder || AGENT_WALK_DEFAULT_FOLDER;
   const todayDay = planDayNumber(options.now === undefined ? new Date() : options.now);
   const indexing = new Set();
+  const rule = {
+    folder: options.folder,
+    hasRootNote: options.hasRootNote,
+    onUnindexed: (linkPath) => indexing.add(linkPath),
+  };
   const built = [];
   for (let index = 0; index < list.length; index += 1) {
     const task = list[index];
     const line = task && typeof task.originalMarkdown === "string" ? task.originalMarkdown : "";
     if (!line.includes("[[") || !AGENT_WALK_OPEN_STATUSES.includes(planTaskStatusSymbol(task))) continue;
-    const links = agentWalkLinks(line, folder);
-    if (!links.length || !agentWalkHasTaskTag(line)) continue;
-    if (!agentWalkIsLivePath(planTaskPath(task), options.hasRootNote)) continue;
-    let winner = null;
-    for (const link of links) {
-      const facts = factsFor(link.linkPath);
-      if (facts && facts.unindexed) {
-        indexing.add(link.linkPath);
-        continue;
-      }
-      const groupIndex = agentWalkGroupIndex(facts);
-      if (groupIndex >= 0 && (!winner || groupIndex <= winner.groupIndex)) winner = { link, facts, groupIndex };
-    }
+    const winner = agentWalkWaitingAgent(line, planTaskPath(task), factsFor, rule);
     const identity = winner && walkEntryIdentityFromTask(task, index, list, todayDay, false);
     if (!identity) continue;
     const { link, facts, groupIndex } = winner;
@@ -10789,9 +10811,78 @@ function agentWalkQueueFromTasks(tasks, factsFor, options = {}) {
     indexing: indexing.size,
   });
 }
+// ---- src/073a-review-lane-model.js ----
+// --- REVIEW lane: pure model -------------------------------------------------
+// A `[/]` task is in REVIEW when its own line links an agent that waits on
+// Bryan by the `a` walk's rule (`073`); every other visible `[/]` task is
+// PENDING. REVIEW is read from the agent note and never stored, so nothing is
+// written when an agent returns. `docs/plan.md` in bob-cli has the full rule,
+// and the L vectors at
+// plugins/bob-ledger-tools/scripts/fixtures/walks/review-lane.json pin it.
+
+// The dashboard lanes. The NEW/ROTTEN chips own the class `bob-plan-review`,
+// so this lane's chips use `bob-plan-in-review`.
+const DASHBOARD_LANES = Object.freeze({
+  review: Object.freeze({ lane: "review", label: "REVIEW", kind: "in-review", capKey: "maxReview", fallbackCap: 8 }),
+  pending: Object.freeze({ lane: "pending", label: "PENDING", kind: "pending", capKey: "maxPending", fallbackCap: 10 }),
+  next: Object.freeze({ lane: "next", label: "NEXT", kind: "next", capKey: "maxNext", fallbackCap: 15 }),
+});
+// Tasks' own checkbox shape, for `[/]` alone.
+const REVIEW_LANE_LINE_RE = /^[\s>]*(?:[-*+]|\d+[.)]) +\[\/\]/;
+
+function dashboardLaneInfo(lane) {
+  return Object.prototype.hasOwnProperty.call(DASHBOARD_LANES, lane) ? DASHBOARD_LANES[lane] : null;
+}
+
+// Whether an In Progress task belongs to `lane` (`review` or `pending`).
+// `reviewGroupOf(task)` names the group its agent waits in, or null; without
+// it, or when it throws, the task stays in PENDING. Exactly one lane says yes.
+function reviewLaneSplitMatches(task, lane, reviewGroupOf) {
+  let waiting = false;
+  try {
+    waiting = typeof reviewGroupOf === "function" && Boolean(reviewGroupOf(task));
+  } catch (error) {
+    waiting = false;
+  }
+  return waiting === (lane === "review");
+}
+
+// The REVIEW badge's tooltip and accessible label. `groups` counts the
+// section's tasks by the walk group that holds them.
+function reviewLaneBadgeText(budget, section, cap, todayCount) {
+  const groups = budget && budget.groups && typeof budget.groups === "object" ? budget.groups : {};
+  const parts = [];
+  if (groups.review > 0) parts.push(`${groups.review} to review`);
+  if (groups.failed > 0) parts.push(`${groups.failed} failed`);
+  if (groups.needs_you > 0) parts.push(`${groups.needs_you} asking you`);
+  const snoozed = budget && Number.isInteger(budget.snoozed) ? budget.snoozed : 0;
+  const more = [
+    todayCount > 0 ? `${todayCount} more in TODAY.` : "",
+    snoozed > 0 ? `${snoozed} snoozed until later today.` : "",
+  ];
+  const waiting = section > 0
+    ? `${section} waiting on you${parts.length ? `: ${parts.join(" · ")}` : ""}.`
+    : "Nothing here is waiting on you.";
+  const over = section > cap ? `, ${section - cap} over the limit` : "";
+  return {
+    tooltip: [waiting, ...more].filter(Boolean).join(" "),
+    aria: [`REVIEW: ${section} of ${cap}${over}.`, waiting, ...more, "Open REVIEW Tasks in dash."]
+      .filter(Boolean).join(" "),
+  };
+}
+
+// The same two texts while the lane has no count. `reason` is Bob's own
+// message for a refused `agents:` config; without one, something is loading.
+function reviewLaneUnavailableText(budget) {
+  const reason = budget && typeof budget.reason === "string" ? budget.reason : "";
+  const text = reason
+    ? `REVIEW unavailable: ${reason}. Its tasks count as PENDING.`
+    : "REVIEW unavailable while Tasks, today's plan, or agent notes load.";
+  return { tooltip: text, aria: `${text} Open REVIEW Tasks in dash.` };
+}
 // ---- src/075-work-badge-tone.js ----
 // --- Work badge tones -------------------------------------------------------
-// Shared count-to-limit presentation for TODAY, PENDING, NEXT, and READY.
+// Shared count-to-limit presentation for TODAY, REVIEW, PENDING, NEXT, and READY.
 // Precedence (exact comparisons, never rounded percentages):
 // n === 0 -> grey, 0 < n < 2L/5 -> blue, 2L/5 <= n < 3L/5 -> green,
 // 3L/5 <= n < 4L/5 -> yellow, 4L/5 <= n < L -> orange, n === L -> magenta, n > L -> red.
@@ -18269,7 +18360,7 @@ function laneWalkerFooterView(queue, options = {}) {
     const groups = total > 0
       ? laneWalkerFooterGroups({ pending, next, ready }, caps, currentLane)
       : review > 0
-        ? [{ key: "review", label: "REVIEW", count: String(review) }]
+        ? [{ key: "review", label: "NEW/ROTTEN", count: String(review) }]
         : [];
     const groupsText = groups
       .map((group) => `${group.label} ${group.count}`)
@@ -18338,7 +18429,7 @@ function laneWalkerFooterView(queue, options = {}) {
       total > 0 ? `${total} tasks off today's plan` : "",
       total > 0 ? laneRows.join(" · ") : "",
       today > 0 ? `TODAY ${today} already planned` : "",
-      review > 0 ? `REVIEW ${review} wait in ]s` : "",
+      review > 0 ? `NEW/ROTTEN ${review} wait in ]s` : "",
       current && workLog ? laneWalkerFooterWorkLogLabel(workLog) : "",
       current && quickRoll && typeof quickRoll.compact === "string"
         ? quickRoll.compact
@@ -55751,8 +55842,13 @@ class BobLedgerToolsPlugin extends Plugin {
           new Date(),
           caps,
           "pending",
+          (task) => this.reviewLaneGroup(task),
         );
       },
+      // REVIEW lane (`180c`): `[/]` tasks whose linked agent waits on Bryan.
+      // `isInReview` reads the line text of any `{ originalMarkdown, path }`.
+      isInReview: (task) => this.reviewLaneGroup(task) !== null,
+      reviewBudget: () => this.reviewBudget(),
       dashboardLaneBudget: (lane) => this.dashboardLaneBudget(lane),
       laneWalk: this.laneWalkApi(),
       todayWalk: this.todayWalkApi(),
@@ -55802,7 +55898,7 @@ class BobLedgerToolsPlugin extends Plugin {
       answers: this.answerCardApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap
-      // tone): shared count-to-limit colors for TODAY, PENDING, NEXT, and READY.
+      // tone): shared count-to-limit colors for TODAY, REVIEW, PENDING, NEXT, and READY.
       // Additive: top-level api stays v3. Every member is synchronous
       // and never throws.
       workBadges: Object.freeze({
@@ -62936,30 +63032,28 @@ class BobLedgerToolsPlanAndReadyMixin {
     }
   }
 
-  // Dashboard PENDING/NEXT section budget (api v3, additive). The
+  // Dashboard REVIEW/PENDING/NEXT section budget (api v3, additive). The
   // section count excludes TODAY (and dash.md itself) and is shared by
-  // dashboard badges and daily `bob-plan` PENDING/NEXT chips; the
+  // dashboard badges and daily `bob-plan` lane chips; the
   // whole-lane count and cap keep their existing semantics for tooltips,
   // cap warnings, and non-dashboard callers. `count`/`section` is null
   // when unavailable (no Tasks data, a non-Warm cache, no initial Today
   // build, or a failed evaluation); unavailable never becomes zero.
+  // REVIEW and PENDING also wait for the agent notes at startup, and
+  // `reason` says why a refused `agents:` config leaves REVIEW without one.
   dashboardLaneBudget(lane, now = new Date()) {
     try {
-      const normalized = lane === "next" ? "next" : lane === "pending" ? "pending" : null;
-      if (!normalized) {
+      const info = dashboardLaneInfo(lane);
+      if (!info) {
         return { section: null, lane: null, count: null, cap: 10, over: false, today: null };
       }
-      const loaded = loadPlanCaps();
-      const caps = loaded.caps;
-      const effective = effectivePlanCaps(caps);
-      const fallbackCap =
-        normalized === "next" ? effective.maxNext : effective.maxPending;
+      const { caps } = loadPlanCaps();
       const unavailable = {
         section: null,
         lane: null,
         count: null,
         laneCount: null,
-        cap: fallbackCap,
+        cap: effectivePlanCaps(caps)[info.capKey],
         over: false,
         today: null,
       };
@@ -62974,15 +63068,23 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!this.isTodayCacheReady(now)) {
         return unavailable;
       }
+      if (lane !== "next" && !this.reviewLaneSettled()) {
+        return unavailable;
+      }
+      const reason = lane === "review" ? this.reviewLaneProblem() : null;
+      if (reason !== null) {
+        return { ...unavailable, reason };
+      }
       let result = null;
       try {
         result = dashboardLaneBudgetFromTasks(
           tasks,
           now,
           caps,
-          normalized,
+          lane,
           (task) => this.isTodayTask(task),
           (task) => this.isSnoozedTodayTask(task),
+          (task) => this.reviewLaneGroup(task),
         );
       } catch (error) {
         return unavailable;
@@ -63007,15 +63109,15 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!host || typeof host.createEl !== "function") {
         return null;
       }
-      const normalized = lane === "next" ? "next" : "pending";
-      const label = normalized === "next" ? "NEXT" : "PENDING";
+      const { lane: normalized, label, kind } =
+        dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
       const sourcePath =
         typeof options.sourcePath === "string" ? options.sourcePath : "";
       const invalid = Boolean(options.invalid);
       const model = dashboardLaneBadgeModel(budget, normalized);
       const tooltip = model.tooltip + (invalid ? " Plan config invalid, using defaults." : "");
       const toneCls = workToneClass(model.tone);
-      const baseCls = `bob-plan-chip bob-plan-${normalized}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
+      const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
       const anchor = host.createEl("a", {
         cls: toneCls ? `${baseCls} ${toneCls}` : baseCls,
         title: tooltip,
@@ -63028,7 +63130,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           count: model.section,
           cap: model.cap,
         },
-        { kind: normalized, label },
+        { kind, label },
       );
       if (anchor && typeof anchor.setAttribute === "function") {
         anchor.setAttribute("aria-label", model.aria);
@@ -63084,8 +63186,8 @@ class BobLedgerToolsPlanAndReadyMixin {
 
   renderDashboardLaneBadge(parent, options = {}) {
     try {
-      const lane = options.lane === "next" ? "next" : options.lane === "pending" ? "pending" : null;
-      if (!lane) {
+      const { lane } = options;
+      if (!dashboardLaneInfo(lane)) {
         return null;
       }
       if (!parent || typeof parent.createEl !== "function") {
@@ -63166,8 +63268,8 @@ class BobLedgerToolsPlanAndReadyMixin {
     for (const widget of Array.from(this.dashboardLaneWidgets)) {
       try {
         const el = widget.el;
-        const lane = widget.lane === "next" ? "next" : "pending";
-        const label = lane === "next" ? "NEXT" : "PENDING";
+        const { lane, label, kind } =
+          dashboardLaneInfo(widget.lane) || DASHBOARD_LANES.pending;
         const parent = el && el.parentNode ? el.parentNode : null;
         if (!parent || typeof parent.createEl !== "function") {
           if (!el || !el.isConnected) {
@@ -63179,7 +63281,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         const model = dashboardLaneBadgeModel(budget, lane);
         const tooltip = model.tooltip + (loaded.invalid ? " Plan config invalid, using defaults." : "");
         const toneCls = workToneClass(model.tone);
-        const baseCls = `bob-plan-chip bob-plan-${lane}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
+        const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
         const cls = toneCls ? `${baseCls} ${toneCls}` : baseCls;
         if (el && typeof el.setAttribute === "function") {
           try {
@@ -63524,7 +63626,8 @@ class BobLedgerToolsPlanAndReadyMixin {
   // Lane walk queue (api.laneWalk v2): Pending/Next/Ready-off-Today
   // entries in lane order. READY uses the same gate as readyBudget;
   // never throws. Memoized on the Tasks array identity, the local date
-  // text, todayCacheGen, and the freshness snapshot identity.
+  // text, todayCacheGen, the freshness snapshot identity, and the REVIEW
+  // answers, which change with the agent notes and their config.
   apiLaneWalkQueue(now = new Date()) {
     try {
       const dateText = this.todayLocalDate(now);
@@ -63539,6 +63642,10 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!this.isTodayCacheReady(now)) {
         return { available: false, reason: "today" };
       }
+      if (!this.reviewLaneSettled()) {
+        return { available: false, reason: "agents" };
+      }
+      const reviewAnswers = this.reviewLaneAnswers();
       const { gate, gateMemo } = this.readyReviewGate(now);
       let snoozedStamp = null;
       try {
@@ -63556,6 +63663,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         memo.dateText === dateText &&
         memo.todayGen === this.todayCacheGen &&
         memo.snoozedStamp === snoozedStamp &&
+        memo.reviewAnswers === reviewAnswers &&
         memo.gateMemo === gateMemo
       ) {
         return memo.result;
@@ -63569,6 +63677,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           {
             isReviewBucket: gate,
             isSnoozed: (task) => this.isSnoozedTodayTask(task),
+            reviewGroupOf: (task) => this.reviewLaneGroup(task),
           },
         );
       } catch (error) {
@@ -63585,6 +63694,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         dateText,
         todayGen: this.todayCacheGen,
         snoozedStamp,
+        reviewAnswers,
         gateMemo,
         result,
       };
@@ -63868,6 +63978,7 @@ class BobLedgerToolsAgentWalkMixin {
       // `resolved` follows every save, so it matters only while a linked note
       // is still waiting for its metadata.
       listen(metadataCache, "resolved", () => {
+        this.reviewLaneSettle();
         if (this.agentWalkLast && this.agentWalkLast.indexing > 0) this.agentWalkInvalidate();
       });
       for (const event of ["create", "delete", "rename"]) {
@@ -63896,6 +64007,7 @@ class BobLedgerToolsAgentWalkMixin {
   agentWalkInvalidate() {
     this.agentWalkGeneration = (this.agentWalkGeneration || 0) + 1;
     this.scheduleFreshnessStatusBar();
+    this.scheduleReviewLaneRefresh();
   }
 
   // Picks up a config edit within a minute, and moves the panel's elapsed
@@ -63918,6 +64030,7 @@ class BobLedgerToolsAgentWalkMixin {
     if (!next || (current && current.key === next.key)) return current;
     if (!current || current.folder !== next.folder) this.agentWalkFactsByPath = new Map();
     this.agentWalkConfig = Object.freeze({ ...next, machines: this.agentMachines() });
+    if (current) this.scheduleReviewLaneRefresh();
     return this.agentWalkConfig;
   }
 
@@ -64020,6 +64133,189 @@ class BobLedgerToolsAgentWalkMixin {
     this.agentWalkMemo = null;
     this.agentWalkLast = null;
     this.agentWalkFactsByPath = new Map();
+    this.resetReviewLane();
+  }
+}
+// ---- src/180c-plugin-review-lane.js ----
+// --- REVIEW lane runtime (api.isInReview, api.reviewBudget) ------------------
+// Joins live Tasks with the agent walk's config and note facts (`180b`), and
+// repaints when an agent comes back. It never writes. A return changes no task
+// line, so Tasks has no reason to re-read its lists; this lane tells it, but
+// only when the set of waiting agents linked from `[/]` rows really changed.
+//
+// REVIEW and PENDING both show `–` until every agent note linked from a `[/]`
+// row is indexed, or until Obsidian's first `resolved`. After that a note still
+// being indexed leaves its task in PENDING for the moment, so claiming an agent
+// never makes the badges flicker.
+const REVIEW_LANE_REFRESH = "review-lane";
+// Sooner than the 150 ms badge debounce, so one agent event paints once.
+const REVIEW_LANE_REFRESH_MS = 100;
+const REVIEW_LANE_LOADING = "loading";
+const REVIEW_LANE_NOT_WAITING = Object.freeze({ group: null, linkPath: null, unindexed: false });
+
+class BobLedgerToolsReviewLaneMixin {
+  // Answers for the current agent config and note generation. Its identity
+  // changes whenever an answer could, so other memos use it as a key.
+  reviewLaneAnswers() {
+    const config = this.agentWalkConfig || this.agentWalkRefreshConfig();
+    const generation = this.agentWalkGeneration || 0;
+    const current = this.reviewLaneMemo;
+    if (current && current.config === config && current.generation === generation) return current;
+    this.reviewLaneMemo = { config, generation, rows: new Map() };
+    return this.reviewLaneMemo;
+  }
+
+  // One row's answer, from its line text and path alone: `{ group, linkPath,
+  // unindexed }`. Never throws; when Bob cannot tell, the row is not waiting.
+  reviewLaneRow(task) {
+    try {
+      const line = task && typeof task.originalMarkdown === "string" ? task.originalMarkdown : "";
+      if (!line.includes("[[") || !REVIEW_LANE_LINE_RE.test(line)) return REVIEW_LANE_NOT_WAITING;
+      const { config, rows } = this.reviewLaneAnswers();
+      if (!config || !config.ok) return REVIEW_LANE_NOT_WAITING;
+      const path = planTaskPath(task);
+      const key = `${path}\n${line}`;
+      const known = rows.get(key);
+      if (known) return known;
+      let unindexed = false;
+      const vault = this.app.vault;
+      const winner = agentWalkWaitingAgent(
+        line,
+        path,
+        (linkPath) => this.agentWalkFacts(linkPath, config.machines),
+        {
+          folder: config.folder,
+          hasRootNote: (stem) => Boolean(vault.getAbstractFileByPath(`${stem}.md`)),
+          onUnindexed: () => { unindexed = true; },
+        },
+      );
+      const row = Object.freeze({
+        group: winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null,
+        linkPath: winner ? winner.link.linkPath : null,
+        unindexed,
+      });
+      // A note can finish indexing without an event of its own.
+      if (!unindexed) rows.set(key, row);
+      return row;
+    } catch (error) {
+      return REVIEW_LANE_NOT_WAITING;
+    }
+  }
+
+  // The agent-walk group a `[/]` task waits in, or null.
+  reviewLaneGroup(task) {
+    return this.reviewLaneRow(task).group;
+  }
+
+  // Tasks' own list once its cache is warm, else null.
+  reviewLaneTasks() {
+    const tasks = planBlockTasks(this.app);
+    const state = this.tasksCacheState();
+    return Array.isArray(tasks) && (typeof state !== "string" || state === "Warm") ? tasks : null;
+  }
+
+  // Whether the startup wait is over. Once true, it stays true.
+  reviewLaneSettled() {
+    if (this.reviewLaneHasSettled) return true;
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && workspace.layoutReady === false) return false;
+      const tasks = this.reviewLaneTasks();
+      if (!tasks || tasks.some((task) => this.reviewLaneRow(task).unindexed)) return false;
+    } catch (error) {
+      // Nothing left to wait for: rows Bob cannot read stay in PENDING.
+    }
+    this.reviewLaneSettle();
+    return true;
+  }
+
+  reviewLaneSettle() {
+    if (this.reviewLaneHasSettled) return;
+    this.reviewLaneHasSettled = true;
+    this.scheduleReviewLaneRefresh();
+  }
+
+  // Why REVIEW has no count although nothing is loading: Bob's message for an
+  // `agents:` config it refuses. Null while the lane is available.
+  reviewLaneProblem() {
+    const { config } = this.reviewLaneAnswers();
+    if (config && config.ok) return null;
+    return config ? config.message : "the agents config could not be read";
+  }
+
+  // The whole REVIEW lane as `{ count, cap, over }`, Today included. An
+  // unavailable lane has a null count, never 0.
+  reviewBudget(now = new Date()) {
+    let cap = DASHBOARD_LANES.review.fallbackCap;
+    try {
+      const { caps } = loadPlanCaps();
+      cap = effectivePlanCaps(caps).maxReview;
+      const tasks = this.reviewLaneTasks();
+      if (tasks && this.reviewLaneSettled() && this.reviewLaneProblem() === null) {
+        return laneBudgetFromTasks(tasks, now, caps, "review", (task) => this.reviewLaneGroup(task));
+      }
+    } catch (error) {
+      // Unavailable below.
+    }
+    return { count: null, cap, over: false };
+  }
+
+  // What the lists and badges were last painted from: the waiting agents
+  // linked from `[/]` rows. Links, not line numbers, so typing in a note never
+  // reloads every list. Tasks reloads by itself when a task line changes.
+  reviewLaneKey() {
+    const tasks = this.reviewLaneTasks();
+    if (!tasks) return this.reviewLaneLastKey;
+    if (!this.reviewLaneSettled()) return REVIEW_LANE_LOADING;
+    if (this.reviewLaneProblem() !== null) return "unavailable";
+    const links = new Set();
+    for (const task of tasks) {
+      const { linkPath } = this.reviewLaneRow(task);
+      if (linkPath) links.add(linkPath);
+    }
+    return ["ready", ...[...links].sort()].join("\n");
+  }
+
+  refreshReviewLane() {
+    const key = this.reviewLaneKey();
+    if (key === this.reviewLaneLastKey) return false;
+    this.reviewLaneLastKey = key;
+    try {
+      const workspace = this.app && this.app.workspace;
+      if (workspace && typeof workspace.trigger === "function") workspace.trigger(TODAY_RELOAD_EVENT);
+    } catch (error) {
+      // The badges below still repaint; the lists follow the next Tasks update.
+    }
+    this.schedulePlanBlockRerender();
+    this.scheduleFreshnessStatusBar();
+    return true;
+  }
+
+  scheduleReviewLaneRefresh(options = {}) {
+    try {
+      const refresh = () => this.refreshReviewLane();
+      if (this.burstRefreshScheduleLane(REVIEW_LANE_REFRESH, "reviewLaneRefreshTimer", refresh, options)) return;
+      if (this.reviewLaneRefreshTimer !== null && this.reviewLaneRefreshTimer !== undefined) return;
+      const schedule = typeof window !== "undefined" && typeof window.setTimeout === "function"
+        ? window.setTimeout
+        : setTimeout;
+      this.reviewLaneRefreshTimer = schedule(() => {
+        this.reviewLaneRefreshTimer = null;
+        this.burstRefreshRunLane(REVIEW_LANE_REFRESH, refresh);
+      }, REVIEW_LANE_REFRESH_MS);
+    } catch (error) {
+      // No timer host; the next Tasks update repaints.
+    }
+  }
+
+  resetReviewLane() {
+    if (this.reviewLaneRefreshTimer !== null && this.reviewLaneRefreshTimer !== undefined) {
+      clearTimeout(this.reviewLaneRefreshTimer);
+    }
+    this.reviewLaneRefreshTimer = null;
+    this.reviewLaneMemo = null;
+    this.reviewLaneHasSettled = false;
+    this.reviewLaneLastKey = REVIEW_LANE_LOADING;
   }
 }
 // ---- src/181-plugin-plan-budget-off-clock.js ----
@@ -273634,10 +273930,8 @@ class BobLedgerToolsTodayLocationMixin {
         const { caps, invalid } = loadPlanCaps();
         const tasks = planBlockTasks(this.app);
         const nextDashboard = this.dashboardLaneBudget("next", paintDay);
-        const pendingDashboard = this.dashboardLaneBudget(
-          "pending",
-          paintDay,
-        );
+        const pendingDashboard = this.dashboardLaneBudget("pending", paintDay);
+        const reviewDashboard = this.dashboardLaneBudget("review", paintDay);
         if (this.planPaintGens.get(el) !== paintGen) {
           return;
         }
@@ -273690,6 +273984,8 @@ class BobLedgerToolsTodayLocationMixin {
           review: planReview,
           nextDashboard,
           pendingDashboard,
+          reviewDashboard,
+          reviewGroupOf: (task) => this.reviewLaneGroup(task),
           hueFor: (key, name) => this.pomodoroThemeHueFor(key, name),
           themeConfigured: (key) => this.pomodoroThemeIsConfigured(key),
           themeSimilarTo: (name) => this.pomodoroThemeSimilarTo(name),
@@ -273707,7 +274003,7 @@ class BobLedgerToolsTodayLocationMixin {
         container.setAttribute("role", "status");
         container.setAttribute(
           "aria-label",
-          `${model.planText}, ${model.pendingText}, ${model.nextText}, ${model.readyText}${
+          `${model.planText}, ${model.reviewText}, ${model.pendingText}, ${model.nextText}, ${model.readyText}${
             model.budget.status === "over" ? ", over plan" : ""
           }`,
         );
@@ -273724,25 +274020,19 @@ class BobLedgerToolsTodayLocationMixin {
         this.paintSnoozedPlanChip(container, model.snoozedMeter, model.targetPath);
         const paintSource =
           typeof sourcePath === "string" ? sourcePath : "";
-        try {
-          this.paintDashboardLaneElement(
-            container,
-            "pending",
-            pendingDashboard,
-            { sourcePath: paintSource, invalid },
-          );
-        } catch (error) {
-          // The PENDING badge degrades; other chips stay.
-        }
-        try {
-          this.paintDashboardLaneElement(
-            container,
-            "next",
-            nextDashboard,
-            { sourcePath: paintSource, invalid },
-          );
-        } catch (error) {
-          // The NEXT badge degrades; other chips stay.
+        for (const [lane, budget] of [
+          ["review", reviewDashboard],
+          ["pending", pendingDashboard],
+          ["next", nextDashboard],
+        ]) {
+          try {
+            this.paintDashboardLaneElement(container, lane, budget, {
+              sourcePath: paintSource,
+              invalid,
+            });
+          } catch (error) {
+            // One lane badge degrades; other chips stay.
+          }
         }
         try {
           this.paintReadyElement(container, model.ready ? { count: model.ready.count, cap: model.ready.cap, over: model.ready.over, lane: model.lane || null } : { count: null, cap: effectivePlanCaps(caps).maxReady }, {
@@ -309426,6 +309716,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsPlanAndReadyMixin,
   BobLedgerToolsTodayWalkMixin,
   BobLedgerToolsAgentWalkMixin,
+  BobLedgerToolsReviewLaneMixin,
   BobLedgerToolsPlanBudgetOffClockMixin,
   BobLedgerToolsNoteReadyMixin,
   BobLedgerToolsDashboardMixin,
@@ -311542,13 +311833,15 @@ function planBlockTasks(app) {
 // `isToday` is the caller's Today predicate over cached Tasks tasks
 // (the plugin passes its synchronous cache); it still feeds READY.
 // `isSnoozed` is the sibling planned-today predicate: the dashboard
-// PENDING/NEXT sections and READY exclude the union, while whole-lane
+// lane sections and READY exclude the union, while whole-lane
 // `next`/`pending` keep Today included. READY is the shared live current
 // backlog (planned-today excluded); it never changes what the ledger's
 // PLAN status means.
-// Daily NEXT/PENDING badges and their cap lints follow dashboard section
-// counts. Whole-lane `next`/`pending` remain available to callers. Optional
-// `nextDashboard` / `pendingDashboard` are guarded budgets from the paint path.
+// Daily lane badges and their cap lints follow dashboard section counts.
+// Whole-lane `next`/`pending` remain available to callers. Optional
+// `nextDashboard` / `pendingDashboard` / `reviewDashboard` are guarded budgets
+// from the paint path. `reviewGroupOf` splits REVIEW from PENDING (`073a`);
+// `review` is the NEW/ROTTEN breakdown and has nothing to do with it.
 function planBlockModel({
   content,
   tasks,
@@ -311565,6 +311858,8 @@ function planBlockModel({
   review,
   nextDashboard,
   pendingDashboard,
+  reviewDashboard,
+  reviewGroupOf,
   hueFor,
   themeConfigured,
   themeSimilarTo,
@@ -311594,7 +311889,7 @@ function planBlockModel({
     next = { count: 0, cap: effective.maxNext, over: false };
   }
   try {
-    pending = laneBudgetFromTasks(taskList, day, effective, "pending");
+    pending = laneBudgetFromTasks(taskList, day, effective, "pending", reviewGroupOf);
   } catch (error) {
     pending = { count: 0, cap: effective.maxPending, over: false };
   }
@@ -311617,9 +311912,22 @@ function planBlockModel({
     isTodayPredicate,
     hasTasks,
     isSnoozedPredicate,
+    reviewGroupOf,
+  );
+  const reviewDash = resolvePlanDashboardBudget(
+    reviewDashboard,
+    taskList,
+    day,
+    effective,
+    "review",
+    isTodayPredicate,
+    hasTasks,
+    isSnoozedPredicate,
+    reviewGroupOf,
   );
   const nextModel = dashboardLaneBadgeModel(nextDash, "next");
   const pendingModel = dashboardLaneBadgeModel(pendingDash, "pending");
+  const reviewModel = dashboardLaneBadgeModel(reviewDash, "review");
   let ready = null;
   if (hasTasks) {
     try {
@@ -311642,18 +311950,7 @@ function planBlockModel({
     budget.status === "over" || (hasTasks && ready && ready.over);
   const lintWarnings = budget.warnings.slice();
   lintWarnings.push(...pomodoroThemesPlanLintWarnings(budget.entries, themeConfigured, themeSimilarTo));
-  if (nextModel.placeholder === false && nextModel.sectionOver) {
-    lintWarnings.push({
-      code: PLAN_LINT_NEXT_CAP,
-      message: `NEXT has ${nextModel.section}/${nextModel.cap} tasks; release some with Alt+N`,
-    });
-  }
-  if (pendingModel.placeholder === false && pendingModel.sectionOver) {
-    lintWarnings.push({
-      code: PLAN_LINT_PENDING_CAP,
-      message: `PENDING has ${pendingModel.section}/${pendingModel.cap} tasks; release some with Alt+N`,
-    });
-  }
+  lintWarnings.push(...planLaneCapWarnings(nextModel, pendingModel, reviewModel));
   if (
     hasTasks &&
     ready &&
@@ -311722,10 +312019,12 @@ function planBlockModel({
       : "no Pomodoros section",
     nextText: nextModel.text,
     pendingText: pendingModel.text,
+    reviewText: reviewModel.text,
     readyText: hasTasks ? readyModel.text : "READY –",
     readyModel,
     nextModel,
     pendingModel,
+    reviewModel,
     themesText:
       budget.themeNames.length > 0
         ? `★ ${budget.themeNames.join(" · ")}`
@@ -311761,6 +312060,7 @@ function planBlockModel({
     pending,
     nextDashboard: nextDash,
     pendingDashboard: pendingDash,
+    reviewDashboard: reviewDash,
     ready,
     lane: reviewLane,
     todayRoots: planBlockTodayRoots(budget, content, targetPath, app, hasTasks ? taskList : null, taskLineForBlock),
@@ -311768,7 +312068,7 @@ function planBlockModel({
 }
 
 // ---- src/340a-plan-dashboard-section.js ----
-// Daily NEXT/PENDING presentation uses the dashboard section budget.
+// Daily REVIEW/PENDING/NEXT presentation uses the dashboard section budget.
 // A supplied budget (including unavailable nulls) is used as-is and
 // never replaced with an ungated whole-lane fallback. Standalone
 // callers without a prepared budget compute the same section through
@@ -311781,7 +312081,7 @@ function unavailablePlanDashboardBudget(effective, lane) {
     lane: null,
     count: null,
     laneCount: null,
-    cap: lane === "next" ? effective.maxNext : effective.maxPending,
+    cap: effective[(dashboardLaneInfo(lane) || DASHBOARD_LANES.pending).capKey],
     over: false,
     today: null,
   };
@@ -311796,6 +312096,7 @@ function resolvePlanDashboardBudget(
   isTodayPredicate,
   hasTasks,
   isSnoozedPredicate,
+  reviewGroupOf,
 ) {
   if (supplied !== undefined) {
     if (!supplied || typeof supplied !== "object") {
@@ -311814,10 +312115,26 @@ function resolvePlanDashboardBudget(
       lane,
       isTodayPredicate,
       typeof isSnoozedPredicate === "function" ? isSnoozedPredicate : () => false,
+      reviewGroupOf,
     );
   } catch (error) {
     return unavailablePlanDashboardBudget(effective, lane);
   }
+}
+
+// One lint per lane whose badge is over its cap, in `bob plan`'s order and
+// words. They only warn: nothing is refused.
+function planLaneCapWarnings(nextModel, pendingModel, reviewModel) {
+  return [
+    [nextModel, "NEXT", PLAN_LINT_NEXT_CAP, "release some with Alt+N"],
+    [pendingModel, "PENDING", PLAN_LINT_PENDING_CAP, "release some with Alt+N"],
+    [reviewModel, "REVIEW", PLAN_LINT_REVIEW_CAP, "walk them with ]a"],
+  ]
+    .filter(([model]) => model.placeholder === false && model.sectionOver)
+    .map(([model, label, code, advice]) => ({
+      code,
+      message: `${label} has ${model.section}/${model.cap} tasks; ${advice}`,
+    }));
 }
 // ---- src/350-exports.js ----
 module.exports = BobLedgerToolsPlugin;
@@ -317437,7 +317754,7 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/398a-agent-walk-exports.js ----
-// Agent Walk test helpers (`073`, `123b`, `180b`). Never throws.
+// Agent Walk and REVIEW lane test helpers (`073`, `073a`, `123b`, `180b`). Never throws.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
@@ -317447,7 +317764,9 @@ try {
       agentWalkIsLivePath,
       agentWalkLinks,
       agentWalkQueueFromTasks,
+      agentWalkWaitingAgent,
       agentWalkerFooterView,
+      dashboardLaneInfo,
       freshnessFooterPaintAgentAttributes,
       walkerFooterPushAgentAttention,
     });

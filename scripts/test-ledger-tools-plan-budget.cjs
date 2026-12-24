@@ -327,6 +327,10 @@ test("coercePlanCaps ignores retired plan keys instead of failing", () => {
 });
 
 test("parsePlanCaps defaults, overrides, and invalid fallbacks", () => {
+  assert.equal(defaultPlanCaps().maxReview, 8);
+  for (const value of [0, 1.5, "many"]) {
+    assert.deepEqual(parsePlanCaps({ plan: { max_review: value, max_links: 3 } }), defaultPlanCaps());
+  }
   assert.deepEqual(defaultPlanCaps().exempt, ["PLAN"]);
   assert.deepEqual(parsePlanCaps(null), defaultPlanCaps());
   assert.deepEqual(parsePlanCaps({}), defaultPlanCaps());
@@ -335,6 +339,7 @@ test("parsePlanCaps defaults, overrides, and invalid fallbacks", () => {
       max_links: 12,
       max_next: 20,
       max_pending: 12,
+      max_review: 6,
       exempt: ["GTD", "ADMIN"],
       inventory_labels: ["LATER"],
       reading_theme: "deep   work",
@@ -344,6 +349,7 @@ test("parsePlanCaps defaults, overrides, and invalid fallbacks", () => {
     maxLinks: 12,
     maxNext: 20,
     maxPending: 12,
+    maxReview: 6,
     maxReady: 100,
     maxReadyPerNote: 5,
     exempt: ["GTD", "ADMIN"],

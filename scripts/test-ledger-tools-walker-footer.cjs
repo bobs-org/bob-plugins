@@ -536,7 +536,8 @@ test("clear states distinguish Today, review, no work, and unavailable data", ()
     snapshot([], { todayNext: 1, reviewReady: 2 }),
   );
   assert.equal(review.dueText, "Lanes clear");
-  assert.equal(review.groupsText, "REVIEW 2");
+  assert.equal(review.groupsText, "NEW/ROTTEN 2");
+  assert.match(review.tooltip, /^NEW\/ROTTEN 2 wait in \]s$/m);
   assert.equal(review.meterText, "TODAY 1");
   assert.equal(review.hintText, "]s walks NEW and ROTTEN");
 

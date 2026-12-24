@@ -24,6 +24,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsPlanAndReadyMixin,
   BobLedgerToolsTodayWalkMixin,
   BobLedgerToolsAgentWalkMixin,
+  BobLedgerToolsReviewLaneMixin,
   BobLedgerToolsPlanBudgetOffClockMixin,
   BobLedgerToolsNoteReadyMixin,
   BobLedgerToolsDashboardMixin,

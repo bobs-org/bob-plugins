@@ -154,6 +154,29 @@ function agentWalkGroupIndex(facts) {
   return AGENT_WALK_GROUPS[rank].key !== "needs_you" && facts.changeRequest ? -1 : rank;
 }
 
+// The agent that makes a line wait on Bryan: `{ link, facts, groupIndex }` for
+// the most urgent one it links (a later link wins a tie), or null. The walk
+// and the REVIEW lane both ask here, each after its own status test.
+// `options` is `{ folder, hasRootNote, onUnindexed }`; the last one hears each
+// linked note whose metadata is still loading.
+function agentWalkWaitingAgent(line, path, factsFor, options = {}) {
+  if (!line.includes("[[")) return null;
+  const links = agentWalkLinks(line, options.folder || AGENT_WALK_DEFAULT_FOLDER);
+  if (!links.length || !agentWalkHasTaskTag(line)) return null;
+  if (!agentWalkIsLivePath(path, options.hasRootNote)) return null;
+  let winner = null;
+  for (const link of links) {
+    const facts = factsFor(link.linkPath);
+    if (facts && facts.unindexed) {
+      if (typeof options.onUnindexed === "function") options.onUnindexed(link.linkPath);
+      continue;
+    }
+    const groupIndex = agentWalkGroupIndex(facts);
+    if (groupIndex >= 0 && (!winner || groupIndex <= winner.groupIndex)) winner = { link, facts, groupIndex };
+  }
+  return winner;
+}
+
 function agentWalkLabel(counts) {
   const parts = [];
   if (counts.needs_you > 0) parts.push(`${counts.needs_you} ${counts.needs_you === 1 ? "needs" : "need"} you`);
@@ -172,27 +195,19 @@ function agentWalkLabel(counts) {
 // column where "Open agent card" opens that agent.
 function agentWalkQueueFromTasks(tasks, factsFor, options = {}) {
   const list = Array.isArray(tasks) ? tasks : [];
-  const folder = options.folder || AGENT_WALK_DEFAULT_FOLDER;
   const todayDay = planDayNumber(options.now === undefined ? new Date() : options.now);
   const indexing = new Set();
+  const rule = {
+    folder: options.folder,
+    hasRootNote: options.hasRootNote,
+    onUnindexed: (linkPath) => indexing.add(linkPath),
+  };
   const built = [];
   for (let index = 0; index < list.length; index += 1) {
     const task = list[index];
     const line = task && typeof task.originalMarkdown === "string" ? task.originalMarkdown : "";
     if (!line.includes("[[") || !AGENT_WALK_OPEN_STATUSES.includes(planTaskStatusSymbol(task))) continue;
-    const links = agentWalkLinks(line, folder);
-    if (!links.length || !agentWalkHasTaskTag(line)) continue;
-    if (!agentWalkIsLivePath(planTaskPath(task), options.hasRootNote)) continue;
-    let winner = null;
-    for (const link of links) {
-      const facts = factsFor(link.linkPath);
-      if (facts && facts.unindexed) {
-        indexing.add(link.linkPath);
-        continue;
-      }
-      const groupIndex = agentWalkGroupIndex(facts);
-      if (groupIndex >= 0 && (!winner || groupIndex <= winner.groupIndex)) winner = { link, facts, groupIndex };
-    }
+    const winner = agentWalkWaitingAgent(line, planTaskPath(task), factsFor, rule);
     const identity = winner && walkEntryIdentityFromTask(task, index, list, todayDay, false);
     if (!identity) continue;
     const { link, facts, groupIndex } = winner;

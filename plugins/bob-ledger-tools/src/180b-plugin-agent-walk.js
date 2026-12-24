@@ -32,6 +32,7 @@ class BobLedgerToolsAgentWalkMixin {
       // `resolved` follows every save, so it matters only while a linked note
       // is still waiting for its metadata.
       listen(metadataCache, "resolved", () => {
+        this.reviewLaneSettle();
         if (this.agentWalkLast && this.agentWalkLast.indexing > 0) this.agentWalkInvalidate();
       });
       for (const event of ["create", "delete", "rename"]) {
@@ -60,6 +61,7 @@ class BobLedgerToolsAgentWalkMixin {
   agentWalkInvalidate() {
     this.agentWalkGeneration = (this.agentWalkGeneration || 0) + 1;
     this.scheduleFreshnessStatusBar();
+    this.scheduleReviewLaneRefresh();
   }
 
   // Picks up a config edit within a minute, and moves the panel's elapsed
@@ -82,6 +84,7 @@ class BobLedgerToolsAgentWalkMixin {
     if (!next || (current && current.key === next.key)) return current;
     if (!current || current.folder !== next.folder) this.agentWalkFactsByPath = new Map();
     this.agentWalkConfig = Object.freeze({ ...next, machines: this.agentMachines() });
+    if (current) this.scheduleReviewLaneRefresh();
     return this.agentWalkConfig;
   }
 
@@ -184,5 +187,6 @@ class BobLedgerToolsAgentWalkMixin {
     this.agentWalkMemo = null;
     this.agentWalkLast = null;
     this.agentWalkFactsByPath = new Map();
+    this.resetReviewLane();
   }
 }

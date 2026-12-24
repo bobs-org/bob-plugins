@@ -63,6 +63,29 @@ The `a` in `[[ s t w a n b ]]` shows how many tasks are waiting, in the color of
 the most urgent group: `a5`, up to `a99+`. Hover for the exact count. With `a`
 selected, the walker footer names the task's agent and its place in the walk.
 
+## The REVIEW lane
+
+A `[/]` task in this walk is in the REVIEW lane instead of PENDING. Bob reads
+the lane from the agent note and writes nothing: the task stays `[/]`, and a
+return, a redo, or an accept moves it by itself. Every `[/]` task a lane shows is
+in exactly one of the two.
+
+- The `REVIEW n/8` badge sits between TODAY and PENDING. Its tooltip counts each
+  kind: `39 waiting on you: 38 to review · 1 failed. 2 more in TODAY.`
+- It leaves out tasks in TODAY, snoozed tasks, and waiting tasks that are not
+  `[/]`, so it can be lower than the count on `a`.
+- `]w` skips REVIEW tasks, so no two walks stop at the same one.
+- At startup, REVIEW and PENDING show `–` until every agent note linked from a
+  `[/]` task is indexed. After that, a note still being indexed leaves its task
+  in PENDING for the moment.
+- When Bob refuses the `agents:` config, the badge shows `REVIEW –`, its tooltip
+  says why, and every `[/]` task counts as PENDING.
+- Open Tasks lists reload when an agent's answer changes which tasks wait. Other
+  saves reload no list.
+
+Bob's [plan page](https://bobs-org.github.io/plan/#the-review-lane) has the full
+rule, which `bob plan` shares. `plan.max_review` sets the limit.
+
 ## Compatibility
 
 The walk needs Bob Ledger Tools'

@@ -315,30 +315,28 @@ class BobLedgerToolsPlanAndReadyMixin {
     }
   }
 
-  // Dashboard PENDING/NEXT section budget (api v3, additive). The
+  // Dashboard REVIEW/PENDING/NEXT section budget (api v3, additive). The
   // section count excludes TODAY (and dash.md itself) and is shared by
-  // dashboard badges and daily `bob-plan` PENDING/NEXT chips; the
+  // dashboard badges and daily `bob-plan` lane chips; the
   // whole-lane count and cap keep their existing semantics for tooltips,
   // cap warnings, and non-dashboard callers. `count`/`section` is null
   // when unavailable (no Tasks data, a non-Warm cache, no initial Today
   // build, or a failed evaluation); unavailable never becomes zero.
+  // REVIEW and PENDING also wait for the agent notes at startup, and
+  // `reason` says why a refused `agents:` config leaves REVIEW without one.
   dashboardLaneBudget(lane, now = new Date()) {
     try {
-      const normalized = lane === "next" ? "next" : lane === "pending" ? "pending" : null;
-      if (!normalized) {
+      const info = dashboardLaneInfo(lane);
+      if (!info) {
         return { section: null, lane: null, count: null, cap: 10, over: false, today: null };
       }
-      const loaded = loadPlanCaps();
-      const caps = loaded.caps;
-      const effective = effectivePlanCaps(caps);
-      const fallbackCap =
-        normalized === "next" ? effective.maxNext : effective.maxPending;
+      const { caps } = loadPlanCaps();
       const unavailable = {
         section: null,
         lane: null,
         count: null,
         laneCount: null,
-        cap: fallbackCap,
+        cap: effectivePlanCaps(caps)[info.capKey],
         over: false,
         today: null,
       };
@@ -353,15 +351,23 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!this.isTodayCacheReady(now)) {
         return unavailable;
       }
+      if (lane !== "next" && !this.reviewLaneSettled()) {
+        return unavailable;
+      }
+      const reason = lane === "review" ? this.reviewLaneProblem() : null;
+      if (reason !== null) {
+        return { ...unavailable, reason };
+      }
       let result = null;
       try {
         result = dashboardLaneBudgetFromTasks(
           tasks,
           now,
           caps,
-          normalized,
+          lane,
           (task) => this.isTodayTask(task),
           (task) => this.isSnoozedTodayTask(task),
+          (task) => this.reviewLaneGroup(task),
         );
       } catch (error) {
         return unavailable;
@@ -386,15 +392,15 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!host || typeof host.createEl !== "function") {
         return null;
       }
-      const normalized = lane === "next" ? "next" : "pending";
-      const label = normalized === "next" ? "NEXT" : "PENDING";
+      const { lane: normalized, label, kind } =
+        dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
       const sourcePath =
         typeof options.sourcePath === "string" ? options.sourcePath : "";
       const invalid = Boolean(options.invalid);
       const model = dashboardLaneBadgeModel(budget, normalized);
       const tooltip = model.tooltip + (invalid ? " Plan config invalid, using defaults." : "");
       const toneCls = workToneClass(model.tone);
-      const baseCls = `bob-plan-chip bob-plan-${normalized}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
+      const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
       const anchor = host.createEl("a", {
         cls: toneCls ? `${baseCls} ${toneCls}` : baseCls,
         title: tooltip,
@@ -407,7 +413,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           count: model.section,
           cap: model.cap,
         },
-        { kind: normalized, label },
+        { kind, label },
       );
       if (anchor && typeof anchor.setAttribute === "function") {
         anchor.setAttribute("aria-label", model.aria);
@@ -463,8 +469,8 @@ class BobLedgerToolsPlanAndReadyMixin {
 
   renderDashboardLaneBadge(parent, options = {}) {
     try {
-      const lane = options.lane === "next" ? "next" : options.lane === "pending" ? "pending" : null;
-      if (!lane) {
+      const { lane } = options;
+      if (!dashboardLaneInfo(lane)) {
         return null;
       }
       if (!parent || typeof parent.createEl !== "function") {
@@ -545,8 +551,8 @@ class BobLedgerToolsPlanAndReadyMixin {
     for (const widget of Array.from(this.dashboardLaneWidgets)) {
       try {
         const el = widget.el;
-        const lane = widget.lane === "next" ? "next" : "pending";
-        const label = lane === "next" ? "NEXT" : "PENDING";
+        const { lane, label, kind } =
+          dashboardLaneInfo(widget.lane) || DASHBOARD_LANES.pending;
         const parent = el && el.parentNode ? el.parentNode : null;
         if (!parent || typeof parent.createEl !== "function") {
           if (!el || !el.isConnected) {
@@ -558,7 +564,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         const model = dashboardLaneBadgeModel(budget, lane);
         const tooltip = model.tooltip + (loaded.invalid ? " Plan config invalid, using defaults." : "");
         const toneCls = workToneClass(model.tone);
-        const baseCls = `bob-plan-chip bob-plan-${lane}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
+        const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
         const cls = toneCls ? `${baseCls} ${toneCls}` : baseCls;
         if (el && typeof el.setAttribute === "function") {
           try {
@@ -903,7 +909,8 @@ class BobLedgerToolsPlanAndReadyMixin {
   // Lane walk queue (api.laneWalk v2): Pending/Next/Ready-off-Today
   // entries in lane order. READY uses the same gate as readyBudget;
   // never throws. Memoized on the Tasks array identity, the local date
-  // text, todayCacheGen, and the freshness snapshot identity.
+  // text, todayCacheGen, the freshness snapshot identity, and the REVIEW
+  // answers, which change with the agent notes and their config.
   apiLaneWalkQueue(now = new Date()) {
     try {
       const dateText = this.todayLocalDate(now);
@@ -918,6 +925,10 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!this.isTodayCacheReady(now)) {
         return { available: false, reason: "today" };
       }
+      if (!this.reviewLaneSettled()) {
+        return { available: false, reason: "agents" };
+      }
+      const reviewAnswers = this.reviewLaneAnswers();
       const { gate, gateMemo } = this.readyReviewGate(now);
       let snoozedStamp = null;
       try {
@@ -935,6 +946,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         memo.dateText === dateText &&
         memo.todayGen === this.todayCacheGen &&
         memo.snoozedStamp === snoozedStamp &&
+        memo.reviewAnswers === reviewAnswers &&
         memo.gateMemo === gateMemo
       ) {
         return memo.result;
@@ -948,6 +960,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           {
             isReviewBucket: gate,
             isSnoozed: (task) => this.isSnoozedTodayTask(task),
+            reviewGroupOf: (task) => this.reviewLaneGroup(task),
           },
         );
       } catch (error) {
@@ -964,6 +977,7 @@ class BobLedgerToolsPlanAndReadyMixin {
         dateText,
         todayGen: this.todayCacheGen,
         snoozedStamp,
+        reviewAnswers,
         gateMemo,
         result,
       };

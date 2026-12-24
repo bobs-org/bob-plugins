@@ -82,26 +82,27 @@ function readyTaskVisible(task, todayDay) {
   return dashboardSectionBaseVisible(task, todayDay, READY_DASH_PATH);
 }
 
-// Dashboard PENDING/NEXT section membership: the dash section model
+// Dashboard REVIEW/PENDING/NEXT section membership: the dash section model
 // excludes TODAY and dash.md itself plus the shared base visibility
 // (templates, conflicts, hide, future schedules), dependency-blocked
-// tasks, and done tasks. Status uses IN_PROGRESS for PENDING and symbol
-// `*` for NEXT; the standard configured statuses are unchanged.
-function dashboardLaneStatusMatches(task, lane) {
+// tasks, and done tasks. Status uses symbol `*` for NEXT and IN_PROGRESS for
+// REVIEW and PENDING, which `reviewGroupOf` tells apart (`073a`).
+function dashboardLaneStatusMatches(task, lane, reviewGroupOf) {
   if (lane === "next") {
     return planTaskStatusSymbol(task) === "*";
   }
-  if (lane === "pending") {
+  if (lane === "pending" || lane === "review") {
     const status =
       task && task.status && typeof task.status === "object"
         ? task.status
         : null;
-    return status !== null && status.type === "IN_PROGRESS";
+    return status !== null && status.type === "IN_PROGRESS" &&
+      reviewLaneSplitMatches(task, lane, reviewGroupOf);
   }
   return false;
 }
 
-function dashboardLaneSectionVisible(task, list, todayDay, lane) {
+function dashboardLaneSectionVisible(task, list, todayDay, lane, reviewGroupOf) {
   if (!dashboardSectionBaseVisible(task, todayDay, READY_DASH_PATH)) {
     return false;
   }
@@ -111,36 +112,42 @@ function dashboardLaneSectionVisible(task, list, todayDay, lane) {
   if (planTaskIsBlocked(task, list)) {
     return false;
   }
-  return dashboardLaneStatusMatches(task, lane);
+  return dashboardLaneStatusMatches(task, lane, reviewGroupOf);
 }
 
 // Pure dashboard section budget over Tasks-plugin task objects.
 // `isToday` is the caller's Today predicate. Returns
-// `{ section, lane, cap, over, today }` with integers when available.
+// `{ section, lane, cap, over, today }` with integers when available;
+// REVIEW adds `groups`, its section count per agent-walk group.
 // Throws when `isToday` throws so callers degrade to unavailable rather
 // than a partially gated zero.
-function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnoozed) {
-  if (lane !== "pending" && lane !== "next") {
+function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnoozed, reviewGroupOf) {
+  const info = dashboardLaneInfo(lane);
+  if (!info) {
     throw new Error(`unknown lane: ${lane}`);
+  }
+  if (lane === "review" && typeof reviewGroupOf !== "function") {
+    throw new Error("REVIEW needs the agent notes");
   }
   const effective = effectivePlanCaps(caps);
   const list = Array.isArray(tasks) ? tasks : [];
   const todayDay = planDayNumber(today === undefined ? new Date() : today);
   const isTodayPredicate =
     typeof isToday === "function" ? isToday : () => false;
-  // The dashboard PENDING/NEXT sections exclude planned-today
+  // The dashboard lane sections exclude planned-today
   // (`isToday || isSnoozedToday`, `docs/plan.md` "Snoozed forecast").
   // The whole-lane count keeps its usual lane predicate with Today
   // included, so it never swings during the day.
   const isSnoozedPredicate =
     typeof isSnoozed === "function" ? isSnoozed : () => false;
-  const cap = lane === "pending" ? effective.maxPending : effective.maxNext;
-  const whole = laneBudgetFromTasks(list, today, effective, lane);
+  const cap = effective[info.capKey];
+  const whole = laneBudgetFromTasks(list, today, effective, lane, reviewGroupOf);
+  const groups = { needs_you: 0, failed: 0, review: 0 };
   let section = 0;
   let todayInLane = 0;
   let snoozedInLane = 0;
   for (const task of list) {
-    if (!dashboardLaneSectionVisible(task, list, todayDay, lane)) {
+    if (!dashboardLaneSectionVisible(task, list, todayDay, lane, reviewGroupOf)) {
       continue;
     }
     let todayFlag = false;
@@ -164,6 +171,9 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
       continue;
     }
     section += 1;
+    if (lane === "review") {
+      groups[reviewGroupOf(task)] += 1;
+    }
   }
   return {
     section,
@@ -174,6 +184,7 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
     snoozed: snoozedInLane,
     cap,
     over: whole.over,
+    ...(lane === "review" ? { groups } : {}),
   };
 }
 
@@ -182,13 +193,11 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
 // The badge shows and colors the section count against its cap; whole-lane
 // pressure remains separately labeled in the tooltip and accessible label.
 function dashboardLaneBadgeModel(budget, lane) {
-  const label = lane === "next" ? "NEXT" : "PENDING";
+  const { label, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
   const cap =
     budget && Number.isInteger(budget.cap) && budget.cap >= 1
       ? budget.cap
-      : lane === "next"
-        ? 15
-        : 10;
+      : fallbackCap;
   const section =
     budget &&
     (typeof budget.section === "number" || budget.section === null)
@@ -228,6 +237,7 @@ function dashboardLaneBadgeModel(budget, lane) {
       today: null,
       cap,
       tone: null,
+      ...(lane === "review" ? reviewLaneUnavailableText(budget) : {}),
     };
   }
   const sectionOver = section > cap;
@@ -256,6 +266,7 @@ function dashboardLaneBadgeModel(budget, lane) {
     today: todayText,
     cap,
     tone: workBadgeTone(section, cap),
+    ...(lane === "review" ? reviewLaneBadgeText(budget, section, cap, todayText) : {}),
   };
 }
 
@@ -575,8 +586,8 @@ function setReadyAnchorContent(anchor, model, options = {}) {
     return;
   }
   // bob-cli-3d fix: keep the caller's chip-kind class instead of
-  // hard-coding `bob-plan-ready`. Callers pass `{ kind: "pending" }`,
-  // `{ kind: "next" }`, `{ kind: "crowded" }`, `{ kind: "projects" }`,
+  // hard-coding `bob-plan-ready`. Callers pass `{ kind: "in-review" }`,
+  // `{ kind: "pending" }`, `{ kind: "next" }`, `{ kind: "crowded" }`, `{ kind: "projects" }`,
   // or `{ kind: "references" }`; the default stays "ready" so existing
   // callers are unchanged. `model.kind` is honored as a fallback for
   // models that carry it.
@@ -587,6 +598,7 @@ function setReadyAnchorContent(anchor, model, options = {}) {
         ? model.kind
         : "ready";
   const kind =
+    rawKind === "in-review" ||
     rawKind === "pending" ||
     rawKind === "next" ||
     rawKind === "crowded" ||

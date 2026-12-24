@@ -683,36 +683,25 @@ function planLaneVisible(task, list, todayDay) {
   return true;
 }
 
-// A lane budget over Tasks-plugin task objects: `"next"` is symbol `*`,
-// `"pending"` is type IN_PROGRESS. Visibility matches the dash defaults
-// (`docs/plan.md`, "Lanes"), counting the whole lane, Today included.
-function laneBudgetFromTasks(tasks, today, caps, lane) {
+// A lane budget over Tasks-plugin task objects: `"next"` is symbol `*`, and
+// type IN_PROGRESS is split between `"review"` and `"pending"` by
+// `reviewGroupOf` (`073a`), so the two always add up to every visible `[/]`
+// task. Visibility matches the dash defaults (`docs/plan.md`, "Lanes"),
+// counting the whole lane, Today included.
+function laneBudgetFromTasks(tasks, today, caps, lane, reviewGroupOf) {
   const effective = effectivePlanCaps(caps);
   const list = Array.isArray(tasks) ? tasks : [];
   const todayDay = planDayNumber(today === undefined ? new Date() : today);
   let count = 0;
   for (const task of list) {
-    if (!planLaneVisible(task, list, todayDay)) {
-      continue;
+    if (
+      planLaneVisible(task, list, todayDay) &&
+      dashboardLaneStatusMatches(task, lane, reviewGroupOf)
+    ) {
+      count += 1;
     }
-    if (lane === "next") {
-      if (planTaskStatusSymbol(task) !== "*") {
-        continue;
-      }
-    } else if (lane === "pending") {
-      const type =
-        task && task.status && typeof task.status === "object"
-          ? task.status.type
-          : null;
-      if (type !== "IN_PROGRESS") {
-        continue;
-      }
-    } else {
-      continue;
-    }
-    count += 1;
   }
-  const cap = lane === "pending" ? effective.maxPending : effective.maxNext;
+  const cap = effective[(dashboardLaneInfo(lane) || DASHBOARD_LANES.next).capKey];
   return { count, cap, over: count > cap };
 }
 

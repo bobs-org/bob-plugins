@@ -12,6 +12,7 @@ const PLAN_LINT_INVENTORY_LABEL = "inventory_label_open";
 const PLAN_LINT_SUBHEADING = "subheading_in_pomodoros";
 const PLAN_LINT_NEXT_CAP = "next_cap_exceeded";
 const PLAN_LINT_PENDING_CAP = "pending_cap_exceeded";
+const PLAN_LINT_REVIEW_CAP = "review_cap_exceeded";
 // Emitted only by the bob-ledger-tools `bob-plan` block: `bob plan` has
 // no native READY count.
 const PLAN_LINT_READY_CAP = "ready_cap_exceeded";
@@ -31,6 +32,7 @@ function defaultPlanCaps() {
     maxLinks: 10,
     maxNext: 15,
     maxPending: 10,
+    maxReview: 8,
     maxReady: 100,
     maxReadyPerNote: 5,
     exempt: ["PLAN"],
@@ -100,6 +102,7 @@ function effectivePlanCaps(caps) {
     maxLinks: planCapOrDefault(raw.maxLinks, defaults.maxLinks),
     maxNext: planCapOrDefault(raw.maxNext, defaults.maxNext),
     maxPending: planCapOrDefault(raw.maxPending, defaults.maxPending),
+    maxReview: planCapOrDefault(raw.maxReview, defaults.maxReview),
     maxReady: planReadyCapOrDefault(raw.maxReady, defaults.maxReady),
     maxReadyPerNote: planPerNoteCapOrDefault(
       raw.maxReadyPerNote,
@@ -271,6 +274,7 @@ function coercePlanCaps(block) {
     maxLinks: cap("max_links", "maxLinks", defaults.maxLinks),
     maxNext: cap("max_next", "maxNext", defaults.maxNext),
     maxPending: cap("max_pending", "maxPending", defaults.maxPending),
+    maxReview: cap("max_review", "maxReview", defaults.maxReview),
     maxReady: readyCap("max_ready", "maxReady", defaults.maxReady),
     maxReadyPerNote: perNoteCap(
       "max_ready_per_note",

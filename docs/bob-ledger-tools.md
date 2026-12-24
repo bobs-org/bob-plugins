@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.209.0 |
+| Version | 1.210.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -283,26 +283,25 @@ its MEET session even if the `+15` buffer continues.
 
 The live `bob-plan` block shows on-clock `TODAY 7/10` links (off-clock links
 uncapped; tooltip lists per-type counts and omitted off-clock count),
-`PENDING n/10`, `NEXT n/15`, and `READY n/100` badges opening their sections,
-the dash's `CROWDED n` chip only while red, a starred `★ GOALS · DECKS · BOB`
-type line, a hue-ringed root-parent line, and muted lint lines. Root links open
-their notes; faint counts are open Today tasks per root; `unfiled` is dashed
+[`REVIEW n/8`](agent-walk.md#the-review-lane), `PENDING n/10`, `NEXT n/15`, and
+`READY n/100` badges opening their sections, the dash's `CROWDED n` chip only
+while red, a starred `★ GOALS · DECKS · BOB` type line, a hue-ringed root-parent
+line, and muted lint lines. Root links open their notes; faint counts are open Today tasks per root; `unfiled` is dashed
 and inert. The root line, never a budget, is omitted without Tasks or Today.
 READY is the live backlog excluding Today, never changes PLAN status, and adds
-`ready_cap_exceeded` over cap. PENDING/NEXT show live dashboard section counts
-excluding Today (`–` while Tasks or today's cache is unready), turn red only
-for strict section excess, and report
-`next_cap_exceeded`/`pending_cap_exceeded` only when red; whole-lane pressure
-stays in the tooltip. Older daily notes follow today's lanes but keep their own
+`ready_cap_exceeded` over cap. REVIEW/PENDING/NEXT show live dashboard section
+counts excluding Today; only strict section excess turns them red and reports `next_cap_exceeded`,
+`pending_cap_exceeded`, or `review_cap_exceeded`; whole-lane pressure stays in
+the tooltip. Older daily notes follow today's lanes but keep their own
 TODAY-link budget.
 
 Today means open tasks with a dedicated Task Link under today's open Pomodoros.
 A synchronous cache rebuilds on layout ready, daily-note change, create,
 delete, rename, and local midnight; changed Today keys reload open Tasks queries
 through `reload-open-search-results`. Caps come from shared `plan:` settings
-(`max_next`, `max_pending`, `max_ready`, `max_ready_per_note`; legacy
+(`max_next`, `max_pending`, `max_review`, `max_ready`, `max_ready_per_note`; legacy
 `max_now` remains accepted), with built-in defaults.
-The block rerenders on daily-note/Tasks-cache changes; missing data shows `–`.
+The block rerenders on daily-note/Tasks-cache changes; missing or unready data shows `–`.
 
 The walker footer follows `s/t/w/a/n/b` (`a`: [agent walk](agent-walk.md)). Review `s`
 attention means `]s` has rows (including ROTTEN/POST); its hue is the first due
@@ -323,7 +322,7 @@ without Tasks reload. Groups shed end-first; clicks run
 `repeat-next-bracket-walk`. `t` attention (`walkMode` v9) shows exactly while
 the TODAY badge is red, labeled `Today: 12/10 links · 2 over limit`.
 
-Lane `w` uses `api.laneWalk` v2 counts, position, `Lanes clear` / `REVIEW n` /
+Lane `w` uses `api.laneWalk` v2 counts, position, `Lanes clear` / `NEW/ROTTEN n` /
 `No Pending…`, and red `n/cap` tokens that stay visible. `Lanes` acts like `]]`;
 counts never filter. Any over-limit lane sends red attention (v5). The `n`
 compass (`walkMode.links()` v7) paints skip-mark arms, context, and `]}`/`]n`
@@ -470,7 +469,7 @@ Marks are display-only; session toggles restore source rendering:
   buffer wings, display-only. Contract:
   [Event link times](https://bobs-org.github.io/event-link-times/).
 
-The plugin renders live TODAY/PENDING/NEXT/READY badges, CROWDED, the
+The plugin renders live TODAY/REVIEW/PENDING/NEXT/READY badges, CROWDED, the
 `bob-ready-notes` ranked-bar block, and `## Tasks` heading chips.
 Pomodoro home chips name linked tasks' root parents with area hues and
 tooltips, and show recorded minutes for off-clock sessions. The display-only

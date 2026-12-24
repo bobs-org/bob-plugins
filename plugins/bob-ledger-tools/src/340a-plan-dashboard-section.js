@@ -1,4 +1,4 @@
-// Daily NEXT/PENDING presentation uses the dashboard section budget.
+// Daily REVIEW/PENDING/NEXT presentation uses the dashboard section budget.
 // A supplied budget (including unavailable nulls) is used as-is and
 // never replaced with an ungated whole-lane fallback. Standalone
 // callers without a prepared budget compute the same section through
@@ -11,7 +11,7 @@ function unavailablePlanDashboardBudget(effective, lane) {
     lane: null,
     count: null,
     laneCount: null,
-    cap: lane === "next" ? effective.maxNext : effective.maxPending,
+    cap: effective[(dashboardLaneInfo(lane) || DASHBOARD_LANES.pending).capKey],
     over: false,
     today: null,
   };
@@ -26,6 +26,7 @@ function resolvePlanDashboardBudget(
   isTodayPredicate,
   hasTasks,
   isSnoozedPredicate,
+  reviewGroupOf,
 ) {
   if (supplied !== undefined) {
     if (!supplied || typeof supplied !== "object") {
@@ -44,8 +45,24 @@ function resolvePlanDashboardBudget(
       lane,
       isTodayPredicate,
       typeof isSnoozedPredicate === "function" ? isSnoozedPredicate : () => false,
+      reviewGroupOf,
     );
   } catch (error) {
     return unavailablePlanDashboardBudget(effective, lane);
   }
+}
+
+// One lint per lane whose badge is over its cap, in `bob plan`'s order and
+// words. They only warn: nothing is refused.
+function planLaneCapWarnings(nextModel, pendingModel, reviewModel) {
+  return [
+    [nextModel, "NEXT", PLAN_LINT_NEXT_CAP, "release some with Alt+N"],
+    [pendingModel, "PENDING", PLAN_LINT_PENDING_CAP, "release some with Alt+N"],
+    [reviewModel, "REVIEW", PLAN_LINT_REVIEW_CAP, "walk them with ]a"],
+  ]
+    .filter(([model]) => model.placeholder === false && model.sectionOver)
+    .map(([model, label, code, advice]) => ({
+      code,
+      message: `${label} has ${model.section}/${model.cap} tasks; ${advice}`,
+    }));
 }

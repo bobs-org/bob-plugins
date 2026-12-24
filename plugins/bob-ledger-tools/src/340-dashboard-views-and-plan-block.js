@@ -742,13 +742,15 @@ function planBlockTasks(app) {
 // `isToday` is the caller's Today predicate over cached Tasks tasks
 // (the plugin passes its synchronous cache); it still feeds READY.
 // `isSnoozed` is the sibling planned-today predicate: the dashboard
-// PENDING/NEXT sections and READY exclude the union, while whole-lane
+// lane sections and READY exclude the union, while whole-lane
 // `next`/`pending` keep Today included. READY is the shared live current
 // backlog (planned-today excluded); it never changes what the ledger's
 // PLAN status means.
-// Daily NEXT/PENDING badges and their cap lints follow dashboard section
-// counts. Whole-lane `next`/`pending` remain available to callers. Optional
-// `nextDashboard` / `pendingDashboard` are guarded budgets from the paint path.
+// Daily lane badges and their cap lints follow dashboard section counts.
+// Whole-lane `next`/`pending` remain available to callers. Optional
+// `nextDashboard` / `pendingDashboard` / `reviewDashboard` are guarded budgets
+// from the paint path. `reviewGroupOf` splits REVIEW from PENDING (`073a`);
+// `review` is the NEW/ROTTEN breakdown and has nothing to do with it.
 function planBlockModel({
   content,
   tasks,
@@ -765,6 +767,8 @@ function planBlockModel({
   review,
   nextDashboard,
   pendingDashboard,
+  reviewDashboard,
+  reviewGroupOf,
   hueFor,
   themeConfigured,
   themeSimilarTo,
@@ -794,7 +798,7 @@ function planBlockModel({
     next = { count: 0, cap: effective.maxNext, over: false };
   }
   try {
-    pending = laneBudgetFromTasks(taskList, day, effective, "pending");
+    pending = laneBudgetFromTasks(taskList, day, effective, "pending", reviewGroupOf);
   } catch (error) {
     pending = { count: 0, cap: effective.maxPending, over: false };
   }
@@ -817,9 +821,22 @@ function planBlockModel({
     isTodayPredicate,
     hasTasks,
     isSnoozedPredicate,
+    reviewGroupOf,
+  );
+  const reviewDash = resolvePlanDashboardBudget(
+    reviewDashboard,
+    taskList,
+    day,
+    effective,
+    "review",
+    isTodayPredicate,
+    hasTasks,
+    isSnoozedPredicate,
+    reviewGroupOf,
   );
   const nextModel = dashboardLaneBadgeModel(nextDash, "next");
   const pendingModel = dashboardLaneBadgeModel(pendingDash, "pending");
+  const reviewModel = dashboardLaneBadgeModel(reviewDash, "review");
   let ready = null;
   if (hasTasks) {
     try {
@@ -842,18 +859,7 @@ function planBlockModel({
     budget.status === "over" || (hasTasks && ready && ready.over);
   const lintWarnings = budget.warnings.slice();
   lintWarnings.push(...pomodoroThemesPlanLintWarnings(budget.entries, themeConfigured, themeSimilarTo));
-  if (nextModel.placeholder === false && nextModel.sectionOver) {
-    lintWarnings.push({
-      code: PLAN_LINT_NEXT_CAP,
-      message: `NEXT has ${nextModel.section}/${nextModel.cap} tasks; release some with Alt+N`,
-    });
-  }
-  if (pendingModel.placeholder === false && pendingModel.sectionOver) {
-    lintWarnings.push({
-      code: PLAN_LINT_PENDING_CAP,
-      message: `PENDING has ${pendingModel.section}/${pendingModel.cap} tasks; release some with Alt+N`,
-    });
-  }
+  lintWarnings.push(...planLaneCapWarnings(nextModel, pendingModel, reviewModel));
   if (
     hasTasks &&
     ready &&
@@ -922,10 +928,12 @@ function planBlockModel({
       : "no Pomodoros section",
     nextText: nextModel.text,
     pendingText: pendingModel.text,
+    reviewText: reviewModel.text,
     readyText: hasTasks ? readyModel.text : "READY –",
     readyModel,
     nextModel,
     pendingModel,
+    reviewModel,
     themesText:
       budget.themeNames.length > 0
         ? `★ ${budget.themeNames.join(" · ")}`
@@ -961,6 +969,7 @@ function planBlockModel({
     pending,
     nextDashboard: nextDash,
     pendingDashboard: pendingDash,
+    reviewDashboard: reviewDash,
     ready,
     lane: reviewLane,
     todayRoots: planBlockTodayRoots(budget, content, targetPath, app, hasTasks ? taskList : null, taskLineForBlock),

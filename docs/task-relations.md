@@ -22,6 +22,11 @@ relation index (`api.relationIndex`), never the stored mirror:
   on LINKS, and the inverse phrase (`merged into` reads `merged from`,
   `inspired by` reads `inspires`) on LINKED FROM, otherwise
   `(chip) · ‹label› → this`.
+- Hovering a label pill shows which way the link is stored, then what the
+  label means: `this task — duplicate of → “Plan the trip”`. The task that
+  holds the link comes first on both rows, because the sentence is about that
+  task. Screen readers get the same text. A label without a sentence shows only
+  the link. A sentence changed elsewhere appears once Obsidian regains focus.
 - A stored entry that is no longer live is dashed with the tooltip
   `No longer links here · refreshes on the next reconcile`. A live edge
   missing from the text is appended in canonical order. A target that cannot
@@ -309,11 +314,12 @@ The **Bob: Relation labels** command opens a manager for hiding, unhiding, and
 renaming labels without starting a link gesture. Hidden labels remain in the
 manager, including labels with no current links.
 
-The read-only `api.relationLabels` v1 exposes catalog rows and hidden state on
-desktop and mobile. Its desktop `hide`, `unhide`, and `rename` methods delegate
-writes to `bob relations`; `rename(from, to, { dryRun, merge, via })` returns
-Bob's preview report for dry runs and refreshes the journal mirror after a
-successful write.
+The read-only `api.relationLabels` v1 exposes catalog rows, hidden state, and
+each label's sentence on desktop and mobile. Its desktop `hide`, `unhide`,
+`describe`, and `rename` methods delegate writes to `bob relations`;
+`rename(from, to, { dryRun, merge, via })` returns Bob's preview report for dry
+runs and refreshes the journal mirror after a successful write. See
+[Plugin APIs](https://bobs-org.github.io/develop/plugins/plugin-apis/).
 
 ## Related
 

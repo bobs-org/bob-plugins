@@ -273,7 +273,7 @@ test("LC5 LINKED FROM shows the derived inverse phrase", () => {
   assert.equal(inspiredModel.chips[0].inverse, "inspires");
   const inspiredHtml = serializeNode(buildRelationChipElement(new MiniDoc(), inspiredModel, {}));
   assert.match(inspiredHtml, /inspires/);
-  assert.doesNotMatch(inspiredHtml, /→ this/);
+  assert.doesNotMatch(inspiredHtml, /"→ this"/, "no arrow is drawn; only the pill's hover says it");
   const pillAt = inspiredHtml.indexOf("inspires");
   const chipAt = inspiredHtml.indexOf("bob-relation-chip");
   assert.ok(pillAt >= 0 && chipAt > pillAt, inspiredHtml);
@@ -1203,4 +1203,162 @@ test("LG25 chips name Event Task targets as HHMM-HHMM Title", () => {
     resolve: resolveFor(),
   });
   assert.equal(from.chips[0].fullText, "1500-1530 Bryan Bugyi and Derrick Blakely");
+});
+
+const DUPLICATE_SENTENCE = "The same work written down twice; the other task is the one to keep.";
+
+function describeRelationLabels(plugin, sentences) {
+  plugin.relationLabelsJournalFold = helpers.relationLabelFoldEvents(
+    Object.entries(sentences).map(([key, description], index) => helpers.relationLabelParseJournalLine(
+      JSON.stringify({
+        v: 1, ts: "2026-12-23T10:00:00-05:00", host: "athena", kind: "relation_label.describe", key, name: key, description,
+      }),
+      "athena.jsonl",
+      index + 1,
+    )),
+  );
+}
+
+const LABEL_ROW_TASKS = [
+  task({ blockId: "fix", id: "fix", description: "Fix the trip", lineNumber: 0 }),
+  task({ blockId: "plan", id: "plan", description: "Plan the trip", lineNumber: 2 }),
+];
+const LABEL_ROW_LINES = [
+  "- [ ] #task Fix the trip ^fix",
+  "  - 🪢 **LINKS:** duplicate of [[#^plan]]",
+  "- [ ] #task Plan the trip ^plan",
+  "  - 🪢 **LINKED FROM:** [[#^fix]] (duplicate of)",
+];
+
+function makeLabelRowPlugin() {
+  const text = LABEL_ROW_LINES.join("\n");
+  const file = { path: "a.md", content: text, cache: { links: [{ link: "#^plan" }], blocks: { fix: {}, plan: {} } } };
+  const plugin = new LedgerToolsPlugin(makeApp(LABEL_ROW_TASKS, text, null, [file]), {});
+  plugin.dependencyChipsEnabled = true;
+  plugin.initializeRelationIndex();
+  plugin.relationIndexApplyFile("a.md", text);
+  return plugin;
+}
+
+const pillHovers = (root) => findByClass(root, "bob-relation-pill").map((pill) => [pill.textContent, pill.getAttribute("aria-label")]);
+const LABEL_ROW_HOVERS = [
+  ["duplicate of", "this task — duplicate of → “Plan the trip”"],
+  ["duplicated by", "“Fix the trip” — duplicate of → this task"],
+];
+const withSentence = (rows, sentence) => rows.map(([text, hover]) => [text, `${hover}\n${sentence}`]);
+
+test("a label pill says which way the link is stored, then what the label means", () => {
+  const { relationLabelPillHover } = helpers;
+  const base = { direction: "to", label: "see", blockId: "t", fullText: "Target" };
+  assert.equal(relationLabelPillHover({ ...base, meaning: "Worth a look." }), "this task — see → “Target”\nWorth a look.");
+  assert.equal(relationLabelPillHover(base), "this task — see → “Target”", "no sentence, no second line");
+  assert.equal(relationLabelPillHover({ ...base, broken: true }), "this task — see → ^t");
+  assert.equal(
+    relationLabelPillHover({ ...base, fullText: "x".repeat(60) }),
+    `this task — see → “${"x".repeat(40)}…”`,
+    "the other task is cut like its chip",
+  );
+});
+
+test("Live Preview label pills carry the meaning and are replaced when it changes", () => {
+  const plugin = makeLabelRowPlugin();
+  const doc = makeDoc(LABEL_ROW_LINES);
+  const view = {
+    visibleRanges: [{ from: 0, to: doc.length }],
+    state: {
+      doc, selection: { ranges: [] },
+      field: (field) => field === editorLivePreviewField ? true : field === editorInfoField ? { file: { path: "a.md" } } : null,
+    },
+  };
+  const widgets = () => plugin.buildRelationChipDecorations(view).adds.map((add) => add.value.widget);
+  const render = (widget) => {
+    const saved = globalThis.document;
+    globalThis.document = new MiniDoc();
+    try { return widget.toDOM(null); } finally {
+      if (saved === undefined) delete globalThis.document;
+      else globalThis.document = saved;
+    }
+  };
+
+  const before = widgets();
+  assert.equal(before.length, 2);
+  assert.deepEqual(before.flatMap((widget) => pillHovers(render(widget))), LABEL_ROW_HOVERS);
+
+  describeRelationLabels(plugin, { "duplicate of": DUPLICATE_SENTENCE });
+  const after = widgets();
+  const rows = after.map(render);
+  assert.deepEqual(rows.flatMap(pillHovers), withSentence(LABEL_ROW_HOVERS, DUPLICATE_SENTENCE));
+  assert.ok(after.every((widget, index) => !widget.eq(before[index])), "the editor draws the row again");
+  assert.ok(widgets().every((widget, index) => widget.eq(after[index])), "and leaves it alone otherwise");
+
+  const pill = findByClass(rows[0], "bob-relation-pill")[0];
+  assert.equal(pill.getAttribute("role"), "img");
+  assert.equal(pill.getAttribute("title"), "", "the row's title does not show as a second tooltip");
+  plugin.teardownRelationIndex();
+});
+
+test("Reading view label pills take a changed meaning without being drawn again", async () => {
+  const plugin = makeLabelRowPlugin();
+  const refreshes = [];
+  plugin.scheduleDependencyChipsRefresh = () => refreshes.push("live preview");
+  const doc = new MiniDoc();
+  const root = doc.createElement("div");
+  const item = (title, header, target) => {
+    const owner = doc.createElement("li");
+    owner.appendChild(doc.createTextNode(`#task ${title}`));
+    const list = owner.appendChild(doc.createElement("ul"));
+    const row = list.appendChild(doc.createElement("li"));
+    row.appendChild(doc.createTextNode("🪢 "));
+    row.appendChild(doc.createElement("strong")).appendChild(doc.createTextNode(header));
+    const anchor = row.appendChild(doc.createElement("a"));
+    anchor.classList.add("internal-link");
+    anchor.setAttribute("data-href", target);
+    root.appendChild(owner);
+  };
+  item("Fix the trip", "LINKS:", "#^plan");
+  item("Plan the trip", "LINKED FROM:", "#^fix");
+  // Tasks parks the row it is drawing beside the list while this runs.
+  const parked = root.appendChild(doc.createElement("li"));
+  parked.classList.add("plugin-tasks-list-item");
+  await plugin.renderRelationChipsIn(root, { sourcePath: "a.md", getSectionInfo: () => ({ lineStart: 0, lineEnd: 3 }) });
+  assert.deepEqual(pillHovers(root), LABEL_ROW_HOVERS);
+
+  const pills = findByClass(root, "bob-relation-pill");
+  describeRelationLabels(plugin, { "duplicate of": DUPLICATE_SENTENCE });
+  plugin.refreshRelationLabelPills();
+  assert.deepEqual(pillHovers(root), withSentence(LABEL_ROW_HOVERS, DUPLICATE_SENTENCE));
+  assert.deepEqual(findByClass(root, "bob-relation-pill"), pills, "the same pills are painted in place");
+  assert.deepEqual(refreshes, ["live preview"]);
+  plugin.teardownRelationIndex();
+});
+
+test("remembered Reading view pills are pruned as the list doubles", () => {
+  const plugin = makeLabelRowPlugin();
+  const doc = new MiniDoc();
+  const chip = { direction: "to", label: "see", blockId: "t", fullText: "Target" };
+  const limit = helpers.RELATION_LABEL_PILL_PRUNE_MIN;
+  const kept = Array.from({ length: limit }, () => plugin.relationReadingLabelPill(doc, chip, "see"));
+  let prunes = 0;
+  const prune = plugin.pruneRelationLabelPills;
+  plugin.pruneRelationLabelPills = function counted() { prunes += 1; return prune.call(this); };
+  kept.push(...Array.from({ length: limit }, () => plugin.relationReadingLabelPill(doc, chip, "see")));
+  assert.equal(plugin.relationLabelPills.length, kept.length, "live pills are never dropped");
+  assert.equal(prunes, 1, "one pass for a list that doubled");
+  plugin.teardownRelationIndex();
+});
+
+test("mention pills keep their own label and hover", () => {
+  const source = task({ blockId: "s", id: "s", description: "Source" });
+  const model = relationChipModelForRow({
+    direction: "from", lineText: "- 🪢 **LINKED FROM:** [[#^s]] (💬 mentions)", sourcePath: "a.md",
+    live: [liveMention({ path: "a.md", blockId: "s" }, { task: source })],
+    lookup: lookupFor([source]), resolve: resolveFor(),
+  });
+  const plugin = makeLabelRowPlugin();
+  plugin.markRelationLabelMeanings(model);
+  const [pill] = findByClass(buildRelationChipElement(new MiniDoc(), model, {}), "bob-relation-pill");
+  assert.equal(pill.getAttribute("role"), "button");
+  assert.match(pill.getAttribute("aria-label"), /^Why is this here\?/);
+  assert.equal(pill.getAttribute("title"), null);
+  plugin.teardownRelationIndex();
 });

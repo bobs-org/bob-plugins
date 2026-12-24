@@ -129,7 +129,7 @@ now Notice, with the destination-name segment omitted.
 | `took` | 1 | Open the Took answer card from a provisional Today/ribbon model and merge Bob's `past_record` offer. Additive `snapshot()` returns today's daily path, day, and ledger text. |
 | `answers` | 2 | Tell whether a task is a question with a filed answer, confirm the answer on the Answer Card, and file it through bob: [Answer Card v2](#answer-card-v2). |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
-| `relationLabels` | 1 | Read the relation-label catalog and delegate hide, unhide, and previewed rename writes to bob. |
+| `relationLabels` | 1 | Read the relation-label catalog, what each label means, and the closest existing label; delegate hide, unhide, describe, and previewed rename writes to bob. |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
 | `projectLifecycle` | 1 | Cancel, reopen, and settle projects through bob. A `reopen(path)` that bob refuses until someone confirms its TODOs carries the report as `agentTodo`: ask with [`confirmReport`](#agenttodoguard-v2), then call `reopen(path, { agentTodos: digest })`. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
@@ -348,11 +348,32 @@ observe fresh maps. Targets resolve with Obsidian's resolver and cached IDs;
 consumers render from this index, not the generated `LINKED FROM` mirror.
 
 `relationLabels.rows(query?, { hidden })` and `hiddenCount()` expose the
-catalog and folded hidden preferences. `hide(name)`, `unhide(name)`, and
+catalog and folded hidden preferences. A row carries `key`, `name`, `count`,
+`hidden`, `inverse`, `description` (the label's sentence, or `null`), and
+`undescribed` (`true` for a visible label that links use but nobody described).
+An unused label has a row only when it is hidden or described. `onChange`
+reports catalog and journal changes; the journal is read again when the window
+regains focus.
+
+`standing(label, { effects? })` and `closest(label)` mirror
+[bob's RV11 rules](https://bobs-org.github.io/task-relations/#rv11-describing-a-label):
+
+- `standing` returns `fixed`, `described`, `known`, or `new`. Pass the labels
+  that `config.yml` gives an effect as `effects`; Ledger Tools does not read
+  them. It returns `null` for a blank label, and for one it cannot find while
+  the journal or the label index is not fully read. Ask for a sentence only
+  when the answer is `new`.
+- `closest` returns `{ label, key, reason, flips_direction }` or `null`, and is
+  meant for a `new` label. `reason` is `inverse`, `start`, or `near`. When
+  `flips_direction` is `true`, using the label also means turning the link
+  around.
+
+`hide(name)`, `unhide(name)`, `describe(name, sentence, { via? })`, and
 `rename(from, to, { dryRun?, merge?, via? })` resolve `{ ok, code?, message?,
 report? }` without rejecting. Writes spawn bob with `--via` and refresh the
 read-only journal fold; rename previews return the dry-run report without
-writing.
+writing. Bob checks the sentence, so show its `message` on a refusal. A bob
+without the command resolves as `unsupported`, and mobile as `desktop_only`.
 
 ### `taskRecur` v1
 

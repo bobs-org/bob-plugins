@@ -57,6 +57,7 @@ class BobLedgerToolsRelationRenderMixin {
       } catch (error) {
         return;
       }
+      items = items.filter((li) => !relationReadingIsParkedTasksRow(li));
       const candidates = [];
       for (const li of items) {
         try {
@@ -476,10 +477,7 @@ class BobLedgerToolsRelationRenderMixin {
       if (model.direction === "to" && !model.labelled) return;
       if (model.direction === "to") {
         if (chip.label) {
-          const pill = doc.createElement("span");
-          pill.setAttribute("class", "bob-relation-pill");
-          pill.appendChild(doc.createTextNode(String(chip.label)));
-          host.insertBefore(pill, anchor);
+          host.insertBefore(this.relationReadingLabelPill(doc, chip, chip.label), anchor);
           const arrow = doc.createElement("span");
           arrow.setAttribute("class", "bob-relation-arrow");
           arrow.setAttribute("aria-hidden", "true");
@@ -487,20 +485,14 @@ class BobLedgerToolsRelationRenderMixin {
           host.insertBefore(arrow, anchor);
         }
       } else if (chip.inverse) {
-        const pill = doc.createElement("span");
-        pill.setAttribute("class", "bob-relation-pill");
-        pill.appendChild(doc.createTextNode(String(chip.inverse)));
-        host.insertBefore(pill, anchor);
+        host.insertBefore(this.relationReadingLabelPill(doc, chip, chip.inverse), anchor);
       } else if (chip.label) {
         const sep = doc.createElement("span");
         sep.setAttribute("class", "bob-relation-sep");
         sep.setAttribute("aria-hidden", "true");
         sep.appendChild(doc.createTextNode("·"));
         host.appendChild(sep);
-        const pill = doc.createElement("span");
-        pill.setAttribute("class", "bob-relation-pill");
-        pill.appendChild(doc.createTextNode(String(chip.label)));
-        host.appendChild(pill);
+        host.appendChild(this.relationReadingLabelPill(doc, chip, chip.label));
         const arrow = doc.createElement("span");
         arrow.setAttribute("class", "bob-relation-arrow");
         arrow.setAttribute("aria-hidden", "true");
@@ -833,6 +825,15 @@ function relationAppendMixedMentionMarker(host, doc) {
   } catch (error) {
     return null;
   }
+}
+
+// Tasks draws each row beside the list and then swaps it in. A row still
+// waiting there has no source line, so counting it would put every other row
+// off by one.
+function relationReadingIsParkedTasksRow(li) {
+  const parent = li && li.parentNode;
+  return Boolean(parent) && !/^[UO]L$/i.test(parent.tagName || "") &&
+    li.classList.contains("plugin-tasks-list-item");
 }
 
 function relationReadingMappedLine(lines, low, high, rowIndex, rowCount) {

@@ -1,10 +1,16 @@
 // Pure mirror of bob-cli `src/native/relation_labels/`: relation-label
-// keys, catalog spelling/order, preference journal fold, and query rank.
+// keys, catalog spelling/order, preference journal fold, query rank, each
+// label's sentence, its standing, and the closest existing label.
 // The shared vectors in `scripts/fixtures/relation_labels/` are copied from
 // bob-cli and are the parity contract for this mirror.
 const RELATION_LABELS_SCHEMA_VERSION = 1;
 const RELATION_LABELS_JOURNAL_DIR = ".bob/relations";
 const RELATION_LABELS_VIA = "bob-ledger-tools";
+// Labels only bob writes. Nobody picks them, so their sentences ship here.
+const RELATION_LABEL_FIXED_DESCRIPTIONS = new Map([
+  ["recurred from", "The other task is its previous occurrence."],
+  ["recurred to", "The other task is its next occurrence."],
+]);
 function relationLabelCollapseText(value) {
   return String(value || "").trim().split(/\s+/u).filter(Boolean).join(" ");
 }
@@ -78,8 +84,10 @@ function relationLabelCatalogRows(edges, prefs = {}) {
     seen += 1;
   }
 
+  // An unused label is listed when it is hidden or described: a hidden one
+  // can then be unhidden, and a described one picked for its first link.
   for (const [key, pref] of Object.entries(prefs || {})) {
-    if (!pref || pref.hidden !== true || byKey.has(key)) continue;
+    if (!pref || !(pref.hidden === true || pref.description) || byKey.has(key)) continue;
     byKey.set(key, {
       key,
       count: 0,
@@ -95,11 +103,16 @@ function relationLabelCatalogRows(edges, prefs = {}) {
       right.count - left.count || left.firstSeen - right.firstSeen,
     )[0];
     const name = display ? display.name : row.journalName;
+    const hidden = Boolean(prefs && prefs[row.key] && prefs[row.key].hidden === true);
+    const description = relationLabelDescription(prefs, row.key);
     rows.push({
       key: row.key,
       name,
       count: row.count,
-      hidden: Boolean(prefs && prefs[row.key] && prefs[row.key].hidden === true),
+      hidden,
+      description,
+      // Every visible row without a sentence has a link, so it is Known.
+      undescribed: !hidden && !description,
       inverse: relationLabelInversePhrase(name),
       spellings: spellings
         .sort((left, right) => right.count - left.count || relationLabelCodepointCompare(left.name, right.name))
@@ -112,6 +125,13 @@ function relationLabelCatalogRows(edges, prefs = {}) {
     relationLabelCodepointCompare(left.name, right.name),
   );
   return rows;
+}
+
+// The label's sentence: fixed text for the labels bob writes, else the
+// journal's, else null.
+function relationLabelDescription(prefs, key) {
+  const pref = prefs && prefs[key];
+  return RELATION_LABEL_FIXED_DESCRIPTIONS.get(key) || (pref && pref.description) || null;
 }
 
 function relationLabelParseJournalLine(text, path, lineNumber) {
@@ -141,6 +161,17 @@ function relationLabelParseJournalLine(text, path, lineNumber) {
       return {
         tsMs, host, path: String(path || ""), line: Number.isInteger(lineNumber) ? lineNumber : 0,
         kind, from, to, from_name: nameOf("from_name"), to_name: nameOf("to_name"),
+        reversed: value.reversed === true,
+      };
+    }
+    if (kind === "relation_label.describe") {
+      const key = keyOf("key");
+      // Any length is accepted: only bob's writer enforces the limit.
+      const description = nameOf("description");
+      if (!key || !description.trim()) return null;
+      return {
+        tsMs, host, path: String(path || ""), line: Number.isInteger(lineNumber) ? lineNumber : 0,
+        kind, key, name: nameOf("name"), description,
       };
     }
     return null;
@@ -156,31 +187,56 @@ function relationLabelFoldEvents(events) {
     relationLabelCodepointCompare(left.path, right.path) ||
     (left.line || 0) - (right.line || 0),
   );
-  const byKey = {};
+  // No prototype, so a label named `constructor` is an ordinary key.
+  const byKey = Object.create(null);
+  const slot = (event) => {
+    const pref = byKey[event.key] || (byKey[event.key] = relationLabelEmptyPref());
+    if (event.name) pref.name = event.name;
+    return pref;
+  };
   for (const event of ordered) {
     if (!event || typeof event.kind !== "string") continue;
-    if (event.kind === "relation_label.hide" || event.kind === "relation_label.unhide") {
-      const pref = byKey[event.key] || { hidden: false, name: "" };
-      pref.hidden = event.kind === "relation_label.hide";
-      if (event.name) pref.name = event.name;
-      byKey[event.key] = pref;
-    } else if (event.kind === "relation_label.rename") {
-      if (event.from === event.to) {
-        const slot = byKey[event.to];
-        if (slot && event.to_name) slot.name = event.to_name;
-      } else {
-        const sourceHadState = Object.prototype.hasOwnProperty.call(byKey, event.from);
-        const targetHadState = Object.prototype.hasOwnProperty.call(byKey, event.to);
-        if (byKey[event.from] && !targetHadState) {
-          byKey[event.to] = byKey[event.from];
-          delete byKey[event.from];
-        }
-        const target = byKey[event.to];
-        if (sourceHadState && !targetHadState && event.to_name && target) target.name = event.to_name;
-      }
-    }
+    if (event.kind === "relation_label.hide") slot(event).hidden = true;
+    else if (event.kind === "relation_label.unhide") slot(event).hidden = false;
+    else if (event.kind === "relation_label.describe") slot(event).description = event.description;
+    else if (event.kind === "relation_label.rename") relationLabelFoldRename(byKey, event);
   }
   return { byKey };
+}
+
+// `hidden` stays null until the label is hidden or unhidden on purpose. A
+// sentence alone never sets it, so describing a label never stops a rename
+// from moving its hidden state.
+function relationLabelEmptyPref() {
+  return { hidden: null, description: null, name: "" };
+}
+
+// Hidden state moves to the new label unless that one has its own. The old
+// label always gives up its sentence. The new one receives it unless it has
+// one, or the rename was reversed and the sentence describes the wrong
+// direction. A rename onto the same key only updates the spelling.
+function relationLabelFoldRename(byKey, event) {
+  const source = byKey[event.from];
+  if (!source) return;
+  if (event.from === event.to) {
+    if (event.to_name) source.name = event.to_name;
+    return;
+  }
+  const target = byKey[event.to] || relationLabelEmptyPref();
+  const targetHasState = target.hidden !== null;
+  const movesState = source.hidden !== null && !targetHasState;
+  const movesSentence = Boolean(source.description) && !target.description && !event.reversed;
+  if (movesState || movesSentence) {
+    // A target with its own state keeps its stored name.
+    if (!targetHasState && event.to_name) target.name = event.to_name;
+    else if (!target.name) target.name = source.name;
+    if (movesState) target.hidden = source.hidden;
+    if (movesSentence) target.description = source.description;
+    byKey[event.to] = target;
+  }
+  source.description = null;
+  if (movesState) source.hidden = null;
+  if (source.hidden === null) delete byKey[event.from];
 }
 
 function relationLabelRankRows(rows, query, hidden = "exclude") {
@@ -207,14 +263,94 @@ function relationLabelRankRows(rows, query, hidden = "exclude") {
 function relationLabelApiRows(edges, prefs, query, options = {}) {
   const hidden = options && typeof options.hidden === "string" ? options.hidden : "exclude";
   return relationLabelRankRows(relationLabelCatalogRows(edges, prefs), query, hidden)
-    .filter((row) => !["recurred from", "recurred to"].includes(row.key))
+    .filter((row) => !RELATION_LABEL_FIXED_DESCRIPTIONS.has(row.key))
     .map((row) => ({
     key: row.key,
     name: row.name,
     count: row.count,
     hidden: row.hidden,
     inverse: row.inverse,
+    description: row.description,
+    undescribed: row.undescribed,
     }));
+}
+
+// How much is known about a label, cheapest fact first: "fixed",
+// "described", "known" (hidden, has a configured effect, or already on a
+// link), or "new". `effects` lists the labels config.yml gives an effect.
+// `links(key)` counts the label's links and runs only when nothing cheaper
+// settles it. Whether the label has a row is not a fact here: a described
+// label has one before its first link.
+function relationLabelStanding(label, { prefs, effects, links }) {
+  const key = relationLabelKey(label);
+  if (RELATION_LABEL_FIXED_DESCRIPTIONS.has(key)) return "fixed";
+  if (relationLabelDescription(prefs, key)) return "described";
+  const pref = prefs && prefs[key];
+  if (pref && pref.hidden === true) return "known";
+  if (Array.from(effects || []).some((effect) => relationLabelKey(effect) === key)) return "known";
+  return links(key) > 0 ? "known" : "new";
+}
+
+const RELATION_LABEL_START_MIN = 3;
+
+// The one listed label a new label most likely meant: its inverse, then a
+// label it begins, then a near spelling. Hidden and fixed labels are never
+// offered. Ties go to the most-used label, then key order.
+function relationLabelClosest(typed, rows) {
+  const key = relationLabelKey(typed);
+  if (!key) return null;
+  const offered = relationLabelRankRows(rows, "", "exclude")
+    .filter((row) => row.key !== key && !RELATION_LABEL_FIXED_DESCRIPTIONS.has(row.key));
+  const match = (row, reason) => ({
+    label: row.name,
+    key: row.key,
+    reason,
+    // Swapping only the word would point the link the wrong way.
+    flips_direction: reason === "inverse",
+  });
+
+  // Pairs like `implements` / `implemented by` derive only one way, so check
+  // from both ends.
+  const inverseKey = (label) => relationLabelKey(relationLabelInversePhrase(label));
+  const typedInverse = inverseKey(key);
+  const inverse = offered.find((row) => row.key === typedInverse || inverseKey(row.name) === key);
+  if (inverse) return match(inverse, "inverse");
+
+  // Characters, not UTF-16 units, as bob counts them.
+  const length = Array.from(key).length;
+  if (length < RELATION_LABEL_START_MIN) return null;
+  const start = offered.find((row) => row.key.startsWith(key));
+  if (start) return match(start, "start");
+
+  if (length < 4) return null;
+  let near = null;
+  let best = length < 6 ? 2 : 3;
+  for (const row of offered) {
+    const distance = relationLabelEditDistance(key, row.key);
+    if (distance < best) {
+      best = distance;
+      near = row;
+    }
+  }
+  return near ? match(near, "near") : null;
+}
+
+// Single-character inserts, deletes, and substitutions between two keys.
+function relationLabelEditDistance(left, right) {
+  const target = Array.from(right);
+  let previous = Array.from({ length: target.length + 1 }, (_unused, index) => index);
+  for (const [row, a] of Array.from(left).entries()) {
+    const current = [row + 1];
+    for (const [column, b] of target.entries()) {
+      current.push(Math.min(
+        previous[column + 1] + 1,
+        current[column] + 1,
+        previous[column] + (a === b ? 0 : 1),
+      ));
+    }
+    previous = current;
+  }
+  return previous[target.length];
 }
 
 function relationLabelsDecodeWrite(stdout, stderr) {

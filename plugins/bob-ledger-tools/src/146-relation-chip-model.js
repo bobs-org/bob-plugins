@@ -745,12 +745,6 @@ function buildRelationChipElement(doc, model, options) {
       }
       return el;
     };
-    const buildPill = (text) => {
-      const pill = doc.createElement("span");
-      pill.setAttribute("class", "bob-relation-pill");
-      pill.appendChild(doc.createTextNode(String(text || "")));
-      return pill;
-    };
     const buildArrow = (text) => {
       const arrow = doc.createElement("span");
       arrow.setAttribute("class", "bob-relation-arrow");
@@ -770,12 +764,12 @@ function buildRelationChipElement(doc, model, options) {
         } else {
           if (model.direction === "to") {
             if (chip.label) {
-              entry.appendChild(buildPill(buildPillText(chip, chip.label)));
+              entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.label)));
               entry.appendChild(buildArrow());
             }
             entry.appendChild(chipEl);
           } else if (chip.inverse) {
-            entry.appendChild(buildPill(buildPillText(chip, chip.inverse)));
+            entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.inverse)));
             entry.appendChild(chipEl);
           } else if (chip.label) {
             entry.appendChild(chipEl);
@@ -784,7 +778,7 @@ function buildRelationChipElement(doc, model, options) {
             sep.setAttribute("aria-hidden", "true");
             sep.appendChild(doc.createTextNode("·"));
             entry.appendChild(sep);
-            entry.appendChild(buildPill(chip.label));
+            entry.appendChild(buildRelationLabelPill(doc, chip, chip.label));
             entry.appendChild(buildArrow("→ this"));
           } else {
             entry.appendChild(chipEl);

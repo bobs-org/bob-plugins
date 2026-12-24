@@ -51104,12 +51104,6 @@ function buildRelationChipElement(doc, model, options) {
       }
       return el;
     };
-    const buildPill = (text) => {
-      const pill = doc.createElement("span");
-      pill.setAttribute("class", "bob-relation-pill");
-      pill.appendChild(doc.createTextNode(String(text || "")));
-      return pill;
-    };
     const buildArrow = (text) => {
       const arrow = doc.createElement("span");
       arrow.setAttribute("class", "bob-relation-arrow");
@@ -51129,12 +51123,12 @@ function buildRelationChipElement(doc, model, options) {
         } else {
           if (model.direction === "to") {
             if (chip.label) {
-              entry.appendChild(buildPill(buildPillText(chip, chip.label)));
+              entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.label)));
               entry.appendChild(buildArrow());
             }
             entry.appendChild(chipEl);
           } else if (chip.inverse) {
-            entry.appendChild(buildPill(buildPillText(chip, chip.inverse)));
+            entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.inverse)));
             entry.appendChild(chipEl);
           } else if (chip.label) {
             entry.appendChild(chipEl);
@@ -51143,7 +51137,7 @@ function buildRelationChipElement(doc, model, options) {
             sep.setAttribute("aria-hidden", "true");
             sep.appendChild(doc.createTextNode("·"));
             entry.appendChild(sep);
-            entry.appendChild(buildPill(chip.label));
+            entry.appendChild(buildRelationLabelPill(doc, chip, chip.label));
             entry.appendChild(buildArrow("→ this"));
           } else {
             entry.appendChild(chipEl);
@@ -51422,12 +51416,18 @@ function relationChainChipText(state, short, task) {
 // survive on `helpers`.
 // ---- src/147-relation-label-model.js ----
 // Pure mirror of bob-cli `src/native/relation_labels/`: relation-label
-// keys, catalog spelling/order, preference journal fold, and query rank.
+// keys, catalog spelling/order, preference journal fold, query rank, each
+// label's sentence, its standing, and the closest existing label.
 // The shared vectors in `scripts/fixtures/relation_labels/` are copied from
 // bob-cli and are the parity contract for this mirror.
 const RELATION_LABELS_SCHEMA_VERSION = 1;
 const RELATION_LABELS_JOURNAL_DIR = ".bob/relations";
 const RELATION_LABELS_VIA = "bob-ledger-tools";
+// Labels only bob writes. Nobody picks them, so their sentences ship here.
+const RELATION_LABEL_FIXED_DESCRIPTIONS = new Map([
+  ["recurred from", "The other task is its previous occurrence."],
+  ["recurred to", "The other task is its next occurrence."],
+]);
 function relationLabelCollapseText(value) {
   return String(value || "").trim().split(/\s+/u).filter(Boolean).join(" ");
 }
@@ -51501,8 +51501,10 @@ function relationLabelCatalogRows(edges, prefs = {}) {
     seen += 1;
   }
 
+  // An unused label is listed when it is hidden or described: a hidden one
+  // can then be unhidden, and a described one picked for its first link.
   for (const [key, pref] of Object.entries(prefs || {})) {
-    if (!pref || pref.hidden !== true || byKey.has(key)) continue;
+    if (!pref || !(pref.hidden === true || pref.description) || byKey.has(key)) continue;
     byKey.set(key, {
       key,
       count: 0,
@@ -51518,11 +51520,16 @@ function relationLabelCatalogRows(edges, prefs = {}) {
       right.count - left.count || left.firstSeen - right.firstSeen,
     )[0];
     const name = display ? display.name : row.journalName;
+    const hidden = Boolean(prefs && prefs[row.key] && prefs[row.key].hidden === true);
+    const description = relationLabelDescription(prefs, row.key);
     rows.push({
       key: row.key,
       name,
       count: row.count,
-      hidden: Boolean(prefs && prefs[row.key] && prefs[row.key].hidden === true),
+      hidden,
+      description,
+      // Every visible row without a sentence has a link, so it is Known.
+      undescribed: !hidden && !description,
       inverse: relationLabelInversePhrase(name),
       spellings: spellings
         .sort((left, right) => right.count - left.count || relationLabelCodepointCompare(left.name, right.name))
@@ -51535,6 +51542,13 @@ function relationLabelCatalogRows(edges, prefs = {}) {
     relationLabelCodepointCompare(left.name, right.name),
   );
   return rows;
+}
+
+// The label's sentence: fixed text for the labels bob writes, else the
+// journal's, else null.
+function relationLabelDescription(prefs, key) {
+  const pref = prefs && prefs[key];
+  return RELATION_LABEL_FIXED_DESCRIPTIONS.get(key) || (pref && pref.description) || null;
 }
 
 function relationLabelParseJournalLine(text, path, lineNumber) {
@@ -51564,6 +51578,17 @@ function relationLabelParseJournalLine(text, path, lineNumber) {
       return {
         tsMs, host, path: String(path || ""), line: Number.isInteger(lineNumber) ? lineNumber : 0,
         kind, from, to, from_name: nameOf("from_name"), to_name: nameOf("to_name"),
+        reversed: value.reversed === true,
+      };
+    }
+    if (kind === "relation_label.describe") {
+      const key = keyOf("key");
+      // Any length is accepted: only bob's writer enforces the limit.
+      const description = nameOf("description");
+      if (!key || !description.trim()) return null;
+      return {
+        tsMs, host, path: String(path || ""), line: Number.isInteger(lineNumber) ? lineNumber : 0,
+        kind, key, name: nameOf("name"), description,
       };
     }
     return null;
@@ -51579,31 +51604,56 @@ function relationLabelFoldEvents(events) {
     relationLabelCodepointCompare(left.path, right.path) ||
     (left.line || 0) - (right.line || 0),
   );
-  const byKey = {};
+  // No prototype, so a label named `constructor` is an ordinary key.
+  const byKey = Object.create(null);
+  const slot = (event) => {
+    const pref = byKey[event.key] || (byKey[event.key] = relationLabelEmptyPref());
+    if (event.name) pref.name = event.name;
+    return pref;
+  };
   for (const event of ordered) {
     if (!event || typeof event.kind !== "string") continue;
-    if (event.kind === "relation_label.hide" || event.kind === "relation_label.unhide") {
-      const pref = byKey[event.key] || { hidden: false, name: "" };
-      pref.hidden = event.kind === "relation_label.hide";
-      if (event.name) pref.name = event.name;
-      byKey[event.key] = pref;
-    } else if (event.kind === "relation_label.rename") {
-      if (event.from === event.to) {
-        const slot = byKey[event.to];
-        if (slot && event.to_name) slot.name = event.to_name;
-      } else {
-        const sourceHadState = Object.prototype.hasOwnProperty.call(byKey, event.from);
-        const targetHadState = Object.prototype.hasOwnProperty.call(byKey, event.to);
-        if (byKey[event.from] && !targetHadState) {
-          byKey[event.to] = byKey[event.from];
-          delete byKey[event.from];
-        }
-        const target = byKey[event.to];
-        if (sourceHadState && !targetHadState && event.to_name && target) target.name = event.to_name;
-      }
-    }
+    if (event.kind === "relation_label.hide") slot(event).hidden = true;
+    else if (event.kind === "relation_label.unhide") slot(event).hidden = false;
+    else if (event.kind === "relation_label.describe") slot(event).description = event.description;
+    else if (event.kind === "relation_label.rename") relationLabelFoldRename(byKey, event);
   }
   return { byKey };
+}
+
+// `hidden` stays null until the label is hidden or unhidden on purpose. A
+// sentence alone never sets it, so describing a label never stops a rename
+// from moving its hidden state.
+function relationLabelEmptyPref() {
+  return { hidden: null, description: null, name: "" };
+}
+
+// Hidden state moves to the new label unless that one has its own. The old
+// label always gives up its sentence. The new one receives it unless it has
+// one, or the rename was reversed and the sentence describes the wrong
+// direction. A rename onto the same key only updates the spelling.
+function relationLabelFoldRename(byKey, event) {
+  const source = byKey[event.from];
+  if (!source) return;
+  if (event.from === event.to) {
+    if (event.to_name) source.name = event.to_name;
+    return;
+  }
+  const target = byKey[event.to] || relationLabelEmptyPref();
+  const targetHasState = target.hidden !== null;
+  const movesState = source.hidden !== null && !targetHasState;
+  const movesSentence = Boolean(source.description) && !target.description && !event.reversed;
+  if (movesState || movesSentence) {
+    // A target with its own state keeps its stored name.
+    if (!targetHasState && event.to_name) target.name = event.to_name;
+    else if (!target.name) target.name = source.name;
+    if (movesState) target.hidden = source.hidden;
+    if (movesSentence) target.description = source.description;
+    byKey[event.to] = target;
+  }
+  source.description = null;
+  if (movesState) source.hidden = null;
+  if (source.hidden === null) delete byKey[event.from];
 }
 
 function relationLabelRankRows(rows, query, hidden = "exclude") {
@@ -51630,14 +51680,94 @@ function relationLabelRankRows(rows, query, hidden = "exclude") {
 function relationLabelApiRows(edges, prefs, query, options = {}) {
   const hidden = options && typeof options.hidden === "string" ? options.hidden : "exclude";
   return relationLabelRankRows(relationLabelCatalogRows(edges, prefs), query, hidden)
-    .filter((row) => !["recurred from", "recurred to"].includes(row.key))
+    .filter((row) => !RELATION_LABEL_FIXED_DESCRIPTIONS.has(row.key))
     .map((row) => ({
     key: row.key,
     name: row.name,
     count: row.count,
     hidden: row.hidden,
     inverse: row.inverse,
+    description: row.description,
+    undescribed: row.undescribed,
     }));
+}
+
+// How much is known about a label, cheapest fact first: "fixed",
+// "described", "known" (hidden, has a configured effect, or already on a
+// link), or "new". `effects` lists the labels config.yml gives an effect.
+// `links(key)` counts the label's links and runs only when nothing cheaper
+// settles it. Whether the label has a row is not a fact here: a described
+// label has one before its first link.
+function relationLabelStanding(label, { prefs, effects, links }) {
+  const key = relationLabelKey(label);
+  if (RELATION_LABEL_FIXED_DESCRIPTIONS.has(key)) return "fixed";
+  if (relationLabelDescription(prefs, key)) return "described";
+  const pref = prefs && prefs[key];
+  if (pref && pref.hidden === true) return "known";
+  if (Array.from(effects || []).some((effect) => relationLabelKey(effect) === key)) return "known";
+  return links(key) > 0 ? "known" : "new";
+}
+
+const RELATION_LABEL_START_MIN = 3;
+
+// The one listed label a new label most likely meant: its inverse, then a
+// label it begins, then a near spelling. Hidden and fixed labels are never
+// offered. Ties go to the most-used label, then key order.
+function relationLabelClosest(typed, rows) {
+  const key = relationLabelKey(typed);
+  if (!key) return null;
+  const offered = relationLabelRankRows(rows, "", "exclude")
+    .filter((row) => row.key !== key && !RELATION_LABEL_FIXED_DESCRIPTIONS.has(row.key));
+  const match = (row, reason) => ({
+    label: row.name,
+    key: row.key,
+    reason,
+    // Swapping only the word would point the link the wrong way.
+    flips_direction: reason === "inverse",
+  });
+
+  // Pairs like `implements` / `implemented by` derive only one way, so check
+  // from both ends.
+  const inverseKey = (label) => relationLabelKey(relationLabelInversePhrase(label));
+  const typedInverse = inverseKey(key);
+  const inverse = offered.find((row) => row.key === typedInverse || inverseKey(row.name) === key);
+  if (inverse) return match(inverse, "inverse");
+
+  // Characters, not UTF-16 units, as bob counts them.
+  const length = Array.from(key).length;
+  if (length < RELATION_LABEL_START_MIN) return null;
+  const start = offered.find((row) => row.key.startsWith(key));
+  if (start) return match(start, "start");
+
+  if (length < 4) return null;
+  let near = null;
+  let best = length < 6 ? 2 : 3;
+  for (const row of offered) {
+    const distance = relationLabelEditDistance(key, row.key);
+    if (distance < best) {
+      best = distance;
+      near = row;
+    }
+  }
+  return near ? match(near, "near") : null;
+}
+
+// Single-character inserts, deletes, and substitutions between two keys.
+function relationLabelEditDistance(left, right) {
+  const target = Array.from(right);
+  let previous = Array.from({ length: target.length + 1 }, (_unused, index) => index);
+  for (const [row, a] of Array.from(left).entries()) {
+    const current = [row + 1];
+    for (const [column, b] of target.entries()) {
+      current.push(Math.min(
+        previous[column + 1] + 1,
+        current[column] + 1,
+        previous[column] + (a === b ? 0 : 1),
+      ));
+    }
+    previous = current;
+  }
+  return previous[target.length];
 }
 
 function relationLabelsDecodeWrite(stdout, stderr) {
@@ -57552,11 +57682,13 @@ class BobLedgerToolsRelationIndexMixin {
 // ---- src/172-plugin-relation-labels.js ----
 // Read-only relation-label journal mirror and api.relationLabels v1.
 // bob-cli owns all writes; this mixin only reads through Obsidian's vault
-// adapter and delegates desktop hide/unhide requests back to bob.
+// adapter and delegates desktop writes back to bob.
 class BobLedgerToolsRelationLabelsMixin {
   initializeRelationLabels() {
     this.relationLabelsJournalFold = relationLabelFoldEvents([]);
     this.relationLabelsJournalWarnings = [];
+    // True while the last read of the journal got all of it.
+    this.relationLabelsJournalComplete = false;
     this.relationLabelsListeners = new Set();
     this.relationLabelsJournalTimer = null;
     this.relationLabelsJournalReadToken = 0;
@@ -57565,10 +57697,13 @@ class BobLedgerToolsRelationLabelsMixin {
       version: RELATION_LABELS_SCHEMA_VERSION,
       rows: (query, options) => plugin.relationLabelsRows(query, options),
       hiddenCount: () => plugin.relationLabelsHiddenCount(),
+      standing: (label, options) => plugin.relationLabelsStanding(label, options),
+      closest: (label) => plugin.relationLabelsClosest(label),
       onChange: (listener) => plugin.onRelationLabelsChange(listener),
       hide: (label, options) => plugin.apiRelationLabelsHide(label, options),
       unhide: (label, options) => plugin.apiRelationLabelsUnhide(label, options),
       rename: (from, to, options) => plugin.apiRelationLabelsRename(from, to, options),
+      describe: (label, text, options) => plugin.apiRelationLabelsDescribe(label, text, options),
     });
   }
 
@@ -57583,20 +57718,56 @@ class BobLedgerToolsRelationLabelsMixin {
       : {};
   }
 
+  relationLabelsEdges() {
+    if (typeof this.flushRelationIndexPublish === "function") this.flushRelationIndexPublish();
+    return this.relationIndexState && Array.isArray(this.relationIndexState.edges)
+      ? this.relationIndexState.edges
+      : [];
+  }
+
   relationLabelsRows(query, options = {}) {
     try {
-      if (typeof this.flushRelationIndexPublish === "function") this.flushRelationIndexPublish();
-      const edges = this.relationIndexState && Array.isArray(this.relationIndexState.edges)
-        ? this.relationIndexState.edges
-        : [];
       return relationLabelApiRows(
-        edges,
+        this.relationLabelsEdges(),
         this.relationLabelsPrefs(),
         query,
         options,
       );
     } catch (_error) {
       return [];
+    }
+  }
+
+  // `effects` lists the labels config.yml gives an effect; the caller reads
+  // that file. Null for a blank label, and for one that would be "new" while
+  // the journal or the label index is not fully read: a caller must not ask
+  // about a label it only failed to find.
+  relationLabelsStanding(label, options = {}) {
+    try {
+      if (!relationLabelKey(label)) return null;
+      const standing = relationLabelStanding(label, {
+        prefs: this.relationLabelsPrefs(),
+        effects: options && options.effects,
+        links: (key) => {
+          const row = relationLabelCatalogRows(this.relationLabelsEdges()).find((entry) => entry.key === key);
+          return row ? row.count : 0;
+        },
+      });
+      const read = this.relationLabelsJournalComplete && this.relationIndexReadyFlag === true;
+      return standing === "new" && !read ? null : standing;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  relationLabelsClosest(label) {
+    try {
+      return relationLabelClosest(
+        label,
+        relationLabelCatalogRows(this.relationLabelsEdges(), this.relationLabelsPrefs()),
+      );
+    } catch (_error) {
+      return null;
     }
   }
 
@@ -57656,6 +57827,13 @@ class BobLedgerToolsRelationLabelsMixin {
         this.registerEvent(vault.on(event, (file) => changed(file)));
       }
       this.registerEvent(vault.on("rename", (file, oldPath) => changed(file, oldPath)));
+      // Obsidian fires no vault events under `.bob/`, so a sentence written
+      // in a terminal or the capture panel is read on the way back here.
+      if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
+        this.registerDomEvent(window, "focus", () =>
+          this.scheduleRelationLabelsJournalRefresh("window-focus"),
+        );
+      }
       void this.refreshRelationLabelsJournal("startup");
     } catch (_error) {
       // The API remains readable with an empty preference fold.
@@ -57686,17 +57864,26 @@ class BobLedgerToolsRelationLabelsMixin {
       if (!adapter || typeof adapter.list !== "function" || typeof adapter.read !== "function") {
         return this.relationLabelsPrefs();
       }
-      let listed;
+      let listed = null;
       try {
         listed = await adapter.list(RELATION_LABELS_JOURNAL_DIR);
       } catch (_error) {
-        return this.relationLabelsPrefs();
+        // Bob creates the directory on its first write, so a missing one is
+        // an empty journal. Any other failure keeps what was read before.
+        const missing = typeof adapter.exists === "function" &&
+          !(await adapter.exists(RELATION_LABELS_JOURNAL_DIR));
+        if (token !== this.relationLabelsJournalReadToken) return this.relationLabelsPrefs();
+        if (!missing) {
+          this.relationLabelsJournalComplete = false;
+          return this.relationLabelsPrefs();
+        }
       }
       const names = listed && Array.isArray(listed.files) ? listed.files.slice() : [];
       names.sort(relationLabelCodepointCompare);
       const events = [];
       const warnings = [];
       let malformed = 0;
+      let complete = true;
       for (const name of names) {
         if (typeof name !== "string" || !name.endsWith(".jsonl")) continue;
         const base = name.split("/").pop();
@@ -57704,6 +57891,7 @@ class BobLedgerToolsRelationLabelsMixin {
         try {
           text = await adapter.read(`${RELATION_LABELS_JOURNAL_DIR}/${base}`);
         } catch (_error) {
+          complete = false;
           continue;
         }
         String(text || "").split("\n").forEach((line, index) => {
@@ -57720,9 +57908,18 @@ class BobLedgerToolsRelationLabelsMixin {
       }
       if (token !== this.relationLabelsJournalReadToken) return this.relationLabelsPrefs();
       if (malformed > 8) warnings.push(`skipped ${malformed} malformed relation journal lines`);
-      this.relationLabelsJournalFold = relationLabelFoldEvents(events);
+      const fold = relationLabelFoldEvents(events);
+      // Coming back to the window reads the journal again. Say nothing when
+      // it had nothing new, so an open label list is not drawn again.
+      const changed = complete !== this.relationLabelsJournalComplete ||
+        JSON.stringify(fold) !== JSON.stringify(this.relationLabelsJournalFold);
+      this.relationLabelsJournalFold = fold;
       this.relationLabelsJournalWarnings = warnings;
-      this.relationLabelsNotifyChanged("journal");
+      this.relationLabelsJournalComplete = complete;
+      if (changed) {
+        this.refreshRelationLabelPills();
+        this.relationLabelsNotifyChanged("journal");
+      }
       return this.relationLabelsPrefs();
     } catch (_error) {
       return this.relationLabelsPrefs();
@@ -57737,7 +57934,8 @@ class BobLedgerToolsRelationLabelsMixin {
     }
   }
 
-  relationLabelsWriteSpawn(args, via) {
+  // `operands` follow `--`, so one that starts with a dash is not a flag.
+  relationLabelsWriteSpawn(args, via, operands = []) {
     if (!this.relationLabelsIsDesktop()) {
       return Promise.resolve({
         ok: false,
@@ -57747,7 +57945,10 @@ class BobLedgerToolsRelationLabelsMixin {
       });
     }
     return bobSpawnJson(
-      [...args, "--via", via || RELATION_LABELS_VIA, "-f", "json"],
+      [
+        ...args, "--via", via || RELATION_LABELS_VIA, "-f", "json",
+        ...(operands.length ? ["--", ...operands] : []),
+      ],
       relationLabelsDecodeWrite,
       {
         commandLabel: "bob relations",
@@ -57823,6 +58024,25 @@ class BobLedgerToolsRelationLabelsMixin {
         : this.apiRelationLabelsWriteAftermath(result);
     } catch (_error) {
       return { ok: false, code: "failed", message: "bob relations rename failed." };
+    }
+  }
+
+  // Give a label its one sentence, or replace the one it has. Bob owns the
+  // limits, so only blank input is refused here.
+  async apiRelationLabelsDescribe(label, text, options = {}) {
+    try {
+      const name = String(label || "").trim();
+      const description = String(text || "").trim();
+      if (!name) return { ok: false, code: "invalid_label", message: "Name a relation label to describe." };
+      if (!description) {
+        return { ok: false, code: "invalid_description", message: "Write one sentence saying what the label means." };
+      }
+      const opts = options && typeof options === "object" ? options : {};
+      return await this.apiRelationLabelsWriteAftermath(
+        await this.relationLabelsWriteSpawn(["relations", "describe"], opts.via, [name, description]),
+      );
+    } catch (_error) {
+      return { ok: false, code: "failed", message: "bob relations describe failed." };
     }
   }
 
@@ -265132,6 +265352,7 @@ class BobLedgerToolsRelationModelMixin {
         }
       }
       const model = relationChipModelForRow({ direction, lineText: text, sourcePath, live, lookup, resolve });
+      this.markRelationLabelMeanings(model);
       return this.taskTodoMarkChips(model, sourcePath);
     } catch (error) {
       return null;
@@ -266753,6 +266974,7 @@ class BobLedgerToolsRelationRenderMixin {
       } catch (error) {
         return;
       }
+      items = items.filter((li) => !relationReadingIsParkedTasksRow(li));
       const candidates = [];
       for (const li of items) {
         try {
@@ -267172,10 +267394,7 @@ class BobLedgerToolsRelationRenderMixin {
       if (model.direction === "to" && !model.labelled) return;
       if (model.direction === "to") {
         if (chip.label) {
-          const pill = doc.createElement("span");
-          pill.setAttribute("class", "bob-relation-pill");
-          pill.appendChild(doc.createTextNode(String(chip.label)));
-          host.insertBefore(pill, anchor);
+          host.insertBefore(this.relationReadingLabelPill(doc, chip, chip.label), anchor);
           const arrow = doc.createElement("span");
           arrow.setAttribute("class", "bob-relation-arrow");
           arrow.setAttribute("aria-hidden", "true");
@@ -267183,20 +267402,14 @@ class BobLedgerToolsRelationRenderMixin {
           host.insertBefore(arrow, anchor);
         }
       } else if (chip.inverse) {
-        const pill = doc.createElement("span");
-        pill.setAttribute("class", "bob-relation-pill");
-        pill.appendChild(doc.createTextNode(String(chip.inverse)));
-        host.insertBefore(pill, anchor);
+        host.insertBefore(this.relationReadingLabelPill(doc, chip, chip.inverse), anchor);
       } else if (chip.label) {
         const sep = doc.createElement("span");
         sep.setAttribute("class", "bob-relation-sep");
         sep.setAttribute("aria-hidden", "true");
         sep.appendChild(doc.createTextNode("·"));
         host.appendChild(sep);
-        const pill = doc.createElement("span");
-        pill.setAttribute("class", "bob-relation-pill");
-        pill.appendChild(doc.createTextNode(String(chip.label)));
-        host.appendChild(pill);
+        host.appendChild(this.relationReadingLabelPill(doc, chip, chip.label));
         const arrow = doc.createElement("span");
         arrow.setAttribute("class", "bob-relation-arrow");
         arrow.setAttribute("aria-hidden", "true");
@@ -267529,6 +267742,15 @@ function relationAppendMixedMentionMarker(host, doc) {
   } catch (error) {
     return null;
   }
+}
+
+// Tasks draws each row beside the list and then swaps it in. A row still
+// waiting there has no source line, so counting it would put every other row
+// off by one.
+function relationReadingIsParkedTasksRow(li) {
+  const parent = li && li.parentNode;
+  return Boolean(parent) && !/^[UO]L$/i.test(parent.tagName || "") &&
+    li.classList.contains("plugin-tasks-list-item");
 }
 
 function relationReadingMappedLine(lines, low, high, rowIndex, rowCount) {
@@ -267969,6 +268191,92 @@ class BobLedgerToolsRelationMentionCardMixin {
     }
   }
 
+}
+// ---- src/282c-plugin-relation-label-pills.js ----
+// --- What a relation label means, on its pill ------------------------------
+// `BobLedgerToolsRelationLabelPillsMixin`, installed in
+// `310-install-methods.js`. A label pill on a LINKS or LINKED FROM row says on
+// hover which way the link is stored, then the label's sentence. Obsidian
+// draws its tooltip from `aria-label`, so a screen reader gets the same text.
+//
+// Live Preview rebuilds its rows when the label journal changes. Reading view
+// draws a pill once, so those pills are remembered weakly, including the ones
+// Obsidian scrolled away, and are painted again in place.
+
+const RELATION_LABEL_PILL_PRUNE_MIN = 500;
+
+// `this task — duplicate of → “Plan the trip”`, then the sentence when there
+// is one. LINKED FROM shows the inverse phrase on the pill, but the sentence
+// is about the task that holds the link, so that task always comes first.
+function relationLabelPillHover(chip) {
+  const other = chip.broken ? `^${chip.blockId}` : `“${relationShortText(chip.fullText)}”`;
+  const link = chip.direction === "from"
+    ? `${other} — ${chip.label} → this task`
+    : `this task — ${chip.label} → ${other}`;
+  return chip.meaning ? `${link}\n${chip.meaning}` : link;
+}
+
+function paintRelationLabelPill(pill, chip) {
+  pill.setAttribute("role", "img");
+  pill.setAttribute("aria-label", relationLabelPillHover(chip));
+  pill.setAttribute("data-tooltip-position", "top");
+  // An empty title keeps the row's own title from showing as a second tooltip.
+  pill.setAttribute("title", "");
+}
+
+function buildRelationLabelPill(doc, chip, text) {
+  const pill = doc.createElement("span");
+  pill.setAttribute("class", "bob-relation-pill");
+  pill.appendChild(doc.createTextNode(String(text || "")));
+  paintRelationLabelPill(pill, chip);
+  return pill;
+}
+
+class BobLedgerToolsRelationLabelPillsMixin {
+  relationLabelMeaning(label) {
+    return relationLabelDescription(this.relationLabelsPrefs(), relationLabelKey(label));
+  }
+
+  // The sentence is part of the model, so a Live Preview widget is replaced
+  // when it changes.
+  markRelationLabelMeanings(model) {
+    for (const chip of (model && model.chips) || []) {
+      if (chip.label) chip.meaning = this.relationLabelMeaning(chip.label);
+    }
+  }
+
+  relationReadingLabelPill(doc, chip, text) {
+    const pill = buildRelationLabelPill(doc, chip, text);
+    this.relationLabelPills = this.relationLabelPills || [];
+    this.relationLabelPillChips = this.relationLabelPillChips || new WeakMap();
+    this.relationLabelPillChips.set(pill, chip);
+    this.relationLabelPills.push(new WeakRef(pill));
+    if (this.relationLabelPills.length > (this.relationLabelPillLimit || RELATION_LABEL_PILL_PRUNE_MIN)) {
+      this.pruneRelationLabelPills();
+    }
+    return pill;
+  }
+
+  // Drop the pills that are gone. Waiting until the list doubles keeps this
+  // cheap however many are left.
+  pruneRelationLabelPills() {
+    this.relationLabelPills = this.relationLabelPills.filter((ref) => ref.deref());
+    this.relationLabelPillLimit = Math.max(
+      RELATION_LABEL_PILL_PRUNE_MIN,
+      this.relationLabelPills.length * 2,
+    );
+  }
+
+  refreshRelationLabelPills() {
+    for (const ref of this.relationLabelPills || []) {
+      const pill = ref.deref();
+      if (!pill) continue;
+      const chip = this.relationLabelPillChips.get(pill);
+      chip.meaning = this.relationLabelMeaning(chip.label);
+      paintRelationLabelPill(pill, chip);
+    }
+    this.scheduleDependencyChipsRefresh();
+  }
 }
 // ---- src/283-plugin-command-mode-refresh.js ----
 // Command-mode finished-run refresh: `bob-command-mode:run-finished`
@@ -309151,6 +309459,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsBlocksRenderMixin,
   BobLedgerToolsRelationRenderMixin,
   BobLedgerToolsRelationMentionCardMixin,
+  BobLedgerToolsRelationLabelPillsMixin,
   BobLedgerToolsCommandModeRefreshMixin,
   BobLedgerToolsKeepInboxMixin,
   BobLedgerToolsGmailTasksMixin,
@@ -312704,6 +313013,22 @@ try {
       dateMarkReqModel,
       dateMarkReqLivePlan,
       dateMarkReqStampedLineNumbers,
+    });
+  }
+} catch (error) {
+  // Test exports are best-effort.
+}
+// ---- src/351a-exports-relation-labels.js ----
+// Relation-label sentences, standing, and closest label, exported for tests.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      relationLabelDescription,
+      relationLabelStanding,
+      relationLabelClosest,
+      relationLabelPillHover,
+      buildRelationLabelPill,
+      RELATION_LABEL_PILL_PRUNE_MIN,
     });
   }
 } catch (error) {

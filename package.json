@@ -23,6 +23,8 @@
     "test:e2e:conflict-marks": "xvfb-run -a node --experimental-websocket scripts/obsidian-conflict-marks-e2e.cjs",
     "test:e2e:cabinets": "xvfb-run -a node scripts/obsidian-cabinets-e2e.cjs",
     "test:e2e:track-card-look": "node scripts/obsidian-track-card-look-e2e.cjs",
+    "test:e2e:agent-plan": "xvfb-run -a node --experimental-websocket scripts/obsidian-agent-plan-e2e.cjs",
+    "test:e2e:agent-plan-gateway": "node scripts/agent-plan-gateway-e2e.cjs",
     "test:e2e:answer-card": "xvfb-run -a node --experimental-websocket scripts/obsidian-answer-card-e2e.cjs",
     "test:e2e:question-close": "xvfb-run -a node --experimental-websocket scripts/obsidian-question-close-e2e.cjs",
     "test:e2e:root-card": "xvfb-run -a node scripts/obsidian-root-card-e2e.cjs",

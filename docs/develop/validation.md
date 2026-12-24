@@ -500,6 +500,29 @@ something covered. `--only read-two` draws just the cases whose name contains th
 node --experimental-websocket scripts/preview-agent-plan-reader.cjs --out /tmp/agent-plan-look
 ```
 
+## Agent Card plan reader e2e
+
+Two checks run the same plan reader outside the preview. Neither starts an agent.
+
+`scripts/agent-plan-gateway-e2e.cjs` uses the installed `sase`. It makes real plan gates in
+throwaway SASE state, starts `sase mobile gateway` on a private port, and runs the built
+plugin in Node. It checks that the downloaded plan matches byte for byte, that feedback is
+recorded with a changed decision, that an edit after loading is refused with the text kept,
+and that a bad value shows SASE's reason. It never approves, because that launches an
+agent. `SASE_BIN` names another `sase`.
+
+`scripts/obsidian-agent-plan-e2e.cjs` uses a real Obsidian with real keys and clicks, a
+scratch vault, and a stub gateway. It covers opening, scrolling, copying, changing a
+decision, closing one layer at a time, and an approval that takes 15 seconds. It also reads
+a plan full of code blocks, embeds, images, and HTML: nothing may run or load, while the
+same text in an ordinary note must do both. The notes must stay unchanged. It needs
+Obsidian and Xvfb; `--out` saves the screenshots.
+
+```bash
+npm run test:e2e:agent-plan-gateway
+npm run test:e2e:agent-plan -- --out /tmp/agent-plan-look
+```
+
 ## Group-jump walkthrough
 
 `scripts/obsidian-group-jump-e2e.cjs` proves `[N` / `]N` in one owned Obsidian.

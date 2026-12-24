@@ -11299,6 +11299,8 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   flex-direction: column;
   gap: 0.6em;
   max-width: 36em;
+  /* Agent card: keep the pill clear of Obsidian's close button. */
+  padding-top: 6px;
   outline: none;
   font-variant-numeric: tabular-nums;
 }
@@ -11690,6 +11692,8 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 }
 
 .bob-agent-plan-choice input[type="radio"] {
+  position: relative;
+  top: 0.15em;
   flex: none;
   margin: 0;
 }
@@ -11842,6 +11846,10 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 .bob-agent-plan-page > * {
   max-width: 42rem;
   margin-inline: auto;
+}
+
+.bob-agent-plan-page > .bob-snapshot-inert-properties {
+  margin: 1.25rem auto 0;
 }
 
 .bob-agent-plan-head {
@@ -21797,6 +21805,9 @@ button.bob-prose-snapshot-sheet-chip { cursor: pointer; }
 .bob-snapshot-inert-properties > summary { color: var(--text-muted); font-size: 0.9em; cursor: pointer; }
 /* The same page showing a long document, such as a plan under review. */
 .bob-snapshot-inert-document { overflow-wrap: anywhere; }
+/* Two classes, to outrank Obsidian's `.markdown-rendered p`. */
+.bob-snapshot-inert-document .bob-snapshot-inert-p { margin: 0 0 0.75em; }
+.bob-snapshot-inert-document .bob-snapshot-inert-caption { margin: 0 0 0.25em; }
 .bob-snapshot-inert-document .is-nested { margin-inline-start: calc(var(--bob-snapshot-inert-depth) * 1.4em + 0.15em); }
 .bob-snapshot-inert-li-text { flex: 1; min-width: 0; }
 .bob-snapshot-inert-document .bob-snapshot-inert-li { margin: 0.25em 0; }
@@ -21814,7 +21825,7 @@ button.bob-prose-snapshot-sheet-chip { cursor: pointer; }
 .bob-snapshot-inert-table-box .is-center { text-align: center; }
 .bob-snapshot-inert-table-box .is-right { text-align: end; }
 .bob-snapshot-inert-callout { margin: 0 0 0.9em; padding: 0.5em 0.9em; border: 1px solid var(--background-modifier-border); border-inline-start-width: 4px; border-radius: 6px; }
-.bob-snapshot-inert-callout-title { display: flex; flex-wrap: wrap; gap: 0 0.7em; margin: 0 0 0.2em; font-size: 0.9em; }
+.bob-snapshot-inert-callout .bob-snapshot-inert-callout-title { display: flex; flex-wrap: wrap; gap: 0 0.7em; margin: 0 0 0.2em; font-size: 0.9em; }
 .bob-snapshot-inert-callout-type,
 .bob-snapshot-inert-callout-branch { font-weight: 600; }
 .bob-snapshot-inert-callout-branch { font-family: var(--font-monospace); }

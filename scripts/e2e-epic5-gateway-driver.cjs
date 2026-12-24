@@ -7,6 +7,8 @@
 // any `saveData` or vault writes. Not added to default `npm run test:unit`.
 "use strict";
 
+const { execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -318,7 +320,7 @@ function nodeToHtml(node) {
 }
 
 function makeDom() {
-  const doc = { activeElement: null, defaultView: { setTimeout, clearTimeout } };
+  const doc = { activeElement: null, body: null, defaultView: { setTimeout, clearTimeout } };
   function classesOf(node) { return String(node._attrs.class || "").split(/\s+/).filter(Boolean); }
   function matchesSingle(node, selector) {
     if (!node || node.nodeType !== 1) return false;
@@ -378,6 +380,16 @@ function makeDom() {
       _attrs: {},
       _listeners: {},
       _value: "",
+      get className() { return this._attrs.class || ""; },
+      set className(v) { this.setAttribute("class", v); },
+      scrollTop: 0,
+      scrollHeight: 0,
+      clientHeight: 0,
+      getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; },
+      contains(other) {
+        for (let at = other; at; at = at.parentNode) if (at === this) return true;
+        return false;
+      },
       get value() { return this._value; },
       set value(v) { this._value = String(v == null ? "" : v); },
       get disabled() { return this.hasAttribute("disabled"); },
@@ -574,9 +586,17 @@ function createHarness(input) {
     if (req && req.body !== undefined && method !== "GET" && method !== "HEAD") {
       init.body = req.body;
     }
+    if (method === "POST" && init.body && input.tamper) {
+      // One answer the plugin itself would refuse to build.
+      const body = JSON.parse(init.body);
+      for (const fields of Object.values(body.option_inputs || {})) Object.assign(fields, input.tamper);
+      init.body = JSON.stringify(body);
+      input.tamper = null;
+    }
     const entry = {
       method,
-      url: String(req && req.url || ""),
+      // A download token is a secret of its own.
+      url: String(req && req.url || "").replace(/(\/attachments\/).+$/, "$1…"),
       hasAuth: Boolean(headers.Authorization),
       throwFalse: Boolean(req && req.throw === false),
       status: null,
@@ -584,12 +604,15 @@ function createHarness(input) {
     requests.push(entry);
     const res = await globalThis.fetch(req.url, init);
     entry.status = res.status;
-    const text = await res.text();
+    const bytes = await res.arrayBuffer();
+    entry.bytes = bytes.byteLength;
+    const text = new TextDecoder().decode(bytes);
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch (_e) { json = null; }
     const resp = {
       status: res.status,
       headers: Object.fromEntries(res.headers.entries()),
+      arrayBuffer: bytes,
       text,
       json,
     };
@@ -869,6 +892,16 @@ async function waitUntil(pred, timeoutMs = 5000) {
   return Boolean(pred());
 }
 
+// The gate has answered, and so has the download of whatever it offers to read.
+function waitForGate(modal, waitMs) {
+  return waitUntil(() => modal.gateView && modal.gateView.state !== "loading" &&
+    !(modal.gatePlan && modal.gatePlan.state === "loading"), waitMs);
+}
+
+function waitForAnswer(modal, waitMs) {
+  return waitUntil(() => !modal.gateSubmitInFlight && modal.gateView && modal.gateView.state !== "submitting", waitMs);
+}
+
 // --- Subcommands ------------------------------------------------------------
 
 async function runPair(harness, input) {
@@ -901,7 +934,7 @@ async function runCardAnswer(harness, input) {
   const note = resolveAgentNote(harness, input);
   const { modal, model } = mountAgentCard(harness, note);
   const waitMs = Number(input.waitMs) || 5000;
-  await waitUntil(() => modal.gateView && modal.gateView.state !== "loading", waitMs);
+  await waitForGate(modal, waitMs);
   const initialView = modal.gateView ? { ...modal.gateView } : null;
   const optionButtons = modal.cardEl
     ? modal.cardEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-option"]`)
@@ -986,7 +1019,7 @@ async function runCardAnswer(harness, input) {
       await p1;
     } else {
       confirmBtn.dispatch("click");
-      await waitUntil(() => !modal.gateSubmitInFlight && modal.gateView && modal.gateView.state !== "submitting", waitMs);
+      await waitForAnswer(modal, waitMs);
     }
   } else if (input.doubleTap) {
     const p1 = modal.agentGatewayAnswer(chosenBtn, "gateway-option");
@@ -995,7 +1028,7 @@ async function runCardAnswer(harness, input) {
     await p1;
   } else {
     chosenBtn.dispatch("click");
-    await waitUntil(() => !modal.gateSubmitInFlight && modal.gateView && modal.gateView.state !== "submitting", waitMs);
+    await waitForAnswer(modal, waitMs);
   }
 
   const finalView = modal.gateView ? { ...modal.gateView } : null;
@@ -1024,7 +1057,7 @@ async function runCardSafety(harness, input) {
   const note = resolveAgentNote(harness, input);
   const { modal, model } = mountAgentCard(harness, note);
   const waitMs = Number(input.waitMs) || 5000;
-  await waitUntil(() => modal.gateView && modal.gateView.state !== "loading", waitMs);
+  await waitForGate(modal, waitMs);
   const view = modal.gateView ? { ...modal.gateView } : null;
   const section = modal.agentGatewaySectionEl();
   const optionButtons = section
@@ -1052,6 +1085,125 @@ async function runCardSafety(harness, input) {
     requestCount: requests.length,
     spy,
   };
+}
+
+// --- The plan reader ---
+
+function sha256(text) {
+  return crypto.createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+// The plan the card holds, without its text.
+function planFacts({ gatePlan: plan }) {
+  if (!plan) return null;
+  return {
+    state: plan.state,
+    name: plan.name,
+    readable: plan.readable,
+    gateVersion: plan.gateVersion,
+    bytes: Buffer.byteLength(plan.text, "utf8"),
+    sha256: sha256(plan.text),
+    decisions: plan.decisions.map(({ id, kind, defaultValue }) => ({ id, kind, defaultValue })),
+  };
+}
+
+// What the reviewer sees beside the plan.
+function readerFacts({ gateView, planReader: reader }) {
+  const { panel } = reader;
+  return {
+    state: gateView.state,
+    status: reader.statusEl.textContent,
+    notice: reader.noticeButton ? reader.noticeButton.textContent : "",
+    feedback: panel ? panel.feedback : "",
+    values: panel ? panel.values : {},
+    buttons: (panel ? panel.buttons : []).map(({ button }) => ({ label: button.textContent, disabled: Boolean(button.disabled) })),
+  };
+}
+
+// Open the card, wait for its plan, and press Read plan.
+async function openPlanReader(harness, input, waitMs) {
+  const { h } = harness;
+  const { modal } = mountAgentCard(harness, resolveAgentNote(harness, input));
+  // A note the card cannot use has no gate to wait for.
+  if (modal.gateView) await waitForGate(modal, waitMs);
+  const cardOptions = modal.cardEl
+    .querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-option"]`)
+    .map((button) => button.textContent);
+  const read = modal.cardEl.querySelector("button.bob-agent-plan-read");
+  if (read) read.dispatch("click");
+  if (!modal.planReader) {
+    const state = modal.gateView && modal.gateView.state;
+    modal.close();
+    throw new Error(`the card did not open a plan to read (${state})`);
+  }
+  return { modal, cardOptions };
+}
+
+async function runPlanRead(harness, input) {
+  const { notices, requests, spy } = harness;
+  const { modal, cardOptions } = await openPlanReader(harness, input, Number(input.waitMs) || 5000);
+  const report = {
+    cardOptions,
+    plan: planFacts(modal),
+    reader: readerFacts(modal),
+    domHtml: nodeToHtml(modal.planReader.el),
+    domText: modal.planReader.el.textContent,
+  };
+  modal.close();
+  return { ...report, notices, requests, requestCount: requests.length, spy };
+}
+
+// Answer from the reader: `optionId` with `feedback` and `decisions`
+// (`{ id: value }`). Refuses to approve, because approving launches an agent.
+// - `edit` (`{ argv, env }`) runs between reading the plan and answering it.
+// - `tamper` overwrites decision fields in the first answer on the wire.
+// - `retry` answers once more after a refusal, reloading the plan if asked to.
+async function runPlanAnswer(harness, input) {
+  const { notices, requests, spy } = harness;
+  const waitMs = Number(input.waitMs) || 5000;
+  const { modal, cardOptions } = await openPlanReader(harness, input, waitMs);
+  const reader = modal.planReader;
+  const opened = { plan: planFacts(modal), reader: readerFacts(modal) };
+
+  const decide = () => {
+    for (const [id, value] of Object.entries(input.decisions || {})) {
+      const row = reader.panel.radios.find((entry) => entry.decision.id === id && entry.value === value);
+      if (!row) throw new Error(`no choice ${value} for decision ${id}`);
+      row.radio.checked = true;
+      row.radio.dispatch("change");
+    }
+  };
+  const press = async () => {
+    const found = reader.panel.buttons.find(({ option }) => option.selectedOptionIds.join("+") === input.optionId);
+    if (!found) throw new Error(`no answer ${input.optionId}`);
+    if (found.approves) throw new Error("this driver never approves a plan");
+    found.button.dispatch("click");
+    await waitForAnswer(modal, waitMs);
+    return { plan: planFacts(modal), reader: readerFacts(modal) };
+  };
+
+  decide();
+  if (input.feedback) {
+    reader.panel.feedbackEl.value = String(input.feedback);
+    reader.panel.feedbackEl.dispatch("input");
+  }
+  const decided = readerFacts(modal);
+  if (input.edit) execFileSync(input.edit.argv[0], input.edit.argv.slice(1), { env: input.edit.env, stdio: ["ignore", "ignore", "inherit"] });
+  const first = await press();
+  let reloaded = null;
+  let last = first;
+  if (input.retry && first.reader.state !== "answered") {
+    if (reader.noticeButton) {
+      reader.noticeButton.dispatch("click");
+      await waitForGate(modal, waitMs);
+      reloaded = { plan: planFacts(modal), reader: readerFacts(modal) };
+      decide();
+    }
+    last = await press();
+  }
+  const report = { ok: last.reader.state === "answered", cardOptions, opened, decided, first, reloaded, last };
+  modal.close();
+  return { ...report, notices, requests, requestCount: requests.length, spy };
 }
 
 async function runMobileFallback(harness, input) {
@@ -1231,6 +1383,8 @@ async function main() {
     pair: runPair,
     "card-answer": runCardAnswer,
     "card-safety": runCardSafety,
+    "plan-read": runPlanRead,
+    "plan-answer": runPlanAnswer,
     "mobile-fallback": runMobileFallback,
     "status-bar-and-dash": runStatusBarAndDash,
     "inert-default": runInertDefault,

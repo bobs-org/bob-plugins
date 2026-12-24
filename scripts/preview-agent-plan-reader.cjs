@@ -250,6 +250,8 @@ window.columns = () => {
       if (el.getClientRects().length && getComputedStyle(el).borderTopWidth === "0px") problems.push("a button with no outline: " + el.textContent);
     }
   }
+  const edges = Array.from(document.querySelectorAll(".bob-agent-plan-title, .bob-snapshot-inert, .bob-agent-plan-page > .bob-snapshot-inert-properties"), (el) => Math.round(el.getBoundingClientRect().left));
+  if (new Set(edges).size > 1) problems.push("the parts of the page do not line up: " + edges);
   const answers = document.querySelector(".bob-agent-plan-answers");
   if (answers && innerWidth > 900) {
     const frame = document.querySelector(".modal").getBoundingClientRect();
@@ -279,6 +281,7 @@ button.mod-cta { background-color: var(--interactive-accent); color: var(--text-
 textarea { padding: 4px 8px; border: 1px solid var(--background-modifier-border); border-radius: 5px; background: var(--background-primary); color: var(--text-normal); font: inherit; font-size: var(--font-ui-small); }
 input[type="radio"] { accent-color: var(--interactive-accent); }
 kbd { padding: 0.1em 0.25em; border-radius: 4px; background: color-mix(in srgb, currentColor 10%, transparent); }
+.markdown-rendered p { margin-block: 1rem; }
 summary { cursor: default; }`;
 
 function findChrome() {

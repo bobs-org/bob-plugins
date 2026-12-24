@@ -1,10 +1,10 @@
 // --- Task anatomy marks: role attributes and slot glyphs -------------------
-// The taskAnatomyForest is the one row-role authority. The answer, managed log
-// headers and entries, managed links, SASE openers and Gmail wires wear a slot
-// glyph.
+// The taskAnatomyForest is the one row-role authority. The answer, Bob's
+// warnings, managed log headers and entries, managed links, SASE openers and
+// Gmail wires wear a slot glyph.
 // Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "link", "wire", "sase-block", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "warning", "link", "wire", "sase-block", "log-header", "log-entry"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -71,9 +71,10 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
   }),
   wire: /^✉\uFE0F?[ \t]+/u,
   answer: /^\u{1f170}\uFE0F?[ \t]*/u,
+  warning: /^⚠\uFE0F?[ \t]+/u,
 });
 // Rows no chip widget ever owns, so their emoji hides beside the line marks.
-const TASK_ANATOMY_PLAIN_EMOJI_ROLES = new Set(["answer", "log-header"]);
+const TASK_ANATOMY_PLAIN_EMOJI_ROLES = new Set(["answer", "warning", "log-header"]);
 const TASK_ANATOMY_READING_EMOJI_ATTR = "data-bob-anatomy-source-emoji";
 
 // Bare openers have no native list marker. Replace the opener (including
@@ -100,7 +101,7 @@ function taskAnatomyIdentityEmojiPattern(role, kind) {
 }
 
 // Source range (line-relative) of a row's leading identity emoji: after
-// the list marker for log headers and link lines, and at the start of the
+// the list marker for every row but one, and at the start of the
 // wikilink alias for a Gmail wire (`[[mail/…|✉️ …]]`).
 function taskAnatomyEmojiRange(line, role, kind) {
   try {
@@ -320,7 +321,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
         }
       };
-      // Line attributes, SASE openers, and answer and log-header emoji.
+      // Line attributes, SASE openers, and answer, warning and log-header emoji.
       const marks = Prec.highest(ViewPlugin.fromClass(
         makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },

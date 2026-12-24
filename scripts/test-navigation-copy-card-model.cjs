@@ -227,13 +227,15 @@ test("Bullet resolver: conservative no-ID note bullet predicate", () => {
     "  ```",
     "  - fenced note",
     "  ```",
+    "  - ⚠️ AGENT: blocked · unblock it",
+    "    - line below Bob's warning",
   ];
   for (const line of [3, 6, 8]) {
     const result = resolveCopyCardBullet(lines, cursor(line));
     assert.equal(result.state, "no-id", `line ${line}`);
     assert.equal(result.nameable, true);
   }
-  for (const line of [0, 1, 2, 4, 5, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19]) {
+  for (const line of [0, 1, 2, 4, 5, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 21, 22]) {
     assert.equal(resolveCopyCardBullet(lines, cursor(line)).state, "none", `line ${line}`);
   }
   assert.equal(copyCardBulletIsNoteBullet(lines, 8, null), true);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Real-Obsidian CDP verification of task anatomy marks (answer, log, link, and
-// wire glyphs, the relation wrap fix, the ANSWERED pill, and the reference
+// Real-Obsidian CDP verification of task anatomy marks (answer, warning, log, link,
+// and wire glyphs, the relation wrap fix, the ANSWERED pill, and the reference
 // screenshot task) in an owned scratch vault/profile. Never opens the live vault.
 "use strict";
 
@@ -34,6 +34,7 @@ function selfTest() {
   if (!look.SOURCE.includes("🅰️ **ANSWER:**") || !look.QUESTION_SOURCE.includes("[type:: QUESTION]")) {
     throw new Error("the fixtures lack an answer or a question");
   }
+  if (!look.SOURCE.includes("- ⚠️ AGENT:")) throw new Error("all-roles fixture lacks one of Bob's warnings");
   for (const label of ["DEPENDS ON:", "LINKS:", "BLOCKS:", "LINKED FROM:", "MOVED:", "Sub-projects:"]) {
     if (!look.SOURCE.includes("**" + label + "**")) throw new Error("all-roles fixture lacks the " + label + " link row");
   }

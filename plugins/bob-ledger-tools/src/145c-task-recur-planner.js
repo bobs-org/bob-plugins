@@ -155,6 +155,8 @@ function taskRecurCountKept(lines, child) {
     return { notes, logs };
   }
   for (let i = child.line; i <= child.end; i += 1) {
+    // Bob's warning on the task is no note.
+    if (i === child.line && taskAnatomyWarningKind(lines[i]) !== null) continue;
     const zone = taskRecurZone(lines[i]);
     if (zone === "note" && (i > child.line || taskRecurZone(lines[child.line]) !== "notes")) notes += 1;
   }

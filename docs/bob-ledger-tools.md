@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.208.3 |
+| Version | 1.208.4 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -411,7 +411,8 @@ Marks are display-only; session toggles restore source rendering:
 - Drawer trays: **Toggle task drawer marks** (default on) is display-only
   ([contract](https://bobs-org.github.io/task-drawers/)).
 - **Toggle task anatomy marks** defaults on. Only notes keep dots.
-  The answer, logs, links and wires wear glyphs. Logs are quieter and smaller than
+  The answer, [warnings](https://bobs-org.github.io/task-anatomy/#warnings),
+  logs, links and wires wear glyphs. Logs are quieter than
   drawers. A direct `sase` fence under a task gets one `< >` mark on its
   opener, bare or bulleted. The caret reveals the source.
   With [Bob SASE](bob-sase.md), its recipe card supplies the

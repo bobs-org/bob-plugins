@@ -124,6 +124,9 @@ test("identity emoji ranges cover log headers, every link kind, and wires", () =
   assert.equal(range("\t- 🅰 **ANSWER:** yes", "answer", ""), "🅰 ", "VS16 is optional on an answer too");
   assert.equal(range("\t- **ANSWER:** yes", "answer", ""), null, "an answer without its emoji is a plain note");
   assert.equal(range("\t- 🅰️ **ANSWER:** yes", "link", "links"), null);
+  assert.equal(range("\t- ⚠️ AGENT: blocked · unblock it", "warning", "agent"), "⚠️ ");
+  assert.equal(range("\t- ⚠️ **GMAIL ROUTE:** `#/x` unknown", "warning", "gmail-route"), "⚠️ ");
+  assert.equal(range("\t- ⚠️ **KEEP ROUTE:** No project", "warning", "keep-route"), "⚠️ ");
   assert.equal(range("plain paragraph", "link", "links"), null);
   assert.equal(helpers.taskAnatomyEmojiRange(null, "note", null), null);
   assert.deepEqual(
@@ -203,11 +206,14 @@ test("the mark model is cached per document version and keeps only marked roles"
     "\t- [[mail/thread|✉️ Thread]]",
     "\t- 🗓️ **SCHEDULE LOG**",
     "\t\t- *2026-11-26* — entry",
+    "\t- ⚠️ AGENT: blocked · unblock it",
+    "\t\t- ⚠️ AGENT: blocked · unblock it",
   ].join("\n");
   const doc = { toString: () => text };
   const model = helpers.taskAnatomyMarkModelForDoc(doc);
   assert.equal(helpers.taskAnatomyMarkModelForDoc(doc), model, "one model per document object");
-  assert.deepEqual(model.marked.map((row) => row.role), ["link", "sase-block", "wire", "log-header", "log-entry"]);
+  assert.deepEqual(model.marked.map((row) => row.role), ["link", "sase-block", "wire", "log-header", "log-entry", "warning"]);
+  assert.equal(model.byLine.get(11).role, "note", "the same text below another row stays dotted");
   assert.equal(model.byLine.get(2).role, "sase-block");
   for (const i of [3, 4, 5]) assert.equal(model.byLine.has(i), false, "payload and closer stay unmarked");
   assert.ok(model.marked.every((row, index, all) => index === 0 || all[index - 1].lineIndex < row.lineIndex));
@@ -235,8 +241,8 @@ function bracketsStandApart(d, strokeWidth) {
   return open.right + strokeWidth < close.left;
 }
 
-test("every answer, link, wire and SASE glyph is in the 16×16 stroke family", () => {
-  for (const kind of ["depends-on", "links", "linked-from", "blocks", "moved", "subprojects", "wire", "sase-block", "answer"]) {
+test("every answer, warning, link, wire and SASE glyph is in the 16×16 stroke family", () => {
+  for (const kind of ["depends-on", "links", "linked-from", "blocks", "moved", "subprojects", "wire", "sase-block", "answer", "warning"]) {
     const match = STYLES.match(new RegExp("--bob-anatomy-glyph-" + kind + ": url\\(\"([^\"]+)\"\\);"));
     assert.ok(match, kind + " glyph is declared");
     const svg = decodeURIComponent(match[1].replace(/^data:image\/svg\+xml,/, ""));
@@ -255,7 +261,7 @@ test("every answer, link, wire and SASE glyph is in the 16×16 stroke family", (
     }
     assert.match(
       STYLES,
-      ["answer", "wire", "sase-block"].includes(kind)
+      ["answer", "warning", "wire", "sase-block"].includes(kind)
         ? new RegExp("\\[data-bob-anatomy-role=\"" + kind + "\"\\] \\{\\n  --bob-anatomy-mask: var\\(--bob-anatomy-glyph-" + kind + "\\);")
         : new RegExp("\\[data-bob-anatomy-role=\"link\"\\]\\[data-bob-anatomy-kind=\"" + kind + "\"\\] \\{\\n  --bob-anatomy-mask: var\\(--bob-anatomy-glyph-" + kind + "\\);"),
       kind + " row wears its glyph",
@@ -267,11 +273,13 @@ test("every answer, link, wire and SASE glyph is in the 16×16 stroke family", (
   }
 });
 
-test("the answer outranks every other mark, fades with its task and yields in forced colors", () => {
-  assert.ok(STYLES.includes("--bob-anatomy-ink-answer: var(--text-normal);"), "the strongest ink");
-  assert.ok(STYLES.includes("--bob-anatomy-opacity-answer: 1;"));
+test("the answer and a warning outrank every other mark, fade with their task and yield in forced colors", () => {
+  for (const role of ["answer", "warning"]) {
+    assert.ok(STYLES.includes(`--bob-anatomy-ink-${role}: var(--text-normal);`), `${role}: the strongest ink`);
+    assert.ok(STYLES.includes(`--bob-anatomy-opacity-${role}: 1;`), `${role}: full strength`);
+  }
   assert.match(STYLES, /\[data-bob-anatomy-owner-state="done"\][^{]*\{\n {2}--bob-anatomy-owner-fade: 0\.58;/, "one fade for every role");
-  assert.match(STYLES, /@media \(forced-colors: active\) \{\n {2}body\.bob-task-anatomy-marks \[data-bob-anatomy-role\]:is\(\[data-bob-anatomy-role="answer"\],[^{]*\{\n {4}--bob-anatomy-ink: CanvasText !important;/);
+  assert.match(STYLES, /@media \(forced-colors: active\) \{\n {2}body\.bob-task-anatomy-marks \[data-bob-anatomy-role\]:is\(\[data-bob-anatomy-role="answer"\], \[data-bob-anatomy-role="warning"\],[^{]*\{\n {4}--bob-anatomy-ink: CanvasText !important;/);
 });
 
 test("log typography stays one step below drawers in both views", () => {

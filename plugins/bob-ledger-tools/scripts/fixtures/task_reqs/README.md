@@ -63,7 +63,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL80`) and `writes.json` (`RW1`–`RW99`) pin the task
+`layout.json` (`RL1`–`RL109`) and `writes.json` (`RW1`–`RW124`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -81,10 +81,19 @@ ordering and authored placement on zero-req tasks. `RL74` keeps a nested
 note subtree ahead of a drawer without consuming the blank line before it;
 `RL75` pins tidy's whole-subtree ordering while the Gmail wire stays in its
 original direct-child slot.
-`RL76`–`RL80` pin the SASE zone: the `sase-block` slot after the managed
+`RL76`–`RL88` pin the SASE zone: the `sase-block` slot after the managed
 links, the first-req slot after the SASE block, the out-of-zone violation
-for a block after a req, tidy's move of the block ahead of the reqs, and
-the unchanged loose note home on a zero-req task with a block.
+for a block after a req, tidy's move of the block ahead of the reqs, the
+unchanged loose note home on a zero-req task with a block, opener
+canonicalization, empty hostless omission, empty named-machine keep, and
+invalid extra-info identity.
+`RL89`–`RL104` pin the answer zone: the `answer` slot, the link, req, and
+SASE slots below an answer, its drift and `duplicate_answer` violations,
+tidy moving it with its details and never filing it into `NOTES`, and the
+loose note home below it.
+`RL105`–`RL109` pin Bob's warning rows: no violation and no tidy with one
+direct row, tidy filing loose notes around them, a warning keeping its slot in
+a reorder, and the loose note home below one.
 `RW35`, `RW58`–`RW68`, and `RW94`–`RW99` pin the Ctrl+] drawer lift: any
 recognized drawer entry becomes a req, a drawer the gesture empties loses its
 header, and the lifted entry stops at the drawer boundary and at any nonblank
@@ -105,18 +114,30 @@ converts in place (keeping its line, indent, descendants, blank lines, and
 surrounding rows); a `^prj` owner still files into `## Notes`, an existing
 `NOTES` drawer (any case) still receives the note, and a translated head
 that would be a drawer or Gmail wire refuses as `not_a_note`.
+`RW100`–`RW110` pin Zone 4 SASE set, replace, clear, empty hostless
+omission, `sase_invalid`, and named-machine set (including a machine-only
+empty fence).
+`RW111`–`RW115` pin the writers beside an answer: the first-req scoop leaves
+it, Ctrl+] refuses it, its details, and a requirement that would become one,
+and a new SASE block lands below it.
+`RW116`–`RW124` pin the writers beside a warning row: both first-req scoops
+leave it, Ctrl+] refuses it and a requirement that would become one, and the
+same text deeper in the block toggles like any note. A refusal row that was
+filed into `NOTES` (a leaf in the exact written form) refuses with
+`not_a_note`, as does a requirement that would read as one there.
 
 ## `layout.json`
 
 `slots[]`, `violations[]`, `tidy[]`, and `note_homes[]` each hold cases with
 `id`, `title`, `source_lines`, `task` (the task's line), and `expect`:
 
-- `slots[]` adds `kind` (`cancel-log`, `managed-link`, `sase-block`,
+- `slots[]` adds `kind` (`cancel-log`, `answer`, `managed-link`, `sase-block`,
   `req`, `authored`, `drawer`, `notes-drawer`, `log`); `expect` is
   `{line, indent}`, the line to insert before (one past the last line
   appends) and the indentation.
 - `violations[]`: `expect` lists `{line, kind}` with `kind` one of
-  `out-of-zone`, `notes-not-first`, `note-outside-notes`, in document order.
+  `out-of-zone`, `notes-not-first`, `note-outside-notes`, `duplicate_answer`, in
+  document order.
 - `tidy[]`: `expect` is `null` when the block is canonical (and for a task
   that is not open), else `{lines, moves, notes_filed, notes_created}`. Applying
   tidy to its own output must give `null`.

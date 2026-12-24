@@ -22,6 +22,7 @@ const SOURCE = [
   "\t- **WORK LOG**",
   "\t```",
   "  - 🅰️ **ANSWER:** *2026-11-29 10:11* — Use the lifecycle engine",
+  "  - ⚠️ AGENT: the task is blocked (dep) · unblock it, or remove the tag",
   "  - Ordinary note stays dotted",
   "  - [ ] Requirement",
   "    ```sase",
@@ -30,6 +31,7 @@ const SOURCE = [
   "    - Requirement note stays dotted",
   "  - **Notes**",
   "    - Drawer note stays dotted",
+  "    - ⚠️ AGENT: filed copy stays dotted · until Bob removes it",
   "    - *2026-11-29 10:11* — Stamped drawer note stays dotted",
   "    - [ ] Checklist stays native",
   "  - ⛓️ **DEPENDS ON:** [[#^dependency]]",
@@ -420,6 +422,7 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       && state.rows.filter((row) => row.role === "log-entry").length === 7
       && state.rows.filter((row) => row.role === "link").length === 6
       && state.rows.filter((row) => row.role === "answer").length === 1
+      && state.rows.filter((row) => row.role === "warning").length === 1
       && state.rows.filter((row) => row.role === "wire").length === 1
       && state.rows.filter((row) => row.role === "sase-block").length === 2,
   "all managed rows annotated", 12000);
@@ -528,6 +531,14 @@ async function run(client, entry, { setDoc, setMode, waitFor, args }) {
       if (row.labelEmojiDisplay) assert.equal(row.labelEmojiDisplay, "none", kind + " chip label emoji is hidden");
     }
     assertAnswerMark(byKey.get("answer//open"), state.diamond, "open");
+    const warning = byKey.get("warning/agent/open");
+    assertSlotGlyph(warning, state.diamond, "warning");
+    assert.ok(warning.mask.includes("M8 2.6 14.2 13.2H1.8Z M8 6.6v3 M8 11.4v.1"), "warning wears the triangle");
+    assert.doesNotMatch(warning.visible, /⚠/u, "warning emoji is hidden at rest");
+    assert.match(warning.visible, /AGENT: the task is blocked/, "warning keeps its label and text");
+    assert.equal(warning.ink, byKey.get("answer//open").ink, "a warning asks to be read as an answer does");
+    assert.equal(warning.contrast, byKey.get("answer//open").contrast, "a warning is as strong as an answer");
+    assert.ok(dotted.some((text) => text.includes("filed copy stays dotted")), "the same text in a drawer is a note");
     const wire = state.rows.find((row) => row.role === "wire");
     assertSlotGlyph(wire, state.diamond, "wire");
     assert.equal(wire.containsSourceEmoji, false, "wire alias envelope emoji is hidden at rest");

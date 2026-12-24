@@ -79,8 +79,8 @@ Without an ID, `B` appears only on a note bullet. Outside a task, it must be a
 plain list item without a checkbox or dedicated Task Link. Under a task, the
 nav classifier must call the direct child authored; non-checkbox bullets below
 authored notes, drawers, and requirements also qualify. Managed links and
-their children, logs, Gmail wires, drawer headers, req checkboxes, and task
-lines never offer naming. Without `block-id-prompt` v1, the dimmed row points
+their children, logs, Gmail wires, Bob's warnings, drawer headers, req
+checkboxes, and task lines never offer naming. Without `block-id-prompt` v1, the dimmed row points
 to `Ctrl+6`. With it, the row shows a pending `[[note#^…]]` preview and says
 `names a block ID first`; `B`, `↵`, or a click closes the card and opens the
 Block ID prompt. Saving names the line and copies its canonical link. Esc

@@ -54,6 +54,15 @@ for (const testCase of vectors) {
   test(`${testCase.id}: ${testCase.title}`, () => assertTodoCase(helpers, testCase));
 }
 
+test("every warning Bob writes stays out, on the task and in a drawer", () => {
+  for (const marker of ["⚠️ AGENT:", "⚠️ **GMAIL ROUTE:**", "⚠️ **KEEP ROUTE:**"]) {
+    const row = `- ${marker} TODO: x · fix it`;
+    const source = ["- [ ] #task Owner", `\t${row}`, `\t\t- TODO: beneath`, "\t- **Notes**", `\t\t${row}`, "\t\t- TODO: mine"];
+    const [record] = helpers.taskTodosScan(source.join("\n"));
+    assert.deepEqual(record.items.map((item) => item.line), [6], marker);
+  }
+});
+
 for (const testCase of arming) {
   test(`${testCase.id}: ${testCase.title}`, () => assertArmingCase(helpers, testCase));
 }

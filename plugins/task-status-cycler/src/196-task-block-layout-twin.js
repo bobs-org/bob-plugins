@@ -36,7 +36,18 @@ const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "notes-drawer",
   "log",
   "wire",
+  "warning",
 ]);
+
+// `task_warning_row::WarningKind`: the rows Bob writes on a task when it
+// cannot do what the task asks, each told by the text it starts with.
+const TASK_WARNING_MARKERS = Object.freeze([
+  ["agent", "⚠️ AGENT:"],
+  ["gmail-route", "⚠️ **GMAIL ROUTE:**"],
+  ["keep-route", "⚠️ **KEEP ROUTE:**"],
+]);
+const TASK_WARNING_WRITTEN_REFUSAL_RE = /^[ \t]*- ⚠️ AGENT: (.*)$/u;
+const TASK_WARNING_REASON_FIX_SEPARATOR = " · ";
 
 function taskBlockZoneRank(zone) {
   return TASK_BLOCK_ZONES.indexOf(zone);
@@ -47,14 +58,44 @@ function taskBlockCarriesTaskFilter(line, globalFilter) {
   return body !== null && globalFilter !== "" && taskReqSplitWhitespace(body).includes(globalFilter);
 }
 
+// `task_warning_row::warning_kind`: the kind of a list line whose text starts
+// with one of Bob's markers, or null.
+function taskWarningKind(line) {
+  const body = taskReqListItemBody(line);
+  const found = body === null ? null : TASK_WARNING_MARKERS.find(([, marker]) => body.startsWith(marker));
+  return found ? found[0] : null;
+}
+
+// `task_warning_row::filed_refusals`, asked of one line: whether it is a
+// refusal row, exactly as `bob agents refuse` writes it and with nothing
+// beneath it, that ended up directly in a task's `NOTES` drawer. Bob removes
+// such a copy, so it is never a note.
+function taskWarningIsFiledRefusal(contents, lineIndex, options) {
+  const doc = taskReqDocument(contents);
+  const written = TASK_WARNING_WRITTEN_REFUSAL_RE.exec(doc.texts[lineIndex] ?? "");
+  if (!written) return false;
+  const at = written[1].indexOf(TASK_WARNING_REASON_FIX_SEPARATOR);
+  if (at === -1
+    || taskReqTrim(written[1].slice(0, at)) === ""
+    || taskReqTrim(written[1].slice(at + TASK_WARNING_REASON_FIX_SEPARATOR.length)) === "") return false;
+  const { live, parents } = taskReqMarkdown(doc, options.globalFilter);
+  if (!live[lineIndex] || parents.includes(lineIndex)) return false;
+  const drawer = parents[lineIndex];
+  const owner = drawer === null ? null : parents[drawer];
+  const task = owner === null ? null : taskBlockFindTask(contents, owner, options);
+  const header = task && recognize_drawer_header(doc.contents, task, drawer);
+  return Boolean(header) && header.key === TASK_BLOCK_NOTES_KEY;
+}
+
 // `task_children::classify_task_child_with_filter`. `nestedTaskOpen` is the
 // scanner's answer for a nested `#task` (null when the caller has no note
 // context). Kinds: `{type: "managed-link", link}`, `{type: "managed-log",
 // log}`, `{type: "wire"}`, `{type: "nested-task", open}`,
 // `{type: "requirement", mark}`, `{type: "drawer", title}`,
-// `{type: "sase-block"}`, `{type: "answer"}`, `{type: "authored"}`. This is a
-// single-line check: only a direct child of a task is an answer, so a caller
-// that classifies deeper lines reads `answer` as `authored` there.
+// `{type: "sase-block"}`, `{type: "answer"}`, `{type: "warning", warning}`,
+// `{type: "authored"}`. This is a single-line check: only a direct child of a
+// task is an answer or a warning, so a caller that classifies deeper lines
+// reads both as `authored` there.
 function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder) {
   const filter = typeof globalFilter === "string" ? globalFilter : TASK_REQ_GLOBAL_FILTER;
   const text = String(line == null ? "" : line);
@@ -75,6 +116,8 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
   const log = taskReqManagedLogKind(text);
   if (log !== null) return { type: "managed-log", log };
   if (taskAnswerIsLine(text)) return { type: "answer" };
+  const warning = taskWarningKind(text);
+  if (warning !== null) return { type: "warning", warning };
   if (taskReqIsGmailWireBullet(text, gmailFolder)) return { type: "wire" };
   const marker = taskFenceMarker(text);
   // A named machine (`sase @apollo`) and invalid trailing text (`sase extra`)
@@ -102,8 +145,8 @@ function taskBlockClassifyChild(line, nestedTaskOpen, globalFilter, gmailFolder)
   return { type: "authored" };
 }
 
-// `task_block_layout::zone_of`. A Gmail wire is managed for scoop and merge
-// but keeps its authored direct-child slot, so it shares the authored zone
+// `task_block_layout::zone_of`. A Gmail wire or a warning is managed for scoop
+// and merge but keeps its direct-child slot, so it shares the authored zone
 // and never counts as a loose note.
 function taskBlockZoneOf(kind) {
   if (kind.type === "managed-log") return kind.log === "cancel" ? "cancel-log" : "logs";
@@ -186,6 +229,12 @@ function taskBlockContentEnd(doc, child) {
 
 function taskBlockIsLooseNote(child) {
   return child.kind.type === "authored";
+}
+
+// `BlockChild::keeps_its_slot`: a managed child that stays in whatever slot
+// it has.
+function taskBlockKeepsItsSlot(child) {
+  return child.kind.type === "wire" || child.kind.type === "warning";
 }
 
 function taskBlockIsNotesDrawer(child) {
@@ -572,9 +621,10 @@ function taskBlockCompareKeys(left, right) {
 }
 
 // Child positions in canonical order: a stable sort, so authored order
-// survives inside each zone. Gmail wires and unclosed SASE fences stay put.
+// survives inside each zone. Gmail wires, warnings, and unclosed SASE fences
+// stay put.
 function taskBlockDesiredOrder(block) {
-  const pinned = (child) => child.kind.type === "wire" || child.unclosed;
+  const pinned = (child) => taskBlockKeepsItsSlot(child) || child.unclosed;
   const movable = block.children
     .map((_, index) => index)
     .filter((index) => !pinned(block.children[index]))
@@ -596,9 +646,9 @@ function taskBlockLayoutViolations(contents, task, options) {
   let highest = null;
   let answered = false;
   for (const child of block.children) {
-    // A wire's authored slot is pinned; it neither violates nor raises the
-    // bar for the children around it.
-    if (child.kind.type === "wire") continue;
+    // A wire's or a warning's slot is pinned; it neither violates nor raises
+    // the bar for the children around it.
+    if (taskBlockKeepsItsSlot(child)) continue;
     const key = taskBlockSortKey(child);
     if (highest !== null && taskBlockCompareKeys(key, highest) < 0) {
       const notesNotFirst = child.zone === "drawers" && taskBlockIsNotesDrawer(child);

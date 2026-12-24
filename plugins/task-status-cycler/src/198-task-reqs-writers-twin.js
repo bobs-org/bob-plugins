@@ -260,6 +260,8 @@ function taskReqRestore(contents, target, options) {
 // - Req to note. A leaf converts in place at depth 2 or more; at depth 1 the
 //   line and its subtree move into `NOTES`. A req with descendant reqs
 //   refuses: carry it or toggle them first.
+// - One of Bob's warnings refuses with `not_a_note`, as does a req that would
+//   become one. So does a refusal row that was filed into `NOTES`.
 //
 // Success: `{ok: true, updated, lineIndex, direction: "note-to-req" |
 // "req-to-note", depth, scooped, notesCreated, firstReq}`. `lineIndex` is the
@@ -373,6 +375,7 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
       if (kind.type !== "authored") {
         const label = kind.type === "drawer" ? "drawer"
           : kind.type === "wire" ? "Gmail wire"
+          : kind.type === "warning" ? "warning row"
           : kind.type === "answer" ? "answer"
           : kind.type === "nested-task" ? "nested task"
           : kind.type === "requirement" ? "requirement"
@@ -389,6 +392,9 @@ function taskReqWriteReqToNote(contents, node, forest, options) {
   pulled[0].lines[0] = taskReqWriteReplaceLineText(pulled[0].lines[0], note);
   const filed = taskBlockFileIntoNotes(remaining, node.ownerIndex, pulled, options);
   if (!filed) return taskReqWriteRefusal("not_a_task", "No task owns this requirement");
+  if (taskWarningIsFiledRefusal(filed.updated, filed.firstLine, options)) {
+    return taskReqWriteRefusal("not_a_note", `“${taskReqKeyText(node.text)}” would be a warning row as a note — leaving it as a requirement`);
+  }
   return result(filed.updated, filed.firstLine, filed.created);
 }
 
@@ -403,9 +409,12 @@ function taskReqWriteNoteToReq(contents, target, forest, options) {
   if (kind.type === "requirement") return taskReqWriteParentRefusal();
   const parent = taskReqDocParent(doc, lineIndex);
   const parentTask = parent === null ? null : taskBlockFindTask(contents, parent, options);
-  // Answer text below a requirement or in a drawer is a plain note.
-  const plainAnswerText = kind.type === "answer" && parent !== null && !parentTask;
-  if (kind.type !== "authored" && !plainAnswerText) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
+  // Answer or warning text below a requirement or in a drawer is a plain
+  // note, unless it is a refusal row that was filed.
+  const plainText = (kind.type === "answer" || kind.type === "warning")
+    && parent !== null && !parentTask
+    && !taskWarningIsFiledRefusal(contents, lineIndex, options);
+  if (kind.type !== "authored" && !plainText) return taskReqWriteRefusal("not_a_note", "Only a note can become a requirement");
   if (parent === null) return taskReqWriteParentRefusal();
   let ownerLine;
   let depth;

@@ -49483,6 +49483,8 @@ function taskRecurCountKept(lines, child) {
     return { notes, logs };
   }
   for (let i = child.line; i <= child.end; i += 1) {
+    // Bob's warning on the task is no note.
+    if (i === child.line && taskAnatomyWarningKind(lines[i]) !== null) continue;
     const zone = taskRecurZone(lines[i]);
     if (zone === "note" && (i > child.line || taskRecurZone(lines[child.line]) !== "notes")) notes += 1;
   }
@@ -222552,6 +222554,23 @@ function taskAnatomyCheckboxMarkWithoutFilter(line, globalFilter) {
   return parsed.mark;
 }
 
+// Bob's own warning rows (`task_warning_row::WarningKind`), each told by the
+// text it starts with. Only a direct child of a task is one; the same text
+// anywhere deeper is a note.
+const TASK_ANATOMY_WARNING_MARKERS = Object.freeze([
+  ["agent", "⚠️ AGENT:"],
+  ["gmail-route", "⚠️ **GMAIL ROUTE:**"],
+  ["keep-route", "⚠️ **KEEP ROUTE:**"],
+]);
+
+function taskAnatomyWarningKind(line) {
+  const item = taskReqListItem(line);
+  const found = item === null
+    ? null
+    : TASK_ANATOMY_WARNING_MARKERS.find(([, marker]) => item.body.startsWith(marker));
+  return found ? found[0] : null;
+}
+
 // `task_children::classify_task_child_with_filter_and_gmail_folder`.
 // The index already identified nested task boundaries.
 function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
@@ -222578,6 +222597,8 @@ function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
     const log = taskAnatomyManagedLogKind(text);
     if (log !== null) return { type: "managed-log", log };
     if (taskAnatomyAnswerRange(text)) return { type: "answer" };
+    const warning = taskAnatomyWarningKind(text);
+    if (warning !== null) return { type: "warning", warning };
     if (taskAnatomyIsGmailWireBullet(text, gmailFolder)) {
       return { type: "wire" };
     }
@@ -222651,6 +222672,7 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
     if (kind.type === "requirement") return make("req");
     if (kind.type === "drawer") return make("drawer");
     if (kind.type === "answer") return make("answer");
+    if (kind.type === "warning") return make("warning", kind.warning);
     if (kind.type === "wire") return make("wire");
     if (kind.type === "managed-link") {
       return make("link", kind.link, taskAnatomyLinkOrigin(kind.link));
@@ -223134,8 +223156,6 @@ function taskTodoClip(text, max) {
 // half-open UTF-16 offsets into the raw line, without its line ending.
 
 const TASK_TODO_MAX_EXCERPT = 120;
-// Bob's own warning rows: an agent refusal, or a Gmail or Keep route warning.
-const TASK_TODO_WARNINGS = ["⚠️ AGENT:", "⚠️ **GMAIL ROUTE:**", "⚠️ **KEEP ROUTE:**"];
 const TASK_TODO_CLOSED = new Set(["x", "X", "-"]);
 
 // How a row's own text and the rows beneath it count. A live scope is its
@@ -223180,7 +223200,8 @@ function taskTodoRowScope(model, index, row, parentScope) {
     case "drawer":
       return TASK_TODO_DRAWER;
     case "note":
-      return TASK_TODO_WARNINGS.some((marker) => body.startsWith(marker))
+      // Warning text in a drawer or under another row is Bob's words too.
+      return taskAnatomyWarningKind(line) !== null
         ? TASK_TODO_DEAD
         : taskTodoBeneath(parentScope, "note");
     case "checklist": {
@@ -223190,7 +223211,8 @@ function taskTodoRowScope(model, index, row, parentScope) {
         : taskTodoBeneath(parentScope, "checklist");
     }
     default:
-      // Answers, managed links, wires, and logs, with everything under them.
+      // Answers, warnings, managed links, wires, and logs, with everything
+      // under them.
       return TASK_TODO_DEAD;
   }
 }
@@ -225304,12 +225326,12 @@ try {
 }
 // ---- src/264-plugin-task-anatomy-marks.js ----
 // --- Task anatomy marks: role attributes and slot glyphs -------------------
-// The taskAnatomyForest is the one row-role authority. The answer, managed log
-// headers and entries, managed links, SASE openers and Gmail wires wear a slot
-// glyph.
+// The taskAnatomyForest is the one row-role authority. The answer, Bob's
+// warnings, managed log headers and entries, managed links, SASE openers and
+// Gmail wires wear a slot glyph.
 // Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "link", "wire", "sase-block", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "warning", "link", "wire", "sase-block", "log-header", "log-entry"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -225376,9 +225398,10 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
   }),
   wire: /^✉\uFE0F?[ \t]+/u,
   answer: /^\u{1f170}\uFE0F?[ \t]*/u,
+  warning: /^⚠\uFE0F?[ \t]+/u,
 });
 // Rows no chip widget ever owns, so their emoji hides beside the line marks.
-const TASK_ANATOMY_PLAIN_EMOJI_ROLES = new Set(["answer", "log-header"]);
+const TASK_ANATOMY_PLAIN_EMOJI_ROLES = new Set(["answer", "warning", "log-header"]);
 const TASK_ANATOMY_READING_EMOJI_ATTR = "data-bob-anatomy-source-emoji";
 
 // Bare openers have no native list marker. Replace the opener (including
@@ -225405,7 +225428,7 @@ function taskAnatomyIdentityEmojiPattern(role, kind) {
 }
 
 // Source range (line-relative) of a row's leading identity emoji: after
-// the list marker for log headers and link lines, and at the start of the
+// the list marker for every row but one, and at the start of the
 // wikilink alias for a Gmail wire (`[[mail/…|✉️ …]]`).
 function taskAnatomyEmojiRange(line, role, kind) {
   try {
@@ -225625,7 +225648,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           }
         }
       };
-      // Line attributes, SASE openers, and answer and log-header emoji.
+      // Line attributes, SASE openers, and answer, warning and log-header emoji.
       const marks = Prec.highest(ViewPlugin.fromClass(
         makeClass((view, options) => plugin.buildTaskAnatomyDecorations(view, options)),
         { decorations: (value) => value.decorations },

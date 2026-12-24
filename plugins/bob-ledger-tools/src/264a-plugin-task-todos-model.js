@@ -9,8 +9,6 @@
 // half-open UTF-16 offsets into the raw line, without its line ending.
 
 const TASK_TODO_MAX_EXCERPT = 120;
-// Bob's own warning rows: an agent refusal, or a Gmail or Keep route warning.
-const TASK_TODO_WARNINGS = ["⚠️ AGENT:", "⚠️ **GMAIL ROUTE:**", "⚠️ **KEEP ROUTE:**"];
 const TASK_TODO_CLOSED = new Set(["x", "X", "-"]);
 
 // How a row's own text and the rows beneath it count. A live scope is its
@@ -55,7 +53,8 @@ function taskTodoRowScope(model, index, row, parentScope) {
     case "drawer":
       return TASK_TODO_DRAWER;
     case "note":
-      return TASK_TODO_WARNINGS.some((marker) => body.startsWith(marker))
+      // Warning text in a drawer or under another row is Bob's words too.
+      return taskAnatomyWarningKind(line) !== null
         ? TASK_TODO_DEAD
         : taskTodoBeneath(parentScope, "note");
     case "checklist": {
@@ -65,7 +64,8 @@ function taskTodoRowScope(model, index, row, parentScope) {
         : taskTodoBeneath(parentScope, "checklist");
     }
     default:
-      // Answers, managed links, wires, and logs, with everything under them.
+      // Answers, warnings, managed links, wires, and logs, with everything
+      // under them.
       return TASK_TODO_DEAD;
   }
 }

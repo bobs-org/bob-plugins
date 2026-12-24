@@ -304,6 +304,23 @@ function taskAnatomyCheckboxMarkWithoutFilter(line, globalFilter) {
   return parsed.mark;
 }
 
+// Bob's own warning rows (`task_warning_row::WarningKind`), each told by the
+// text it starts with. Only a direct child of a task is one; the same text
+// anywhere deeper is a note.
+const TASK_ANATOMY_WARNING_MARKERS = Object.freeze([
+  ["agent", "⚠️ AGENT:"],
+  ["gmail-route", "⚠️ **GMAIL ROUTE:**"],
+  ["keep-route", "⚠️ **KEEP ROUTE:**"],
+]);
+
+function taskAnatomyWarningKind(line) {
+  const item = taskReqListItem(line);
+  const found = item === null
+    ? null
+    : TASK_ANATOMY_WARNING_MARKERS.find(([, marker]) => item.body.startsWith(marker));
+  return found ? found[0] : null;
+}
+
 // `task_children::classify_task_child_with_filter_and_gmail_folder`.
 // The index already identified nested task boundaries.
 function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
@@ -330,6 +347,8 @@ function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
     const log = taskAnatomyManagedLogKind(text);
     if (log !== null) return { type: "managed-log", log };
     if (taskAnatomyAnswerRange(text)) return { type: "answer" };
+    const warning = taskAnatomyWarningKind(text);
+    if (warning !== null) return { type: "warning", warning };
     if (taskAnatomyIsGmailWireBullet(text, gmailFolder)) {
       return { type: "wire" };
     }
@@ -403,6 +422,7 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
     if (kind.type === "requirement") return make("req");
     if (kind.type === "drawer") return make("drawer");
     if (kind.type === "answer") return make("answer");
+    if (kind.type === "warning") return make("warning", kind.warning);
     if (kind.type === "wire") return make("wire");
     if (kind.type === "managed-link") {
       return make("link", kind.link, taskAnatomyLinkOrigin(kind.link));

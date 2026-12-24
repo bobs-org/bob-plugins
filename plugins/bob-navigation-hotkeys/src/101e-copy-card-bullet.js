@@ -174,7 +174,7 @@ function copyCardBulletIsNoteBullet(lines, line, contexts) {
       TASK_REQ_GLOBAL_FILTER,
       TASK_REQ_DEFAULT_GMAIL_FOLDER,
     );
-    if (["managed-link", "managed-log", "wire"].includes(kind.type)) {
+    if (["managed-link", "managed-log", "wire", "warning"].includes(kind.type)) {
       return false;
     }
     if (directChild === line) {

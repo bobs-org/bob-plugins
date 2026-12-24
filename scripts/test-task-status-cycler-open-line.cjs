@@ -645,6 +645,27 @@ test("the answer line is managed, and its details are the author's", () => {
   }
 });
 
+test("Bob's warning is managed, and the note beside it is not", () => {
+  for (const marker of ["⚠️ AGENT:", "⚠️ **GMAIL ROUTE:**", "⚠️ **KEEP ROUTE:**"]) {
+    const text = [
+      "- [ ] #task Mirror the links #agent",
+      `\t- ${marker} blocked · unblock it`,
+      "\t- a loose note",
+      `\t\t- ${marker} blocked · unblock it`,
+    ].join("\n");
+    assert.equal(openLineClassify(text, 1).kind, "managed", marker);
+    assert.deepEqual(openLineManagedRefuse(text, 1), { mode: "refuse", message: OPEN_LINE_MANAGED_NOTICE });
+    assert.equal(openLineClassify(text, 2).kind, "note", marker);
+    assert.equal(openLineClassify(text, 3).kind, "note", `${marker} below a note`);
+    for (const direction of ["below", "above"]) {
+      const plan = planOpenLine(text, 1, direction, TODAY);
+      const lines = apply(text, plan).split("\n");
+      assert.equal(plan.scaffold.kind, "note", direction);
+      assert.deepEqual(lines.slice(0, 4), text.split("\n"), `${direction}: the warning keeps its slot`);
+    }
+  }
+});
+
 test("creating a notes drawer before a work-log origin shifts origin by two", () => {
   const text = [
     "- [ ] #task Ship",

@@ -101,8 +101,9 @@ Two cases need care:
 
 ## The Answer Card {#answer-card}
 
-The Answer Card shows a question's answer and topic and files both with one Enter.
-Bob then writes the question's [record](https://bobs-org.github.io/questions/) and
+The Answer Card shows a question's answer and its
+[root](https://bobs-org.github.io/questions/#root), the area or project it belongs to, and
+files both with one Enter. Bob then writes the question's [record](https://bobs-org.github.io/questions/) and
 links it from the task. Until you confirm, nothing in the vault changes.
 
 Other plugins open it through
@@ -112,8 +113,8 @@ Other plugins open it through
 | --- | --- |
 | The answer, with who wrote it and when | Always. An answer you change is marked `edited by you` |
 | The answer's detail lines | When the task has some, or you add one. They go into the record's notes |
-| The topic, and the area it files under | Always. Bob suggests the topic |
-| **Covers**, one sentence about the topic | For a new topic |
+| **Root**, with `from the task` or `from the record` beside it when Bob chose it | Always |
+| Why the task has no root to use | Under an empty **Root**, until you pick one |
 | **Title** | When another note already has the record's filename |
 | The answers on the task and on the record | When the two differ. Pick one, or edit the box: the box holds the one that stays |
 
@@ -125,7 +126,7 @@ Other plugins open it through
 | `Shift+Enter` | Add a detail line |
 | `Backspace` in an empty detail line | Remove the line |
 | `Tab`, `Shift+Tab` | Move between fields |
-| `Up`, `Down`, `Ctrl+P`, `Ctrl+N` in Topic | Move through the topics |
+| `Up`, `Down`, `Ctrl+P`, `Ctrl+N` in Root | Move through the roots |
 | `[[` in the answer or a detail | Complete a link |
 | `Esc`, `Ctrl+[` | Close an open list first, then the card. The task stays open |
 | `q` outside a text field | The same as `Esc` |
@@ -133,11 +134,16 @@ Other plugins open it through
 An answered question opens with nothing left to fill in, so you read it and press
 `Enter`. The keypress that opened the card never files it, and neither does a held key.
 
-### A new topic {#answer-card-topic}
+### The root {#answer-card-root}
 
-Type a name that no topic has and choose `Create "…"`. The card asks for one sentence
-that says what the topic covers, and shows the area it files under. Case, emoji, and
-punctuation don't make a new topic: `gateway` finds `📎 Gateway`.
+Bob takes the root from the task, or from the record when the answer was filed before. To
+file under another one, type part of a title, a note's name, or an area's name, and take a
+row with `Enter` or `Tab`. The list holds every open area and root project, each project
+after its area. Case, emoji, and punctuation don't matter.
+
+A question in an inbox has no root to use. The card opens with **Root** empty, says why,
+and waits there once the question has an answer. It never creates a root: for a new one,
+make the area or project note first.
 
 ### When something goes wrong {#answer-card-errors}
 
@@ -147,7 +153,12 @@ punctuation don't make a new topic: `gateway` finds `📎 Gateway`.
   that needs a change. It comes back even when Bob refuses after the Took card.
 - **The answer on the task changed** while the card was open. The card loads the new
   answer and asks you to read it again.
-- **Bob is too old** to file answers. The card says so, and the task stays open.
+- **The question's root changed** while the card was open, because the task or its project
+  moved. The card shows the new root and asks you to check it.
+- **Bob is too old** to file answers, or files them by topic. The card says to update Bob,
+  and the task stays open.
+- **The question album still has topics.** Bob says so on the card, and files nothing until
+  the album has a `root` field.
 
 ## On mobile
 

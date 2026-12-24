@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Answer Card in a real Obsidian, over a scratch vault and a real bob
 // (docs/question-tasks.md, "The Answer Card"). Real keys go through the
-// debugger. `BOB_BIN` names a bob that has `bob questions file`.
+// debugger. `BOB_BIN` names a bob that files answers by root.
 //
 //   BOB_BIN=/path/to/bob xvfb-run -a node --experimental-websocket \
 //     scripts/obsidian-answer-card-e2e.cjs --out /tmp/answer-card-look
@@ -20,8 +20,9 @@ const CTRL = 2;
 const SHIFT = 8;
 const ANSWER = "Run the pair command on athena, then paste the code into settings.";
 const NOTE = "dev.md";
+const area = (title) => `---\ntype: "[[area]]"\nparent: "[[root]]"\n---\n# ${title}\n`;
 const DEV = [
-  "---", 'type: "[[area]]"', "---", "# Dev", "",
+  "---", 'type: "[[area]]"', 'parent: "[[root]]"', "---", "# Dev", "",
   "- [/] #task How do I pair the gateway with Obsidian? [type:: QUESTION] [created:: 2026-12-19] ^pair",
   `\t- 🅰️ **ANSWER:** *2026-12-21 19:30 · 🤖 athena.k3* — ${ANSWER}`,
   "\t\t- Pairing is per device.",
@@ -31,8 +32,15 @@ const DEV = [
   "- [ ] #task What is taken? [type:: QUESTION] ^taken",
   "",
 ].join("\n");
-const topic = (key, label, description, area) =>
-  `        ${key}:\n          label: ${label}\n          description: ${description}\n          rules:\n            set:\n              area: "[[${area}]]"\n`;
+const NOTES = {
+  "bob.md": '---\ntype: "[[project]]"\nparent: "[[dev]]"\n---\n# Bob\n',
+  "garden_plan.md": '---\ntype: "[[project]]"\nparent: "[[home]]"\n---\n# Garden\n',
+  "inbox.md": area("Inbox"),
+  "mac_inbox.md": `${area("Mac inbox").replace("[[root]]", "[[inbox]]")}
+- [ ] #task When was the boiler serviced? [type:: QUESTION] ^boiler
+\t- 🅰️ **ANSWER:** *2026-12-21 19:30 · 🤖 athena.k3* — In October 2025.
+`,
+};
 const ALBUM = `---
 parent: "[[root]]"
 type: "[[album]]"
@@ -43,21 +51,16 @@ record:
   label: Question
   dated_notes: true
   fields:
-    topic:
-      label: Topic
-      always_sets: [area]
-      values:
-${topic("house", "🏠 House", "Questions about the house, its repairs and its bills.", "home")}${topic("gateway", "📎 Gateway", "How devices reach Bob.", "dev")}      required: true
-    area:
-      label: Area
-      values: area
+    root:
+      label: Root
+      description: The area or root project this question belongs to.
+      values: root
       required: true
     ask:
       label: Ask
       required: true
     answer:
       label: Answer
-walk_by: topic
 index_facets:
   - answer
 ---
@@ -67,12 +70,19 @@ index_facets:
 > [!records] 0 questions
 `;
 
-// bob, unless a word in `mode` asks for a failure.
+// What a bob that files by topic says about a question with an answer.
+const TOPIC_FORM = JSON.stringify({
+  ok: true, schema_version: 1, dry_run: true, question: { locator: "dev.md#^pair", note: NOTE, title: "How do I pair?", answer: null },
+  form: { ready: true, missing: [], answer: null, difference: null, topic: null, topics: [], new_topic: { allowed: true }, record: {}, files: [] },
+});
+
+// bob, unless a word in `mode` asks for a failure or an older one.
 const SHIM = (bob, mode) => `#!/bin/sh
 case "$1 $(cat '${mode}') $*" in
   *" busy-writes "*" --dry-run "*) ;;
   "questions busy"*) echo '{"ok":false,"schema_version":1,"error":{"code":"lock_busy","message":"another bob command holds the vault lock; try again in a moment"}}'; exit 1 ;;
   "questions old"*) echo "error: unrecognized subcommand 'questions'" >&2; exit 2 ;;
+  "questions topics"*) echo '${TOPIC_FORM}'; exit 0 ;;
 esac
 exec '${bob}' "$@"
 `;
@@ -88,7 +98,7 @@ function fixture(dir, bob, { note, notes = {}, config: more = "", hotkeys = {}, 
   fs.mkdirSync(path.dirname(config), { recursive: true });
   fs.writeFileSync(config, `questions:\n  type: QUESTION\n  album: question\ntypes:\n  QUESTION: auto\nstats:\n  bob_path: ${shim}\n${more}`);
   shared.writeNote(vault, "root.md", '---\ntype: "[[root]]"\n---\n');
-  shared.writeNote(vault, "home.md", '---\ntype: "[[area]]"\n---\n# Home\n');
+  shared.writeNote(vault, "home.md", area("Home"));
   for (const [name, text] of Object.entries({ [NOTE]: note, ...notes })) shared.writeNote(vault, name, text);
   shared.writeNote(vault, "question.md", ALBUM);
   shared.writeNote(vault, "question/what_is_taken.md", "# Somebody else's note\n");
@@ -126,10 +136,10 @@ const LOOK = `(() => {
     kicker: text(".bob-answer-kicker"), title: text(".bob-answer-title"), author: text(".bob-answer-author"),
     fields: Object.fromEntries(labels.map((label) => [label.textContent, document.getElementById(label.htmlFor).value])),
     details: Array.from(card.querySelectorAll(".bob-answer-detail textarea"), (el) => el.value),
-    held: text(".bob-answer-held"), area: text(".bob-answer-area"), update: text(".bob-answer-update"),
+    held: text(".bob-answer-held"), source: text(".bob-answer-source"), problem: text(".bob-answer-problem"), update: text(".bob-answer-update"),
     choices: Array.from(card.querySelectorAll(".bob-answer-choice"), (el) => [el.textContent, el.getAttribute("aria-pressed")]),
-    topics: Array.from(card.querySelectorAll(".bob-answer-topic")).filter(shown).map((el) =>
-      (el.classList.contains("is-selected") ? "> " : "") + (el.querySelector(".bob-answer-topic-name") || el).textContent),
+    roots: Array.from(card.querySelectorAll(".bob-answer-root")).filter(shown).map((el) =>
+      (el.classList.contains("is-selected") ? "> " : "") + (Array.from(el.children, (part) => part.textContent).join(" | ") || el.textContent)),
     message: text(".bob-answer-message"),
     focus: at.getAttribute("aria-label") || (at.labels && at.labels[0] ? at.labels[0].textContent : at.querySelector?.(".bob-answer-button-text")?.textContent || at.className),
   };
@@ -174,6 +184,12 @@ const AUDIT = `(() => {
     const [a, b] = [light(over(rgba(getComputedStyle(el).color), under)), light(under)].sort((x, y) => y - x);
     const ratio = (a + 0.05) / (b + 0.05);
     if (ratio < 4.5) problems.push(el.className + " contrast " + ratio.toFixed(2));
+  }
+  // The boxes end where the answer's does, unless something stands beside them.
+  const right = (el) => el.getBoundingClientRect().right;
+  const answer = card.querySelector("textarea");
+  for (const el of card.querySelectorAll(".bob-answer-cell.is-wide input, .bob-answer-roots")) {
+    if (el.getClientRects().length && Math.abs(right(el) - right(answer)) > 1) problems.push("ends early: " + el.className);
   }
   if (frame.top < 0 || frame.bottom > innerHeight) problems.push("taller than the window");
   return problems;
@@ -231,10 +247,10 @@ async function scenarios(client, { vault, read, setMode }) {
   let card = await open("dev:pair", { openingKeys: ["Control", "Enter"] });
   assert.equal(card.kicker, "QUESTION · dev.md");
   assert.equal(card.title, "How do I pair the gateway with Obsidian?");
-  assert.deepEqual(card.fields, { Answer: ANSWER, Topic: "📎 Gateway" });
+  assert.deepEqual(card.fields, { Answer: ANSWER, Root: "Dev" });
   assert.equal(card.author, "🤖 athena.k3 · 2026-12-21 19:30");
   assert.equal(card.held, "+ 2 details go into the record's notesPairing is per device.Even phones.");
-  assert.equal(card.area, "files under dev");
+  assert.equal(card.source, "from the task");
   assert.equal(card.focus, "answer and close");
   await shoot("answered");
   await press("Enter", CTRL, true);
@@ -246,7 +262,7 @@ async function scenarios(client, { vault, read, setMode }) {
   let filed = await file();
   assert.equal(filed.action, "filed", JSON.stringify(filed));
   assert.match(read(NOTE), /- \[\/\] #task How do I pair .*\^pair\n\t- 🅰️ .*\[\[question\/how_do_i_pair_the_gateway_with_obsidian\|❓ record\]\]/);
-  assert.match(read("question/how_do_i_pair_the_gateway_with_obsidian.md"), /topic: gateway[\s\S]*Answers \[\[dev#\^pair\]\]/);
+  assert.match(read("question/how_do_i_pair_the_gateway_with_obsidian.md"), /root: "\[\[dev\]\]"[\s\S]*Answers \[\[dev#\^pair\]\]/);
   pass("an agent's answer closes on one Enter and files one record");
 
   // Empty: the caret waits in the answer, and what was typed comes back.
@@ -275,27 +291,51 @@ async function scenarios(client, { vault, read, setMode }) {
   assert.match(read("question/which_port_does_it_use.md"), /answer: "Port 8080, on the tailnet\."[\s\S]*Never on the open internet\./);
   pass("an empty question takes an answer and a detail, and a cancelled card keeps both");
 
-  // New topic, by keyboard alone.
+  // Another root, by keyboard alone.
   await open("dev:phones");
   await type("Over the tailnet.");
   await press("Tab");
   await press("ArrowDown");
-  card = await look("the topics", ({ topics }) => topics.length === 2);
-  await shoot("topics");
+  card = await look("the roots", ({ roots }) => roots.length > 1);
+  assert.deepEqual(card.roots, ["> Dev", "Bob | Dev", "Home", "Garden | Home · garden_plan"]);
+  await shoot("roots");
   await type("Phones");
-  card = await look("the offer", ({ topics }) => topics.length === 1);
-  assert.deepEqual(card.topics, ['> Create "Phones"']);
+  await look("no such root", ({ roots }) => roots[0] === "No open area or root project has this name.");
+  await shoot("no-such-root");
+  await client.evaluate("document.activeElement.select()");
+  await type("bob");
+  await look("the match", ({ roots }) => roots.length === 1 && roots[0] === "> Bob | Dev");
   await press("Enter");
-  card = await look("the sentence", ({ focus }) => focus === "Covers");
-  assert.equal(card.area, "new, files under dev");
-  await type("Getting Bob to work on a phone.");
-  await shoot("new-topic");
+  card = await look("the pick", ({ fields, roots }) => fields.Root === "Bob" && !roots.length);
+  assert.equal(card.source, "");
+  await shoot("changed-root");
   await press("Enter");
   await closed();
   filed = await file();
   assert.equal(filed.action, "filed", JSON.stringify(filed));
-  assert.match(read("question.md"), /phones:\n\s+label: Phones\n\s+description: Getting Bob to work on a phone\.\n\s+rules:\n\s+set:\n\s+area: "\[\[dev\]\]"/);
-  pass("a new topic is created with its sentence and its area");
+  assert.match(read("question/how_do_phones_connect.md"), /root: "\[\[bob\]\]"/);
+  assert.equal(read("question.md").match(/^    root:$/gm).length, 1, "the album's fields are as they were");
+  pass("another root is picked by keyboard and stored");
+
+  // In an inbox no root can be used: the card says why and waits there.
+  card = await open("mac_inbox:boiler");
+  assert.deepEqual(card.fields, { Answer: "In October 2025.", Root: "" });
+  assert.equal(card.focus, "Root");
+  assert.equal(card.problem, "mac_inbox is an inbox note — pick an area or a root project.");
+  assert.deepEqual(card.roots, ["Dev", "Bob | Dev", "Home", "Garden | Home · garden_plan"]);
+  await shoot("inbox");
+  await press("Enter");
+  await look("the prompt", ({ message }) => message === "Pick the area or project this question belongs to.");
+  await shoot("inbox-prompt");
+  await type("home");
+  await press("Enter");
+  await look("the pick", ({ fields, problem }) => fields.Root === "Home" && !problem);
+  await press("Enter");
+  await closed();
+  filed = await file();
+  assert.equal(filed.action, "filed", JSON.stringify(filed));
+  assert.match(read("question/when_was_the_boiler_serviced.md"), /root: "\[\[home\]\]"/);
+  pass("an inbox question says why it has no root and takes one");
 
   // Taken title.
   card = await open("dev:taken");
@@ -323,6 +363,7 @@ async function scenarios(client, { vault, read, setMode }) {
   assert.equal(card.fields.Answer, "Use the new pairing screen in settings.");
   assert.deepEqual(card.choices.map(([, pressed]) => pressed), ["true", "false"]);
   assert.equal(card.update, `Updates its record, ${record}`);
+  assert.deepEqual([card.fields.Root, card.source], ["Dev", "from the record"]);
   await shoot("difference");
   await press("Enter");
   await closed();
@@ -360,11 +401,16 @@ async function scenarios(client, { vault, read, setMode }) {
   await shoot("refused");
   await press("Escape");
   await closed();
-  setMode("old");
-  card = await open("dev:pair", { title: "How do I pair the gateway with Obsidian?", note: NOTE });
-  assert.match(card.message, /^This bob can't file answers yet\./);
-  await press("q");
-  assert.equal((await closed()).error.code, "unsupported");
+  for (const mode of ["old", "topics"]) {
+    const note = read(NOTE);
+    setMode(mode);
+    card = await open("dev:pair", { title: "How do I pair the gateway with Obsidian?", note: NOTE });
+    assert.equal(card.message, "This bob is too old to file answers. Update bob, then close the question again.", mode);
+    if (mode === "topics") await shoot("old-bob");
+    await press("q");
+    assert.equal((await closed()).error.code, "unsupported", mode);
+    assert.equal(read(NOTE), note, `${mode}: the task stays open`);
+  }
   setMode("real");
   pass("a failing or old bob says why, and no typed text is lost");
 
@@ -457,7 +503,7 @@ function main(suite) {
 
 if (require.main === module) {
   main({
-    prefix: "bob-answer-card-e2e-", note: DEV, plugins: ["bob-ledger-tools", "bob-navigation-hotkeys"],
+    prefix: "bob-answer-card-e2e-", note: DEV, notes: NOTES, plugins: ["bob-ledger-tools", "bob-navigation-hotkeys"],
     ready: ANSWERS_READY, scenarios,
   });
 }

@@ -160327,11 +160327,14 @@ class BobLedgerToolsTookCardMixin {
 // What the Answer Card knows without a DOM: how to ask bob for the form of
 // one question, how to read the reply, and what to say. `bob questions file
 // -d` owns every fact on the card (bob-cli `docs/questions.md`, "The form").
+//
+// The marker below tells `scripts/dev/bob-host-currency` (bob-cli) that a vault
+// has the card that files by root: bob-question-root-v1
 
 const ANSWER_CARD_LABEL = "bob questions file";
 const ANSWER_CARD_NO_DIGEST = "none";
 const ANSWER_CARD_UNSUPPORTED =
-  "This bob can't file answers yet. Update bob, then close the question again.";
+  "This bob is too old to file answers. Update bob, then close the question again.";
 
 // The argv of one call. `request` is what the card holds; an empty value is
 // left out, so bob reports it as missing instead of refusing it. Every value
@@ -160346,16 +160349,15 @@ function answerCardArgs(request, dryRun) {
   add("expect", request.expect);
   add("answer", request.answer);
   for (const detail of request.details || []) add("note", detail);
-  add("topic", request.topic);
-  add("topic-description", request.topicDescription);
+  add("root", request.root);
   add("title", request.title);
   args.push("--", request.locator);
   return args;
 }
 
 // bob's reply as `{ ok, report }` or `{ ok: false, code, message }`, for
-// `bobSpawnJson`. An older bob has no `questions file` and prints clap's
-// usage error instead of JSON.
+// `bobSpawnJson`. A bob without `questions file` prints clap's usage error
+// instead of JSON. One that still files by topic sends a form without `roots`.
 function answerCardDecode(stdout, stderr) {
   let report = null;
   try {
@@ -160374,6 +160376,9 @@ function answerCardDecode(stdout, stderr) {
       message: answerCardSentence(error.message) || "bob could not read this question.",
     };
   }
+  if (report.form && !Array.isArray(report.form.roots)) {
+    return { ok: false, code: "unsupported", message: ANSWER_CARD_UNSUPPORTED };
+  }
   if (!answerCardReportIsWhole(report)) {
     return { ok: false, code: "bad-shape", message: "bob returned a form this card can't read. Update Bob Ledger Tools." };
   }
@@ -160384,16 +160389,16 @@ function answerCardReportIsWhole(report) {
   const { question, form } = report;
   return Boolean(
     question && typeof question.locator === "string" &&
-    form && Array.isArray(form.missing) && Array.isArray(form.topics) &&
-    form.record && form.new_topic,
+    form && Array.isArray(form.missing) && Array.isArray(form.roots) && form.record,
   );
 }
 
-// bob's refusals start in lower case and carry no full stop.
+// bob's refusals start in lower case and carry no full stop. A note's name at
+// the start, like `mac_inbox`, keeps its spelling.
 function answerCardSentence(message) {
   const text = String(message || "").trim();
   if (!text) return "";
-  const sentence = text[0].toUpperCase() + text.slice(1);
+  const sentence = /^[a-z]+(?![\w./-])/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
   return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
@@ -160402,9 +160407,8 @@ function answerCardDigest(report) {
   return (answer && answer.digest) || ANSWER_CARD_NO_DIGEST;
 }
 
-// The same key bob gives a topic's name: case, emoji and punctuation do not
-// make two topics.
-function answerCardTopicKey(name) {
+// Case, accents and punctuation never tell two roots apart.
+function answerCardRootKey(name) {
   return String(name || "")
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
@@ -160413,51 +160417,58 @@ function answerCardTopicKey(name) {
     .trim();
 }
 
-function answerCardFindTopic(topics, name) {
-  const wanted = answerCardTopicKey(name);
+// `areas/dev.md` is `dev`, the name `- root:: dev` uses in a capture.
+function answerCardRootNote(root) {
+  return String(root.note || "").split("/").pop().replace(/\.md$/, "");
+}
+
+// What the field can hold, in bob's root order. The form's own root comes
+// first when bob doesn't offer it, as for a closed project, so it can be
+// picked again.
+function answerCardRoots(form) {
+  const { root, roots } = form;
+  return !root || roots.some(({ link }) => link === root.link) ? roots : [root, ...roots];
+}
+
+// The root that `name` names, by its note or its title. A title that two roots
+// share names neither.
+function answerCardFindRoot(roots, name) {
+  const wanted = answerCardRootKey(name);
   if (!wanted) return null;
-  return topics.find((topic) => answerCardTopicKey(topic.key) === wanted) ||
-    topics.find((topic) => answerCardTopicKey(topic.label) === wanted) || null;
+  const byNote = roots.filter((root) => answerCardRootKey(answerCardRootNote(root)) === wanted);
+  const found = byNote.length ? byNote : roots.filter((root) => answerCardRootKey(root.title) === wanted);
+  return found.length === 1 ? found[0] : null;
 }
 
-function answerCardAreaName(area) {
-  const link = /^\[\[([^\]|]+)/.exec((area && area.link) || "");
-  return link ? link[1] : (area && area.title) || "";
+// The rows under the field for what was typed: roots of that name, then the
+// other projects of an area of that name.
+function answerCardRootRows(form, query) {
+  const wanted = answerCardRootKey(query);
+  const has = (...names) => names.some((name) => answerCardRootKey(name).includes(wanted));
+  const roots = answerCardRoots(form);
+  const named = roots.filter((root) => has(root.title, answerCardRootNote(root)));
+  return [...named, ...roots.filter((root) => !named.includes(root) && has(root.area))];
 }
 
-// The rows under the topic field for what was typed: matching topics in bob's
-// order, name matches before description matches, then the offer to create
-// the typed name. A topic of that name leaves nothing to create.
-function answerCardTopicRows(form, query) {
-  const typed = String(query || "").trim();
-  const wanted = answerCardTopicKey(typed);
-  const byName = [];
-  const byDescription = [];
-  for (const topic of form.topics) {
-    const row = { kind: "topic", topic };
-    if (!wanted || `${answerCardTopicKey(topic.key)} ${answerCardTopicKey(topic.label)}`.includes(wanted)) {
-      byName.push(row);
-    } else if (answerCardTopicKey(topic.description).includes(wanted)) {
-      byDescription.push(row);
-    }
-  }
-  const rows = [...byName, ...byDescription];
-  if (!wanted || answerCardFindTopic(form.topics, typed)) return rows;
-  const { allowed, area, reason } = form.new_topic;
-  rows.push(allowed
-    ? { kind: "create", label: typed, area: answerCardAreaName(area) }
-    : { kind: "refused", reason: answerCardSentence(`you can't create a topic here: ${reason || "this question can't"}`) });
-  return rows;
-}
-
-// The row to highlight for what was typed: the topic of exactly that name,
+// The row to highlight for what was typed: the root of exactly that name,
 // else the first one. Nothing typed highlights nothing (-1), so a bare Enter
-// never picks a topic by accident.
-function answerCardTopicPreferred(rows, query) {
-  if (!answerCardTopicKey(query)) return -1;
-  const exact = answerCardFindTopic(rows.filter((row) => row.kind === "topic").map((row) => row.topic), query);
-  return rows.findIndex((row) => row.kind !== "refused" && (!exact || row.topic === exact));
+// never picks a root by accident.
+function answerCardRootPreferred(rows, query) {
+  if (!answerCardRootKey(query)) return -1;
+  return Math.max(rows.indexOf(answerCardFindRoot(rows, query)), rows.length ? 0 : -1);
 }
+
+// What tells a root from its neighbours: the area above a project, and the
+// note's name where the title doesn't give it away.
+function answerCardRootAside(root) {
+  const note = answerCardRootNote(root);
+  return [
+    root.kind === "project" && root.area,
+    answerCardRootKey(note) !== answerCardRootKey(root.title) && note,
+  ].filter(Boolean).join(" · ");
+}
+
+const ANSWER_CARD_ROOT_SOURCES = Object.freeze({ task: "from the task", record: "from the record" });
 
 // Who wrote the answer on show, and when: the time alone for today.
 function answerCardAuthor(answer, today) {
@@ -160480,25 +160491,25 @@ function answerCardDetailsLine(count) {
 // Which field a missing part or a refusal belongs to.
 const ANSWER_CARD_FIELD_OF = Object.freeze({
   answer: "answer",
-  topic: "topic",
-  topic_description: "description",
+  root: "root",
   title: "title",
   invalid_answer: "answer",
-  invalid_topic: "topic",
-  no_new_topic: "topic",
+  record_root_inbox_forbidden: "root",
+  record_root_invalid: "root",
+  record_root_missing: "root",
+  record_root_not_root: "root",
   invalid_title: "title",
   title_taken: "title",
 });
 
 const ANSWER_CARD_NEEDS = Object.freeze({
   answer: "Write an answer in one line.",
-  topic: "Pick a topic, or type a new one.",
-  description: "Say in one sentence what this topic covers.",
+  root: "Pick the area or project this question belongs to.",
   title: "Give the record a title of its own.",
 });
 // ---- src/249zj-plugin-answer-card-modal.js ----
 // --- Answer Card: the dialog ------------------------------------------------
-// Confirms a question's answer and topic before the question closes. It shows
+// Confirms a question's answer and root before the question closes. It shows
 // bob's form, collects what is missing, and settles with a filing that the
 // caller hands back to bob. It never touches a vault file itself. The parts
 // that paint are in `249zk-plugin-answer-card-view.js`.
@@ -160548,8 +160559,8 @@ class AnswerCardModal extends answerCardModalBase() {
     this.loading = this.load();
   }
 
-  // The first form, and every form after the answer changed on the task.
-  async load() {
+  // The first form, and every form after something on it changed in the vault.
+  async load(changed = "") {
     this.setBusy(true);
     const reply = await this.ask({ locator: this.locator });
     if (this.settled) return;
@@ -160561,10 +160572,10 @@ class AnswerCardModal extends answerCardModalBase() {
       this.confirmButton.focus();
       return;
     }
-    const first = !this.report;
+    const message = this.report ? changed : this.openingError;
     this.failure = null;
     this.adopt(reply.report);
-    this.say(first ? this.openingError : "The answer on the task just changed. Read it again.");
+    this.say(message);
     const need = this.need();
     if (need) this.focusField(need);
     else this.confirmButton.focus();
@@ -160578,35 +160589,32 @@ class AnswerCardModal extends answerCardModalBase() {
     this.report = report;
     this.checked = null;
     this.loadedAnswer = (form.answer && form.answer.text) || "";
-    const suggested = form.topic || form.topics.find((topic) => topic.default) || null;
-    this.loadedTopic = suggested ? { key: suggested.key, query: suggested.label } : { key: null, query: "" };
+    this.loadedRoot = answerCardRootChoice(form.root);
     this.values = {
       answer: this.loadedAnswer,
       details: [],
-      topic: { ...this.loadedTopic, create: false },
-      description: "",
+      root: this.loadedRoot,
       title: "",
     };
     this.answerMoved = false;
     if (draft) this.restore(draft);
     this.titleTakenBy = form.record.taken_by;
-    this.topicSettled = this.values.topic;
+    this.rootSettled = this.values.root;
     this.paintForm();
   }
 
   // Only what differs from bob's form is a draft.
   draft() {
-    const { answer, details, topic, description, title } = this.values;
+    const { answer, details, root, title } = this.values;
     const typed = details.filter((detail) => detail.trim());
     const draft = {
       digest: answerCardDigest(this.report),
       answer: answer === this.loadedAnswer ? null : answer,
       details: typed,
-      topic: topic.key === this.loadedTopic.key && topic.query === this.loadedTopic.query ? null : topic,
-      description,
+      root: root.link === this.loadedRoot.link && root.query === this.loadedRoot.query ? null : root,
       title,
     };
-    const empty = draft.answer === null && !typed.length && !draft.topic && !description && !title;
+    const empty = draft.answer === null && !typed.length && !draft.root && !title;
     return empty ? null : draft;
   }
 
@@ -160617,33 +160625,32 @@ class AnswerCardModal extends answerCardModalBase() {
       this.answerMoved = Boolean(this.loadedAnswer) && draft.digest !== answerCardDigest(this.report);
     }
     values.details = draft.details.slice();
-    values.description = draft.description;
     values.title = draft.title;
-    if (draft.topic) {
-      // The topic may have been created, or removed, since.
-      const topic = answerCardFindTopic(this.report.form.topics, draft.topic.key || draft.topic.query);
-      const create = !topic && draft.topic.create && this.report.form.new_topic.allowed;
-      values.topic = { key: topic ? topic.key : null, query: topic ? topic.label : draft.topic.query, create };
+    if (draft.root) {
+      // A root that is closed or gone by now stays as text, for another pick.
+      const { link, query } = draft.root;
+      const root = answerCardRoots(this.report.form).find((item) => item.link === link);
+      values.root = root ? answerCardRootChoice(root) : { link: null, query };
     }
   }
 
   // ------------------------------------------------------------------ bob
 
   request() {
-    const { answer, details, topic, description, title } = this.values;
+    const { answer, details, root, title } = this.values;
     const { form } = this.report;
     const text = answer.trim();
     // An answer that stays on the task keeps its time and its author. When
     // the task and the record differ, bob wants to be told which one stays.
     const stays = text === this.loadedAnswer.trim() && !form.difference;
-    const sameTopic = form.topic && form.topic.key === topic.key;
     return {
       locator: this.report.question.locator,
       expect: answerCardDigest(this.report),
       answer: stays ? "" : text,
       details: details.map((detail) => detail.trim()).filter(Boolean),
-      topic: topic.create ? topic.query.trim() : sameTopic ? "" : topic.key || "",
-      topicDescription: topic.create ? description.trim() : "",
+      // bob keeps a stored root that it would refuse from a caller, so the
+      // root it chose itself is never sent back.
+      root: root.link === form.root?.link ? "" : root.link || "",
       title: this.asksTitle() ? title.trim() : "",
     };
   }
@@ -160655,10 +160662,9 @@ class AnswerCardModal extends answerCardModalBase() {
   // The first field with nothing in it. bob is not asked: leaving out a
   // cleared answer would make it file the one on the task.
   need() {
-    const { answer, topic, description, title } = this.values;
+    const { answer, root, title } = this.values;
     if (!answer.trim()) return "answer";
-    if (!topic.key && !topic.create) return "topic";
-    if (topic.create && !description.trim()) return "description";
+    if (!root.link) return "root";
     return this.asksTitle() && !title.trim() ? "title" : null;
   }
 
@@ -160701,13 +160707,21 @@ class AnswerCardModal extends answerCardModalBase() {
     if (JSON.stringify(this.request()) !== key) return;
     if (!reply.ok) {
       if (reply.code === "digest_mismatch") {
-        this.loading = this.load();
+        this.loading = this.load("The answer on the task just changed. Read it again.");
         return;
       }
-      this.refuse(ANSWER_CARD_FIELD_OF[reply.code], reply.message);
+      const field = ANSWER_CARD_FIELD_OF[reply.code];
+      // A root bob offered and now refuses was moved or closed since.
+      if (field === "root") this.loading = this.load(reply.message);
+      else this.refuse(field, reply.message);
       return;
     }
     const { form, question } = reply.report;
+    if (!request.root && form.root?.link !== this.loadedRoot.link) {
+      // The task or its project moved, and the card still names the old root.
+      this.loading = this.load("The question's root just changed. Check it again.");
+      return;
+    }
     if (!form.ready) {
       const field = ANSWER_CARD_FIELD_OF[form.missing[0]];
       this.titleTakenBy = form.record.taken_by;
@@ -160768,7 +160782,7 @@ class AnswerCardModal extends answerCardModalBase() {
       this.tab(event.shiftKey ? -1 : 1, field, event.target);
       return true;
     }
-    if (field === "topic") return this.topicKey(event);
+    if (field === "root") return this.rootKey(event);
     if (field === "detail" && key === "Backspace" && !event.repeat) return this.dropDetail(event.target);
     return false;
   }
@@ -160778,29 +160792,29 @@ class AnswerCardModal extends answerCardModalBase() {
       if (this.report) this.addDetail();
       return;
     }
-    if (field === "topic" && this.takeTopicRow()) return;
+    if (field === "root" && this.takeRootRow()) return;
     const action = this.actions.get(event.target);
     if (action) action();
     else void this.advance();
   }
 
-  // One layer at a time: the link list, the topic list, then the card.
+  // One layer at a time: the link list, the root list, then the card.
   backOut(event) {
     for (const handle of this.proseHandles.values()) {
       if (handle.backOut?.(event) === true) return;
     }
-    if (this.topicList && this.topicList.asked) {
-      this.setTopic(this.topicSettled);
+    if (this.rootList && this.rootList.asked) {
+      this.setRoot(this.rootSettled);
       return;
     }
     this.close();
   }
 
   tab(step, field, target) {
-    if (field === "topic") {
-      // Tab takes the highlighted row for text that names no topic yet.
-      if (this.topicList && this.values.topic.query.trim()) this.takeTopicRow();
-      this.closeTopicList();
+    if (field === "root") {
+      // Tab takes the highlighted row for text that names no root yet.
+      if (this.rootList && this.values.root.query.trim()) this.takeRootRow();
+      this.closeRootList();
     }
     const stops = this.stops();
     if (!stops.length) return;
@@ -160829,6 +160843,11 @@ class AnswerCardModal extends answerCardModalBase() {
   }
 }
 
+// What the root field holds. `link` is null while its text names no root.
+function answerCardRootChoice(root) {
+  return root ? { link: root.link, query: root.title } : { link: null, query: "" };
+}
+
 function answerCardKeyName(key) {
   const name = String(key || "").toLowerCase();
   return name === "ctrl" ? "control" : name;
@@ -160852,7 +160871,6 @@ Object.assign(AnswerCardModal.prototype, {
     this.id = id;
     this.actions = new Map();
     this.fields = new Map();
-    this.lines = new Map();
     contentEl.empty();
     modalEl.addClass("bob-answer-modal");
     contentEl.addClass("bob-answer-card");
@@ -160869,9 +160887,8 @@ Object.assign(AnswerCardModal.prototype, {
     this.formEl = contentEl.createDiv({ cls: "bob-answer-form" });
     this.formEl.hidden = true;
     this.buildAnswer(this.formEl);
-    this.buildTopic(this.formEl);
-    this.buildLine(this.formEl, "description", "Covers", "One sentence: what belongs in this topic");
-    this.buildLine(this.formEl, "title", "Title", "");
+    this.buildRoot(this.formEl);
+    this.buildTitle(this.formEl);
     this.updateEl = this.formEl.createDiv({ cls: "bob-answer-hint bob-answer-update" });
 
     this.messageEl = contentEl.createDiv({
@@ -160909,15 +160926,20 @@ Object.assign(AnswerCardModal.prototype, {
   say(message, field = null) {
     this.messageEl.setText(message || "");
     this.messageEl.hidden = !message;
+    this.messageField = message ? field : null;
+    this.describeFields();
+  },
+
+  // Without a message of its own, the root field is described by the line
+  // that says why bob found no root.
+  describeFields() {
     for (const [name, el] of this.fields) {
-      const about = Boolean(message) && name === field;
-      if (about) {
-        el.setAttribute("aria-invalid", "true");
-        el.setAttribute("aria-describedby", `${this.id}-message`);
-      } else {
-        el.removeAttribute("aria-invalid");
-        el.removeAttribute("aria-describedby");
-      }
+      const about = name === this.messageField;
+      const line = about ? "message" : name === "root" && !this.problemEl.hidden ? "problem" : null;
+      if (about) el.setAttribute("aria-invalid", "true");
+      else el.removeAttribute("aria-invalid");
+      if (line) el.setAttribute("aria-describedby", `${this.id}-${line}`);
+      else el.removeAttribute("aria-describedby");
     }
   },
 
@@ -160932,8 +160954,7 @@ Object.assign(AnswerCardModal.prototype, {
     this.buildChoices();
     this.paintAnswerFacts();
     this.paintHeldDetails();
-    this.setTopic(this.values.topic);
-    this.setFieldText("description", this.values.description);
+    this.setRoot(this.values.root);
     this.setFieldText("title", this.values.title);
     this.fields.get("title").setAttribute("placeholder", form.record.title);
     this.paintTitle();
@@ -160988,16 +161009,15 @@ Object.assign(AnswerCardModal.prototype, {
     el.focus();
     if (el.tagName === "INPUT") el.select?.();
     else if (el.tagName === "TEXTAREA") el.setSelectionRange?.(el.value.length, el.value.length);
-    // A topic still to pick shows what there is to pick from.
-    if (el === this.fields.get("topic") && !this.values.topic.key && !this.values.topic.create) this.openTopicList(false);
+    // A root still to pick shows what there is to pick from.
+    if (el === this.fields.get("root") && !this.values.root.link) this.openRootList(false);
   },
 
   // Where Tab goes, in reading order.
   stops() {
     const named = (name) => this.fields.get(name);
-    const line = (name) => (this.lines.get(name).hidden ? [] : [named(name)]);
     const form = this.report
-      ? [named("answer"), ...this.choiceButtons, ...this.detailInputs, named("topic"), ...line("description"), ...line("title")]
+      ? [named("answer"), ...this.choiceButtons, ...this.detailInputs, named("root"), ...(this.titleRow.hidden ? [] : [named("title")])]
       : [];
     return [...form, this.keepButton, this.confirmButton];
   },
@@ -161156,166 +161176,161 @@ Object.assign(AnswerCardModal.prototype, {
     }
   },
 
-  // --------------------------------------------------------------- topic
+  // ---------------------------------------------------------------- root
 
-  buildTopic(form) {
+  buildRoot(form) {
     const row = form.createDiv({ cls: "bob-answer-row" });
-    this.buildLabel(row, "topic", "Topic");
-    const cell = row.createDiv({ cls: "bob-answer-cell" });
-    // bob-text: literal topic picker filter
+    this.buildLabel(row, "root", "Root");
+    const cell = this.rootCell = row.createDiv({ cls: "bob-answer-cell" });
+    // bob-text: literal root picker filter
     const input = cell.createEl("input", {
       cls: "bob-answer-input",
       attr: {
-        type: "text", role: "combobox", placeholder: "Pick a topic, or type a new one", autocomplete: "off",
-        spellcheck: "false", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${this.id}-topics`,
+        type: "text", role: "combobox", placeholder: "Pick an area or a project", autocomplete: "off",
+        spellcheck: "false", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${this.id}-roots`,
       },
     });
-    this.field("topic", input, (query) => {
-      this.values.topic = { key: null, query, create: false };
-      this.paintTopicFacts();
-      this.openTopicList(true);
+    this.field("root", input, (query) => {
+      this.values.root = { link: null, query };
+      this.paintRootFacts();
+      this.openRootList(true);
     });
-    input.addEventListener("blur", () => this.leaveTopic());
-    input.addEventListener("click", () => this.openTopicList(true));
-    this.areaEl = row.createDiv({ cls: "bob-answer-hint bob-answer-area" });
-    this.topicListEl = row.createDiv({
-      cls: "bob-answer-topics", attr: { id: `${this.id}-topics`, role: "listbox", "aria-label": "Topics" },
+    input.addEventListener("blur", () => this.leaveRoot());
+    input.addEventListener("click", () => this.openRootList(true));
+    this.sourceEl = row.createDiv({ cls: "bob-answer-hint bob-answer-source" });
+    this.problemEl = row.createDiv({ cls: "bob-answer-hint bob-answer-problem", attr: { id: `${this.id}-problem` } });
+    this.problemEl.hidden = true;
+    this.rootListEl = row.createDiv({
+      cls: "bob-answer-roots", attr: { id: `${this.id}-roots`, role: "listbox", "aria-label": "Roots" },
     });
-    this.topicListEl.hidden = true;
+    this.rootListEl.hidden = true;
     // A click on a row must not take the focus, and so the list, away.
-    this.topicListEl.addEventListener("mousedown", (event) => event.preventDefault());
+    this.rootListEl.addEventListener("mousedown", (event) => event.preventDefault());
   },
 
   // A choice that is final until the field is edited again.
-  setTopic(topic) {
-    this.values.topic = topic;
-    this.topicSettled = topic;
-    this.setFieldText("topic", topic.query);
-    this.closeTopicList();
-    this.paintTopicFacts();
+  setRoot(root) {
+    this.values.root = root;
+    this.rootSettled = root;
+    this.setFieldText("root", root.query);
+    this.closeRootList();
+    this.paintRootFacts();
   },
 
-  paintTopicFacts() {
-    const { topic } = this.values;
-    const { topics, new_topic: fresh } = this.report.form;
-    const chosen = topics.find((item) => item.key === topic.key);
-    const area = answerCardAreaName(chosen ? chosen.area : topic.create ? fresh.area : null);
-    this.areaEl.setText(area ? `${topic.create ? "new, " : ""}files under ${area}` : "");
-    this.lines.get("description").hidden = !topic.create;
+  // Where bob found the root on show, or why it found none.
+  paintRootFacts() {
+    const { root } = this.values;
+    const { root: own, root_problem: problem } = this.report.form;
+    const source = (own && own.link === root.link && ANSWER_CARD_ROOT_SOURCES[own.source]) || "";
+    this.sourceEl.setText(source);
+    this.rootCell.classList.toggle("is-wide", !source);
+    this.problemEl.setText(answerCardSentence(problem));
+    this.problemEl.hidden = !problem || Boolean(root.link);
+    this.describeFields();
   },
 
   // `asked` is true once the list was opened by typing, a click or an arrow:
   // then Esc closes the list first.
-  openTopicList(asked) {
-    const { topic } = this.values;
-    const whole = topic.key || topic.create;
-    const rows = answerCardTopicRows(this.report.form, whole ? "" : topic.query);
-    const chosen = rows.findIndex((row) => row.kind === "topic" && row.topic.key === topic.key);
-    this.topicList = { rows, asked, at: chosen >= 0 ? chosen : answerCardTopicPreferred(rows, topic.query) };
-    this.topicListEl.hidden = !rows.length;
-    this.fields.get("topic").setAttribute("aria-expanded", String(rows.length > 0));
-    this.paintTopicList();
+  openRootList(asked) {
+    const { link, query } = this.values.root;
+    const rows = answerCardRootRows(this.report.form, link ? "" : query);
+    const at = link ? rows.findIndex((root) => root.link === link) : answerCardRootPreferred(rows, query);
+    this.rootList = { rows, asked, at };
+    this.rootListEl.hidden = false;
+    this.fields.get("root").setAttribute("aria-expanded", "true");
+    this.paintRootList();
   },
 
-  closeTopicList() {
-    this.topicList = null;
-    this.topicListEl.hidden = true;
-    this.fields.get("topic").setAttribute("aria-expanded", "false");
-    this.fields.get("topic").removeAttribute("aria-activedescendant");
+  closeRootList() {
+    this.rootList = null;
+    this.rootListEl.hidden = true;
+    this.fields.get("root").setAttribute("aria-expanded", "false");
+    this.fields.get("root").removeAttribute("aria-activedescendant");
   },
 
-  paintTopicList() {
-    const { rows, at } = this.topicList;
-    this.topicListEl.empty();
-    rows.forEach((row, index) => {
-      const on = index === at && row.kind !== "refused";
-      const el = this.topicListEl.createDiv({
-        cls: `bob-answer-topic is-${row.kind}${on ? " is-selected" : ""}`,
-        attr: { id: `${this.id}-topic-${index}`, role: "option", "aria-selected": String(on) },
+  paintRootList() {
+    const { rows, at } = this.rootList;
+    const input = this.fields.get("root");
+    input.removeAttribute("aria-activedescendant");
+    this.rootListEl.empty();
+    if (!rows.length) {
+      this.rootListEl.createDiv({
+        cls: "bob-answer-root is-none", text: "No open area or root project has this name.",
+        attr: { role: "option", "aria-disabled": "true", "aria-selected": "false" },
       });
-      if (row.kind === "refused") {
-        el.setAttribute("aria-disabled", "true");
-        el.setText(row.reason);
-        return;
-      }
-      const { topic } = row;
-      const area = topic ? answerCardAreaName(topic.area) : row.area;
-      el.createSpan({ cls: "bob-answer-topic-name", text: topic ? topic.label : `Create "${row.label}"` });
-      if (area) el.createSpan({ cls: "bob-answer-topic-area", text: area });
-      if (topic && topic.description) el.createSpan({ cls: "bob-answer-topic-about", text: topic.description });
+    }
+    rows.forEach((root, index) => {
+      const on = index === at;
+      const el = this.rootListEl.createDiv({
+        cls: `bob-answer-root${on ? " is-selected" : ""}`,
+        attr: { id: `${this.id}-root-${index}`, role: "option", "aria-selected": String(on) },
+      });
+      el.createSpan({ cls: "bob-answer-root-name", text: root.title });
+      const aside = answerCardRootAside(root);
+      if (aside) el.createSpan({ cls: "bob-answer-root-aside", text: aside });
       el.addEventListener("click", () => {
-        this.topicList.at = index;
-        this.takeTopicRow();
+        this.rootList.at = index;
+        this.takeRootRow();
       });
       if (on) {
-        this.fields.get("topic").setAttribute("aria-activedescendant", `${this.id}-topic-${index}`);
+        input.setAttribute("aria-activedescendant", `${this.id}-root-${index}`);
         el.scrollIntoView?.({ block: "nearest" });
       }
     });
   },
 
-  topicKey(event) {
+  rootKey(event) {
     const { key } = event;
     const control = event.ctrlKey && !event.metaKey && !event.altKey;
     const step = key === "ArrowDown" || (control && key === "n") ? 1 : key === "ArrowUp" || (control && key === "p") ? -1 : 0;
     if (!step) return false;
-    if (!this.topicList) {
-      this.openTopicList(true);
+    if (!this.rootList) {
+      this.openRootList(true);
       return true;
     }
-    const { rows, at } = this.topicList;
-    const usable = rows.filter((row) => row.kind !== "refused").length;
-    if (usable) this.topicList.at = at < 0 ? (step > 0 ? 0 : usable - 1) : (at + step + usable) % usable;
-    this.topicList.asked = true;
-    this.paintTopicList();
+    const { rows, at } = this.rootList;
+    if (rows.length) this.rootList.at = at < 0 ? (step > 0 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length;
+    this.rootList.asked = true;
+    this.paintRootList();
     return true;
   },
 
   // Takes the highlighted row. False when there is nothing to take or it is
   // the choice already made, so Enter goes on to the next field.
-  takeTopicRow() {
-    const row = this.topicList && this.topicList.rows[this.topicList.at];
-    if (!row || row.kind === "refused") return false;
-    const { topic } = this.values;
-    if (row.kind === "topic" && row.topic.key === topic.key) {
-      this.setTopic(topic);
-      return false;
-    }
-    this.say("");
-    if (row.kind === "topic") {
-      this.setTopic({ key: row.topic.key, query: row.topic.label, create: false });
-    } else {
-      this.setTopic({ key: null, query: row.label, create: true });
-      if (this.focusedField() === "topic") this.focusField("description");
-    }
-    return true;
+  takeRootRow() {
+    const root = this.rootList && this.rootList.rows[this.rootList.at];
+    if (!root) return false;
+    const kept = root.link === this.values.root.link;
+    if (!kept) this.say("");
+    this.setRoot(answerCardRootChoice(root));
+    return !kept;
   },
 
-  // Leaving with the exact name of a topic typed is choosing it.
-  leaveTopic() {
-    if (this.settled || !this.report || !this.topicList) return;
-    const { topic } = this.values;
-    const typed = !topic.key && !topic.create && answerCardFindTopic(this.report.form.topics, topic.query);
-    if (typed) this.setTopic({ key: typed.key, query: typed.label, create: false });
-    else this.closeTopicList();
+  // Leaving with the exact name of a root typed is choosing it.
+  leaveRoot() {
+    if (this.settled || !this.report || !this.rootList) return;
+    const { link, query } = this.values.root;
+    const typed = link ? null : answerCardFindRoot(answerCardRoots(this.report.form), query);
+    if (typed) this.setRoot(answerCardRootChoice(typed));
+    else this.closeRootList();
   },
 
-  // ----------------------------------------------- description and title
+  // --------------------------------------------------------------- title
 
-  buildLine(form, name, label, placeholder) {
+  buildTitle(form) {
     const row = form.createDiv({ cls: "bob-answer-row" });
-    this.buildLabel(row, name, label);
+    this.buildLabel(row, "title", "Title");
     const cell = row.createDiv({ cls: "bob-answer-cell is-wide" });
-    // bob-text: literal topic sentence or record title; both are plain text
-    const input = cell.createEl("input", { cls: "bob-answer-input", attr: { type: "text", placeholder, autocomplete: "off" } });
-    this.field(name, input, (value) => { this.values[name] = value; });
-    if (name === "title") this.takenEl = cell.createDiv({ cls: "bob-answer-hint" });
+    // bob-text: literal record title; it is plain text
+    const input = cell.createEl("input", { cls: "bob-answer-input", attr: { type: "text", autocomplete: "off" } });
+    this.field("title", input, (value) => { this.values.title = value; });
+    this.takenEl = cell.createDiv({ cls: "bob-answer-hint" });
     row.hidden = true;
-    this.lines.set(name, row);
+    this.titleRow = row;
   },
 
   paintTitle() {
-    this.lines.get("title").hidden = !this.asksTitle();
+    this.titleRow.hidden = !this.asksTitle();
     this.takenEl.setText(this.titleTakenBy ? `${this.titleTakenBy} is another note, so this record needs its own title.` : "");
   },
 });
@@ -317838,8 +317853,8 @@ Object.assign(module.exports.helpers, {
   BobLedgerToolsTookCardMixin,
   answerCardArgs,
   answerCardDecode,
-  answerCardTopicRows,
-  answerCardTopicPreferred,
+  answerCardRootRows,
+  answerCardRootPreferred,
   answerCardAuthor,
   answerCardNote,
   AnswerCardModal,

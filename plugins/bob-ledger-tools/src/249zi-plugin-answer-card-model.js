@@ -2,11 +2,14 @@
 // What the Answer Card knows without a DOM: how to ask bob for the form of
 // one question, how to read the reply, and what to say. `bob questions file
 // -d` owns every fact on the card (bob-cli `docs/questions.md`, "The form").
+//
+// The marker below tells `scripts/dev/bob-host-currency` (bob-cli) that a vault
+// has the card that files by root: bob-question-root-v1
 
 const ANSWER_CARD_LABEL = "bob questions file";
 const ANSWER_CARD_NO_DIGEST = "none";
 const ANSWER_CARD_UNSUPPORTED =
-  "This bob can't file answers yet. Update bob, then close the question again.";
+  "This bob is too old to file answers. Update bob, then close the question again.";
 
 // The argv of one call. `request` is what the card holds; an empty value is
 // left out, so bob reports it as missing instead of refusing it. Every value
@@ -21,16 +24,15 @@ function answerCardArgs(request, dryRun) {
   add("expect", request.expect);
   add("answer", request.answer);
   for (const detail of request.details || []) add("note", detail);
-  add("topic", request.topic);
-  add("topic-description", request.topicDescription);
+  add("root", request.root);
   add("title", request.title);
   args.push("--", request.locator);
   return args;
 }
 
 // bob's reply as `{ ok, report }` or `{ ok: false, code, message }`, for
-// `bobSpawnJson`. An older bob has no `questions file` and prints clap's
-// usage error instead of JSON.
+// `bobSpawnJson`. A bob without `questions file` prints clap's usage error
+// instead of JSON. One that still files by topic sends a form without `roots`.
 function answerCardDecode(stdout, stderr) {
   let report = null;
   try {
@@ -49,6 +51,9 @@ function answerCardDecode(stdout, stderr) {
       message: answerCardSentence(error.message) || "bob could not read this question.",
     };
   }
+  if (report.form && !Array.isArray(report.form.roots)) {
+    return { ok: false, code: "unsupported", message: ANSWER_CARD_UNSUPPORTED };
+  }
   if (!answerCardReportIsWhole(report)) {
     return { ok: false, code: "bad-shape", message: "bob returned a form this card can't read. Update Bob Ledger Tools." };
   }
@@ -59,16 +64,16 @@ function answerCardReportIsWhole(report) {
   const { question, form } = report;
   return Boolean(
     question && typeof question.locator === "string" &&
-    form && Array.isArray(form.missing) && Array.isArray(form.topics) &&
-    form.record && form.new_topic,
+    form && Array.isArray(form.missing) && Array.isArray(form.roots) && form.record,
   );
 }
 
-// bob's refusals start in lower case and carry no full stop.
+// bob's refusals start in lower case and carry no full stop. A note's name at
+// the start, like `mac_inbox`, keeps its spelling.
 function answerCardSentence(message) {
   const text = String(message || "").trim();
   if (!text) return "";
-  const sentence = text[0].toUpperCase() + text.slice(1);
+  const sentence = /^[a-z]+(?![\w./-])/.test(text) ? text[0].toUpperCase() + text.slice(1) : text;
   return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
@@ -77,9 +82,8 @@ function answerCardDigest(report) {
   return (answer && answer.digest) || ANSWER_CARD_NO_DIGEST;
 }
 
-// The same key bob gives a topic's name: case, emoji and punctuation do not
-// make two topics.
-function answerCardTopicKey(name) {
+// Case, accents and punctuation never tell two roots apart.
+function answerCardRootKey(name) {
   return String(name || "")
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
@@ -88,51 +92,58 @@ function answerCardTopicKey(name) {
     .trim();
 }
 
-function answerCardFindTopic(topics, name) {
-  const wanted = answerCardTopicKey(name);
+// `areas/dev.md` is `dev`, the name `- root:: dev` uses in a capture.
+function answerCardRootNote(root) {
+  return String(root.note || "").split("/").pop().replace(/\.md$/, "");
+}
+
+// What the field can hold, in bob's root order. The form's own root comes
+// first when bob doesn't offer it, as for a closed project, so it can be
+// picked again.
+function answerCardRoots(form) {
+  const { root, roots } = form;
+  return !root || roots.some(({ link }) => link === root.link) ? roots : [root, ...roots];
+}
+
+// The root that `name` names, by its note or its title. A title that two roots
+// share names neither.
+function answerCardFindRoot(roots, name) {
+  const wanted = answerCardRootKey(name);
   if (!wanted) return null;
-  return topics.find((topic) => answerCardTopicKey(topic.key) === wanted) ||
-    topics.find((topic) => answerCardTopicKey(topic.label) === wanted) || null;
+  const byNote = roots.filter((root) => answerCardRootKey(answerCardRootNote(root)) === wanted);
+  const found = byNote.length ? byNote : roots.filter((root) => answerCardRootKey(root.title) === wanted);
+  return found.length === 1 ? found[0] : null;
 }
 
-function answerCardAreaName(area) {
-  const link = /^\[\[([^\]|]+)/.exec((area && area.link) || "");
-  return link ? link[1] : (area && area.title) || "";
+// The rows under the field for what was typed: roots of that name, then the
+// other projects of an area of that name.
+function answerCardRootRows(form, query) {
+  const wanted = answerCardRootKey(query);
+  const has = (...names) => names.some((name) => answerCardRootKey(name).includes(wanted));
+  const roots = answerCardRoots(form);
+  const named = roots.filter((root) => has(root.title, answerCardRootNote(root)));
+  return [...named, ...roots.filter((root) => !named.includes(root) && has(root.area))];
 }
 
-// The rows under the topic field for what was typed: matching topics in bob's
-// order, name matches before description matches, then the offer to create
-// the typed name. A topic of that name leaves nothing to create.
-function answerCardTopicRows(form, query) {
-  const typed = String(query || "").trim();
-  const wanted = answerCardTopicKey(typed);
-  const byName = [];
-  const byDescription = [];
-  for (const topic of form.topics) {
-    const row = { kind: "topic", topic };
-    if (!wanted || `${answerCardTopicKey(topic.key)} ${answerCardTopicKey(topic.label)}`.includes(wanted)) {
-      byName.push(row);
-    } else if (answerCardTopicKey(topic.description).includes(wanted)) {
-      byDescription.push(row);
-    }
-  }
-  const rows = [...byName, ...byDescription];
-  if (!wanted || answerCardFindTopic(form.topics, typed)) return rows;
-  const { allowed, area, reason } = form.new_topic;
-  rows.push(allowed
-    ? { kind: "create", label: typed, area: answerCardAreaName(area) }
-    : { kind: "refused", reason: answerCardSentence(`you can't create a topic here: ${reason || "this question can't"}`) });
-  return rows;
-}
-
-// The row to highlight for what was typed: the topic of exactly that name,
+// The row to highlight for what was typed: the root of exactly that name,
 // else the first one. Nothing typed highlights nothing (-1), so a bare Enter
-// never picks a topic by accident.
-function answerCardTopicPreferred(rows, query) {
-  if (!answerCardTopicKey(query)) return -1;
-  const exact = answerCardFindTopic(rows.filter((row) => row.kind === "topic").map((row) => row.topic), query);
-  return rows.findIndex((row) => row.kind !== "refused" && (!exact || row.topic === exact));
+// never picks a root by accident.
+function answerCardRootPreferred(rows, query) {
+  if (!answerCardRootKey(query)) return -1;
+  return Math.max(rows.indexOf(answerCardFindRoot(rows, query)), rows.length ? 0 : -1);
 }
+
+// What tells a root from its neighbours: the area above a project, and the
+// note's name where the title doesn't give it away.
+function answerCardRootAside(root) {
+  const note = answerCardRootNote(root);
+  return [
+    root.kind === "project" && root.area,
+    answerCardRootKey(note) !== answerCardRootKey(root.title) && note,
+  ].filter(Boolean).join(" · ");
+}
+
+const ANSWER_CARD_ROOT_SOURCES = Object.freeze({ task: "from the task", record: "from the record" });
 
 // Who wrote the answer on show, and when: the time alone for today.
 function answerCardAuthor(answer, today) {
@@ -155,19 +166,19 @@ function answerCardDetailsLine(count) {
 // Which field a missing part or a refusal belongs to.
 const ANSWER_CARD_FIELD_OF = Object.freeze({
   answer: "answer",
-  topic: "topic",
-  topic_description: "description",
+  root: "root",
   title: "title",
   invalid_answer: "answer",
-  invalid_topic: "topic",
-  no_new_topic: "topic",
+  record_root_inbox_forbidden: "root",
+  record_root_invalid: "root",
+  record_root_missing: "root",
+  record_root_not_root: "root",
   invalid_title: "title",
   title_taken: "title",
 });
 
 const ANSWER_CARD_NEEDS = Object.freeze({
   answer: "Write an answer in one line.",
-  topic: "Pick a topic, or type a new one.",
-  description: "Say in one sentence what this topic covers.",
+  root: "Pick the area or project this question belongs to.",
   title: "Give the record a title of its own.",
 });

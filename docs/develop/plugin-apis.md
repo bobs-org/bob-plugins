@@ -223,7 +223,7 @@ The promise never rejects. It resolves one of:
 
 | Result | Meaning |
 | --- | --- |
-| `{ filing }` | Confirmed. `filing` is a frozen `{ locator, request, question, form }`. Pass it to `file` unchanged; `question` and `form` are bob's last dry run |
+| `{ filing }` | Confirmed. `filing` is a frozen `{ locator, request, question, form }`. Pass it to `file` unchanged; `question` and [`form`](https://bobs-org.github.io/questions/#form) are bob's last dry run, so `form.root` is the root the answer files under |
 | `{ cancel: true, error }` | The task stays open. `error` is `null`, or `{ ok: false, code, message }` when bob never gave a form |
 
 `file(filing)` runs `bob questions file` and resolves one of:
@@ -244,7 +244,7 @@ a code of the shared process runner, or one of these:
 | --- | --- |
 | `invalid_locator` | `open` got no locator |
 | `save-failed` | Obsidian could not save an open editor, so bob did not run |
-| `unsupported` | This bob has no `questions file` |
+| `unsupported` | This bob has no `questions file`, or its form has no `roots` because it files by topic |
 | `bad-json`, `bad-shape` | The reply was not JSON, or not a form this card can read |
 
 Filing carries the digest of the answer the card showed. If the answer has changed

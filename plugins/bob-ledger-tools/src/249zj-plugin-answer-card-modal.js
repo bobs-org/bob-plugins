@@ -1,5 +1,5 @@
 // --- Answer Card: the dialog ------------------------------------------------
-// Confirms a question's answer and topic before the question closes. It shows
+// Confirms a question's answer and root before the question closes. It shows
 // bob's form, collects what is missing, and settles with a filing that the
 // caller hands back to bob. It never touches a vault file itself. The parts
 // that paint are in `249zk-plugin-answer-card-view.js`.
@@ -49,8 +49,8 @@ class AnswerCardModal extends answerCardModalBase() {
     this.loading = this.load();
   }
 
-  // The first form, and every form after the answer changed on the task.
-  async load() {
+  // The first form, and every form after something on it changed in the vault.
+  async load(changed = "") {
     this.setBusy(true);
     const reply = await this.ask({ locator: this.locator });
     if (this.settled) return;
@@ -62,10 +62,10 @@ class AnswerCardModal extends answerCardModalBase() {
       this.confirmButton.focus();
       return;
     }
-    const first = !this.report;
+    const message = this.report ? changed : this.openingError;
     this.failure = null;
     this.adopt(reply.report);
-    this.say(first ? this.openingError : "The answer on the task just changed. Read it again.");
+    this.say(message);
     const need = this.need();
     if (need) this.focusField(need);
     else this.confirmButton.focus();
@@ -79,35 +79,32 @@ class AnswerCardModal extends answerCardModalBase() {
     this.report = report;
     this.checked = null;
     this.loadedAnswer = (form.answer && form.answer.text) || "";
-    const suggested = form.topic || form.topics.find((topic) => topic.default) || null;
-    this.loadedTopic = suggested ? { key: suggested.key, query: suggested.label } : { key: null, query: "" };
+    this.loadedRoot = answerCardRootChoice(form.root);
     this.values = {
       answer: this.loadedAnswer,
       details: [],
-      topic: { ...this.loadedTopic, create: false },
-      description: "",
+      root: this.loadedRoot,
       title: "",
     };
     this.answerMoved = false;
     if (draft) this.restore(draft);
     this.titleTakenBy = form.record.taken_by;
-    this.topicSettled = this.values.topic;
+    this.rootSettled = this.values.root;
     this.paintForm();
   }
 
   // Only what differs from bob's form is a draft.
   draft() {
-    const { answer, details, topic, description, title } = this.values;
+    const { answer, details, root, title } = this.values;
     const typed = details.filter((detail) => detail.trim());
     const draft = {
       digest: answerCardDigest(this.report),
       answer: answer === this.loadedAnswer ? null : answer,
       details: typed,
-      topic: topic.key === this.loadedTopic.key && topic.query === this.loadedTopic.query ? null : topic,
-      description,
+      root: root.link === this.loadedRoot.link && root.query === this.loadedRoot.query ? null : root,
       title,
     };
-    const empty = draft.answer === null && !typed.length && !draft.topic && !description && !title;
+    const empty = draft.answer === null && !typed.length && !draft.root && !title;
     return empty ? null : draft;
   }
 
@@ -118,33 +115,32 @@ class AnswerCardModal extends answerCardModalBase() {
       this.answerMoved = Boolean(this.loadedAnswer) && draft.digest !== answerCardDigest(this.report);
     }
     values.details = draft.details.slice();
-    values.description = draft.description;
     values.title = draft.title;
-    if (draft.topic) {
-      // The topic may have been created, or removed, since.
-      const topic = answerCardFindTopic(this.report.form.topics, draft.topic.key || draft.topic.query);
-      const create = !topic && draft.topic.create && this.report.form.new_topic.allowed;
-      values.topic = { key: topic ? topic.key : null, query: topic ? topic.label : draft.topic.query, create };
+    if (draft.root) {
+      // A root that is closed or gone by now stays as text, for another pick.
+      const { link, query } = draft.root;
+      const root = answerCardRoots(this.report.form).find((item) => item.link === link);
+      values.root = root ? answerCardRootChoice(root) : { link: null, query };
     }
   }
 
   // ------------------------------------------------------------------ bob
 
   request() {
-    const { answer, details, topic, description, title } = this.values;
+    const { answer, details, root, title } = this.values;
     const { form } = this.report;
     const text = answer.trim();
     // An answer that stays on the task keeps its time and its author. When
     // the task and the record differ, bob wants to be told which one stays.
     const stays = text === this.loadedAnswer.trim() && !form.difference;
-    const sameTopic = form.topic && form.topic.key === topic.key;
     return {
       locator: this.report.question.locator,
       expect: answerCardDigest(this.report),
       answer: stays ? "" : text,
       details: details.map((detail) => detail.trim()).filter(Boolean),
-      topic: topic.create ? topic.query.trim() : sameTopic ? "" : topic.key || "",
-      topicDescription: topic.create ? description.trim() : "",
+      // bob keeps a stored root that it would refuse from a caller, so the
+      // root it chose itself is never sent back.
+      root: root.link === form.root?.link ? "" : root.link || "",
       title: this.asksTitle() ? title.trim() : "",
     };
   }
@@ -156,10 +152,9 @@ class AnswerCardModal extends answerCardModalBase() {
   // The first field with nothing in it. bob is not asked: leaving out a
   // cleared answer would make it file the one on the task.
   need() {
-    const { answer, topic, description, title } = this.values;
+    const { answer, root, title } = this.values;
     if (!answer.trim()) return "answer";
-    if (!topic.key && !topic.create) return "topic";
-    if (topic.create && !description.trim()) return "description";
+    if (!root.link) return "root";
     return this.asksTitle() && !title.trim() ? "title" : null;
   }
 
@@ -202,13 +197,21 @@ class AnswerCardModal extends answerCardModalBase() {
     if (JSON.stringify(this.request()) !== key) return;
     if (!reply.ok) {
       if (reply.code === "digest_mismatch") {
-        this.loading = this.load();
+        this.loading = this.load("The answer on the task just changed. Read it again.");
         return;
       }
-      this.refuse(ANSWER_CARD_FIELD_OF[reply.code], reply.message);
+      const field = ANSWER_CARD_FIELD_OF[reply.code];
+      // A root bob offered and now refuses was moved or closed since.
+      if (field === "root") this.loading = this.load(reply.message);
+      else this.refuse(field, reply.message);
       return;
     }
     const { form, question } = reply.report;
+    if (!request.root && form.root?.link !== this.loadedRoot.link) {
+      // The task or its project moved, and the card still names the old root.
+      this.loading = this.load("The question's root just changed. Check it again.");
+      return;
+    }
     if (!form.ready) {
       const field = ANSWER_CARD_FIELD_OF[form.missing[0]];
       this.titleTakenBy = form.record.taken_by;
@@ -269,7 +272,7 @@ class AnswerCardModal extends answerCardModalBase() {
       this.tab(event.shiftKey ? -1 : 1, field, event.target);
       return true;
     }
-    if (field === "topic") return this.topicKey(event);
+    if (field === "root") return this.rootKey(event);
     if (field === "detail" && key === "Backspace" && !event.repeat) return this.dropDetail(event.target);
     return false;
   }
@@ -279,29 +282,29 @@ class AnswerCardModal extends answerCardModalBase() {
       if (this.report) this.addDetail();
       return;
     }
-    if (field === "topic" && this.takeTopicRow()) return;
+    if (field === "root" && this.takeRootRow()) return;
     const action = this.actions.get(event.target);
     if (action) action();
     else void this.advance();
   }
 
-  // One layer at a time: the link list, the topic list, then the card.
+  // One layer at a time: the link list, the root list, then the card.
   backOut(event) {
     for (const handle of this.proseHandles.values()) {
       if (handle.backOut?.(event) === true) return;
     }
-    if (this.topicList && this.topicList.asked) {
-      this.setTopic(this.topicSettled);
+    if (this.rootList && this.rootList.asked) {
+      this.setRoot(this.rootSettled);
       return;
     }
     this.close();
   }
 
   tab(step, field, target) {
-    if (field === "topic") {
-      // Tab takes the highlighted row for text that names no topic yet.
-      if (this.topicList && this.values.topic.query.trim()) this.takeTopicRow();
-      this.closeTopicList();
+    if (field === "root") {
+      // Tab takes the highlighted row for text that names no root yet.
+      if (this.rootList && this.values.root.query.trim()) this.takeRootRow();
+      this.closeRootList();
     }
     const stops = this.stops();
     if (!stops.length) return;
@@ -328,6 +331,11 @@ class AnswerCardModal extends answerCardModalBase() {
     this.contentEl.empty();
     this.onSettle(this.result || { cancel: true, error: this.failure });
   }
+}
+
+// What the root field holds. `link` is null while its text names no root.
+function answerCardRootChoice(root) {
+  return root ? { link: root.link, query: root.title } : { link: null, query: "" };
 }
 
 function answerCardKeyName(key) {

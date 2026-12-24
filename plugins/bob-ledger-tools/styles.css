@@ -22239,7 +22239,7 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
   .bob-took-ribbon-ghost { border-color: Highlight; background: transparent; }
 }
 
-/* Answer Card: confirm a question's answer and topic before it closes. Calm
+/* Answer Card: confirm a question's answer and root before it closes. Calm
    and dense: the answer is the one thing in full ink. */
 .modal.bob-answer-modal { width: min(620px, 94vw); }
 .bob-answer-card { display: grid; gap: 1em; outline: none; }
@@ -22318,9 +22318,10 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
 .bob-answer-row > .bob-answer-label { align-self: start; padding-top: 0.55em; }
 .bob-answer-cell { display: grid; gap: 0.3em; min-width: 0; }
 .bob-answer-cell.is-wide { grid-column: 2 / -1; }
-.bob-answer-area { max-width: 14em; }
-.bob-answer-area:empty { display: none; }
-.bob-answer-topics {
+.bob-answer-source { max-width: 14em; }
+.bob-answer-source:empty { display: none; }
+.bob-answer-problem { grid-column: 2 / -1; }
+.bob-answer-roots {
   grid-column: 2 / -1;
   max-height: 15em;
   padding: 0.25em;
@@ -22329,22 +22330,21 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
   border-radius: var(--radius-s);
   background: var(--background-secondary);
 }
-.bob-answer-topic {
+.bob-answer-root {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
   gap: 0 0.75em;
   padding: 0.35em 0.55em;
   border-radius: var(--radius-s);
   cursor: var(--cursor);
   line-height: 1.4;
 }
-.bob-answer-topic:not(.is-refused):hover { background: var(--background-modifier-hover); }
-.bob-answer-topic.is-selected { background: var(--background-modifier-hover); box-shadow: inset 2px 0 0 var(--interactive-accent); }
-.bob-answer-topic-name { color: var(--text-normal); font-size: var(--font-ui-small); font-weight: 600; overflow-wrap: anywhere; }
-.bob-answer-topic-area,
-.bob-answer-topic-about,
-.bob-answer-topic.is-refused { color: var(--text-muted); font-size: var(--font-ui-smaller); }
-.bob-answer-topic-about { grid-column: 1 / -1; }
+.bob-answer-root:not(.is-none):hover { background: var(--background-modifier-hover); }
+.bob-answer-root.is-selected { background: var(--background-modifier-hover); box-shadow: inset 2px 0 0 var(--interactive-accent); }
+.bob-answer-root-name { color: var(--text-normal); font-size: var(--font-ui-small); font-weight: 600; overflow-wrap: anywhere; }
+.bob-answer-root-aside,
+.bob-answer-root.is-none { color: var(--text-muted); font-size: var(--font-ui-smaller); }
 
 .bob-answer-message {
   padding-inline-start: 0.7em;
@@ -22381,12 +22381,13 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
 .bob-answer-card.is-busy .bob-answer-confirm { opacity: 0.6; }
 @media (max-width: 480px) {
   .bob-answer-row { grid-template-columns: minmax(0, 1fr); }
-  .bob-answer-topics,
+  .bob-answer-roots,
+  .bob-answer-problem,
   .bob-answer-cell.is-wide { grid-column: 1; }
 }
 @media (forced-colors: active) {
   .bob-answer-card button.bob-answer-choice.is-chosen,
-  .bob-answer-topic.is-selected { outline: 2px solid Highlight; outline-offset: -2px; }
+  .bob-answer-root.is-selected { outline: 2px solid Highlight; outline-offset: -2px; }
   .bob-answer-key { border-color: ButtonText; }
 }
 

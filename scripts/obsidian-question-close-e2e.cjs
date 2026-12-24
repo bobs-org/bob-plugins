@@ -16,7 +16,7 @@ const RUN = "agents/2026/k3.md";
 const ask = (id, text, status = "/") => `- [${status}] #task ${text} [type:: QUESTION] [created:: 2026-12-19]${id ? ` ^${id}` : ""}`;
 const answer = (text) => `\t- 🅰️ **ANSWER:** *2026-12-21 19:30 · 🤖 athena.k3* — ${text}`;
 const DEV = [
-  "---", 'type: "[[area]]"', "---", "# Dev", "",
+  "---", 'type: "[[area]]"', 'parent: "[[root]]"', "---", "# Dev", "",
   ask("pair", "How do I pair the gateway?"), answer("Run the pair command."),
   ask("", "Which port does it use?"), answer("Port 8080."),
   ask("click", "Can a click close it?"), answer("Yes."),
@@ -132,6 +132,7 @@ async function scenarios(client, { vault, read, setMode }) {
   await look("the card again", ({ title }) => title.startsWith("How do I pair"));
   await press("Enter");
   await settle(NOTE, (text) => /- \[x\] #task How do I pair/.test(text), "the question is done");
+  assert.match(read("question/how_do_i_pair_the_gateway.md"), /root: "\[\[dev\]\]"/, "filed under the task's root");
   assert.match(read(NOTE), /- \[x\] #task How do I pair .*\[completion:: .*\^pair\n\t- 🅰️ .*— Run the pair command\. · \[\[question\/how_do_i_pair_the_gateway\|❓ record\]\]\n- \[\/\] #task Which port/);
   assert.match(await caret(), /How do I pair/, "the caret stays on the task");
   assert.equal(await cardsOpened(), 2);

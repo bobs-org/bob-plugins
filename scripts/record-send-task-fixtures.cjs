@@ -37,6 +37,15 @@ const TYPED = {
   "question/album_names": [""],
 };
 
+// The notes whose tasks `+` lists.
+const TASKS = ["dev", "garden", "garden_fence", "sase", "dev_ideas", "dev_empty", "essay"];
+
+// Task -> the text typed after its `#`.
+const DRAWERS = {
+  "garden:beds": ["", "sho", "shops", "Sho", '"Sho"', "tools", "paint"],
+  "dev:noodle": [""],
+};
+
 const MERGES = {
   plain: ["-i", "dev_ideas", "dev:noodle"],
   several: ["-i", "travel", "-s", "Ideas", "dev:noodle", "dev:paper"],
@@ -47,11 +56,19 @@ const MERGES = {
   heading: ["-i", "dev", "-s", '"iOS stuff"', "dev:noodle"],
   record: ["-i", "question/disk_life", "dev:noodle"],
   prose: ["-i", "essay", "-s", '"Fixes"', "dev:noodle"],
+  task: ["-i", "garden:beds", "dev:noodle"],
+  drawer: ["-i", "garden:beds", "-D", "SHOPS", "dev:noodle"],
+  new_drawer: ["-i", "garden:beds", "-D", "PAINT", "dev:noodle"],
+  task_waits: ["-i", "garden:beds", "dev:disk"],
+  task_today: ["-i", "garden:beds", "garden:water"],
+  task_project: ["-i", "garden:beds", "garden_fence:prj"],
+  note_bullet: ["-i", "dev_ideas:old", "dev:noodle"],
 };
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "send-task-"));
 const vault = path.join(scratch, "vault");
-const env = { ...process.env, BOB_DIR: vault };
+// Today is the one day note of the vault.
+const env = { ...process.env, BOB_DIR: vault, BOB_NOW: "2026-12-24 12:00:00" };
 
 function bob(args) {
   return new Promise((resolve, reject) => {
@@ -65,21 +82,33 @@ function bob(args) {
   });
 }
 
+function complete(draft, options = []) {
+  return bob([
+    "capture-complete", ...options, "-b", vault, "-c", String(Buffer.byteLength(draft)),
+    "-f", "json", "--", draft,
+  ]);
+}
+
 async function recordNote(note, typed) {
   const replies = new Map();
   for (const text of typed) {
     const section = helpers.readSendTaskSection(text);
     let selector;
     while ((selector = helpers.nextSendTaskSectionRequest(section, replies)) !== null) {
-      const draft = `@${SOURCE}+x > @${note}#${selector}`;
-      const reply = await bob([
-        "capture-complete", "-b", vault, "-c", String(Buffer.byteLength(draft)),
-        "-f", "json", "--", draft,
-      ]);
-      replies.set(selector, reply);
+      replies.set(selector, await complete(`@${SOURCE}+x > @${note}#${selector}`));
     }
   }
   return [note, Object.fromEntries(replies)];
+}
+
+async function recordDrawers(task, typed) {
+  const replies = new Map();
+  for (const text of typed) {
+    const { selector } = helpers.readSendTaskSection(text);
+    const draft = `@${SOURCE}+x > @${task.replace(":", "+")}#${selector}`;
+    replies.set(selector, await complete(draft));
+  }
+  return [task, Object.fromEntries(replies)];
 }
 
 async function main() {
@@ -92,8 +121,10 @@ async function main() {
   const version = await new Promise((resolve, reject) =>
     execFile(BOB, ["--version"], { env, encoding: "utf8" }, (error, stdout) =>
       error ? reject(error) : resolve(stdout.trim())));
-  const [sections, merges] = await Promise.all([
+  const [sections, tasks, drawers, merges] = await Promise.all([
     Promise.all(Object.entries(TYPED).map(([note, typed]) => recordNote(note, typed))),
+    Promise.all(TASKS.map(async (note) => [note, await complete(`@${note}+`, ["-a"])])),
+    Promise.all(Object.entries(DRAWERS).map(([task, typed]) => recordDrawers(task, typed))),
     Promise.all(Object.entries(MERGES).map(async ([name, args]) => [
       name,
       await bob(["task", "merge", "-d", "-f", "json", ...args]),
@@ -103,6 +134,8 @@ async function main() {
     recorded_from: version,
     typed: TYPED,
     sections: Object.fromEntries(sections),
+    tasks: Object.fromEntries(tasks),
+    drawers: Object.fromEntries(drawers),
     merges: Object.fromEntries(merges),
   };
   fs.writeFileSync(path.join(FIXTURES, "bob.json"), `${JSON.stringify(out, null, 1)}\n`);

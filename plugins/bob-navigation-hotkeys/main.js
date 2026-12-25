@@ -62448,11 +62448,14 @@ function planTaskCancelBatch(content, session, details = {}) {
 // A task move uses the same count convention as counted property editing, but
 // project lifecycle tasks are structural controls and therefore never become
 // move targets. The first line must itself be movable; later ^prj tasks are
-// skipped without consuming the requested count.
+// skipped without consuming the requested count. With `filing`, a caller that
+// can also file tasks gets a first ^prj line too, and `moveRefusal` says why
+// these can't move.
 function discoverMovableObsidianTaskTargets(
   content,
   startLine,
   additionalTaskCount,
+  options = {},
 ) {
   const text = String(content || "");
   const source = splitMarkdownContent(text);
@@ -62482,8 +62485,11 @@ function discoverMovableObsidianTaskTargets(
   ) {
     return invalid("Move tasks must start on a real #task checkbox");
   }
-  if (isProjectLifecycleTaskLine(source.lines[line])) {
-    return invalid("Project lifecycle tasks cannot be moved");
+  const moveRefusal = isProjectLifecycleTaskLine(source.lines[line])
+    ? "Project lifecycle tasks cannot be moved"
+    : null;
+  if (moveRefusal && options.filing !== true) {
+    return invalid(moveRefusal);
   }
 
   const targets = [];
@@ -62494,7 +62500,7 @@ function discoverMovableObsidianTaskTargets(
   ) {
     if (
       isObsidianTaskAtLine(text, lineIndex, contexts, source.lines) &&
-      !isProjectLifecycleTaskLine(source.lines[lineIndex])
+      (lineIndex === line || !isProjectLifecycleTaskLine(source.lines[lineIndex]))
     ) {
       targets.push(
         Object.freeze({
@@ -62515,6 +62521,7 @@ function discoverMovableObsidianTaskTargets(
     actualCount: targets.length,
     clamped: targets.length < requestedCount,
     targets: Object.freeze(targets),
+    ...(moveRefusal ? { moveRefusal } : {}),
   });
 }
 
@@ -62611,7 +62618,8 @@ function taskMoveLineIsDescendant(root, lineText) {
   return candidate.column >= root.contentColumn;
 }
 
-function captureTaskMoveSubtree(content, target) {
+// With `filing`, a ^prj task has a subtree too. A move never asks for that.
+function captureTaskMoveSubtree(content, target, options = {}) {
   const text = String(content || "");
   const source = splitMarkdownContent(text);
   const line = target && Number.isInteger(target.line) ? target.line : -1;
@@ -62621,7 +62629,7 @@ function captureTaskMoveSubtree(content, target) {
     line >= source.lines.length ||
     source.lines[line] !== target.rawLine ||
     !isObsidianTaskAtLine(text, line, contexts, source.lines) ||
-    isProjectLifecycleTaskLine(source.lines[line])
+    (options.filing !== true && isProjectLifecycleTaskLine(source.lines[line]))
   ) {
     return Object.freeze({
       valid: false,
@@ -62664,10 +62672,10 @@ function captureTaskMoveSubtree(content, target) {
   });
 }
 
-function buildTaskMoveRanges(content, targets) {
+function buildTaskMoveRanges(content, targets, options = {}) {
   const captured = [];
   for (const target of Array.isArray(targets) ? targets : []) {
-    const block = captureTaskMoveSubtree(content, target);
+    const block = captureTaskMoveSubtree(content, target, options);
     if (!block.valid) {
       return Object.freeze({ valid: false, error: block.error, ranges: [] });
     }
@@ -66362,7 +66370,9 @@ function buildSendTaskSectionRows(section, replies) {
 // Why Enter should ask once more, from the `bob task merge` dry run and the
 // agents that stop with the tasks it cancels (`agentStopsForTasks`). Empty for
 // a single, ordinary task. A link that leaves Today and a checkbox that turns
-// plain are normal, and bob marks them as information, not warnings.
+// plain are normal, and bob marks them as information, not warnings. It does so
+// for a waiting task that now waits on the target too, but that one is a change
+// to a task that nobody picked.
 function sendTaskConfirmReasons(report, agentStops = []) {
   const merges = report && Array.isArray(report.merges) ? report.merges : [];
   const filed = merges.filter((merge) =>
@@ -66388,8 +66398,8 @@ function sendTaskConfirmReasons(report, agentStops = []) {
   }
   for (const merge of filed) {
     for (const note of Array.isArray(merge.consequences) ? merge.consequences : []) {
-      if (note && note.tone === "warning") {
-        add("warning", String(note.text || ""));
+      if (note && (note.tone === "warning" || note.kind === "dependent")) {
+        add(note.kind === "dependent" ? "waiting" : "warning", String(note.text || ""));
       }
     }
   }
@@ -66400,14 +66410,15 @@ function sendTaskConfirmReasons(report, agentStops = []) {
 }
 
 // The prompt that replaces the Enter hint, or "" when Enter files at once.
-function formatSendTaskConfirm(reasons) {
+function formatSendTaskConfirm(reasons, verb = "file") {
   const list = (Array.isArray(reasons) ? reasons : []).map((reason) => reason.text);
-  return list.length > 0 ? `Enter again to file: ${list.join(" · ")}` : "";
+  return list.length > 0 ? `Enter again to ${verb}: ${list.join(" · ")}` : "";
 }
 // ---- src/252a-send-task-view.js ----
 // How the Send task to… picker looks. The rows come from 252, and the state
 // they show (`place`, `work`, `armed`, `message`) belongs to the modal in 253.
-// The strip between the rows and the status line is in 252b.
+// The strip between the rows and the status line is in 252b. The rows inside a
+// note's tasks are in 252c.
 const SEND_TASK_DRAWER_RE = /^[-*+][ \t]+(?:[^\s*]+[ \t]+)?\*\*[A-Z][A-Z -]*:\*\*/u;
 
 // The task's own notes: its direct bullets, without drawers such as
@@ -66447,15 +66458,19 @@ function formatSendTaskSubtitle(session, options = {}) {
   const parts = [];
   if (first) {
     const more = discovery.actualCount - 1;
-    parts.push(sendTaskPlainText(first.rawLine) + (more > 0 ? ` and ${more} more` : ""));
+    const title = sendTaskPlainText(first.rawLine).replace(PROJECT_LIFECYCLE_TAG_GLOBAL_RE, "$1");
+    parts.push(title.trim() + (more > 0 ? ` and ${more} more` : ""));
   }
   const notes = countSendTaskNotes(session.ranges);
   if (notes > 0) parts.push(formatCountLabel(notes, "note"));
   if (discovery.clamped === true) {
     parts.push(`requested ${discovery.requestedCount}; reached end of note`);
   }
-  if (session.referenceFollows === true && options.place !== true) {
+  if (session.referenceFollows === true && options.place !== true && !discovery.moveRefusal) {
     parts.push("📖 reference follows");
+  }
+  if (discovery.moveRefusal && options.place !== true) {
+    parts.push("a project's own task can't move");
   }
   return parts.join(" · ");
 }
@@ -66488,9 +66503,10 @@ function renderSendTaskNoteRow(row, rowEl, query) {
   appendSendTaskOutcome(rowEl, "note", row.action === "open" ? `${row.outcome} ›` : row.outcome);
 }
 
-function renderSendTaskSectionRow(row, rowEl, query) {
+// A section, a task, a drawer, or a new block ID.
+function renderSendTaskPlaceRow(row, rowEl, query) {
   const iconEl = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
-  applyIcon(iconEl, row.creates ? "plus" : "heading-2");
+  applyIcon(iconEl, row.creates ? "plus" : row.icon || "heading-2");
   appendSendTaskText(rowEl, row.title, row.reason || row.detail, query);
   appendSendTaskOutcome(rowEl, "note", row.outcome);
 }
@@ -66502,7 +66518,7 @@ function renderSendTaskRow(row, rowEl, query) {
   } else if (row.note) {
     renderSendTaskNoteRow(row, rowEl, query);
   } else {
-    renderSendTaskSectionRow(row, rowEl, query);
+    renderSendTaskPlaceRow(row, rowEl, query);
   }
 }
 
@@ -66565,24 +66581,28 @@ function markSendTaskRow(modal) {
   });
 }
 
-// `dev › section`, in front of the box while the picker looks inside a note.
+// `dev › section`, in front of the box while the picker looks inside a note, or
+// `Buy a disk › drawer` inside a task.
 function renderSendTaskChip(modal) {
   const { chipEl, inputEl, place } = modal;
   if (!chipEl || !inputEl) return;
   chipEl.empty();
   chipEl.classList.toggle("is-hidden", !place);
-  if (place) {
-    chipEl.createSpan({ cls: "bob-cnp-send-chip-note", text: place.note.name });
-    chipEl.createSpan({ cls: "bob-cnp-send-chip-kind", text: " › section" });
-    chipEl.setAttribute("aria-label", `Looking in ${place.note.name}. Back to all notes`);
+  if (!place) {
+    const inside = modal.notes.some((note) => note.thisNote) ? "this note" : "one";
+    inputEl.setAttribute("placeholder", `Filter notes, or type # or + to look inside ${inside}`);
+    inputEl.setAttribute("aria-label", "Where this task goes");
+    return;
   }
-  inputEl.setAttribute("placeholder", place
-    ? "Filter or name a section"
-    : `Filter notes, or type # for a section${
-      modal.notes.some((note) => note.thisNote) ? " in this note" : ""}`);
-  inputEl.setAttribute("aria-label", place
-    ? `Section of ${place.note.name}`
-    : "Where this task goes");
+  const { one, placeholder } = sendTaskPlaceWords(place);
+  const name = place.kind === "drawer" ? place.task.title : place.note.name;
+  const step = place.kind === "id" && place.requests.length > 1
+    ? ` ${place.index + 1} of ${place.requests.length}` : "";
+  chipEl.createSpan({ cls: "bob-cnp-send-chip-note", text: name });
+  chipEl.createSpan({ cls: "bob-cnp-send-chip-kind", text: ` › ${one}${step}` });
+  chipEl.setAttribute("aria-label", `Looking in ${name}. Back`);
+  inputEl.setAttribute("placeholder", placeholder);
+  inputEl.setAttribute("aria-label", `${one[0].toUpperCase()}${one.slice(1)} of ${name}`);
 }
 
 // The line above the footer: what bob is doing, why it refused, or what
@@ -66590,7 +66610,7 @@ function renderSendTaskChip(modal) {
 function renderSendTaskStatus(modal) {
   const { statusEl, work, armed, screen } = modal;
   if (!statusEl) return;
-  const confirm = armed ? formatSendTaskConfirm(armed.reasons) : "";
+  const confirm = armed ? formatSendTaskConfirm(armed.reasons, modal.verb) : "";
   // With no rows, their place already says why.
   const said = screen.rows.length > 0 || modal.message !== screen.empty ? modal.message : "";
   const note = said || (screen.rows.length > 0 && screen.message) || "";
@@ -66600,7 +66620,7 @@ function renderSendTaskStatus(modal) {
     text = work.step === "filing" ? "Filing…" : "Checking…";
     tone = "busy";
   } else if (modal.enterWaits) {
-    text = "Looking for sections…";
+    text = `Looking for ${sendTaskPlaceWords(modal.place).many}…`;
     tone = "busy";
   }
   statusEl.setText(text);
@@ -66615,20 +66635,29 @@ function sendTaskFooterHints(modal) {
   if (work) {
     return work.step === "filing" ? [] : [{ keys: ["esc"], label: "Stop" }];
   }
+  const commit = modal.verb === "merge" ? "Merge it" : "File it";
   if (armed) {
-    return [{ keys: ["↵"], label: "File it" }, { keys: ["esc"], label: "Don't" }];
+    return [{ keys: ["↵"], label: commit }, { keys: ["esc"], label: "Don't" }];
   }
   const row = modal.visibleItems[modal.selectedIndex];
   const enter = {
     move: "Move",
     open: "Pick a section",
-    file: "File it",
+    file: commit,
+    name: place && place.kind === "id" && place.index + 1 < place.requests.length
+      ? "Next ID" : "Add it and check",
   }[row && !modal.rowRefusal(row) ? row.action : ""];
+  const drawers = place && place.kind === "task" && place.note.kind !== "notebook";
   return [
     ...(enter ? [{ keys: ["↵"], label: enter }] : []),
+    ...(drawers ? [{ keys: ["#", "tab"], label: "Drawers" }] : []),
     ...(place
       ? [{ keys: ["⌫"], label: "Back" }, { keys: ["esc"], label: "Back" }]
-      : [{ keys: ["#", "tab"], label: "Sections" }, { keys: ["esc"], label: "Close" }]),
+      : [
+          { keys: ["#", "tab"], label: "Sections" },
+          { keys: ["+"], label: "Tasks" },
+          { keys: ["esc"], label: "Close" },
+        ]),
   ];
 }
 // ---- src/252b-send-task-preview.js ----
@@ -66759,18 +66788,27 @@ function sendTaskPlainMessage(message) {
 
 // The dry run in the words of the strip. `stops` are the agents that stop with
 // the task, and `level` is the heading's, which only the section row knows.
+// A row that needs a block ID has a `note` instead of a dry run.
 function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
+  if (result.note) {
+    return { refusal: "", bullets: [], more: 0, effects: [{ tone: "info", text: result.note }] };
+  }
   if (result.ok !== true) {
     return { refusal: sendTaskPlainMessage(result.message), bullets: [], effects: [] };
   }
   const { report } = result;
   const merges = (Array.isArray(report.merges) ? report.merges : []).filter(Boolean);
   const target = (merges[0] && merges[0].target) || {};
+  const intoTask = target.kind === "task" || target.kind === "drawer";
+  const title = target.title
+    ? sendTaskPlainText(target.title.replace(PROJECT_LIFECYCLE_TAG_GLOBAL_RE, "$1").trim())
+    : "";
   const place = {
     refusal: "",
-    title: target.title || "",
-    heading: target.section ? `${"#".repeat(level)} ${target.section}` : "",
-    creates: target.created === true,
+    title,
+    heading: target.section ? `${"#".repeat(level)} ${target.section}`
+      : target.drawer || (target.kind === "note_bullet" ? `^${target.block_id}` : ""),
+    creates: target.created !== true ? "" : target.kind === "drawer" ? "new drawer" : "new section",
   };
   if (Array.isArray(report.planned_paths) && report.planned_paths.length === 0) {
     const text = sendTaskPlainMessage(report.summary) || "It is already there";
@@ -66788,11 +66826,12 @@ function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
     }
   };
   if (cancelled > 0) {
+    const [home, homes] = intoTask ? ["that task", "that task"] : ["its note", "their notes"];
     add("info", alone
-      ? "The task here is cancelled and links to the note."
+      ? `The task here is cancelled and links to ${intoTask ? home : "the note"}.`
       : cancelled === 1
-        ? "1 task here is cancelled and links to its note."
-        : `${cancelled} tasks here are cancelled and link to their notes.`);
+        ? `1 task here is cancelled and links to ${home}.`
+        : `${cancelled} tasks here are cancelled and link to ${homes}.`);
   }
   if (linked > 0) {
     add("info", alone
@@ -66804,8 +66843,12 @@ function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
   }
   for (const merge of merges) {
     for (const note of Array.isArray(merge.consequences) ? merge.consequences : []) {
-      if (note && note.tone !== "warning") add("info", note.text);
+      // A task that waits on another one now is a reason to ask, below.
+      if (note && note.tone !== "warning" && note.kind !== "dependent") add("info", note.text);
     }
+  }
+  if (merges.some((merge) => Array.isArray(merge.offers) && merge.offers.length > 0)) {
+    add("info", `Enter asks whether “${title}” takes its place there.`);
   }
   // What Enter will ask about. The bullets already show how many tasks.
   for (const { kind, text } of sendTaskConfirmReasons(report, stops)) {
@@ -66814,7 +66857,9 @@ function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
   return {
     ...place,
     bullets: written.slice(0, SEND_TASK_PREVIEW_BULLETS).map(({ landing, moved_notes: notes }) => ({
-      text: `- ${sendTaskPlainText(landing.text).replace(/^[-*+] /, "")}`,
+      // Under a task it is a requirement, with a box.
+      text: (/^\s*[-*+] \[.\]/.test(landing.text) ? "- [ ] " : "- ") +
+        sendTaskPlainText(landing.text).replace(/^[-*+] /, ""),
       notes: notes > 0 ? `${formatCountLabel(notes, "note")} copied` : "",
     })),
     more: Math.max(0, written.length - SEND_TASK_PREVIEW_BULLETS),
@@ -66837,7 +66882,7 @@ function renderSendTaskPreview(stripEl, view) {
     const placeEl = stripEl.createDiv({ cls: "bob-cnp-send-preview-place" });
     placeEl.createSpan({ text: [view.title, view.heading].filter(Boolean).join(" › ") });
     if (view.creates) {
-      placeEl.createSpan({ cls: "bob-cnp-send-preview-new", text: "new section" });
+      placeEl.createSpan({ cls: "bob-cnp-send-preview-new", text: view.creates });
     }
   }
   for (const bullet of view.bullets) {
@@ -66852,15 +66897,212 @@ function renderSendTaskPreview(stripEl, view) {
     }
   }
 }
+// ---- src/252c-send-task-tasks.js ----
+// Send task to… (252) inside a note's tasks: `+` lists them, and `#` on one
+// lists its drawers. Pure, like 252. `bob capture-complete` lists the rows,
+// and `bob task merge` decides what merging into one does.
+//
+// A merge into a task links both tasks, so both need a block ID. A task
+// without one is still listed, and Enter asks for the ID first.
+
+// What the picker looks through, inside a note or a task.
+const SEND_TASK_PLACE_WORDS = Object.freeze({
+  section: Object.freeze({ one: "section", many: "sections", placeholder: "Filter or name a section" }),
+  task: Object.freeze({ one: "task", many: "tasks", placeholder: "Filter tasks, or type # for a drawer" }),
+  note: Object.freeze({ one: "note", many: "notes", placeholder: "Filter the notes of this notebook" }),
+  drawer: Object.freeze({ one: "drawer", many: "drawers", placeholder: "Filter or name a drawer" }),
+  id: Object.freeze({ one: "block ID", many: "block IDs", placeholder: "Letters, numbers, and hyphens" }),
+});
+
+// A notebook holds notes, not tasks. A filed task goes beneath one of them.
+function sendTaskPlaceWords(place) {
+  const kind = place.kind === "task" && place.note.kind === "notebook" ? "note" : place.kind;
+  return SEND_TASK_PLACE_WORDS[kind];
+}
+
+// Why `+` finds nothing in a note, or "".
+function sendTaskNoTasksReason(note) {
+  return note.kind === "prose" || note.kind === "record"
+    ? `${note.name} holds no tasks. Type # for a section.`
+    : "";
+}
+
+// `upg#ideas` is the task `upg` and its drawer `ideas`. `drawer` is null
+// without a `#`.
+function readSendTaskTaskBox(text) {
+  const raw = String(text || "");
+  const at = raw.indexOf("#");
+  return at === -1
+    ? Object.freeze({ task: raw.trim(), drawer: null })
+    : Object.freeze({ task: raw.slice(0, at).trim(), drawer: raw.slice(at + 1).trim() });
+}
+
+// The rows of one place. `message` takes their spot when there are none.
+function sendTaskScreen(rows, message = "", ready = true) {
+  return Object.freeze({
+    rows: Object.freeze(rows),
+    message: rows.length > 0 ? "" : sendTaskPlainMessage(message),
+    ready,
+  });
+}
+
+function sendTaskTaskRow(candidate) {
+  const isNote = candidate.item_kind === "note";
+  const blockId = candidate.block_id || "";
+  const refused = candidate.disabled_reason || "";
+  const [line, digest] = String(candidate.ref || "").split(":");
+  const section = candidate.section && candidate.section !== "Tasks" ? candidate.section : "";
+  return Object.freeze({
+    id: `task:${candidate.ref}`,
+    action: "file",
+    title: sendTaskPlainText(String(candidate.text || "")
+      .replace(PROJECT_LIFECYCLE_TAG_GLOBAL_RE, "$1").trim()),
+    icon: isNote ? "minus" : "square",
+    isNote,
+    blockId,
+    // Where the line is, and how it started, so a changed note can be told.
+    line: Number(line) - 1,
+    digest: digest || "",
+    detail: [blockId ? `^${blockId}` : "no block ID yet", section].filter(Boolean).join(" · "),
+    outcome: refused ? "can't file here" : isNote ? "file here" : "merge",
+    disabled: Boolean(refused),
+    reason: refused,
+  });
+}
+
+// 0 for the ID that was typed, 1 for a start, 2 for any other match, or null.
+function sendTaskTaskMatch(row, query) {
+  const [id, title] = [row.blockId.toLowerCase(), row.title.toLowerCase()];
+  if (id && id === query) {
+    return 0;
+  }
+  if (id.startsWith(query) || title.startsWith(query)) {
+    return 1;
+  }
+  const text = `${title} ${row.detail.toLowerCase()}`;
+  return query.split(/\s+/).every((word) => text.includes(word)) ? 2 : null;
+}
+
+// The tasks of `place.note` for the typed text, in bob's order. `reply` is
+// bob's list of all of them. `sources` are the tasks being sent, as `{ line,
+// blockId }`, when they are in this note: a task can't go into itself.
+function buildSendTaskTaskRows(options = {}) {
+  const { note, reply } = options;
+  const sources = Array.isArray(options.sources) ? options.sources : [];
+  const query = String(options.query || "").trim().toLowerCase();
+  const words = sendTaskPlaceWords({ kind: "task", note });
+  if (!reply || reply.ok === false) {
+    return sendTaskScreen([], reply && reply.message, Boolean(reply));
+  }
+  const all = (Array.isArray(reply.candidates) ? reply.candidates : [])
+    .filter((row) => row && typeof row.text === "string")
+    .map(sendTaskTaskRow)
+    .filter((row) => !sources.some((source) =>
+      source.blockId || row.blockId ? source.blockId === row.blockId : source.line === row.line));
+  const rows = all
+    .map((row, index) => ({ row, index, match: query ? sendTaskTaskMatch(row, query) : 0 }))
+    .filter(({ match }) => match !== null)
+    .sort((left, right) => left.match - right.match || left.index - right.index)
+    .map(({ row }) => row);
+  return sendTaskScreen(rows, all.length > 0
+    ? `No ${words.one} matches “${String(options.query).trim()}”`
+    : words.one === "note" ? `${note.name} has no notes to file under`
+      : `${note.name} has no other open tasks`);
+}
+
+// Why `#` can't list the drawers of a task row, or "".
+function sendTaskNoDrawersReason(row, text) {
+  if (!row) {
+    return text ? `No task matches “${text}”` : "No task is highlighted";
+  }
+  if (row.isNote) {
+    return "Only a task has drawers";
+  }
+  return row.blockId
+    ? ""
+    : `“${row.title}” has no block ID yet, so bob can't list its drawers. Enter merges into the task.`;
+}
+
+// The drawers of a task for the typed text. Bob's one answer is complete: the
+// task's own drawers, names that other tasks use, and a new one. A new name
+// close to a drawer of the task is refused unless it is quoted, and `bob task
+// merge` takes that exact name.
+function buildSendTaskDrawerRows(text, reply) {
+  if (!reply || reply.ok === false) {
+    return sendTaskScreen([], reply && reply.message, Boolean(reply));
+  }
+  const { quoted } = readSendTaskSection(text);
+  const rows = sendTaskReplyRows(reply).map((row) => {
+    const refused = row.refused && !quoted ? row.refused : "";
+    return Object.freeze({
+      id: `drawer:${row.title}`,
+      action: "file",
+      title: row.title,
+      icon: "archive",
+      creates: row.creates === true,
+      detail: row.detail || "",
+      outcome: refused ? "can't file here" : row.creates === true ? "new drawer" : "file here",
+      disabled: Boolean(refused),
+      reason: sendTaskPlainMessage(refused),
+    });
+  });
+  return sendTaskScreen(rows,
+    sendTaskReplyWarning(reply) || "No drawers yet. Type a name for a new one.");
+}
+
+// ---------------------------------------------------------------------------
+// Block IDs
+
+// The strip of a row that can't be tried out yet. `sources` counts the tasks
+// being sent without an ID, and `into` says that the row has none either.
+function formatSendTaskIdNote(sources, into) {
+  const count = sources + (into ? 1 : 0);
+  if (count === 0) return "";
+  const which = count > 1 ? `${count} tasks here have` : into ? "This one has" : "The task you send has";
+  return `${which} no block ID yet. Enter suggests ${count > 1 ? "them" : "one"}, and then bob checks.`;
+}
+
+// The one row of the ID step: what Enter would add, or what is wrong with it.
+function buildSendTaskIdRows(text, request, reservedIds) {
+  const check = validateBlockIdCandidate(text, request.content, { reservedIds });
+  return sendTaskScreen([Object.freeze({
+    id: "id",
+    action: "name",
+    title: check.id ? `^${check.id}` : "No ID",
+    icon: check.valid ? "hash" : "alert-triangle",
+    blockId: check.id,
+    detail: `“${request.title}”, line ${request.line + 1} of ${sendTaskRoute(request.path)}`,
+    outcome: check.valid ? "add this ID" : "can't use this",
+    reason: check.valid ? "" : check.message,
+  })]);
+}
+
+// A note's text without the IDs that this picker added to it. `written` holds
+// `{ path, line, from, text }`. A line that is no longer the picker's stays.
+function withoutSendTaskIds(text, path, written) {
+  const lines = String(text || "").split("\n");
+  for (const row of written) {
+    if (row.path !== path || lines[row.line] === undefined) continue;
+    const end = lines[row.line].endsWith("\r") ? "\r" : "";
+    if (lines[row.line] === row.text + end) lines[row.line] = row.from + end;
+  }
+  return lines.join("\n");
+}
 // ---- src/253-send-task-picker.js ----
 // Send task to… (Ctrl+Shift+M). One box finds every place a task can go. A
 // move keeps it a task: the picker closes and `commitTaskMoveSession` writes,
-// as it always has. Filing makes it a note, and `bob task merge` writes that
-// (643), so the picker stays open until bob has answered.
+// as it always has. Filing makes it a note, or merges it into another task.
+// `bob task merge` writes that (643), so the picker stays open until bob has
+// answered.
 //
-// `place` is the note the picker looks inside, `work` the bob run it waits
-// for, and `armed` a dry run that needs Enter once more. `preview` (252b) runs
-// the dry runs, and `shown` is the one in the strip.
+// `place` is what the picker looks inside, or null for all notes. Its `kind` is
+// "section" or "task" in a `note`, "drawer" in a `task` of it, or "id" for a
+// block ID that bob needs first. `back` is the place it came from, with the
+// `text` and the row that were there.
+//
+// `work` is the bob run it waits for, and `armed` a dry run that needs Enter
+// once more. `preview` (252b) runs the dry runs, and `shown` is the one in the
+// strip.
 class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   constructor(app, plugin, destinations, session) {
     super(app, {
@@ -66875,6 +67117,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     });
     this.plugin = plugin;
     this.session = session;
+    this.moves = session.discovery.moveRefusal ? [] : destinations;
     this.place = null;
     this.work = null;
     this.armed = null;
@@ -66884,12 +67127,16 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     this.arrowed = false;
     // Null until bob answers; the rows stay usable meanwhile.
     this.capability = null;
-    this.sectionReplies = new Map();
-    this.heldSections = null;
+    // What bob listed: a place -> the text asked for -> its reply.
+    this.replies = new Map();
+    // The last rows of this place, until bob answers for a newer text.
+    this.held = null;
     this.shown = null;
+    // IDs on their way out again. The next Enter waits for that.
+    this.takenBack = null;
     this.previewHeight = 0;
     this.preview = new SendTaskPreview(app, {
-      requestFor: (into) => plugin.sendTaskRequest(session, into),
+      requestFor: (into) => plugin.sendTaskRequest(this.session, into),
       onChange: () => this.renderPreview(),
     });
     const cache = app && app.metadataCache;
@@ -66951,6 +67198,9 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     if (this.work && this.work.step === "checking") {
       this.work = null;
     }
+    if (!this.work && !this.filed) {
+      this.clearAnswer();
+    }
     const origin = session ? session.reviewOrigin : null;
     if (plugin && origin && !this.work && !this.filed) {
       // The picker closes before a move commits. A started commit parks or
@@ -66975,7 +67225,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   }
 
   getFilteredItems() {
-    this.screen = this.place ? this.readSections() : this.readNotes();
+    this.screen = this.place ? this.readPlace() : this.readNotes();
     return this.screen.rows;
   }
 
@@ -66987,34 +67237,81 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       return { rows: [], empty: this.message };
     }
     return {
-      ...buildSendTaskNoteRows({ moves: this.items, notes: this.notes, query: box.note }),
+      ...buildSendTaskNoteRows({ moves: this.moves, notes: this.notes, query: box.note }),
       empty: "No matching notes",
     };
   }
 
-  readSections() {
+  readPlace() {
     const refusal = this.filingRefusal();
     if (refusal) {
       return { rows: [], ready: true, empty: refusal };
     }
-    const section = readSendTaskSection(this.getRawQuery());
-    const replies = this.repliesOf(this.place.note);
+    const { place } = this;
+    const text = this.getRawQuery();
+    const { many } = sendTaskPlaceWords(place);
+    const box = place.kind === "task" ? readSendTaskTaskBox(text) : null;
+    this.renderedTask = box && box.drawer === null ? box.task : null;
     // Until bob answers for this text, the last rows stay, but Enter waits.
-    if (!replies.has(section.selector)) {
-      return this.heldSections
-        ? { ...this.heldSections, ready: false, stale: true }
-        : { rows: [], ready: false, icon: "search", empty: "Looking for sections…" };
+    if (place.kind !== "id" && !this.repliesOf(place).has(this.firstRequest(text))) {
+      return this.held
+        ? { ...this.held, ready: false, stale: true }
+        : { rows: [], ready: false, icon: "search", empty: `Looking for ${many}…` };
     }
-    const screen = buildSendTaskSectionRows(section, replies);
-    this.heldSections = { ...screen, empty: screen.message || "No sections" };
-    return this.heldSections;
+    // A `#` that led nowhere must not leave a task under Enter.
+    if (box && box.drawer !== null) {
+      return { rows: [], ready: true, empty: this.message };
+    }
+    const screen = this.placeRows(box ? box.task : text);
+    this.held = { ...screen, empty: screen.message || `No ${many}` };
+    return this.held;
   }
 
-  repliesOf(note) {
-    if (!this.sectionReplies.has(note.path)) {
-      this.sectionReplies.set(note.path, new Map());
+  placeRows(text) {
+    const { place } = this;
+    if (place.kind === "id") {
+      return buildSendTaskIdRows(text, place.requests[place.index], this.reservedIds());
     }
-    return this.sectionReplies.get(note.path);
+    const replies = this.repliesOf(place);
+    if (place.kind === "section") {
+      return buildSendTaskSectionRows(readSendTaskSection(text), replies);
+    }
+    const reply = replies.get(this.firstRequest(text));
+    if (place.kind === "drawer") {
+      return buildSendTaskDrawerRows(text, reply);
+    }
+    return buildSendTaskTaskRows({
+      note: place.note,
+      reply,
+      query: text,
+      sources: place.note.path === this.session.sourcePath
+        ? this.session.discovery.targets.map(({ line, rawLine }) =>
+            ({ line, blockId: getTrailingBlockId(rawLine) || "" }))
+        : [],
+    });
+  }
+
+  repliesOf(place) {
+    const key = [place.kind, place.note.path, place.kind === "drawer" ? place.task.blockId : ""].join("\n");
+    if (!this.replies.has(key)) {
+      this.replies.set(key, new Map());
+    }
+    return this.replies.get(key);
+  }
+
+  // What bob is asked first for the typed text. It lists all the tasks of a
+  // note at once.
+  firstRequest(text) {
+    return this.place.kind === "task" ? "" : readSendTaskSection(text).selector;
+  }
+
+  // What to ask bob next, or null once the rows are complete.
+  nextRequest(text, replies) {
+    if (this.place.kind === "section") {
+      return nextSendTaskSectionRequest(readSendTaskSection(text), replies);
+    }
+    const first = this.firstRequest(text);
+    return replies.has(first) ? null : first;
   }
 
   // Why no task can be filed at all, or "".
@@ -67024,6 +67321,25 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   rowRefusal(row) {
     return row.action === "move" ? "" : this.filingRefusal() || row.reason || "";
+  }
+
+  // What Enter does to a task here: "merge" into another one, or "file".
+  get verb() {
+    const { place } = this;
+    return place && place.kind === "task" && place.note.kind !== "notebook" ? "merge" : "file";
+  }
+
+  // Why a row can't be tried out yet, or "": bob needs an ID first.
+  idNote(row) {
+    const { place } = this;
+    const kind = place && place.kind;
+    if (!row || (kind !== "task" && kind !== "drawer") || this.rowRefusal(row)) {
+      return "";
+    }
+    return formatSendTaskIdNote(
+      sendTasksWithoutId(this.session, place.note).length,
+      kind === "task" && !row.blockId,
+    );
   }
 
   renderResults() {
@@ -67052,19 +67368,32 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   }
 
   // Where Enter would file, as `bob task merge` takes it. Null for a row that
-  // moves, opens a note, or is refused, and while bob still lists the rows.
+  // moves, opens a note, needs an ID, or is refused, and while bob still lists
+  // the rows.
   highlightedPlace() {
+    const { into } = this.armed || this.work || {};
+    if (into) {
+      return into;
+    }
     const row = this.visibleItems[this.selectedIndex];
     return row && row.action === "file" && !this.rowRefusal(row) &&
-      (!this.place || this.screen.ready)
+      (!this.place || this.screen.ready) && !this.idNote(row)
       ? this.placeOf(row)
       : null;
   }
 
   placeOf(row) {
-    return row.section
-      ? { note: this.place.note.path, section: row.section }
-      : { note: row.path };
+    const { place } = this;
+    if (!place) {
+      return { note: row.path };
+    }
+    const { path } = place.note;
+    if (place.kind === "section") {
+      return { note: path, section: row.section };
+    }
+    return place.kind === "drawer"
+      ? { path, blockId: place.task.blockId, drawer: row.title }
+      : { path, blockId: row.blockId };
   }
 
   // The last result stays, dimmed, until the next one is there.
@@ -67075,16 +67404,20 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     }
     const into = this.highlightedPlace();
     const looking = Boolean(this.place) && !this.screen.ready;
-    const result = into && this.preview.get(into);
+    const row = this.visibleItems[this.selectedIndex];
     const last = this.shown;
+    let result = into && this.preview.get(into);
+    if (!into && !looking && !this.work) {
+      const note = this.idNote(row);
+      result = note && (last && last.result.note === note ? last.result : { note });
+    }
     if (result && (!last || last.result !== result)) {
-      const row = this.visibleItems[this.selectedIndex];
       const stops = result.ok
         ? this.plugin.sendTaskAgentStops(this.session, result.request, result.report)
         : [];
       this.shown = { result, view: describeSendTaskPreview(result, { stops, level: row.level }) };
       renderSendTaskPreview(previewEl, this.shown.view);
-    } else if (!into && !looking) {
+    } else if (!into && !looking && !result) {
       this.shown = null;
     }
     const { shown } = this;
@@ -67120,11 +67453,20 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     this.renderAnswer();
   }
 
-  // An answer belongs to the row it was given for.
+  // An answer belongs to the row it was given for, and so do the IDs that were
+  // added to ask for it.
   clearAnswer() {
+    this.takeBackIds(this.armed && this.armed.ids);
     this.armed = null;
     this.message = "";
     this.enterWaits = false;
+  }
+
+  takeBackIds(ids) {
+    if (ids) {
+      this.session = ids.before;
+      this.takenBack = this.plugin.removeSendTaskIds(ids.written);
+    }
   }
 
   selectRow(index) {
@@ -67161,7 +67503,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     }
   }
 
-  // ---- Looking inside a note
+  // ---- Looking inside a note or a task
 
   handlePickerInput() {
     if (this.work) {
@@ -67169,58 +67511,98 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     }
     this.clearAnswer();
     this.arrowed = false;
+    this.selectedIndex = 0;
     if (this.place) {
-      this.selectedIndex = 0;
-      void this.loadSections();
+      this.placeChanged();
       return true;
     }
     const box = this.readBox();
-    if (box.place === "section") {
-      this.lookInside(box.note, "#", box.inside);
-      return true;
+    if (box.place) {
+      this.lookInside(box.note, box.place === "task" ? "+" : "#", box.inside);
+    } else {
+      this.renderResults();
     }
-    if (box.place === "task") {
-      this.message = "Tasks can't be picked here yet. Ctrl+Shift+L merges a task into another.";
-    }
-    this.selectedIndex = 0;
-    this.renderResults();
     return true;
   }
 
-  // `#` and Tab: open the note that the text or the highlight names.
-  lookInside(text, key, inside = "") {
-    // The highlight is still the one for `text`, unless both came in at once.
-    const rows = this.renderedNote === text
-      ? this.visibleItems
-      : buildSendTaskNoteRows({ moves: this.items, notes: this.notes, query: text }).rows;
-    const at = this.renderedNote === text ? this.selectedIndex : 0;
-    const row = rows[at] || null;
-    const found = resolveSendTaskNote({
-      notes: this.notes, text, row, key, moved: this.arrowed,
-    });
-    const refusal = this.filingRefusal() || found.message;
-    if (refusal) {
-      this.message = refusal;
+  // The text in a place is new.
+  placeChanged() {
+    const { place } = this;
+    if (place.kind === "id") {
       this.renderResults();
       return;
     }
-    this.openPlace(found.note, { text, inside, rowId: row && row.id });
+    // A failure is not an answer. Ask again.
+    const replies = this.repliesOf(place);
+    for (const [request, reply] of replies) {
+      if (reply.ok === false) replies.delete(request);
+    }
+    const box = place.kind === "task" ? readSendTaskTaskBox(this.getRawQuery()) : null;
+    if (box && box.drawer !== null && replies.has("")) {
+      this.lookInsideTask(box.task, "#", box.drawer);
+      return;
+    }
+    void this.loadRows();
   }
 
-  openPlace(note, { text, inside = "", rowId = null }) {
-    this.place = { note, text, rowId };
-    this.heldSections = null;
+  // `#`, `+`, and Tab: open the note that the text or the highlight names.
+  lookInside(text, key, inside = "") {
+    // The highlight is still the one for `text`, unless both came in at once.
+    const rendered = this.renderedNote === text;
+    const rows = rendered
+      ? this.visibleItems
+      : buildSendTaskNoteRows({ moves: this.moves, notes: this.notes, query: text }).rows;
+    const row = rows[rendered ? this.selectedIndex : 0] || null;
+    const found = resolveSendTaskNote({
+      notes: this.notes, text, row, key, moved: this.arrowed,
+    });
+    const refusal = this.filingRefusal() || found.message ||
+      (key === "+" ? sendTaskNoTasksReason(found.note) : "");
+    if (refusal) {
+      this.refuseLook(refusal);
+      return;
+    }
+    this.openPlace(
+      { kind: key === "+" ? "task" : "section", note: found.note },
+      { text, inside, rowId: row && row.id },
+    );
+  }
+
+  // `#` and Tab inside the tasks of a note: open the drawers of one.
+  lookInsideTask(text, key, inside = "") {
+    const rendered = this.renderedTask === text;
+    const { rows } = rendered ? { rows: this.visibleItems } : this.placeRows(text);
+    const typed = rows.find((row) => row.blockId && row.blockId.toLowerCase() === text.toLowerCase());
+    const row = (!(key === "Tab" && this.arrowed) && typed) ||
+      rows[rendered ? this.selectedIndex : 0] || null;
+    const refusal = this.filingRefusal() || sendTaskNoDrawersReason(row, text);
+    if (refusal) {
+      this.refuseLook(refusal);
+      return;
+    }
+    this.openPlace(
+      { kind: "drawer", note: this.place.note, task: row }, { text, inside, rowId: row.id });
+  }
+
+  refuseLook(message) {
+    this.message = message;
+    this.renderResults();
+  }
+
+  openPlace(place, { text, inside = "", rowId = null }) {
+    this.place = { ...place, text, rowId, back: this.place };
+    this.held = null;
     this.setBox(inside);
-    void this.loadSections();
+    this.placeChanged();
   }
 
   closePlace() {
     if (!this.place || this.work) {
       return;
     }
-    const { text, rowId } = this.place;
-    this.place = null;
-    this.heldSections = null;
+    const { text, rowId, back } = this.place;
+    this.place = back;
+    this.held = null;
     this.setBox(text);
     this.renderResults();
     const at = this.visibleItems.findIndex((row) => row.id === rowId);
@@ -67240,67 +67622,156 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   // Ask bob for the rows of the typed text. The API runs one request at a
   // time and drops the ones a newer text replaced.
-  async loadSections() {
+  async loadRows() {
     const { place } = this;
     const text = this.getRawQuery();
-    const section = readSendTaskSection(text);
-    const replies = this.repliesOf(place.note);
+    const replies = this.repliesOf(place);
     const api = findTaskMergeApi(this.app);
-    const isCurrent = () =>
-      this.pickerOpen && this.place === place && this.getRawQuery() === text;
-    // A failure is not an answer. Ask again.
-    for (const [selector, reply] of replies) {
-      if (reply.ok === false) replies.delete(selector);
-    }
+    // One answer holds all the tasks, so it is good for any text.
+    const isCurrent = () => this.pickerOpen && this.place === place &&
+      (place.kind === "task" || this.getRawQuery() === text);
     this.renderResults();
-    if (!api || this.filingRefusal()) {
+    if (!api || this.filingRefusal() || place.asking) {
       return;
     }
-    const first = this.session.discovery.targets[0];
-    const source = {
-      path: this.session.sourcePath,
-      blockId: first ? getTrailingBlockId(first.rawLine) : null,
-    };
-    let selector = nextSendTaskSectionRequest(section, replies);
-    while (selector !== null) {
-      let reply = null;
-      try {
-        reply = await api.places({ source, note: place.note.path, place: "section", text: selector });
-      } catch (_error) {
-        // Told below.
-      }
-      if (reply && reply.code === "superseded") {
+    let request = this.nextRequest(text, replies);
+    while (request !== null) {
+      place.asking = place.kind === "task";
+      const reply = await this.askPlaces(api, place, request);
+      place.asking = false;
+      if (reply.code === "superseded") {
         return;
       }
-      replies.set(selector, reply && reply.ok === true ? reply.report : {
-        ok: false,
-        message: (reply && reply.message) || "Bob couldn't list the sections",
-      });
+      replies.set(request, reply);
       if (!isCurrent()) {
         return;
       }
       this.renderResults();
-      selector = nextSendTaskSectionRequest(section, replies);
+      request = this.nextRequest(text, replies);
     }
-    this.finishWaitingEnter(section);
+    if (place.kind === "task" && this.getRawQuery().includes("#")) {
+      // `#` came before the tasks did.
+      this.placeChanged();
+      return;
+    }
+    this.finishWaitingEnter();
+  }
+
+  async askPlaces(api, place, request) {
+    const first = this.session.discovery.targets[0];
+    let reply = null;
+    try {
+      reply = await api.places({
+        source: {
+          path: this.session.sourcePath,
+          blockId: first ? getTrailingBlockId(first.rawLine) : null,
+        },
+        note: place.note.path,
+        place: place.kind === "section" ? "section" : "task",
+        text: place.kind === "drawer" ? `${place.task.blockId}#${request}` : request,
+      });
+    } catch (_error) {
+      // Told below.
+    }
+    if (reply && (reply.ok === true || reply.code === "superseded")) {
+      return reply.ok === true ? reply.report : reply;
+    }
+    return {
+      ok: false,
+      message: (reply && reply.message) ||
+        `Bob couldn't list the ${sendTaskPlaceWords(place).many}`,
+    };
   }
 
   // Enter came before the rows did. Take it only for what was typed: that
-  // heading, or a new one with nothing like it.
-  finishWaitingEnter(section) {
+  // name, or a new one with nothing like it.
+  finishWaitingEnter() {
     if (!this.enterWaits) {
       return;
     }
     this.enterWaits = false;
     const row = this.visibleItems[0];
-    const typed = row && section.title && (row.creates
-      ? this.visibleItems.length === 1
-      : sendTaskSectionKey(row.title) === sendTaskSectionKey(section.title));
-    if (typed && this.selectedIndex === 0) {
+    if (row && this.selectedIndex === 0 && this.isTyped(row)) {
       void this.openItemAtIndex(0);
     } else {
       this.renderAnswer();
     }
+  }
+
+  isTyped(row) {
+    const text = this.getRawQuery();
+    if (this.place.kind === "task") {
+      return Boolean(row.blockId) && row.blockId.toLowerCase() === text.toLowerCase();
+    }
+    const { title } = readSendTaskSection(text);
+    return Boolean(title) && (row.creates
+      ? this.visibleItems.length === 1
+      : sendTaskSectionKey(row.title) === sendTaskSectionKey(title));
+  }
+
+  // ---- Block IDs
+
+  // The IDs already chosen for tasks of the same note.
+  reservedIds() {
+    const { requests, index } = this.place;
+    return new Set(requests.slice(0, index)
+      .filter(({ path }) => path === requests[index].path).map(({ id }) => id));
+  }
+
+  // Enter on a row that bob can't merge into before some tasks have IDs. Each
+  // one gets a step with a suggestion, and nothing is written until the last.
+  async askForIds(row) {
+    const work = { step: "checking" };
+    const { place, session } = this;
+    const into = this.placeOf(row);
+    this.clearAnswer();
+    this.work = work;
+    this.renderAnswer();
+    let asked = null;
+    try {
+      await this.takenBack;
+      asked = await this.plugin.sendTaskIdRequests(session, place.note, {
+        ...row, blockId: into.blockId,
+      });
+    } catch (_error) {
+      asked = taskMergeRefusal("unread");
+    }
+    if (this.work !== work) {
+      return;
+    }
+    this.work = null;
+    if (!asked.ok) {
+      // The rows are from before the change.
+      this.repliesOf(place).clear();
+      this.message = asked.message;
+      void this.loadRows();
+      return;
+    }
+    this.openIdStep(into, asked.requests, 0, row.id);
+  }
+
+  openIdStep(into, requests, index, rowId = "id") {
+    const { path, rawLine, content } = requests[index];
+    this.openPlace({ kind: "id", note: this.place.note, into, requests, index },
+      { text: this.getRawQuery(), rowId });
+    this.setBox(suggestPromptBlockId(rawLine, content, { reservedIds: this.reservedIds() }) || "");
+    this.renderResults();
+    this.inputEl.select();
+  }
+
+  async acceptId(id) {
+    const { into, index } = this.place;
+    const requests = this.place.requests.map((request, at) =>
+      (at === index ? { ...request, id } : request));
+    if (index + 1 < requests.length) {
+      this.openIdStep(into, requests, index + 1);
+      return;
+    }
+    while (this.place.kind === "id") {
+      this.closePlace();
+    }
+    const target = requests.find((request) => request.into);
+    await this.fileInto(target ? { ...into, blockId: target.id } : into, requests);
   }
 
   // ---- Enter
@@ -67330,7 +67801,13 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     if (refusal) {
       this.say(refusal);
     } else if (row.action === "open") {
-      this.openPlace(row.note, { text: this.readBox().note, rowId: row.id });
+      this.openPlace({ kind: "section", note: row.note }, { text: this.readBox().note, rowId: row.id });
+    } else if (row.action === "name") {
+      await this.acceptId(row.blockId);
+    } else if (this.armed) {
+      await this.fileInto(this.armed.into);
+    } else if (this.idNote(row)) {
+      await this.askForIds(row);
     } else {
       await this.fileInto(this.placeOf(row));
     }
@@ -67342,43 +67819,67 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   // Dry run, unless the strip has it already. Ask again when there is a reason
   // to, then file. A refusal or a question stays in the picker with nothing
-  // written.
-  async fileInto(into) {
-    const { plugin, session } = this;
-    const key = JSON.stringify(into);
-    const armed = this.armed && this.armed.key === key ? this.armed : null;
-    const work = { step: "checking" };
+  // written, except for the block IDs of `requests`: bob reads notes on disk, so
+  // those come first, and go again when nothing is filed.
+  async fileInto(into, requests = []) {
+    const { plugin, armed } = this;
+    const work = { step: "checking", into };
+    let { ids = null, report = null, picks = null } = armed || {};
+    const agreed = new Set((armed ? armed.reasons : []).map((reason) => reason.text));
+    // Its IDs are in use, so `clearAnswer` must not take them back.
+    this.armed = null;
     this.clearAnswer();
     this.work = work;
     this.renderAnswer();
+    const { reviewOrigin } = this.session;
     const stop = (message, question = null) => {
       this.work = null;
       if (this.pickerOpen) {
-        this.armed = question;
+        if (question) this.armed = { into, ids, picks, ...question };
+        else this.takeBackIds(ids);
         this.say(message);
         return;
       }
       // The picker was closed while bob filed, so the answer goes elsewhere.
+      this.takeBackIds(ids);
       new Notice(message);
-      if (session.reviewOrigin) {
-        void plugin.continueReviewWalkAfter(session.reviewOrigin, null);
+      if (reviewOrigin) {
+        void plugin.continueReviewWalkAfter(reviewOrigin, null);
       }
     };
+    // Esc, or closing the picker, ends a check.
+    const ended = () => {
+      if (this.work === work) return false;
+      this.takeBackIds(ids);
+      return true;
+    };
     try {
+      await this.takenBack;
+      if (requests.length > 0) {
+        const before = this.session;
+        const added = await plugin.writeSendTaskIds(before, requests);
+        if (added.ok) {
+          ids = { before, written: added.written };
+          this.session = added.session;
+        }
+        if (ended()) return;
+        if (!added.ok) {
+          stop(added.message);
+          return;
+        }
+      }
+      const { session } = this;
       const request = plugin.sendTaskRequest(session, into);
       if (!request.ok) {
         stop(request.message);
         return;
       }
-      const reasonsOf = (report) =>
-        sendTaskConfirmReasons(report, plugin.sendTaskAgentStops(session, request, report));
-      let report = armed && armed.report;
-      let reasons = armed ? armed.reasons : [];
+      const reasonsOf = (next) =>
+        sendTaskConfirmReasons(next, plugin.sendTaskAgentStops(session, request, next));
+      const isAgreed = (next) => reasonsOf(next).every((reason) => agreed.has(reason.text));
       if (!report) {
         const check = await this.preview.take(into, () => this.work === work);
-        if (this.work !== work) {
-          return;
-        }
+        if (ended()) return;
         if (!check.ok) {
           stop(check.message);
           return;
@@ -67388,32 +67889,53 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
           stop(report.summary || "It is already there, so nothing was filed.");
           return;
         }
-        reasons = reasonsOf(report);
-        if (reasons.length > 0) {
-          stop("", { key, report, reasons });
+        if (!isAgreed(report)) {
+          stop("", { report, reasons: reasonsOf(report) });
           return;
+        }
+      }
+      if (picks === null) {
+        picks = await plugin.pickSendTaskOffers(report);
+        if (ended()) return;
+        if (picks.length > 0) {
+          // A picked offer links the task in Today, which can write other notes.
+          const check = await checkTaskMerge(this.app, { ...request, picks });
+          if (ended()) return;
+          if (!check.ok) {
+            stop(check.message);
+            return;
+          }
+          report = check.report;
+          if (!isAgreed(report)) {
+            stop("", { report, reasons: reasonsOf(report) });
+            return;
+          }
         }
       }
       work.step = "filing";
       this.renderAnswer();
-      const agreed = new Set(reasons.map((reason) => reason.text));
       const stops = plugin.sendTaskAgentStops(session, request, report);
-      const filed = await runTaskMerge(this.app, request, report, (next) =>
-        reasonsOf(next).every((reason) => agreed.has(reason.text)));
+      const filed = await runTaskMerge(this.app, { ...request, picks }, report, isAgreed);
+      if (filed.code === "timeout") {
+        // Bob may still write, and its links need the IDs.
+        ids = null;
+      }
       if (!filed.ok && !filed.undo) {
         const again = filed.code === "changed" ? reasonsOf(filed.report) : [];
-        stop(filed.message, again.length > 0
-          ? { key, report: filed.report, reasons: again }
-          : null);
+        stop(filed.message, again.length > 0 ? { report: filed.report, reasons: again } : null);
         return;
       }
       // Bob wrote, so this picker's tasks are gone from where it found them.
       this.filed = true;
       this.work = null;
       this.close();
-      await plugin.finishSendTask(session, filed, stops);
+      if (ids) {
+        filed.undo = undoSendTaskIds(filed.undo, ids.written);
+      }
+      await plugin.finishSendTask(ids ? ids.before : session, filed, stops);
     } catch (_error) {
       if (!this.filed) {
+        if (work.step === "filing") ids = null;
         stop(work.step === "filing"
           ? "Filing stopped, so the result is unknown. Check the note before you try again."
           : TASK_MERGE_MESSAGES.failed);
@@ -67479,7 +68001,8 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       return;
     }
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
-    const back = event.key === "Backspace" && this.place && this.inputEl.value === "";
+    const { place } = this;
+    const back = event.key === "Backspace" && place && this.inputEl.value === "";
     const tab = event.key === "Tab" && plain;
     if (back || tab || (event.key === "Enter" && event.repeat === true)) {
       event.preventDefault();
@@ -67489,9 +68012,12 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       }
       if (back) {
         this.closePlace();
-      } else if (tab && !event.shiftKey && !this.place && !this.readBox().place) {
+      } else if (tab && !event.shiftKey && !place && !this.readBox().place) {
         this.clearAnswer();
         this.lookInside(this.readBox().note, "Tab");
+      } else if (tab && !event.shiftKey && place && place.kind === "task" && this.screen.ready) {
+        this.clearAnswer();
+        this.lookInsideTask(readSendTaskTaskBox(this.getRawQuery()).task, "Tab");
       }
       return;
     }
@@ -153627,12 +154153,13 @@ class BobNavigationHotkeysNotesMoveMixin {
       sourceContent,
       cursor.line,
       options.additionalTaskCount || 0,
+      { filing: true },
     );
     if (!discovery.valid) {
       new Notice(discovery.error);
       return false;
     }
-    const ranges = buildTaskMoveRanges(sourceContent, discovery.targets);
+    const ranges = buildTaskMoveRanges(sourceContent, discovery.targets, { filing: true });
     if (!ranges.valid) {
       new Notice(ranges.error);
       return false;
@@ -154936,11 +155463,13 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
   },
 });
 // ---- src/643-plugin-send-task-filing.js ----
-// What Send task to… (253) does around `bob task merge` when it files a task
-// as a note: name the tasks for bob, and afterwards park the review, say what
-// happened, and follow the task to its bullet.
+// What Send task to… (253) does around `bob task merge`: name the tasks for
+// bob, give an ID to the ones that need it, ask about Today, and afterwards
+// park the review, say what happened, and follow the task to its bullet.
 const SEND_TASK_FOLLOW_MS = 3000;
 const SEND_TASK_FOLLOW_STEP_MS = 50;
+const SEND_TASK_STALE_MESSAGE =
+  "This note changed since you opened the picker, so bob can't file from it. Close it and try again.";
 
 function formatTaskFiledNotice(session, filed, stops) {
   const { report } = filed;
@@ -154966,6 +155495,26 @@ function findFiledLine(content, line, text) {
   return at !== -1 && lines.indexOf(text, at + 1) === -1 ? at : null;
 }
 
+// Undo of a merge that this picker added block IDs for: the notes go back to
+// how they were before those, too.
+function undoSendTaskIds(undo, written) {
+  return undo && undo.ok
+    ? {
+        ...undo,
+        restores: undo.restores.map((row) =>
+          ({ ...row, before: withoutSendTaskIds(row.before, row.path, written) })),
+      }
+    : undo;
+}
+
+// The tasks being sent that a merge into a task of `note` can't name. A
+// notebook's notes get no link back, so bob takes any task there.
+function sendTasksWithoutId(session, note) {
+  return note.kind === "notebook"
+    ? []
+    : session.discovery.targets.filter(({ rawLine }) => !getTrailingBlockId(rawLine));
+}
+
 class BobNavigationHotkeysSendTaskMixin {
   // The `bob task merge` request for the picker's tasks. A task with no block
   // ID is named by its text, so read the lines as they are now.
@@ -154974,8 +155523,7 @@ class BobNavigationHotkeysSendTaskMixin {
     const { lines } = splitMarkdownContent(contents);
     const { targets } = session.discovery;
     if (!targets.every((target) => lines[target.line] === target.rawLine)) {
-      return taskMergeRefusal("stale",
-        "This note changed since you opened the picker, so bob can't file from it. Close it and try again.");
+      return taskMergeRefusal("stale", SEND_TASK_STALE_MESSAGE);
     }
     const sources = targets.map((target) =>
       taskMergeSourceAt(session.sourcePath, contents, target.line));
@@ -154983,6 +155531,77 @@ class BobNavigationHotkeysSendTaskMixin {
       return taskMergeRefusal("unnamed", "Bob can't file this task from here.");
     }
     return { ok: true, sources, into, picks: null };
+  }
+
+  // The tasks that need a block ID before bob can merge them into `row`: `{
+  // path, line, rawLine, title, content }`, the row itself last, as `into`.
+  // Nothing is written yet.
+  async sendTaskIdRequests(session, note, row) {
+    const { sourcePath, editor } = session;
+    const wanted = sendTasksWithoutId(session, note)
+      .map(({ line, rawLine }) => ({ path: sourcePath, line, rawLine }));
+    if (!row.blockId) wanted.push({ path: note.path, line: row.line, title: row.title, into: true });
+    const requests = [];
+    for (const request of wanted) {
+      const content = await this.readDependencyNoteContent(request.path, editor, sourcePath);
+      const rawLine = String(content || "").split(/\r?\n/)[request.line];
+      const title = request.title || sendTaskPlainText(request.rawLine);
+      const same = request.into
+        ? typeof rawLine === "string" && sha256HexExactBytes(rawLine).startsWith(row.digest)
+        : rawLine === request.rawLine;
+      if (!same || getTrailingBlockId(rawLine)) {
+        return taskMergeRefusal("stale", request.into
+          ? `“${title}” changed since the picker listed it. Pick it again.`
+          : SEND_TASK_STALE_MESSAGE);
+      }
+      requests.push(Object.freeze({ ...request, rawLine, title, content }));
+    }
+    return { ok: true, requests };
+  }
+
+  // Add the IDs that the user chose, all of them or none. `session` in the
+  // answer knows the new lines, and `written` can take them away again.
+  async writeSendTaskIds(session, requests) {
+    const written = [];
+    for (const { path, line, rawLine, id } of requests) {
+      const text = appendBlockIdToLine(rawLine, id);
+      const result = await this.prepareDependencyTargetNote(path, { line, from: rawLine, text });
+      if (!result.ok) {
+        await this.removeSendTaskIds(written);
+        return taskMergeRefusal("ids", `Could not add ^${id}, so nothing was changed.`);
+      }
+      written.push({ path, line, from: rawLine, text });
+    }
+    const targets = session.discovery.targets.map((target) => {
+      const row = written.find(({ path, line }) =>
+        path === session.sourcePath && line === target.line);
+      return row ? Object.freeze({ ...target, rawLine: row.text }) : target;
+    });
+    return {
+      ok: true,
+      written,
+      session: Object.freeze({
+        ...session,
+        discovery: Object.freeze({ ...session.discovery, targets: Object.freeze(targets) }),
+      }),
+    };
+  }
+
+  // Nothing was merged, so the IDs go. A line that changed since keeps its own.
+  async removeSendTaskIds(written) {
+    for (const { path, line, from, text } of written) {
+      await this.prepareDependencyTargetNote(path, { line, from: text, text: from });
+    }
+  }
+
+  // A link that leaves Today can go to the task instead. Resolves the picked
+  // offers, or [] for none.
+  async pickSendTaskOffers(report) {
+    const summary = taskMergePreviewSummary(report);
+    if (summary.offers.length === 0) return [];
+    const result = await this.pickSuccessorOffers(
+      taskMergeOfferPickerModel(summary), { retarget: false });
+    return result && Array.isArray(result.picks) ? result.picks : [];
   }
 
   // The agents that stop with the tasks a report cancels. A linked reading
@@ -185542,6 +186161,13 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     countSendTaskNotes,
     formatTaskFiledNotice,
     describeSendTaskPreview,
+    readSendTaskTaskBox,
+    buildSendTaskTaskRows,
+    buildSendTaskDrawerRows,
+    sendTaskNoDrawersReason,
+    sendTaskNoTasksReason,
+    formatSendTaskIdNote,
+    withoutSendTaskIds,
     SEND_TASK_PREVIEW_SETTLE_MS,
   });
 }

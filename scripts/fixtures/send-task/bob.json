@@ -1525,6 +1525,852 @@
    }
   }
  },
+ "tasks": {
+  "dev": {
+   "ok": true,
+   "schema_version": 1,
+   "grammar": 63,
+   "cursor": 5,
+   "replacement": {
+    "start": 5,
+    "end": 5
+   },
+   "context": "task",
+   "candidates": [
+    {
+     "replacement": "noodle",
+     "ref": "8:c195f339",
+     "block_id": "noodle",
+     "route": "dev",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Try the noodle place",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 2,
+     "line": 8,
+     "pomodoro": null
+    },
+    {
+     "replacement": "disk",
+     "ref": "11:0e052d50",
+     "block_id": "disk",
+     "route": "dev",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Buy a disk",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 0,
+     "line": 11,
+     "pomodoro": null
+    },
+    {
+     "replacement": "waiting",
+     "ref": "13:e1a93bcd",
+     "block_id": "waiting",
+     "route": "dev",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Wait for the disk",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 1,
+     "line": 13,
+     "pomodoro": null
+    },
+    {
+     "replacement": "paper",
+     "ref": "15:6523314d",
+     "block_id": "paper",
+     "route": "dev",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "[[ref/paper|Paper]]",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 0,
+     "line": 15,
+     "pomodoro": null,
+     "task_kind": "ref"
+    },
+    {
+     "replacement": "",
+     "ref": "12:6818c5e8",
+     "block_id": null,
+     "route": "dev",
+     "requires_block_id": true,
+     "block_id_suggestions": [
+      "tidy-desk"
+     ],
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Tidy the desk",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 0,
+     "line": 12,
+     "pomodoro": null
+    }
+   ],
+   "query": "",
+   "picker": {
+    "kind": "parent_task",
+    "scope": "note",
+    "scope_token": "@dev+",
+    "note_target": "dev.md",
+    "marker_range": {
+     "start": 0,
+     "end": 5
+    },
+    "trigger_removal_range": {
+     "start": 4,
+     "end": 5
+    },
+    "continuation": " +"
+   }
+  },
+  "garden": {
+   "ok": true,
+   "schema_version": 1,
+   "grammar": 63,
+   "cursor": 8,
+   "replacement": {
+    "start": 8,
+    "end": 8
+   },
+   "context": "task",
+   "candidates": [
+    {
+     "replacement": "beds",
+     "ref": "8:5b47882b",
+     "block_id": "beds",
+     "route": "garden",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Plant the beds",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 3,
+     "line": 8,
+     "pomodoro": null
+    },
+    {
+     "replacement": "water",
+     "ref": "13:edb70d3d",
+     "block_id": "water",
+     "route": "garden",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Water the beds",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 2,
+     "line": 13,
+     "pomodoro": null
+    },
+    {
+     "replacement": "gate",
+     "ref": "19:8e92a20c",
+     "block_id": "gate",
+     "route": "garden",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Fix the gate",
+     "section": "Someday",
+     "depth": 0,
+     "child_count": 0,
+     "line": 19,
+     "pomodoro": null
+    },
+    {
+     "replacement": "gate",
+     "ref": "20:fb732d10",
+     "block_id": "gate",
+     "route": "garden",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Paint the gate",
+     "section": "Someday",
+     "depth": 0,
+     "child_count": 0,
+     "line": 20,
+     "pomodoro": null
+    },
+    {
+     "replacement": "",
+     "ref": "12:edd4a51c",
+     "block_id": null,
+     "route": "garden",
+     "requires_block_id": true,
+     "block_id_suggestions": [
+      "order-seeds"
+     ],
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "Order the seeds",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 0,
+     "line": 12,
+     "pomodoro": null
+    }
+   ],
+   "query": "",
+   "picker": {
+    "kind": "parent_task",
+    "scope": "note",
+    "scope_token": "@garden+",
+    "note_target": "garden.md",
+    "marker_range": {
+     "start": 0,
+     "end": 8
+    },
+    "trigger_removal_range": {
+     "start": 7,
+     "end": 8
+    },
+    "continuation": " +"
+   }
+  },
+  "garden_fence": {
+   "ok": true,
+   "schema_version": 1,
+   "grammar": 63,
+   "cursor": 14,
+   "replacement": {
+    "start": 14,
+    "end": 14
+   },
+   "context": "task",
+   "candidates": [
+    {
+     "replacement": "prj",
+     "ref": "10:d2392f11",
+     "block_id": "prj",
+     "route": "garden_fence",
+     "requires_block_id": false,
+     "status_symbol": " ",
+     "status_name": "Unknown",
+     "status_type": "TODO",
+     "text": "#prj Mend the fence",
+     "section": "Tasks",
+     "depth": 0,
+     "child_count": 0,
+     "line": 10,
+     "pomodoro": null
+    }
+   ],
+   "query": "",
+   "picker": {
+    "kind": "parent_task",
+    "scope": "note",
+    "scope_token": "@garden_fence+",
+    "note_target": "garden_fence.md",
+    "marker_range": {
+     "start": 0,
+     "end": 14
+    },
+    "trigger_removal_range": {
+     "start": 13,
+     "end": 14
+    },
+    "continuation": " +"
+   }
+  },
+  "sase": {
+   "ok": true,
+   "schema_version": 1,
+   "grammar": 63,
+   "cursor": 6,
+   "replacement": {
+    "start": 6,
+    "end": 6
+   },
+   "context": "task",
+   "candidates": [],
+   "query": "",
+   "picker": {
+    "kind": "parent_task",
+    "scope": "note",
+    "scope_token": "@sase+",
+    "note_target": "sase.md",
+    "marker_range": {
+     "start": 0,
+     "end": 6
+    },
+    "trigger_removal_range": {
+     "start": 5,
+     "end": 6
+    },
+    "continuation": " +"
+   }
+  },
+  "dev_ideas": {
+   "ok": true,
+   "schema_version": 1,
+   "grammar": 63,
+   "cursor": 11,
+   "replacement": {
+    "start": 11,
+    "end": 11
+   },
+   "context": "task",
+   "candidates": [
+    {
+     "replacement": "old",
+     "ref": "8:f177d9c1",
+     "block_id": "old",
+     "route": "dev_ideas",
+     "requires_block_id": false,
+     "status_symbol": "-",
+     "status_name": "Note",
+     "status_type": "NOTE",
+     "text": "Old note",
+     "section": null,
+     "depth": 0,
+     "child_count": 0,
+     "line": 8,
+     "pomodoro": null,
+     "item_kind": "note"
+    },
+    {
+     "replacement": "",
+     "ref": "12:c9720f73",
+     "block_id": null,
+     "route": "dev_ideas",
+     "requires_block_id": true,
+     "block_id_suggestions": [
+      "first-idea"
+     ],
+     "status_symbol": "-",
+     "status_name": "Note",
+     "status_type": "NOTE",
+     "text": "First idea",
+     "section": "Git",
+     "depth": 0,
+     "child_count": 0,
+     "line": 12,
+     "pomodoro": null,
+     "item_kind": "note"
+    }
+   ],
+   "query": "",
+   "picker": {
+    "kind": "parent_task",
+    "scope": "note",
+    "scope_token": "@dev_ideas+",
+    "note_target": "dev_ideas.md",
+    "marker_range": {
+     "start": 0,
+     "end": 11
+    },
+    "trigger_removal_range": {
+     "start": 10,
+     "end": 11
+    },
+    "continuation": " +"
+   }
+  },
+  "dev_empty": {
+   "ok": true,
+   "schema_version": 1,
+   "grammar": 63,
+   "cursor": 11,
+   "replacement": {
+    "start": 11,
+    "end": 11
+   },
+   "context": "task",
+   "candidates": [],
+   "query": "",
+   "picker": {
+    "kind": "parent_task",
+    "scope": "note",
+    "scope_token": "@dev_empty+",
+    "note_target": "dev_empty.md",
+    "marker_range": {
+     "start": 0,
+     "end": 11
+    },
+    "trigger_removal_range": {
+     "start": 10,
+     "end": 11
+    },
+    "continuation": " +"
+   }
+  },
+  "essay": {
+   "ok": true,
+   "schema_version": 1,
+   "grammar": 63,
+   "cursor": 7,
+   "replacement": {
+    "start": 7,
+    "end": 7
+   },
+   "context": "task",
+   "candidates": [],
+   "query": "",
+   "picker": {
+    "kind": "parent_task",
+    "scope": "note",
+    "scope_token": "@essay+",
+    "note_target": "essay.md",
+    "marker_range": {
+     "start": 0,
+     "end": 7
+    },
+    "trigger_removal_range": {
+     "start": 6,
+     "end": 7
+    },
+    "continuation": " +"
+   }
+  }
+ },
+ "drawers": {
+  "garden:beds": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 22,
+    "replacement": {
+     "start": 21,
+     "end": 22
+    },
+    "context": "drawer",
+    "initial_selection": "none",
+    "candidates": [
+     {
+      "replacement": "#\"SHOPS\"",
+      "title": "SHOPS",
+      "key": "SHOPS",
+      "slug": "shops",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 10,
+      "entry_count": 1,
+      "group": "task",
+      "detail": "1 note",
+      "creates": false,
+      "consequence": "Adds after \"Green Barn\" in SHOPS",
+      "cursor_after": 29
+     }
+    ],
+    "target": {
+     "route": "garden.md",
+     "block_id": "beds",
+     "text": "Plant the beds"
+    },
+    "query": "",
+    "place_menu": {
+     "kind": "drawer",
+     "title": "Drawer",
+     "caption": "^beds Plant the beds (garden.md)",
+     "groups": [
+      {
+       "id": "task",
+       "title": "On this task"
+      },
+      {
+       "id": "recent",
+       "title": "Recent"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "results_label": "drawers",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "sho": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 25,
+    "replacement": {
+     "start": 21,
+     "end": 25
+    },
+    "context": "drawer",
+    "candidates": [
+     {
+      "replacement": "#\"SHOPS\"",
+      "title": "SHOPS",
+      "key": "SHOPS",
+      "slug": "shops",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 10,
+      "entry_count": 1,
+      "group": "task",
+      "detail": "1 note",
+      "creates": false,
+      "consequence": "Adds after \"Green Barn\" in SHOPS",
+      "cursor_after": 29
+     },
+     {
+      "replacement": "#sho",
+      "title": "Sho",
+      "key": "SHO",
+      "slug": "sho",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 0,
+      "entry_count": 0,
+      "group": "new",
+      "detail": "",
+      "creates": true,
+      "refused": "did you mean `#shops`? write `#\"Sho\"` to create Sho",
+      "cursor_after": 25
+     }
+    ],
+    "target": {
+     "route": "garden.md",
+     "block_id": "beds",
+     "text": "Plant the beds"
+    },
+    "query": "sho",
+    "place_menu": {
+     "kind": "drawer",
+     "title": "Drawer",
+     "caption": "^beds Plant the beds (garden.md)",
+     "groups": [
+      {
+       "id": "task",
+       "title": "On this task"
+      },
+      {
+       "id": "recent",
+       "title": "Recent"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "results_label": "drawers",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "shops": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 27,
+    "replacement": {
+     "start": 21,
+     "end": 27
+    },
+    "context": "drawer",
+    "candidates": [
+     {
+      "replacement": "#\"SHOPS\"",
+      "title": "SHOPS",
+      "key": "SHOPS",
+      "slug": "shops",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 10,
+      "entry_count": 1,
+      "group": "task",
+      "detail": "1 note",
+      "creates": false,
+      "consequence": "Adds after \"Green Barn\" in SHOPS",
+      "cursor_after": 29
+     }
+    ],
+    "target": {
+     "route": "garden.md",
+     "block_id": "beds",
+     "text": "Plant the beds"
+    },
+    "query": "shops",
+    "place_menu": {
+     "kind": "drawer",
+     "title": "Drawer",
+     "caption": "^beds Plant the beds (garden.md)",
+     "groups": [
+      {
+       "id": "task",
+       "title": "On this task"
+      },
+      {
+       "id": "recent",
+       "title": "Recent"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "results_label": "drawers",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "\"Sho\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 27,
+    "replacement": {
+     "start": 21,
+     "end": 27
+    },
+    "context": "drawer",
+    "candidates": [
+     {
+      "replacement": "#\"SHOPS\"",
+      "title": "SHOPS",
+      "key": "SHOPS",
+      "slug": "shops",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 10,
+      "entry_count": 1,
+      "group": "task",
+      "detail": "1 note",
+      "creates": false,
+      "consequence": "Adds after \"Green Barn\" in SHOPS",
+      "cursor_after": 29
+     },
+     {
+      "replacement": "#sho",
+      "title": "Sho",
+      "key": "SHO",
+      "slug": "sho",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 0,
+      "entry_count": 0,
+      "group": "new",
+      "detail": "",
+      "creates": true,
+      "refused": "did you mean `#shops`? write `#\"Sho\"` to create Sho",
+      "cursor_after": 25
+     }
+    ],
+    "target": {
+     "route": "garden.md",
+     "block_id": "beds",
+     "text": "Plant the beds"
+    },
+    "query": "Sho",
+    "place_menu": {
+     "kind": "drawer",
+     "title": "Drawer",
+     "caption": "^beds Plant the beds (garden.md)",
+     "groups": [
+      {
+       "id": "task",
+       "title": "On this task"
+      },
+      {
+       "id": "recent",
+       "title": "Recent"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "results_label": "drawers",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "tools": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 27,
+    "replacement": {
+     "start": 21,
+     "end": 27
+    },
+    "context": "drawer",
+    "candidates": [
+     {
+      "replacement": "#\"TOOLS\"",
+      "title": "TOOLS",
+      "key": "TOOLS",
+      "slug": "tools",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 0,
+      "entry_count": 0,
+      "group": "recent",
+      "note_count": 1,
+      "last_seen": 1798237817,
+      "detail": "used in 1 note · today",
+      "creates": true,
+      "consequence": "Creates TOOLS under ^beds",
+      "cursor_after": 29
+     }
+    ],
+    "target": {
+     "route": "garden.md",
+     "block_id": "beds",
+     "text": "Plant the beds"
+    },
+    "query": "tools",
+    "place_menu": {
+     "kind": "drawer",
+     "title": "Drawer",
+     "caption": "^beds Plant the beds (garden.md)",
+     "groups": [
+      {
+       "id": "task",
+       "title": "On this task"
+      },
+      {
+       "id": "recent",
+       "title": "Recent"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "results_label": "drawers",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "paint": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 27,
+    "replacement": {
+     "start": 21,
+     "end": 27
+    },
+    "context": "drawer",
+    "candidates": [
+     {
+      "replacement": "#paint",
+      "title": "Paint",
+      "key": "PAINT",
+      "slug": "paint",
+      "route": "garden",
+      "block_id": "beds",
+      "text": "Plant the beds",
+      "line": 0,
+      "entry_count": 0,
+      "group": "new",
+      "detail": "",
+      "creates": true,
+      "consequence": "Creates Paint under ^beds",
+      "cursor_after": 27
+     }
+    ],
+    "target": {
+     "route": "garden.md",
+     "block_id": "beds",
+     "text": "Plant the beds"
+    },
+    "query": "paint",
+    "place_menu": {
+     "kind": "drawer",
+     "title": "Drawer",
+     "caption": "^beds Plant the beds (garden.md)",
+     "groups": [
+      {
+       "id": "task",
+       "title": "On this task"
+      },
+      {
+       "id": "recent",
+       "title": "Recent"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "results_label": "drawers",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   }
+  },
+  "dev:noodle": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 21,
+    "replacement": {
+     "start": 20,
+     "end": 21
+    },
+    "context": "drawer",
+    "initial_selection": "none",
+    "candidates": [],
+    "target": {
+     "route": "dev.md",
+     "block_id": "noodle",
+     "text": "Try the noodle place"
+    },
+    "query": "",
+    "place_menu": {
+     "kind": "drawer",
+     "title": "Drawer",
+     "caption": "^noodle Try the noodle place (dev.md)",
+     "groups": [
+      {
+       "id": "task",
+       "title": "On this task"
+      },
+      {
+       "id": "recent",
+       "title": "Recent"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "results_label": "drawers",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   }
+  }
+ },
  "merges": {
   "plain": {
    "applied_paths": [],
@@ -1552,7 +2398,7 @@
      "landing": {
       "line": 10,
       "path": "dev_ideas.md",
-      "text": "- Try the noodle place [created::2026-12-25]"
+      "text": "- Try the noodle place [created::2026-12-24]"
      },
      "links_pruned": 0,
      "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
@@ -1602,12 +2448,12 @@
    "warnings": [],
    "write_images": [
     {
-     "after_sha256": "54825f82fab4bab8af8db4432f7156d867b02df1f8fd08fb863ebec1823e293a",
+     "after_sha256": "3de3b167e7c039339b1333b7b4a7687edd5ddfbe6ad24bbe64f055a53239b0a2",
      "before_sha256": "8f73a3f9cf2c0ccf1209c2efa2a8ef88ff0a66a95ee27ac3b55ff20d17618db5",
      "path": "dev_ideas.md"
     },
     {
-     "after_sha256": "dd85099ce66cfca55be25738ade6e44821b17c8f3c8059b82f06d011a5a216d2",
+     "after_sha256": "9125f11ccbee8b53315f544b8cc93c0e64797cb9b7f4ebc88ab90ab1a09a53fb",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1724,7 +2570,7 @@
      "path": "travel.md"
     },
     {
-     "after_sha256": "57e3fe118d54baef458252ed69fdd2fafe405687d5eaa745842fe4f74e61b09a",
+     "after_sha256": "fa04b8892e9604fcc1d194223cd7e44d0f540f024b2651754d2a823d0f16296f",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1830,7 +2676,7 @@
      "landing": {
       "line": 10,
       "path": "dev_ideas.md",
-      "text": "- Wait for the disk [created::2026-12-25]"
+      "text": "- Wait for the disk [created::2026-12-24]"
      },
      "links_pruned": 0,
      "message": "⊘ Wait for the disk  dev.md:13 · Unknown → Cancelled · title only",
@@ -1882,12 +2728,12 @@
    "warnings": [],
    "write_images": [
     {
-     "after_sha256": "a8a25c9ffdef66d959e3e93963eeeb65cf59adf4a9ab74600b9de2d9e7dc401b",
+     "after_sha256": "6deb3c62cb2260e9be479f4d0f3cf05f7876aadfa9aded670ebee5db035cb6e9",
      "before_sha256": "8f73a3f9cf2c0ccf1209c2efa2a8ef88ff0a66a95ee27ac3b55ff20d17618db5",
      "path": "dev_ideas.md"
     },
     {
-     "after_sha256": "7309a380a0fb11ba39590226caec432abae1d33f6705d17d2a355d318708a135",
+     "after_sha256": "7c99044fd5c89d435a7af342a839f9288389ed80a123a9da9ce72df9709ad49e",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1968,7 +2814,7 @@
      "path": "travel.md"
     },
     {
-     "after_sha256": "d397acc3bdae99967a518ea081f56133b97b1524431e101939ea488557e17316",
+     "after_sha256": "542282ff935d217d84c67401aad15f6758c5c384d00e01bfe5ca87a5738d9997",
      "before_sha256": "8fbb1a96c3b74ac6b4489d61d06ce0b796f11d2cf557951a063591aa93b9d7d9",
      "path": "garden_fence.md"
     }
@@ -2073,7 +2919,7 @@
    "warnings": [],
    "write_images": [
     {
-     "after_sha256": "c78a3666da2506d46bcaee5e20e3117a2020b914848007f220cee29a8a4146a7",
+     "after_sha256": "31054d292cd28147262ba8de8a9767176c16dd17e35397c958c2e46e8ac09514",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -2105,7 +2951,7 @@
      "landing": {
       "line": 12,
       "path": "question/disk_life.md",
-      "text": "- *2026-12-25 21:18* — Try the noodle place"
+      "text": "- *2026-12-24 12:00* — Try the noodle place"
      },
      "links_pruned": 0,
      "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
@@ -2158,7 +3004,7 @@
    "warnings": [],
    "write_images": [
     {
-     "after_sha256": "1a7bab8ddffa4a9e8210b0aa3914d938128e886b4cb42c8ade0bb23c13653a77",
+     "after_sha256": "df9dfee90bfe6e3a1856a92dae649f058c1b76bceac06e275621b4413e7ea8b5",
      "before_sha256": "e22f164028cf741f720480476b354e426865c2590a547882b4e7615d82e910de",
      "path": "question/disk_life.md"
     },
@@ -2168,7 +3014,7 @@
      "path": "question.md"
     },
     {
-     "after_sha256": "6a5b556bf83a4f01b4c467097fc70893c84508fba077fbdaccecb89dec6ddf1d",
+     "after_sha256": "937d9f6c2590c955836d2883cd3afb7db68cf2725096c5fb01100e2c8100379a",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -2257,7 +3103,629 @@
      "path": "essay.md"
     },
     {
-     "after_sha256": "c3e41399939c877d25ab899f3277107f7043dccec1ae81c296c259a704343f53",
+     "after_sha256": "f60d9ad9f9c912e4aaaf1b5bc55724c51887517b3678422f6fb1c8b2330f8654",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "task": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 10,
+      "path": "garden.md",
+      "text": "\t- [ ] Try the noodle place [created_at:: 2026-12-24T12:00]"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "block_id": "beds",
+      "created": false,
+      "kind": "task",
+      "line": 8,
+      "path": "garden.md",
+      "status_name": "Unknown",
+      "status_symbol": " ",
+      "title": "Plant the beds"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "garden.md",
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into “Plant the beds”",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "6e96c1086d84f589994893b2a82aa23f4a33e824c1e2b9329ed53b0e5dc70992",
+     "before_sha256": "4198c8ddea7adbad0e2a0d443a2501c15e7712c39a25c0683b7c23a4ec192ae8",
+     "path": "garden.md"
+    },
+    {
+     "after_sha256": "3cad1676f826e89986c970d4044e509a0a46101baaef3cd3d50d1b40c00197b6",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "drawer": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 13,
+      "path": "garden.md",
+      "text": "\t\t- Try the noodle place"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "block_id": "beds",
+      "created": false,
+      "drawer": "SHOPS",
+      "kind": "drawer",
+      "line": 8,
+      "path": "garden.md",
+      "status_name": "Unknown",
+      "status_symbol": " ",
+      "title": "Plant the beds"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "garden.md",
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into “Plant the beds” › SHOPS",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "50fc93fc8ebd44d94ea64067f826fbedd0a034fac2ed25d8797ed3d2980a5961",
+     "before_sha256": "4198c8ddea7adbad0e2a0d443a2501c15e7712c39a25c0683b7c23a4ec192ae8",
+     "path": "garden.md"
+    },
+    {
+     "after_sha256": "3cad1676f826e89986c970d4044e509a0a46101baaef3cd3d50d1b40c00197b6",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "new_drawer": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 14,
+      "path": "garden.md",
+      "text": "\t\t- Try the noodle place"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "block_id": "beds",
+      "created": true,
+      "drawer": "PAINT",
+      "kind": "drawer",
+      "line": 8,
+      "path": "garden.md",
+      "status_name": "Unknown",
+      "status_symbol": " ",
+      "title": "Plant the beds"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "garden.md",
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into “Plant the beds” › PAINT",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "5c92f5c8beb3f4452754f87578c350fd358727bac48b37da0df26e93ca364126",
+     "before_sha256": "4198c8ddea7adbad0e2a0d443a2501c15e7712c39a25c0683b7c23a4ec192ae8",
+     "path": "garden.md"
+    },
+    {
+     "after_sha256": "3cad1676f826e89986c970d4044e509a0a46101baaef3cd3d50d1b40c00197b6",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "task_waits": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [
+      {
+       "keys": [
+        "dev.md#^waiting"
+       ],
+       "kind": "dependent",
+       "text": "“Wait for the disk” now waits on “Plant the beds”",
+       "tone": "info"
+      }
+     ],
+     "dependents_repointed": [
+      "dev.md#^waiting"
+     ],
+     "label": "merged into",
+     "landing": {
+      "line": 11,
+      "path": "garden.md",
+      "text": "\t- [ ] Buy a disk [created_at:: 2026-12-24T12:00]"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Buy a disk  dev.md:11 · Unknown → Cancelled · title only",
+     "moved_lines": 0,
+     "moved_notes": 0,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 19,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "disk",
+      "line": 11,
+      "path": "dev.md",
+      "title": "Buy a disk"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "block_id": "beds",
+      "created": false,
+      "kind": "task",
+      "line": 8,
+      "path": "garden.md",
+      "status_name": "Unknown",
+      "status_symbol": " ",
+      "title": "Plant the beds"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "garden.md",
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into “Plant the beds”",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "9b4f7f7983a2ab6e399b80d781e69408aed8520b3cf07c61d17e4be3f66a2044",
+     "before_sha256": "4198c8ddea7adbad0e2a0d443a2501c15e7712c39a25c0683b7c23a4ec192ae8",
+     "path": "garden.md"
+    },
+    {
+     "after_sha256": "ed797dba2429d158fe4f44802846f1a27fabfc0dd2fcb1a80542a6cb4525f865",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "task_today": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [
+      {
+       "kind": "link_pruned",
+       "text": "“Water the beds” leaves GARDEN",
+       "tone": "info"
+      }
+     ],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 11,
+      "path": "garden.md",
+      "text": "\t- [ ] Water the beds [created_at:: 2026-12-24T12:00]"
+     },
+     "links_pruned": 1,
+     "message": "⊘ Water the beds  garden.md:13 · Unknown → Cancelled · 1 note copied",
+     "moved_lines": 2,
+     "moved_notes": 1,
+     "offers": [
+      {
+       "entry_name": "GARDEN",
+       "entry_role": "slot",
+       "group": "hand_off",
+       "key": "garden.md#^beds",
+       "merged_from": "garden.md#^water",
+       "n": 1,
+       "selected": false
+      }
+     ],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 22,
+      "path": "garden.md"
+     },
+     "source": {
+      "block_id": "water",
+      "line": 13,
+      "path": "garden.md",
+      "title": "Water the beds"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "block_id": "beds",
+      "created": false,
+      "kind": "task",
+      "line": 9,
+      "path": "garden.md",
+      "status_name": "Unknown",
+      "status_symbol": " ",
+      "title": "Plant the beds"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "garden.md",
+    "2026/20261224.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 1,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into “Plant the beds”",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "edebd40bf6c19e7541f1fddc12d302113ffa93488371de908944249267368ef4",
+     "before_sha256": "4198c8ddea7adbad0e2a0d443a2501c15e7712c39a25c0683b7c23a4ec192ae8",
+     "path": "garden.md"
+    },
+    {
+     "after_sha256": "49b579472a810cdc9ba41d6997b25b116b713e536a699ed2664bed0e0e987ab4",
+     "before_sha256": "77c830f62f8b0b5a6eb35995933f5854795b787aa1fc3fc2b10b4cfdf381bb95",
+     "path": "2026/20261224.md"
+    }
+   ]
+  },
+  "task_project": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 10,
+      "path": "garden.md",
+      "text": "\t- [ ] #prj Mend the fence [created_at:: 2026-12-24T12:00]"
+     },
+     "links_pruned": 0,
+     "message": "⊘ #prj Mend the fence  garden_fence.md:10 · Unknown → Cancelled · title only",
+     "moved_lines": 0,
+     "moved_notes": 0,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 13,
+      "path": "garden_fence.md"
+     },
+     "source": {
+      "block_id": "prj",
+      "line": 10,
+      "path": "garden_fence.md",
+      "title": "#prj Mend the fence"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "block_id": "beds",
+      "created": false,
+      "kind": "task",
+      "line": 8,
+      "path": "garden.md",
+      "status_name": "Unknown",
+      "status_symbol": " ",
+      "title": "Plant the beds"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "garden.md",
+    "garden_fence.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into “Plant the beds”",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "82edaaadb7a3fc275a2e0467c98560df38ee029c0a28bac2f9164c91668fdccf",
+     "before_sha256": "4198c8ddea7adbad0e2a0d443a2501c15e7712c39a25c0683b7c23a4ec192ae8",
+     "path": "garden.md"
+    },
+    {
+     "after_sha256": "a28a08cfb6d7836413bede81ac39a1daa2426325df65b7c9553e4c16ddbf9e3c",
+     "before_sha256": "8fbb1a96c3b74ac6b4489d61d06ce0b796f11d2cf557951a063591aa93b9d7d9",
+     "path": "garden_fence.md"
+    }
+   ]
+  },
+  "note_bullet": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [
+      {
+       "kind": "checkboxes_plain",
+       "text": "1 checkbox becomes a plain bullet",
+       "tone": "info"
+      }
+     ],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 9,
+      "path": "dev_ideas.md",
+      "text": "\t- Try the noodle place"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "block_id": "old",
+      "created": false,
+      "kind": "note_bullet",
+      "line": 8,
+      "note_kind": "notebook",
+      "path": "dev_ideas.md",
+      "title": "📓 Ideas lab"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "dev_ideas.md",
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into 📓 Ideas lab › ^old",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "c0e5481e8f5c6a2e00fdd223a62afdbf71e2e9251fb8891effd0e5e5deaeb467",
+     "before_sha256": "8f73a3f9cf2c0ccf1209c2efa2a8ef88ff0a66a95ee27ac3b55ff20d17618db5",
+     "path": "dev_ideas.md"
+    },
+    {
+     "after_sha256": "4deb0857f2860e6f7d1309cf1b5363cde028fc83f43300d9a7c986099840c89e",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }

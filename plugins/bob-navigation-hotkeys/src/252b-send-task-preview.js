@@ -125,18 +125,27 @@ function sendTaskPlainMessage(message) {
 
 // The dry run in the words of the strip. `stops` are the agents that stop with
 // the task, and `level` is the heading's, which only the section row knows.
+// A row that needs a block ID has a `note` instead of a dry run.
 function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
+  if (result.note) {
+    return { refusal: "", bullets: [], more: 0, effects: [{ tone: "info", text: result.note }] };
+  }
   if (result.ok !== true) {
     return { refusal: sendTaskPlainMessage(result.message), bullets: [], effects: [] };
   }
   const { report } = result;
   const merges = (Array.isArray(report.merges) ? report.merges : []).filter(Boolean);
   const target = (merges[0] && merges[0].target) || {};
+  const intoTask = target.kind === "task" || target.kind === "drawer";
+  const title = target.title
+    ? sendTaskPlainText(target.title.replace(PROJECT_LIFECYCLE_TAG_GLOBAL_RE, "$1").trim())
+    : "";
   const place = {
     refusal: "",
-    title: target.title || "",
-    heading: target.section ? `${"#".repeat(level)} ${target.section}` : "",
-    creates: target.created === true,
+    title,
+    heading: target.section ? `${"#".repeat(level)} ${target.section}`
+      : target.drawer || (target.kind === "note_bullet" ? `^${target.block_id}` : ""),
+    creates: target.created !== true ? "" : target.kind === "drawer" ? "new drawer" : "new section",
   };
   if (Array.isArray(report.planned_paths) && report.planned_paths.length === 0) {
     const text = sendTaskPlainMessage(report.summary) || "It is already there";
@@ -154,11 +163,12 @@ function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
     }
   };
   if (cancelled > 0) {
+    const [home, homes] = intoTask ? ["that task", "that task"] : ["its note", "their notes"];
     add("info", alone
-      ? "The task here is cancelled and links to the note."
+      ? `The task here is cancelled and links to ${intoTask ? home : "the note"}.`
       : cancelled === 1
-        ? "1 task here is cancelled and links to its note."
-        : `${cancelled} tasks here are cancelled and link to their notes.`);
+        ? `1 task here is cancelled and links to ${home}.`
+        : `${cancelled} tasks here are cancelled and link to ${homes}.`);
   }
   if (linked > 0) {
     add("info", alone
@@ -170,8 +180,12 @@ function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
   }
   for (const merge of merges) {
     for (const note of Array.isArray(merge.consequences) ? merge.consequences : []) {
-      if (note && note.tone !== "warning") add("info", note.text);
+      // A task that waits on another one now is a reason to ask, below.
+      if (note && note.tone !== "warning" && note.kind !== "dependent") add("info", note.text);
     }
+  }
+  if (merges.some((merge) => Array.isArray(merge.offers) && merge.offers.length > 0)) {
+    add("info", `Enter asks whether “${title}” takes its place there.`);
   }
   // What Enter will ask about. The bullets already show how many tasks.
   for (const { kind, text } of sendTaskConfirmReasons(report, stops)) {
@@ -180,7 +194,9 @@ function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
   return {
     ...place,
     bullets: written.slice(0, SEND_TASK_PREVIEW_BULLETS).map(({ landing, moved_notes: notes }) => ({
-      text: `- ${sendTaskPlainText(landing.text).replace(/^[-*+] /, "")}`,
+      // Under a task it is a requirement, with a box.
+      text: (/^\s*[-*+] \[.\]/.test(landing.text) ? "- [ ] " : "- ") +
+        sendTaskPlainText(landing.text).replace(/^[-*+] /, ""),
       notes: notes > 0 ? `${formatCountLabel(notes, "note")} copied` : "",
     })),
     more: Math.max(0, written.length - SEND_TASK_PREVIEW_BULLETS),
@@ -203,7 +219,7 @@ function renderSendTaskPreview(stripEl, view) {
     const placeEl = stripEl.createDiv({ cls: "bob-cnp-send-preview-place" });
     placeEl.createSpan({ text: [view.title, view.heading].filter(Boolean).join(" › ") });
     if (view.creates) {
-      placeEl.createSpan({ cls: "bob-cnp-send-preview-new", text: "new section" });
+      placeEl.createSpan({ cls: "bob-cnp-send-preview-new", text: view.creates });
     }
   }
   for (const bullet of view.bullets) {

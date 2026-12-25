@@ -225,11 +225,14 @@ function planTaskCancelBatch(content, session, details = {}) {
 // A task move uses the same count convention as counted property editing, but
 // project lifecycle tasks are structural controls and therefore never become
 // move targets. The first line must itself be movable; later ^prj tasks are
-// skipped without consuming the requested count.
+// skipped without consuming the requested count. With `filing`, a caller that
+// can also file tasks gets a first ^prj line too, and `moveRefusal` says why
+// these can't move.
 function discoverMovableObsidianTaskTargets(
   content,
   startLine,
   additionalTaskCount,
+  options = {},
 ) {
   const text = String(content || "");
   const source = splitMarkdownContent(text);
@@ -259,8 +262,11 @@ function discoverMovableObsidianTaskTargets(
   ) {
     return invalid("Move tasks must start on a real #task checkbox");
   }
-  if (isProjectLifecycleTaskLine(source.lines[line])) {
-    return invalid("Project lifecycle tasks cannot be moved");
+  const moveRefusal = isProjectLifecycleTaskLine(source.lines[line])
+    ? "Project lifecycle tasks cannot be moved"
+    : null;
+  if (moveRefusal && options.filing !== true) {
+    return invalid(moveRefusal);
   }
 
   const targets = [];
@@ -271,7 +277,7 @@ function discoverMovableObsidianTaskTargets(
   ) {
     if (
       isObsidianTaskAtLine(text, lineIndex, contexts, source.lines) &&
-      !isProjectLifecycleTaskLine(source.lines[lineIndex])
+      (lineIndex === line || !isProjectLifecycleTaskLine(source.lines[lineIndex]))
     ) {
       targets.push(
         Object.freeze({
@@ -292,6 +298,7 @@ function discoverMovableObsidianTaskTargets(
     actualCount: targets.length,
     clamped: targets.length < requestedCount,
     targets: Object.freeze(targets),
+    ...(moveRefusal ? { moveRefusal } : {}),
   });
 }
 
@@ -388,7 +395,8 @@ function taskMoveLineIsDescendant(root, lineText) {
   return candidate.column >= root.contentColumn;
 }
 
-function captureTaskMoveSubtree(content, target) {
+// With `filing`, a ^prj task has a subtree too. A move never asks for that.
+function captureTaskMoveSubtree(content, target, options = {}) {
   const text = String(content || "");
   const source = splitMarkdownContent(text);
   const line = target && Number.isInteger(target.line) ? target.line : -1;
@@ -398,7 +406,7 @@ function captureTaskMoveSubtree(content, target) {
     line >= source.lines.length ||
     source.lines[line] !== target.rawLine ||
     !isObsidianTaskAtLine(text, line, contexts, source.lines) ||
-    isProjectLifecycleTaskLine(source.lines[line])
+    (options.filing !== true && isProjectLifecycleTaskLine(source.lines[line]))
   ) {
     return Object.freeze({
       valid: false,
@@ -441,10 +449,10 @@ function captureTaskMoveSubtree(content, target) {
   });
 }
 
-function buildTaskMoveRanges(content, targets) {
+function buildTaskMoveRanges(content, targets, options = {}) {
   const captured = [];
   for (const target of Array.isArray(targets) ? targets : []) {
-    const block = captureTaskMoveSubtree(content, target);
+    const block = captureTaskMoveSubtree(content, target, options);
     if (!block.valid) {
       return Object.freeze({ valid: false, error: block.error, ranges: [] });
     }

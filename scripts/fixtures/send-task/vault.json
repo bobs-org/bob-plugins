@@ -1,7 +1,7 @@
 {
   "_templates/new_note.md": "---\ntype: \"[[area]]\"\n---\n",
   "_templates/new_notebook.md": "---\ntype: \"[[notebook]]\"\n---\n",
-  "2026/20261224.md": "---\ntype: \"[[day]]\"\n---\n## Pomodoros\n",
+  "2026/20261224.md": "---\ntype: \"[[day]]\"\n---\n## Pomodoros\n\n- [ ] () — GARDEN\n\t- [[garden#^water]]\n",
   "bob.md": "---\ntype: \"[[area]]\"\n---\n# Bob\n\n## Tasks\n",
   "c++.md": "---\ntype: \"[[area]]\"\n---\n# C++\n\n## Tasks\n\n## Ideas\n",
   "dash.md": "# Dash\n",
@@ -17,7 +17,7 @@
   "done/old_lab.md": "---\ntype: \"[[notebook]]\"\nparent: \"[[dev]]\"\nsummary: Old lab.\n---\n# Old lab\n",
   "essay.md": "---\ntype: \"[[prose]]\"\ntitle: On disks\nparent: \"[[dev]]\"\n---\nOpening.\n\n## 1. Causes\n\n- Logs grow\n\n### Fixes\n\nSome text.\n",
   "food.md": "---\ntype: \"[[area]]\"\n---\n# Food\n\n## Tasks\n\n## Future Ideas\n\n## Ideas\n\n## Ideas\n\n## Places\n",
-  "garden.md": "---\ntype: \"[[area]]\"\n---\n# Garden\n\n## Tasks\n",
+  "garden.md": "---\ntype: \"[[area]]\"\n---\n# Garden\n\n## Tasks\n\n- [ ] #task Plant the beds ^beds\n\t- Sun from noon\n\t- **SHOPS**\n\t\t- Green Barn\n- [ ] #task Order the seeds\n- [ ] #task Water the beds ^water\n\t- **TOOLS**\n\t\t- Hose\n\n## Someday\n\n- [ ] #task Fix the gate ^gate\n- [ ] #task Paint the gate ^gate\n",
   "garden_beds.md": "---\ntype: \"[[notebook]]\"\nparent: \"[[garden]]\"\nsummary: Beds.\n---\n# Beds\n",
   "garden_fence.md": "---\ntype: \"[[project]]\"\nparent: \"[[garden]]\"\nstatus: wip\n---\n# Mend the fence\n\n## Tasks\n\n- [ ] #task #prj Mend the fence ^prj\n",
   "home/garage.md": "---\ntype: \"[[area]]\"\n---\n# Garage\n\n## Tasks\n\n## Shelves\n",

@@ -1,8 +1,10 @@
-// What Send task to… (253) does around `bob task merge` when it files a task
-// as a note: name the tasks for bob, and afterwards park the review, say what
-// happened, and follow the task to its bullet.
+// What Send task to… (253) does around `bob task merge`: name the tasks for
+// bob, give an ID to the ones that need it, ask about Today, and afterwards
+// park the review, say what happened, and follow the task to its bullet.
 const SEND_TASK_FOLLOW_MS = 3000;
 const SEND_TASK_FOLLOW_STEP_MS = 50;
+const SEND_TASK_STALE_MESSAGE =
+  "This note changed since you opened the picker, so bob can't file from it. Close it and try again.";
 
 function formatTaskFiledNotice(session, filed, stops) {
   const { report } = filed;
@@ -28,6 +30,26 @@ function findFiledLine(content, line, text) {
   return at !== -1 && lines.indexOf(text, at + 1) === -1 ? at : null;
 }
 
+// Undo of a merge that this picker added block IDs for: the notes go back to
+// how they were before those, too.
+function undoSendTaskIds(undo, written) {
+  return undo && undo.ok
+    ? {
+        ...undo,
+        restores: undo.restores.map((row) =>
+          ({ ...row, before: withoutSendTaskIds(row.before, row.path, written) })),
+      }
+    : undo;
+}
+
+// The tasks being sent that a merge into a task of `note` can't name. A
+// notebook's notes get no link back, so bob takes any task there.
+function sendTasksWithoutId(session, note) {
+  return note.kind === "notebook"
+    ? []
+    : session.discovery.targets.filter(({ rawLine }) => !getTrailingBlockId(rawLine));
+}
+
 class BobNavigationHotkeysSendTaskMixin {
   // The `bob task merge` request for the picker's tasks. A task with no block
   // ID is named by its text, so read the lines as they are now.
@@ -36,8 +58,7 @@ class BobNavigationHotkeysSendTaskMixin {
     const { lines } = splitMarkdownContent(contents);
     const { targets } = session.discovery;
     if (!targets.every((target) => lines[target.line] === target.rawLine)) {
-      return taskMergeRefusal("stale",
-        "This note changed since you opened the picker, so bob can't file from it. Close it and try again.");
+      return taskMergeRefusal("stale", SEND_TASK_STALE_MESSAGE);
     }
     const sources = targets.map((target) =>
       taskMergeSourceAt(session.sourcePath, contents, target.line));
@@ -45,6 +66,77 @@ class BobNavigationHotkeysSendTaskMixin {
       return taskMergeRefusal("unnamed", "Bob can't file this task from here.");
     }
     return { ok: true, sources, into, picks: null };
+  }
+
+  // The tasks that need a block ID before bob can merge them into `row`: `{
+  // path, line, rawLine, title, content }`, the row itself last, as `into`.
+  // Nothing is written yet.
+  async sendTaskIdRequests(session, note, row) {
+    const { sourcePath, editor } = session;
+    const wanted = sendTasksWithoutId(session, note)
+      .map(({ line, rawLine }) => ({ path: sourcePath, line, rawLine }));
+    if (!row.blockId) wanted.push({ path: note.path, line: row.line, title: row.title, into: true });
+    const requests = [];
+    for (const request of wanted) {
+      const content = await this.readDependencyNoteContent(request.path, editor, sourcePath);
+      const rawLine = String(content || "").split(/\r?\n/)[request.line];
+      const title = request.title || sendTaskPlainText(request.rawLine);
+      const same = request.into
+        ? typeof rawLine === "string" && sha256HexExactBytes(rawLine).startsWith(row.digest)
+        : rawLine === request.rawLine;
+      if (!same || getTrailingBlockId(rawLine)) {
+        return taskMergeRefusal("stale", request.into
+          ? `“${title}” changed since the picker listed it. Pick it again.`
+          : SEND_TASK_STALE_MESSAGE);
+      }
+      requests.push(Object.freeze({ ...request, rawLine, title, content }));
+    }
+    return { ok: true, requests };
+  }
+
+  // Add the IDs that the user chose, all of them or none. `session` in the
+  // answer knows the new lines, and `written` can take them away again.
+  async writeSendTaskIds(session, requests) {
+    const written = [];
+    for (const { path, line, rawLine, id } of requests) {
+      const text = appendBlockIdToLine(rawLine, id);
+      const result = await this.prepareDependencyTargetNote(path, { line, from: rawLine, text });
+      if (!result.ok) {
+        await this.removeSendTaskIds(written);
+        return taskMergeRefusal("ids", `Could not add ^${id}, so nothing was changed.`);
+      }
+      written.push({ path, line, from: rawLine, text });
+    }
+    const targets = session.discovery.targets.map((target) => {
+      const row = written.find(({ path, line }) =>
+        path === session.sourcePath && line === target.line);
+      return row ? Object.freeze({ ...target, rawLine: row.text }) : target;
+    });
+    return {
+      ok: true,
+      written,
+      session: Object.freeze({
+        ...session,
+        discovery: Object.freeze({ ...session.discovery, targets: Object.freeze(targets) }),
+      }),
+    };
+  }
+
+  // Nothing was merged, so the IDs go. A line that changed since keeps its own.
+  async removeSendTaskIds(written) {
+    for (const { path, line, from, text } of written) {
+      await this.prepareDependencyTargetNote(path, { line, from: text, text: from });
+    }
+  }
+
+  // A link that leaves Today can go to the task instead. Resolves the picked
+  // offers, or [] for none.
+  async pickSendTaskOffers(report) {
+    const summary = taskMergePreviewSummary(report);
+    if (summary.offers.length === 0) return [];
+    const result = await this.pickSuccessorOffers(
+      taskMergeOfferPickerModel(summary), { retarget: false });
+    return result && Array.isArray(result.picks) ? result.picks : [];
   }
 
   // The agents that stop with the tasks a report cancels. A linked reading

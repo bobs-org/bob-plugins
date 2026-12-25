@@ -1,6 +1,7 @@
 // How the Send task to… picker looks. The rows come from 252, and the state
 // they show (`place`, `work`, `armed`, `message`) belongs to the modal in 253.
-// The strip between the rows and the status line is in 252b.
+// The strip between the rows and the status line is in 252b. The rows inside a
+// note's tasks are in 252c.
 const SEND_TASK_DRAWER_RE = /^[-*+][ \t]+(?:[^\s*]+[ \t]+)?\*\*[A-Z][A-Z -]*:\*\*/u;
 
 // The task's own notes: its direct bullets, without drawers such as
@@ -40,15 +41,19 @@ function formatSendTaskSubtitle(session, options = {}) {
   const parts = [];
   if (first) {
     const more = discovery.actualCount - 1;
-    parts.push(sendTaskPlainText(first.rawLine) + (more > 0 ? ` and ${more} more` : ""));
+    const title = sendTaskPlainText(first.rawLine).replace(PROJECT_LIFECYCLE_TAG_GLOBAL_RE, "$1");
+    parts.push(title.trim() + (more > 0 ? ` and ${more} more` : ""));
   }
   const notes = countSendTaskNotes(session.ranges);
   if (notes > 0) parts.push(formatCountLabel(notes, "note"));
   if (discovery.clamped === true) {
     parts.push(`requested ${discovery.requestedCount}; reached end of note`);
   }
-  if (session.referenceFollows === true && options.place !== true) {
+  if (session.referenceFollows === true && options.place !== true && !discovery.moveRefusal) {
     parts.push("📖 reference follows");
+  }
+  if (discovery.moveRefusal && options.place !== true) {
+    parts.push("a project's own task can't move");
   }
   return parts.join(" · ");
 }
@@ -81,9 +86,10 @@ function renderSendTaskNoteRow(row, rowEl, query) {
   appendSendTaskOutcome(rowEl, "note", row.action === "open" ? `${row.outcome} ›` : row.outcome);
 }
 
-function renderSendTaskSectionRow(row, rowEl, query) {
+// A section, a task, a drawer, or a new block ID.
+function renderSendTaskPlaceRow(row, rowEl, query) {
   const iconEl = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
-  applyIcon(iconEl, row.creates ? "plus" : "heading-2");
+  applyIcon(iconEl, row.creates ? "plus" : row.icon || "heading-2");
   appendSendTaskText(rowEl, row.title, row.reason || row.detail, query);
   appendSendTaskOutcome(rowEl, "note", row.outcome);
 }
@@ -95,7 +101,7 @@ function renderSendTaskRow(row, rowEl, query) {
   } else if (row.note) {
     renderSendTaskNoteRow(row, rowEl, query);
   } else {
-    renderSendTaskSectionRow(row, rowEl, query);
+    renderSendTaskPlaceRow(row, rowEl, query);
   }
 }
 
@@ -158,24 +164,28 @@ function markSendTaskRow(modal) {
   });
 }
 
-// `dev › section`, in front of the box while the picker looks inside a note.
+// `dev › section`, in front of the box while the picker looks inside a note, or
+// `Buy a disk › drawer` inside a task.
 function renderSendTaskChip(modal) {
   const { chipEl, inputEl, place } = modal;
   if (!chipEl || !inputEl) return;
   chipEl.empty();
   chipEl.classList.toggle("is-hidden", !place);
-  if (place) {
-    chipEl.createSpan({ cls: "bob-cnp-send-chip-note", text: place.note.name });
-    chipEl.createSpan({ cls: "bob-cnp-send-chip-kind", text: " › section" });
-    chipEl.setAttribute("aria-label", `Looking in ${place.note.name}. Back to all notes`);
+  if (!place) {
+    const inside = modal.notes.some((note) => note.thisNote) ? "this note" : "one";
+    inputEl.setAttribute("placeholder", `Filter notes, or type # or + to look inside ${inside}`);
+    inputEl.setAttribute("aria-label", "Where this task goes");
+    return;
   }
-  inputEl.setAttribute("placeholder", place
-    ? "Filter or name a section"
-    : `Filter notes, or type # for a section${
-      modal.notes.some((note) => note.thisNote) ? " in this note" : ""}`);
-  inputEl.setAttribute("aria-label", place
-    ? `Section of ${place.note.name}`
-    : "Where this task goes");
+  const { one, placeholder } = sendTaskPlaceWords(place);
+  const name = place.kind === "drawer" ? place.task.title : place.note.name;
+  const step = place.kind === "id" && place.requests.length > 1
+    ? ` ${place.index + 1} of ${place.requests.length}` : "";
+  chipEl.createSpan({ cls: "bob-cnp-send-chip-note", text: name });
+  chipEl.createSpan({ cls: "bob-cnp-send-chip-kind", text: ` › ${one}${step}` });
+  chipEl.setAttribute("aria-label", `Looking in ${name}. Back`);
+  inputEl.setAttribute("placeholder", placeholder);
+  inputEl.setAttribute("aria-label", `${one[0].toUpperCase()}${one.slice(1)} of ${name}`);
 }
 
 // The line above the footer: what bob is doing, why it refused, or what
@@ -183,7 +193,7 @@ function renderSendTaskChip(modal) {
 function renderSendTaskStatus(modal) {
   const { statusEl, work, armed, screen } = modal;
   if (!statusEl) return;
-  const confirm = armed ? formatSendTaskConfirm(armed.reasons) : "";
+  const confirm = armed ? formatSendTaskConfirm(armed.reasons, modal.verb) : "";
   // With no rows, their place already says why.
   const said = screen.rows.length > 0 || modal.message !== screen.empty ? modal.message : "";
   const note = said || (screen.rows.length > 0 && screen.message) || "";
@@ -193,7 +203,7 @@ function renderSendTaskStatus(modal) {
     text = work.step === "filing" ? "Filing…" : "Checking…";
     tone = "busy";
   } else if (modal.enterWaits) {
-    text = "Looking for sections…";
+    text = `Looking for ${sendTaskPlaceWords(modal.place).many}…`;
     tone = "busy";
   }
   statusEl.setText(text);
@@ -208,19 +218,28 @@ function sendTaskFooterHints(modal) {
   if (work) {
     return work.step === "filing" ? [] : [{ keys: ["esc"], label: "Stop" }];
   }
+  const commit = modal.verb === "merge" ? "Merge it" : "File it";
   if (armed) {
-    return [{ keys: ["↵"], label: "File it" }, { keys: ["esc"], label: "Don't" }];
+    return [{ keys: ["↵"], label: commit }, { keys: ["esc"], label: "Don't" }];
   }
   const row = modal.visibleItems[modal.selectedIndex];
   const enter = {
     move: "Move",
     open: "Pick a section",
-    file: "File it",
+    file: commit,
+    name: place && place.kind === "id" && place.index + 1 < place.requests.length
+      ? "Next ID" : "Add it and check",
   }[row && !modal.rowRefusal(row) ? row.action : ""];
+  const drawers = place && place.kind === "task" && place.note.kind !== "notebook";
   return [
     ...(enter ? [{ keys: ["↵"], label: enter }] : []),
+    ...(drawers ? [{ keys: ["#", "tab"], label: "Drawers" }] : []),
     ...(place
       ? [{ keys: ["⌫"], label: "Back" }, { keys: ["esc"], label: "Back" }]
-      : [{ keys: ["#", "tab"], label: "Sections" }, { keys: ["esc"], label: "Close" }]),
+      : [
+          { keys: ["#", "tab"], label: "Sections" },
+          { keys: ["+"], label: "Tasks" },
+          { keys: ["esc"], label: "Close" },
+        ]),
   ];
 }

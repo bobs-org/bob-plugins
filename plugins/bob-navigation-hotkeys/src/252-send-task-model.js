@@ -444,7 +444,9 @@ function buildSendTaskSectionRows(section, replies) {
 // Why Enter should ask once more, from the `bob task merge` dry run and the
 // agents that stop with the tasks it cancels (`agentStopsForTasks`). Empty for
 // a single, ordinary task. A link that leaves Today and a checkbox that turns
-// plain are normal, and bob marks them as information, not warnings.
+// plain are normal, and bob marks them as information, not warnings. It does so
+// for a waiting task that now waits on the target too, but that one is a change
+// to a task that nobody picked.
 function sendTaskConfirmReasons(report, agentStops = []) {
   const merges = report && Array.isArray(report.merges) ? report.merges : [];
   const filed = merges.filter((merge) =>
@@ -470,8 +472,8 @@ function sendTaskConfirmReasons(report, agentStops = []) {
   }
   for (const merge of filed) {
     for (const note of Array.isArray(merge.consequences) ? merge.consequences : []) {
-      if (note && note.tone === "warning") {
-        add("warning", String(note.text || ""));
+      if (note && (note.tone === "warning" || note.kind === "dependent")) {
+        add(note.kind === "dependent" ? "waiting" : "warning", String(note.text || ""));
       }
     }
   }
@@ -482,7 +484,7 @@ function sendTaskConfirmReasons(report, agentStops = []) {
 }
 
 // The prompt that replaces the Enter hint, or "" when Enter files at once.
-function formatSendTaskConfirm(reasons) {
+function formatSendTaskConfirm(reasons, verb = "file") {
   const list = (Array.isArray(reasons) ? reasons : []).map((reason) => reason.text);
-  return list.length > 0 ? `Enter again to file: ${list.join(" · ")}` : "";
+  return list.length > 0 ? `Enter again to ${verb}: ${list.join(" · ")}` : "";
 }

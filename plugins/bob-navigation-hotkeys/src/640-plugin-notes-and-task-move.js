@@ -719,12 +719,13 @@ class BobNavigationHotkeysNotesMoveMixin {
       sourceContent,
       cursor.line,
       options.additionalTaskCount || 0,
+      { filing: true },
     );
     if (!discovery.valid) {
       new Notice(discovery.error);
       return false;
     }
-    const ranges = buildTaskMoveRanges(sourceContent, discovery.targets);
+    const ranges = buildTaskMoveRanges(sourceContent, discovery.targets, { filing: true });
     if (!ranges.valid) {
       new Notice(ranges.error);
       return false;

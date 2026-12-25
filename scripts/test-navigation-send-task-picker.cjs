@@ -12,8 +12,8 @@ test("the first screen names the task, both groups, and what each row does", asy
   assert.equal(ui.picker.subtitleEl.textContent, "Try the noodle place · 2 notes");
   assert.deepEqual(ui.groups(), ["Stays a task", "Becomes a note"]);
   assert.equal(ui.picker.inputEl.getAttribute("placeholder"),
-    "Filter notes, or type # for a section in this note");
-  assert.equal(ui.hints(), "↵Move | #tabSections | escClose");
+    "Filter notes, or type # or + to look inside this note");
+  assert.equal(ui.hints(), "↵Move | #tabSections | +Tasks | escClose");
   await ui.type("dev");
   const rows = ui.rows();
   assert.deepEqual(rows.slice(0, 4), [
@@ -188,7 +188,7 @@ test("the close keys run before the Escape that Modal bound first", () => {
   const [first, second] = picker.scope.keys;
   assert.equal(second, native);
   assert.equal(first.fn({ key: "x" }), undefined);
-  picker.place = { note: { name: "dev" }, text: "" };
+  picker.place = { kind: "section", note: { name: "dev" }, text: "", back: null };
   assert.equal(first.fn({ key: "Escape", preventDefault() {}, stopPropagation() {} }), false);
   assert.equal(picker.place, null);
 });
@@ -196,7 +196,7 @@ test("the close keys run before the Escape that Modal bound first", () => {
 test("a # that finds no note leaves nothing for Enter to do", async () => {
   const world = scene({ sourcePath: "mac_inbox.md", task: "#task" });
   const ui = await world.open();
-  assert.equal(ui.picker.inputEl.getAttribute("placeholder"), "Filter notes, or type # for a section");
+  assert.equal(ui.picker.inputEl.getAttribute("placeholder"), "Filter notes, or type # or + to look inside one");
   await ui.type("#ideas");
   assert.match(ui.empty(), /^This note can't take a filed task\./);
   await ui.key("Enter");
@@ -204,8 +204,8 @@ test("a # that finds no note leaves nothing for Enter to do", async () => {
   assert.equal(ui.empty(), "No note matches “zzz”");
   assert.equal(ui.status(), "");
   await ui.key("Enter");
-  await ui.type("sase+upg");
-  assert.match(ui.empty(), /Ctrl\+Shift\+L/);
+  await ui.type("zzz+upg");
+  assert.equal(ui.empty(), "No note matches “zzz”");
   await ui.key("Enter");
   assert.deepEqual([world.moves, world.calls], [[], []]);
   assert.equal(ui.picker.pickerOpen, true);

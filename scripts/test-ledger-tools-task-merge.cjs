@@ -282,6 +282,9 @@ test("places are read from the draft that capture would complete", () => {
   assert.equal(draft({ source, note: "dev.md", place: "task", text: "disk#" }), "@dev+noodle > @dev+disk#");
   assert.equal(draft({ source: { path: "dev.md" }, note: "dev.md", place: "section" }), "@dev+x > @dev#");
   assert.equal(draft({ source: { path: "my note.md" }, note: "dev.md", place: "section" }), "@x+x > @dev#");
+  // Tasks without a block ID are only in the rows of a draft that starts there.
+  assert.equal(draft({ source, note: "dev.md", place: "task", text: "" }), "@dev+");
+  assert.equal(draft({ source, note: "home/garage.md", place: "task" }), "@home/garage+");
   assert.equal(draft({ source, note: "", place: "section" }), "");
   assert.equal(draft({ source, note: "dev.md", place: "drawer" }), "");
 });
@@ -316,4 +319,21 @@ test("one places request runs at a time, and the newest one waits", async () => 
   assert.equal(started[1].args.at(-1), "@dev+x > @dev#écl");
   started[1].resolve(["last"]);
   assert.deepEqual((await answers[2]).report.candidates, ["last"]);
+});
+
+test("only the tasks of a note are listed in full", async () => {
+  const ran = [];
+  const plugin = makePlugin(async (args) => {
+    ran.push(args);
+    return { ok: true, report: { candidates: [] } };
+  });
+  const ask = (text) => plugin.taskMergeApi().places({
+    source: { path: "dev.md" }, note: "sase.md", place: "task", text,
+  });
+  await ask("");
+  await ask("upg#");
+  assert.deepEqual(ran, [
+    ["capture-complete", "-a", "-c", "6", "-f", "json", "--", "@sase+"],
+    ["capture-complete", "-c", "19", "-f", "json", "--", "@dev+x > @sase+upg#"],
+  ]);
 });

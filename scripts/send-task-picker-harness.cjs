@@ -42,6 +42,12 @@ const FILED = Object.freeze({
 const FILED_HERE = Object.freeze({
   "dev.md": `${FILED["dev.md"]}\n## Ideas\n\n${BULLET}\n`,
 });
+// What merging it into `^beds` does.
+const REQUIREMENT = "\t- [ ] Try the noodle place";
+const MERGED = Object.freeze({
+  "garden.md": vault["garden.md"].replace("\t- Sun from noon\n", `\t- Sun from noon\n${REQUIREMENT}\n`),
+  "dev.md": FILED["dev.md"],
+});
 
 function scene(options = {}) {
   notices.length = 0;
@@ -82,7 +88,8 @@ function scene(options = {}) {
   const writes = options.writes || FILED;
   const lineIn = (name, text) => writes[name].split("\n").indexOf(text) + 1;
   const report = (dryRun) => {
-    const [place, text] = writes["travel.md"] ? ["travel.md", BULLET] : ["dev.md", BULLET];
+    const [place, text] = writes["garden.md"] ? ["garden.md", REQUIREMENT]
+      : [writes["travel.md"] ? "travel.md" : "dev.md", BULLET];
     const paths = Object.keys(writes);
     return {
       dry_run: dryRun,
@@ -109,8 +116,11 @@ function scene(options = {}) {
     places: async (request) => {
       calls.push(["places", request.note, request.text]);
       if (options.places) return options.places(request);
-      const reply = (bob.sections[request.note.replace(/\.md$/, "")] || {})[request.text];
-      assert.ok(reply, `needs a recorded reply for ${request.note}#${request.text}`);
+      const note = request.note.replace(/\.md$/, "");
+      const [task, drawer] = request.text.split(/#(.*)/s);
+      const reply = request.place === "section" ? (bob.sections[note] || {})[request.text]
+        : drawer === undefined ? bob.tasks[note] : (bob.drawers[`${note}:${task}`] || {})[drawer];
+      assert.ok(reply, `needs a recorded reply for the ${request.place} ${request.note} ${request.text}`);
       return { ok: true, report: reply };
     },
     preview: async (sources, into) => {
@@ -150,9 +160,7 @@ function scene(options = {}) {
       getMarkdownFiles: () => [...files.values()],
       getAbstractFileByPath: (name) => files.get(name) || null,
       cachedRead: async (entry) => disk.get(entry.path),
-      process: async (entry, change) => {
-        disk.set(entry.path, change(disk.get(entry.path)));
-      },
+      process: async (entry, edit) => change(entry.path, edit(disk.get(entry.path))),
       adapter: {
         exists: async (name) => disk.has(name),
         readBinary: async (name) => Buffer.from(disk.get(name), "utf8"),
@@ -239,6 +247,6 @@ function drive(picker) {
 }
 
 module.exports = {
-  BULLET, FILED, FILED_HERE, bob, byClass, helpers, notices, pressKey, scene, settle, stripLines,
+  BULLET, FILED, FILED_HERE, MERGED, REQUIREMENT, bob, byClass, helpers, notices, pressKey, scene, settle, stripLines,
   textOf, tick, vault,
 };

@@ -110,8 +110,8 @@ async function scenarios(client, files) {
     await client.evaluate('document.querySelector(".bob-cnp-input").select()');
     await type(text);
   };
-  const open = async (task) => {
-    await shared.openNote(client, "dev.md");
+  const open = async (task, note = "dev.md") => {
+    await shared.openNote(client, note);
     await client.evaluate(`(() => {
       const { editor } = app.workspace.activeLeaf.view;
       const line = editor.getValue().split("\\n").findIndex((text) => text.includes(${JSON.stringify(task)}));
@@ -199,9 +199,93 @@ async function scenarios(client, files) {
   if (options.out) await shared.capture(client, options.out, "filed", 1000, "light", "filed");
   pass("# with a new name files under a new heading here, and the cursor lands on the bullet");
 
-  await undo();
-  await shared.waitFor(client, "true", () => JSON.stringify(files.all()) === JSON.stringify(before), "Undo", PATIENCE);
+  const undone = async () => {
+    await undo();
+    await shared.waitFor(client, "true", () => JSON.stringify(files.all()) === JSON.stringify(before), "Undo", PATIENCE);
+  };
+  // Every width and theme, for the state that is on screen.
+  const looks = async (name) => {
+    for (const [size, width] of [["wide", 1000], ["narrow", 390]]) {
+      await shared.setViewport(client, width, 800);
+      for (const theme of ["light", "dark"]) {
+        await shared.setTheme(client, theme);
+        assert.ok((await look("the picker")).fits, `${name} fits when ${size}`);
+        if (options.out) await shared.capture(client, options.out, `${name}-${size}-${theme}`, width, theme, size);
+      }
+    }
+    await shared.setTheme(client, "light");
+    await shared.setViewport(client, 1000, 800);
+  };
+  await undone();
   pass("Undo restores every note that bob changed, Today included");
+
+  // Into a task without a block ID, for a task that is in Today.
+  await open("^noodle");
+  await type("garden+");
+  seen = await settled("the strip of a task", ({ chip, strip }) => chip === "garden › task" && strip[0] === "Plant the beds");
+  assert.deepEqual(seen.rows,
+    ["Plant the beds", "Water the beds", "Fix the gate", "Paint the gate", "Order the seeds"]);
+  assert.deepEqual(seen.strip.slice(1), ["- [ ] Try the noodle place", "- 2 notes copied",
+    "The task here is cancelled and links to that task.", "“Try the noodle place” leaves FOOD",
+    "Enter asks whether “Plant the beds” takes its place there."]);
+  await looks("tasks");
+  await type("seeds");
+  await settled("the note about the ID", ({ strip }) => strip[0].startsWith("This one has no block ID yet."));
+  await press("Enter");
+  seen = await look("the ID step", ({ chip }) => chip === "garden › block ID");
+  assert.deepEqual(seen.rows, ["^order-seeds"]);
+  await looks("block-id");
+  assert.deepEqual(files.all(), before);
+  await press("Enter");
+  const TODAY_QUESTION = `(() => {
+    const box = Array.from(document.querySelectorAll(".bob-cnp")).find((el) => !el.querySelector(".bob-cnp-send-preview"));
+    return box ? box.textContent : "";
+  })()`;
+  await shared.waitFor(client, TODAY_QUESTION, (text) => /Order the seeds/.test(text) && /FOOD/.test(text), "the question about Today", PATIENCE);
+  if (options.out) await shared.capture(client, options.out, "today-question", 1000, "light", "today");
+  // That picker ignores an Enter right after it opens.
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  await press("Tab");
+  await press("Enter");
+  await cursorOn("garden.md", /^\t- \[ \] Try the noodle place/);
+  assert.match(files.read("garden.md"),
+    // A link in Today makes it Next.
+    /\n- \[\*\] #task Order the seeds [^\n]*\^order-seeds\n(?:\t- 🪢 [^\n]*\n)?\t- \[ \] Try the noodle place [^\n]*\n\t\t- \[ \] Ask Ana\n\t\t- Closed on Mondays\n/);
+  assert.match(files.read("dev.md"), /\n- \[-\] #task Try the noodle place .*\^noodle\n/);
+  assert.match(files.read("dev.md"), /merged into \[\[garden#\^order-seeds/);
+  assert.match(files.read(TODAY), /FOOD\n\t- [^\n]*\[\[garden#\^order-seeds/);
+  await undone();
+  pass("+ merges into a task that had no ID, gives it Today's link, and Undo takes both back");
+
+  // Turning the question down takes the ID away, and so does a refusal.
+  await open("^disk");
+  await type("garden+seeds");
+  await settled("the note about the ID", ({ strip }) => strip[0].startsWith("This one has no block ID yet."));
+  await press("Enter");
+  await look("the ID step", ({ chip }) => chip === "garden › block ID");
+  await press("Enter");
+  seen = await look("the question", ({ status }) => status.startsWith("Enter again to merge: "));
+  assert.match(seen.status, /“Wait for the disk” now waits on “Order the seeds”/);
+  assert.match(files.read("garden.md"), /\^order-seeds/);
+  await looks("ask-twice");
+  await press("Escape");
+  await shared.waitFor(client, "true", () => JSON.stringify(files.all()) === JSON.stringify(before), "the ID to go", PATIENCE);
+  for (let step = 0; step < 3; step += 1) await press("Escape");
+  await closed();
+  pass("a waiting task that follows is asked about, and no takes the new ID away");
+
+  // A drawer of a task, and a new one.
+  await open("^paper");
+  await type("garden+beds#");
+  await look("the drawers", ({ chip, rows }) => chip === "Plant the beds › drawer" && rows.includes("SHOPS"));
+  await looks("drawers");
+  await type("paint");
+  await settled("the strip of a new drawer", ({ strip }) => /^Plant the beds › PAINT/i.test(strip[0]));
+  await press("Enter");
+  await cursorOn("garden.md", /^\t\t- .*Paper/);
+  assert.match(files.read("garden.md"), /\n\t- \*\*Paint\*\*\n\t\t- [^\n]*Paper/);
+  await undone();
+  pass("# on a task files in a new drawer of it");
 
   // A refusal.
   await open("^disk");
@@ -246,6 +330,18 @@ async function scenarios(client, files) {
   assert.match(files.read("sase.md"), /\n- \[ \] #task Try the noodle place .*\^noodle\n\t- \[ \] Ask Ana\n/);
   assert.equal(files.calls().length, runs);
   pass("a move still happens at once, without bob");
+
+  // A project's own task. It comes last, because bob then syncs the project notes.
+  await open("^prj", "garden_fence.md");
+  await type("garden+beds");
+  await settled("the strip of a project", ({ strip }) => /^⚠ Cancels the project “Mend the fence”/.test(strip.at(-1)));
+  await press("Enter");
+  await look("the question", ({ status }) => status.startsWith("Enter again to merge: cancels the project"));
+  await press("Enter");
+  await cursorOn("garden.md", /^\t- \[ \] .*Mend the fence/);
+  assert.match(files.read("garden_fence.md"), /\n- \[-\] #task #prj Mend the fence .*\^prj\n/);
+  await shared.waitFor(client, "true", () => /\nstatus: "?canceled/.test(files.read("garden_fence.md")), "the project's status", PATIENCE);
+  pass("a project's own task merges after a second Enter, and the project's status follows");
   for (const [name, ms] of Object.entries(times)) console.log(`TIME ${name}: ${ms} ms`);
 }
 
@@ -287,7 +383,7 @@ async function main() {
       await client.evaluate("app.setting.close()");
       await shared.waitFor(client, "activeWindow === window", Boolean, "the main window", 8000);
     });
-    await stage("the scenarios", 150000, () => scenarios(client, files));
+    await stage("the scenarios", 300000, () => scenarios(client, files));
     assert.deepEqual(errors, []);
     console.log("PASS no renderer exceptions");
     success = true;

@@ -171,19 +171,29 @@ function taskMergeDecodeCapability(stdout, stderr) {
 }
 
 // The capture draft whose completions are the places inside one note:
-// `@dev+x > @sase#ide`. The source keeps its own task out of the rows. It need
-// not exist, so `x` stands in for a task or a note that a draft can't name.
+// `@dev+x > @sase#ide`. The source need not exist, so `x` stands in for a task
+// or a note that a draft can't name.
+//
+// Tasks are the exception. After `>`, bob leaves out a task with no block ID,
+// because a merge can't name it. A picker can give it one first, so ask for the
+// tasks of a note as a draft that starts there: `@sase+upg`.
 function taskMergePlacesDraft(request) {
   const input = request && typeof request === "object" ? request : {};
   const route = (path) => String(path || "").trim().replace(/\.md$/u, "");
   const note = route(input.note);
   const mark = { section: "#", task: "+" }[input.place];
   if (!note || !mark) return "";
+  const text = String(input.text === undefined || input.text === null ? "" : input.text);
+  if (taskMergePlacesAreTasks(input)) return `@${note}+${text}`;
   const source = input.source && typeof input.source === "object" ? input.source : {};
   const from = route(source.path);
   const id = String(source.blockId || "").trim() || "x";
-  const text = String(input.text === undefined || input.text === null ? "" : input.text);
   return `@${/^\S+$/u.test(from) ? from : "x"}+${id} > @${note}${mark}${text}`;
+}
+
+// The tasks of a note, not the drawers of one (`id#drawer`).
+function taskMergePlacesAreTasks(request) {
+  return request.place === "task" && !String(request.text || "").includes("#");
 }
 
 function taskMergeDecodePlaces(stdout, stderr) {
@@ -324,6 +334,8 @@ class BobLedgerToolsTaskMergeMixin {
   //
   // `place` is "section" for H2s and "task" for tasks and their drawers
   // (`text` is then `id` or `id#drawer`). `report.candidates` holds the rows.
+  // The tasks include the source, and the ones that still need a block ID
+  // (`requires_block_id`).
   // One bob runs at a time. While it does, only the newest request waits, and
   // the one it replaces resolves `code: "superseded"`.
   apiTaskMergePlaces(request) {
@@ -343,7 +355,11 @@ class BobLedgerToolsTaskMergeMixin {
           message: "A newer request replaced this one.",
         });
       }
-      this.taskMergePlacesNext = { draft, resolve };
+      this.taskMergePlacesNext = {
+        draft,
+        options: taskMergePlacesAreTasks(request) ? ["-a"] : [],
+        resolve,
+      };
       void this.runTaskMergePlaces();
     });
   }
@@ -352,13 +368,13 @@ class BobLedgerToolsTaskMergeMixin {
     if (this.taskMergePlacesRunning) return;
     this.taskMergePlacesRunning = true;
     while (this.taskMergePlacesNext) {
-      const { draft, resolve } = this.taskMergePlacesNext;
+      const { draft, options, resolve } = this.taskMergePlacesNext;
       this.taskMergePlacesNext = null;
       let result;
       try {
         const cursor = String(new TextEncoder().encode(draft).length);
         result = await this.taskMergeSpawn(
-          ["capture-complete", "-c", cursor, "-f", "json", "--", draft],
+          ["capture-complete", ...options, "-c", cursor, "-f", "json", "--", draft],
           {
             commandLabel: "bob capture-complete",
             decode: taskMergeDecodePlaces,

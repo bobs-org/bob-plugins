@@ -14,6 +14,13 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     countSendTaskNotes,
     formatTaskFiledNotice,
     describeSendTaskPreview,
+    readSendTaskTaskBox,
+    buildSendTaskTaskRows,
+    buildSendTaskDrawerRows,
+    sendTaskNoDrawersReason,
+    sendTaskNoTasksReason,
+    formatSendTaskIdNote,
+    withoutSendTaskIds,
     SEND_TASK_PREVIEW_SETTLE_MS,
   });
 }

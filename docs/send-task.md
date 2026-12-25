@@ -27,15 +27,27 @@ The rows are the note's sections, as `bob` lists them after `>` in a capture. A
 name that is not there yet gets a **new section** row. Close spellings come first,
 so `futre work` offers **Future Work** before a new heading.
 
+## Before you press Enter {#preview}
+
+When the highlighted row files the task, a strip under the rows shows what bob would
+write there: the heading, the bullets, and what else changes, such as a link that
+leaves Today. If bob would refuse, it shows the reason.
+
+The strip comes a moment after you stop typing, and you can press Enter without
+waiting for it. While bob looks at the next row, the last result stays, dimmed.
+
+Looking never writes a file. So when an open note has text that Obsidian has not
+saved yet, the strip waits for that save.
+
 ## Filing {#filing}
 
 Filing runs [`bob task merge`](https://bobs-org.github.io/task-merge/). The place
 gets a bullet with the task's text and its notes. The task itself is canceled, with
 a link to the bullet's section. A reading task is linked instead, and stays open.
 
-Bob checks before it writes, and the picker stays open meanwhile. When bob refuses,
-its reason shows above the keys and nothing has changed. With a count, bob files
-every task or none.
+Enter files what the strip shows. If there is no result yet, or a note changed since,
+Enter saves your open notes and bob checks first. The picker stays open meanwhile.
+When bob refuses, nothing has changed. With a count, bob files every task or none.
 
 Enter asks once more, and says why, when:
 

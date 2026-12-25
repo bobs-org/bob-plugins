@@ -385,6 +385,8 @@ function sendTaskSectionRow(row) {
     creates,
     // The merge takes the heading in quotes, so bob keeps this spelling.
     section: `"${row.title}"`,
+    // A prose note has sections at any level, and bob adds new ones as H2s.
+    level: Number.isInteger(row.level) ? row.level : 2,
     detail: creates ? "" : row.detail || "",
     outcome: refused ? "can't file here" : creates ? "new section" : "file here",
     consequence: row.consequence || "",

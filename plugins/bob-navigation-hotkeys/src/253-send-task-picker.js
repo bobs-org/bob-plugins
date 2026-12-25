@@ -4,7 +4,8 @@
 // (643), so the picker stays open until bob has answered.
 //
 // `place` is the note the picker looks inside, `work` the bob run it waits
-// for, and `armed` a dry run that needs Enter once more.
+// for, and `armed` a dry run that needs Enter once more. `preview` (252b) runs
+// the dry runs, and `shown` is the one in the strip.
 class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   constructor(app, plugin, destinations, session) {
     super(app, {
@@ -30,6 +31,12 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     this.capability = null;
     this.sectionReplies = new Map();
     this.heldSections = null;
+    this.shown = null;
+    this.previewHeight = 0;
+    this.preview = new SendTaskPreview(app, {
+      requestFor: (into) => plugin.sendTaskRequest(session, into),
+      onChange: () => this.renderPreview(),
+    });
     const cache = app && app.metadataCache;
     const vault = app && app.vault;
     this.notes = collectSendTaskNotes({
@@ -49,6 +56,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   onOpen() {
     this.bindCloseKeys();
+    this.preview.open();
     super.onOpen();
     void this.readCapability();
   }
@@ -62,6 +70,12 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       this.searchEl.insertBefore(this.chipEl, this.inputEl);
       this.chipEl.addEventListener("mousedown", (event) => event.preventDefault());
       this.chipEl.addEventListener("click", () => this.closePlace());
+      this.previewEl = this.contentEl.createDiv({
+        cls: "bob-cnp-send-preview is-hidden",
+        // No aria-label: Obsidian would show it as a tooltip.
+        attr: { role: "status", "aria-live": "polite" },
+      });
+      this.contentEl.insertBefore(this.previewEl, this.footerEl);
       this.statusEl = this.contentEl.createDiv({
         cls: "bob-cnp-send-status",
         attr: { role: "status", "aria-live": "polite" },
@@ -73,6 +87,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   onClose() {
     const { plugin, session } = this;
+    this.preview.close();
     if (plugin && plugin.activeTaskMoveDestinationPicker === this) {
       plugin.activeTaskMoveDestinationPicker = null;
     }
@@ -168,8 +183,11 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     this.renderAnswer();
   }
 
-  // Everything around the rows: the status line, the hints, and the box.
+  // Everything around the rows: the strip, the status line, the hints, and the
+  // box.
   renderAnswer() {
+    this.preview.want(this.work ? null : this.highlightedPlace());
+    this.renderPreview();
     renderSendTaskStatus(this);
     this.footerHints = sendTaskFooterHints(this);
     this.renderFooter();
@@ -178,8 +196,72 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     }
   }
 
+  // Where Enter would file, as `bob task merge` takes it. Null for a row that
+  // moves, opens a note, or is refused, and while bob still lists the rows.
+  highlightedPlace() {
+    const row = this.visibleItems[this.selectedIndex];
+    return row && row.action === "file" && !this.rowRefusal(row) &&
+      (!this.place || this.screen.ready)
+      ? this.placeOf(row)
+      : null;
+  }
+
+  placeOf(row) {
+    return row.section
+      ? { note: this.place.note.path, section: row.section }
+      : { note: row.path };
+  }
+
+  // The last result stays, dimmed, until the next one is there.
+  renderPreview() {
+    const { previewEl } = this;
+    if (!previewEl || !this.pickerOpen) {
+      return;
+    }
+    const into = this.highlightedPlace();
+    const looking = Boolean(this.place) && !this.screen.ready;
+    const result = into && this.preview.get(into);
+    const last = this.shown;
+    if (result && (!last || last.result !== result)) {
+      const row = this.visibleItems[this.selectedIndex];
+      const stops = result.ok
+        ? this.plugin.sendTaskAgentStops(this.session, result.request, result.report)
+        : [];
+      this.shown = { result, view: describeSendTaskPreview(result, { stops, level: row.level }) };
+      renderSendTaskPreview(previewEl, this.shown.view);
+    } else if (!into && !looking) {
+      this.shown = null;
+    }
+    const { shown } = this;
+    const waiting = !shown && Boolean(into) && !this.work;
+    if (waiting) {
+      previewEl.empty();
+      previewEl.createDiv({
+        cls: "bob-cnp-send-preview-waiting",
+        text: this.preview.unsaved ? "Waiting for your open notes to be saved…" : "Checking with bob…",
+      });
+    }
+    // After Enter, the status line has the refusal.
+    const said = Boolean(shown && shown.view.refusal) && shown.view.refusal === this.message;
+    const hidden = (!shown && !waiting) || said;
+    const stale = Boolean(shown) && !result && !this.isFiling();
+    const redrawn = waiting || shown !== last || hidden !== previewEl.classList.contains("is-hidden");
+    previewEl.classList.toggle("is-hidden", hidden);
+    previewEl.classList.toggle("is-stale", stale);
+    previewEl.setAttribute("aria-busy", stale || waiting ? "true" : "false");
+    // A taller strip can cover the highlighted row. At any other time, leave
+    // the rows where the user scrolled them.
+    if (redrawn) {
+      const height = hidden ? 0 : previewEl.offsetHeight;
+      if (height > this.previewHeight && this.rowEls) {
+        this.scrollRowIntoView(this.rowEls[this.selectedIndex]);
+      }
+      this.previewHeight = height;
+    }
+  }
+
   say(message) {
-    this.message = String(message || "").replace(/`/g, "");
+    this.message = sendTaskPlainMessage(message);
     this.renderAnswer();
   }
 
@@ -395,9 +477,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     } else if (row.action === "open") {
       this.openPlace(row.note, { text: this.readBox().note, rowId: row.id });
     } else {
-      await this.fileInto(row.section
-        ? { note: this.place.note.path, section: row.section }
-        : { note: row.path });
+      await this.fileInto(this.placeOf(row));
     }
   }
 
@@ -405,8 +485,9 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     return Boolean(this.work && this.work.step === "filing");
   }
 
-  // Dry run, ask again when there is a reason to, then file. A refusal or a
-  // question stays in the picker with nothing written.
+  // Dry run, unless the strip has it already. Ask again when there is a reason
+  // to, then file. A refusal or a question stays in the picker with nothing
+  // written.
   async fileInto(into) {
     const { plugin, session } = this;
     const key = JSON.stringify(into);
@@ -439,7 +520,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       let report = armed && armed.report;
       let reasons = armed ? armed.reasons : [];
       if (!report) {
-        const check = await checkTaskMerge(this.app, request);
+        const check = await this.preview.take(into, () => this.work === work);
         if (this.work !== work) {
           return;
         }

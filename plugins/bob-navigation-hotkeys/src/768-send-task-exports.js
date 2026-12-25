@@ -13,5 +13,7 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     formatSendTaskConfirm,
     countSendTaskNotes,
     formatTaskFiledNotice,
+    describeSendTaskPreview,
+    SEND_TASK_PREVIEW_SETTLE_MS,
   });
 }

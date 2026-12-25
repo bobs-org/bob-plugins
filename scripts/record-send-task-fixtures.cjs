@@ -44,6 +44,9 @@ const MERGES = {
   waits: ["-i", "dev_ideas", "dev:waiting"],
   project: ["-i", "travel", "-s", "Ideas", "garden_fence:prj"],
   refused: ["-i", "dev_ideas", "dev:disk"],
+  heading: ["-i", "dev", "-s", '"iOS stuff"', "dev:noodle"],
+  record: ["-i", "question/disk_life", "dev:noodle"],
+  prose: ["-i", "essay", "-s", '"Fixes"', "dev:noodle"],
 };
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "send-task-"));

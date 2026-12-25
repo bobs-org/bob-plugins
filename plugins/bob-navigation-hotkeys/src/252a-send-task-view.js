@@ -1,5 +1,6 @@
 // How the Send task to… picker looks. The rows come from 252, and the state
 // they show (`place`, `work`, `armed`, `message`) belongs to the modal in 253.
+// The strip between the rows and the status line is in 252b.
 const SEND_TASK_DRAWER_RE = /^[-*+][ \t]+(?:[^\s*]+[ \t]+)?\*\*[A-Z][A-Z -]*:\*\*/u;
 
 // The task's own notes: its direct bullets, without drawers such as

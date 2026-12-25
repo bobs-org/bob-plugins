@@ -66303,6 +66303,8 @@ function sendTaskSectionRow(row) {
     creates,
     // The merge takes the heading in quotes, so bob keeps this spelling.
     section: `"${row.title}"`,
+    // A prose note has sections at any level, and bob adds new ones as H2s.
+    level: Number.isInteger(row.level) ? row.level : 2,
     detail: creates ? "" : row.detail || "",
     outcome: refused ? "can't file here" : creates ? "new section" : "file here",
     consequence: row.consequence || "",
@@ -66405,6 +66407,7 @@ function formatSendTaskConfirm(reasons) {
 // ---- src/252a-send-task-view.js ----
 // How the Send task to… picker looks. The rows come from 252, and the state
 // they show (`place`, `work`, `armed`, `message`) belongs to the modal in 253.
+// The strip between the rows and the status line is in 252b.
 const SEND_TASK_DRAWER_RE = /^[-*+][ \t]+(?:[^\s*]+[ \t]+)?\*\*[A-Z][A-Z -]*:\*\*/u;
 
 // The task's own notes: its direct bullets, without drawers such as
@@ -66628,6 +66631,227 @@ function sendTaskFooterHints(modal) {
       : [{ keys: ["#", "tab"], label: "Sections" }, { keys: ["esc"], label: "Close" }]),
   ];
 }
+// ---- src/252b-send-task-preview.js ----
+// The strip under the rows of the Send task to… picker: what bob would write
+// for the highlighted row, before Enter. It is the dry run of `bob task merge`
+// (429d), so nothing here works out a result of its own.
+//
+// Bob takes a second or so, so the strip never holds up a key. One dry run goes
+// at a time, once the highlight has rested, and only while every open note is
+// saved: looking through the rows must not write a file.
+const SEND_TASK_PREVIEW_SETTLE_MS = 250;
+const SEND_TASK_PREVIEW_BULLETS = 4;
+
+class SendTaskPreview {
+  // `requestFor(into)` names the picker's tasks for bob, or refuses.
+  // `onChange` runs when the strip may have something else to show.
+  constructor(app, { requestFor, onChange }) {
+    this.app = app;
+    this.requestFor = requestFor;
+    this.onChange = onChange;
+    // Place -> its dry run. Any note can matter to bob, so a change in one
+    // empties this.
+    this.results = new Map();
+    this.age = 0;
+    this.wanted = null;
+    this.timer = null;
+    this.running = null;
+    this.unsaved = false;
+    this.vaultRefs = [];
+  }
+
+  open() {
+    const { vault } = this.app || {};
+    if (!vault || typeof vault.on !== "function") return;
+    this.vaultRefs = ["create", "modify", "delete", "rename"].map((event) =>
+      vault.on(event, (file) => {
+        if (file && MARKDOWN_EXTENSION_RE.test(String(file.path || ""))) this.vaultChanged();
+      }));
+  }
+
+  close() {
+    this.want(null);
+    for (const ref of this.vaultRefs) this.app.vault.offref(ref);
+    this.vaultRefs = [];
+  }
+
+  vaultChanged() {
+    this.age += 1;
+    this.results.clear();
+    this.want(this.wanted);
+    this.onChange();
+  }
+
+  get(into) {
+    return this.results.get(JSON.stringify(into)) || null;
+  }
+
+  // The place under the highlight, or null when Enter would not file. Every
+  // key calls this, so all it does is start the wait again.
+  want(into) {
+    clearTimeout(this.timer);
+    this.timer = null;
+    this.wanted = into;
+    this.unsaved = false;
+    if (into && !this.get(into)) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        void this.run();
+      }, SEND_TASK_PREVIEW_SETTLE_MS);
+    }
+  }
+
+  // The highlight can move on during a dry run. The newest place goes next.
+  async run() {
+    while (this.running) await this.running;
+    while (this.wanted && !this.timer && !this.running && !this.get(this.wanted)) {
+      const { wanted } = this;
+      const result = await this.check(wanted, { save: false });
+      if (result.code === "unsaved") {
+        // Obsidian saves within seconds, and that change asks again.
+        this.unsaved = this.wanted === wanted;
+        this.onChange();
+        return;
+      }
+    }
+  }
+
+  // Enter. The strip's own result will do while every note is as bob read it.
+  // Otherwise save the open notes and check again. A refusal is always checked
+  // again, because it has no hashes to compare. Null when `isWanted` says that
+  // the user stopped waiting.
+  async take(into, isWanted) {
+    this.want(null);
+    while (this.running) await this.running;
+    const known = this.get(into);
+    if (known && known.ok && await openNotesAreSaved(this.app) && this.get(into) === known) {
+      return known;
+    }
+    return isWanted() ? this.check(into, { save: true }) : null;
+  }
+
+  // Resolves what `checkTaskMerge` does, plus the `request` it checked.
+  async check(into, options) {
+    const { age } = this;
+    this.running = (async () => {
+      const request = this.requestFor(into);
+      return request.ok
+        ? { ...await checkTaskMerge(this.app, request, options), request }
+        : request;
+    })().catch(() => taskMergeRefusal("failed"));
+    const result = await this.running;
+    this.running = null;
+    if (age === this.age && result.code !== "unsaved") {
+      this.results.set(JSON.stringify(into), result);
+      this.onChange();
+    }
+    return result;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What it says
+
+// Bob marks code with backticks, which the picker shows as plain text.
+function sendTaskPlainMessage(message) {
+  return String(message || "").replace(/`/g, "");
+}
+
+// The dry run in the words of the strip. `stops` are the agents that stop with
+// the task, and `level` is the heading's, which only the section row knows.
+function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
+  if (result.ok !== true) {
+    return { refusal: sendTaskPlainMessage(result.message), bullets: [], effects: [] };
+  }
+  const { report } = result;
+  const merges = (Array.isArray(report.merges) ? report.merges : []).filter(Boolean);
+  const target = (merges[0] && merges[0].target) || {};
+  const place = {
+    refusal: "",
+    title: target.title || "",
+    heading: target.section ? `${"#".repeat(level)} ${target.section}` : "",
+    creates: target.created === true,
+  };
+  if (Array.isArray(report.planned_paths) && report.planned_paths.length === 0) {
+    const text = sendTaskPlainMessage(report.summary) || "It is already there";
+    return { ...place, bullets: [], more: 0, effects: [{ tone: "info", text }] };
+  }
+  const written = merges.filter((merge) => merge.landing);
+  const count = (outcome) => merges.filter((merge) => merge.outcome === outcome).length;
+  const [cancelled, linked, already] = ["merged", "linked", "unchanged"].map(count);
+  const alone = merges.length === 1;
+  const effects = [];
+  const add = (tone, text) => {
+    const plain = sendTaskPlainMessage(text);
+    if (plain && !effects.some((effect) => effect.text === plain)) {
+      effects.push({ tone, text: plain });
+    }
+  };
+  if (cancelled > 0) {
+    add("info", alone
+      ? "The task here is cancelled and links to the note."
+      : cancelled === 1
+        ? "1 task here is cancelled and links to its note."
+        : `${cancelled} tasks here are cancelled and link to their notes.`);
+  }
+  if (linked > 0) {
+    add("info", alone
+      ? "The task here stays open."
+      : linked === 1 ? "1 task here stays open." : `${linked} tasks here stay open.`);
+  }
+  if (already > 0) {
+    add("info", already === 1 ? "1 task is already there." : `${already} tasks are already there.`);
+  }
+  for (const merge of merges) {
+    for (const note of Array.isArray(merge.consequences) ? merge.consequences : []) {
+      if (note && note.tone !== "warning") add("info", note.text);
+    }
+  }
+  // What Enter will ask about. The bullets already show how many tasks.
+  for (const { kind, text } of sendTaskConfirmReasons(report, stops)) {
+    if (kind !== "several") add("warning", text.charAt(0).toUpperCase() + text.slice(1));
+  }
+  return {
+    ...place,
+    bullets: written.slice(0, SEND_TASK_PREVIEW_BULLETS).map(({ landing, moved_notes: notes }) => ({
+      text: `- ${sendTaskPlainText(landing.text).replace(/^[-*+] /, "")}`,
+      notes: notes > 0 ? `${formatCountLabel(notes, "note")} copied` : "",
+    })),
+    more: Math.max(0, written.length - SEND_TASK_PREVIEW_BULLETS),
+    effects,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// How it looks
+
+function renderSendTaskPreview(stripEl, view) {
+  stripEl.empty();
+  const add = (parent, name, text) =>
+    parent.createDiv({ cls: `bob-cnp-send-preview-${name}`, text });
+  if (view.refusal) {
+    add(stripEl, "refusal", view.refusal);
+    return;
+  }
+  if (view.title || view.heading) {
+    const placeEl = stripEl.createDiv({ cls: "bob-cnp-send-preview-place" });
+    placeEl.createSpan({ text: [view.title, view.heading].filter(Boolean).join(" › ") });
+    if (view.creates) {
+      placeEl.createSpan({ cls: "bob-cnp-send-preview-new", text: "new section" });
+    }
+  }
+  for (const bullet of view.bullets) {
+    add(stripEl, "bullet", bullet.text);
+    if (bullet.notes) add(stripEl, "notes", `- ${bullet.notes}`);
+  }
+  if (view.more > 0) add(stripEl, "notes", `and ${view.more} more`);
+  if (view.effects.length > 0) {
+    const effectsEl = stripEl.createDiv({ cls: "bob-cnp-send-preview-effects" });
+    for (const { tone, text } of view.effects) {
+      effectsEl.createDiv({ cls: `is-${tone}`, text: tone === "warning" ? `⚠ ${text}` : text });
+    }
+  }
+}
 // ---- src/253-send-task-picker.js ----
 // Send task to… (Ctrl+Shift+M). One box finds every place a task can go. A
 // move keeps it a task: the picker closes and `commitTaskMoveSession` writes,
@@ -66635,7 +66859,8 @@ function sendTaskFooterHints(modal) {
 // (643), so the picker stays open until bob has answered.
 //
 // `place` is the note the picker looks inside, `work` the bob run it waits
-// for, and `armed` a dry run that needs Enter once more.
+// for, and `armed` a dry run that needs Enter once more. `preview` (252b) runs
+// the dry runs, and `shown` is the one in the strip.
 class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   constructor(app, plugin, destinations, session) {
     super(app, {
@@ -66661,6 +66886,12 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     this.capability = null;
     this.sectionReplies = new Map();
     this.heldSections = null;
+    this.shown = null;
+    this.previewHeight = 0;
+    this.preview = new SendTaskPreview(app, {
+      requestFor: (into) => plugin.sendTaskRequest(session, into),
+      onChange: () => this.renderPreview(),
+    });
     const cache = app && app.metadataCache;
     const vault = app && app.vault;
     this.notes = collectSendTaskNotes({
@@ -66680,6 +66911,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   onOpen() {
     this.bindCloseKeys();
+    this.preview.open();
     super.onOpen();
     void this.readCapability();
   }
@@ -66693,6 +66925,12 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       this.searchEl.insertBefore(this.chipEl, this.inputEl);
       this.chipEl.addEventListener("mousedown", (event) => event.preventDefault());
       this.chipEl.addEventListener("click", () => this.closePlace());
+      this.previewEl = this.contentEl.createDiv({
+        cls: "bob-cnp-send-preview is-hidden",
+        // No aria-label: Obsidian would show it as a tooltip.
+        attr: { role: "status", "aria-live": "polite" },
+      });
+      this.contentEl.insertBefore(this.previewEl, this.footerEl);
       this.statusEl = this.contentEl.createDiv({
         cls: "bob-cnp-send-status",
         attr: { role: "status", "aria-live": "polite" },
@@ -66704,6 +66942,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   onClose() {
     const { plugin, session } = this;
+    this.preview.close();
     if (plugin && plugin.activeTaskMoveDestinationPicker === this) {
       plugin.activeTaskMoveDestinationPicker = null;
     }
@@ -66799,8 +67038,11 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     this.renderAnswer();
   }
 
-  // Everything around the rows: the status line, the hints, and the box.
+  // Everything around the rows: the strip, the status line, the hints, and the
+  // box.
   renderAnswer() {
+    this.preview.want(this.work ? null : this.highlightedPlace());
+    this.renderPreview();
     renderSendTaskStatus(this);
     this.footerHints = sendTaskFooterHints(this);
     this.renderFooter();
@@ -66809,8 +67051,72 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     }
   }
 
+  // Where Enter would file, as `bob task merge` takes it. Null for a row that
+  // moves, opens a note, or is refused, and while bob still lists the rows.
+  highlightedPlace() {
+    const row = this.visibleItems[this.selectedIndex];
+    return row && row.action === "file" && !this.rowRefusal(row) &&
+      (!this.place || this.screen.ready)
+      ? this.placeOf(row)
+      : null;
+  }
+
+  placeOf(row) {
+    return row.section
+      ? { note: this.place.note.path, section: row.section }
+      : { note: row.path };
+  }
+
+  // The last result stays, dimmed, until the next one is there.
+  renderPreview() {
+    const { previewEl } = this;
+    if (!previewEl || !this.pickerOpen) {
+      return;
+    }
+    const into = this.highlightedPlace();
+    const looking = Boolean(this.place) && !this.screen.ready;
+    const result = into && this.preview.get(into);
+    const last = this.shown;
+    if (result && (!last || last.result !== result)) {
+      const row = this.visibleItems[this.selectedIndex];
+      const stops = result.ok
+        ? this.plugin.sendTaskAgentStops(this.session, result.request, result.report)
+        : [];
+      this.shown = { result, view: describeSendTaskPreview(result, { stops, level: row.level }) };
+      renderSendTaskPreview(previewEl, this.shown.view);
+    } else if (!into && !looking) {
+      this.shown = null;
+    }
+    const { shown } = this;
+    const waiting = !shown && Boolean(into) && !this.work;
+    if (waiting) {
+      previewEl.empty();
+      previewEl.createDiv({
+        cls: "bob-cnp-send-preview-waiting",
+        text: this.preview.unsaved ? "Waiting for your open notes to be saved…" : "Checking with bob…",
+      });
+    }
+    // After Enter, the status line has the refusal.
+    const said = Boolean(shown && shown.view.refusal) && shown.view.refusal === this.message;
+    const hidden = (!shown && !waiting) || said;
+    const stale = Boolean(shown) && !result && !this.isFiling();
+    const redrawn = waiting || shown !== last || hidden !== previewEl.classList.contains("is-hidden");
+    previewEl.classList.toggle("is-hidden", hidden);
+    previewEl.classList.toggle("is-stale", stale);
+    previewEl.setAttribute("aria-busy", stale || waiting ? "true" : "false");
+    // A taller strip can cover the highlighted row. At any other time, leave
+    // the rows where the user scrolled them.
+    if (redrawn) {
+      const height = hidden ? 0 : previewEl.offsetHeight;
+      if (height > this.previewHeight && this.rowEls) {
+        this.scrollRowIntoView(this.rowEls[this.selectedIndex]);
+      }
+      this.previewHeight = height;
+    }
+  }
+
   say(message) {
-    this.message = String(message || "").replace(/`/g, "");
+    this.message = sendTaskPlainMessage(message);
     this.renderAnswer();
   }
 
@@ -67026,9 +67332,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     } else if (row.action === "open") {
       this.openPlace(row.note, { text: this.readBox().note, rowId: row.id });
     } else {
-      await this.fileInto(row.section
-        ? { note: this.place.note.path, section: row.section }
-        : { note: row.path });
+      await this.fileInto(this.placeOf(row));
     }
   }
 
@@ -67036,8 +67340,9 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     return Boolean(this.work && this.work.step === "filing");
   }
 
-  // Dry run, ask again when there is a reason to, then file. A refusal or a
-  // question stays in the picker with nothing written.
+  // Dry run, unless the strip has it already. Ask again when there is a reason
+  // to, then file. A refusal or a question stays in the picker with nothing
+  // written.
   async fileInto(into) {
     const { plugin, session } = this;
     const key = JSON.stringify(into);
@@ -67070,7 +67375,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       let report = armed && armed.report;
       let reasons = armed ? armed.reasons : [];
       if (!report) {
-        const check = await checkTaskMerge(this.app, request);
+        const check = await this.preview.take(into, () => this.work === work);
         if (this.work !== work) {
           return;
         }
@@ -110356,6 +110661,7 @@ const TASK_MERGE_MESSAGES = Object.freeze({
   "editor-conflict":
     "Two open copies of a note differ, so nothing was changed. Close one and try again.",
   "save-failed": "Could not save the open notes, so nothing was changed.",
+  unsaved: "An open note has changes that are not saved yet.",
   unread: "Could not read a note that would change, so nothing was changed.",
   changed: "The notes changed while bob was checking. Look at the result and press Enter again.",
   timeout: "bob took too long, so the result is unknown. Check the note before you try again.",
@@ -110394,14 +110700,32 @@ function taskMergeDiskRefusal(result) {
   return taskMergeRefusal(code === "editor-conflict" || code === "save-failed" ? code : "unread");
 }
 
+// Whether every open editor shows what is on disk, which is what bob reads.
+// Obsidian's editors have no CRLF, whatever the file has.
+async function openNotesAreSaved(app) {
+  const open = collectRelationDiskEditorTexts(app, []);
+  if (!open.ok) return false;
+  for (const [path, { text }] of open.texts) {
+    const onDisk = await readVaultDiskText(app, path);
+    if (onDisk === null || onDisk.replace(/\r\n/g, "\n") !== text) return false;
+  }
+  return true;
+}
+
 // Ask bob what a merge would do. `request` is `{ sources, into, picks }`, as
 // `api.taskMerge` takes them. Bob reads the notes on disk, and any note can
-// matter, so every open editor is saved first. Nothing else is written.
-async function checkTaskMerge(app, request) {
+// matter, so every open editor is saved first. Nothing else is written. With
+// `save: false`, for a check that nobody asked for, not even that is: when an
+// editor has text to save, it stops with `code: "unsaved"`.
+async function checkTaskMerge(app, request, options = {}) {
   const api = findTaskMergeApi(app);
   if (!api) return taskMergeRefusal("no-api");
-  const saved = await snapshotVaultDiskPaths(app, [], { save: true });
-  if (!saved || saved.ok !== true) return taskMergeDiskRefusal(saved);
+  if (options.save === false) {
+    if (!(await openNotesAreSaved(app))) return taskMergeRefusal("unsaved");
+  } else {
+    const saved = await snapshotVaultDiskPaths(app, [], { save: true });
+    if (!saved || saved.ok !== true) return taskMergeDiskRefusal(saved);
+  }
   let result = null;
   try {
     result = await api.preview(request.sources, request.into, { picks: request.picks });
@@ -154651,12 +154975,12 @@ class BobNavigationHotkeysSendTaskMixin {
     const { targets } = session.discovery;
     if (!targets.every((target) => lines[target.line] === target.rawLine)) {
       return taskMergeRefusal("stale",
-        "This note changed since you opened the picker, so nothing was filed. Close it and try again.");
+        "This note changed since you opened the picker, so bob can't file from it. Close it and try again.");
     }
     const sources = targets.map((target) =>
       taskMergeSourceAt(session.sourcePath, contents, target.line));
     if (sources.includes(null)) {
-      return taskMergeRefusal("unnamed", "Bob can't file this task from here. Nothing was filed.");
+      return taskMergeRefusal("unnamed", "Bob can't file this task from here.");
     }
     return { ok: true, sources, into, picks: null };
   }
@@ -185217,5 +185541,7 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     formatSendTaskConfirm,
     countSendTaskNotes,
     formatTaskFiledNotice,
+    describeSendTaskPreview,
+    SEND_TASK_PREVIEW_SETTLE_MS,
   });
 }

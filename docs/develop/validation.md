@@ -473,6 +473,19 @@ boxes that line up, in light, dark, and forced colors. `BOB_BIN` must file answe
 BOB_BIN=/path/to/bob npm run test:e2e:answer-card -- --out /tmp/answer-card-look
 ```
 
+## Send task e2e
+
+`scripts/obsidian-send-task-e2e.cjs` drives [Send task to…](https://bobs-org.github.io/reference/plugins/send-task/) with real
+keys over the unit tests' scratch vault and a real bob. It covers the strip, a new
+heading in the same note, Undo, a refusal, a task with no ID beside an unsaved note, and
+a move. It counts bob's runs, so it fails if Enter repeats a check that the strip has
+already done. It prints how long the strip and Enter took, and `--out` saves the
+screenshots.
+
+```bash
+BOB_BIN=/path/to/bob npm run test:e2e:send-task -- --out /tmp/send-task-look
+```
+
 ## Question close e2e
 
 `scripts/obsidian-question-close-e2e.cjs` [closes questions](https://bobs-org.github.io/reference/plugins/question-tasks/#closing)

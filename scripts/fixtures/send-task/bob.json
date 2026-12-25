@@ -1607,7 +1607,7 @@
      "path": "dev_ideas.md"
     },
     {
-     "after_sha256": "f1ff7e05ed8f6b22414cf7e9ed0eba640a429826cc028bf490a1431cae221ffd",
+     "after_sha256": "dd85099ce66cfca55be25738ade6e44821b17c8f3c8059b82f06d011a5a216d2",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1724,7 +1724,7 @@
      "path": "travel.md"
     },
     {
-     "after_sha256": "69619a0f6099aa064cd70bb80ab14accd77ea1e16be5f398c254c49688c06157",
+     "after_sha256": "57e3fe118d54baef458252ed69fdd2fafe405687d5eaa745842fe4f74e61b09a",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1887,7 +1887,7 @@
      "path": "dev_ideas.md"
     },
     {
-     "after_sha256": "3ddc845638f4d99953bbded854c741288c98a6936baa08836afb9cbb378e67b6",
+     "after_sha256": "7309a380a0fb11ba39590226caec432abae1d33f6705d17d2a355d318708a135",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1968,7 +1968,7 @@
      "path": "travel.md"
     },
     {
-     "after_sha256": "1b1c73a027d68b2b71fb5adb44eefa6b25581d65e5c314dda5acef4a90ec0f2c",
+     "after_sha256": "d397acc3bdae99967a518ea081f56133b97b1524431e101939ea488557e17316",
      "before_sha256": "8fbb1a96c3b74ac6b4489d61d06ce0b796f11d2cf557951a063591aa93b9d7d9",
      "path": "garden_fence.md"
     }
@@ -2003,6 +2003,265 @@
    "schema_version": 1,
    "warnings": [],
    "write_images": []
+  },
+  "heading": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 45,
+      "path": "dev.md",
+      "text": "- Try the noodle place"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "created": true,
+      "kind": "section",
+      "line": 43,
+      "path": "dev.md",
+      "section": "iOS stuff"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into dev › iOS stuff",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "c78a3666da2506d46bcaee5e20e3117a2020b914848007f220cee29a8a4146a7",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "record": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [
+      {
+       "kind": "checkboxes_plain",
+       "text": "1 checkbox becomes a plain bullet",
+       "tone": "info"
+      }
+     ],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 12,
+      "path": "question/disk_life.md",
+      "text": "- *2026-12-25 21:18* — Try the noodle place"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "section",
+      "line": 9,
+      "note_kind": "record",
+      "path": "question/disk_life.md",
+      "section": "Notes",
+      "title": "❓ How long will the disk last?"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "question/disk_life.md",
+    "question.md",
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into ❓ How long will the disk last? › Notes",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "1a7bab8ddffa4a9e8210b0aa3914d938128e886b4cb42c8ade0bb23c13653a77",
+     "before_sha256": "e22f164028cf741f720480476b354e426865c2590a547882b4e7615d82e910de",
+     "path": "question/disk_life.md"
+    },
+    {
+     "after_sha256": "f83d430c4b101636374772644f88666a4310709ab58634e50dfdd38f8784b1f1",
+     "before_sha256": "4605be1aaa2d774aacc3fce0dfdac32532ee7c5826c12f42a40386b15ab5a2fa",
+     "path": "question.md"
+    },
+    {
+     "after_sha256": "6a5b556bf83a4f01b4c467097fc70893c84508fba077fbdaccecb89dec6ddf1d",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "prose": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [
+      {
+       "kind": "checkboxes_plain",
+       "text": "1 checkbox becomes a plain bullet",
+       "tone": "info"
+      }
+     ],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "landing": {
+      "line": 14,
+      "path": "essay.md",
+      "text": "- Try the noodle place"
+     },
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "section",
+      "line": 12,
+      "note_kind": "prose",
+      "path": "essay.md",
+      "section": "Fixes",
+      "title": "On disks"
+     }
+    }
+   ],
+   "ok": true,
+   "planned_paths": [
+    "essay.md",
+    "dev.md"
+   ],
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "summary": "Merge 1 task into On disks › Fixes",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "a49eb772d57b62fa45d70908625b97f6f2df0fdfe432660abf9febc6258202d2",
+     "before_sha256": "bafede198318867e6665cd8703cc2beb0f8aa6bd982fa77a84d438518fdcf8d7",
+     "path": "essay.md"
+    },
+    {
+     "after_sha256": "c3e41399939c877d25ab899f3277107f7043dccec1ae81c296c259a704343f53",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
   }
  }
 }

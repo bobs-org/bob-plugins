@@ -37,12 +37,12 @@ class BobNavigationHotkeysSendTaskMixin {
     const { targets } = session.discovery;
     if (!targets.every((target) => lines[target.line] === target.rawLine)) {
       return taskMergeRefusal("stale",
-        "This note changed since you opened the picker, so nothing was filed. Close it and try again.");
+        "This note changed since you opened the picker, so bob can't file from it. Close it and try again.");
     }
     const sources = targets.map((target) =>
       taskMergeSourceAt(session.sourcePath, contents, target.line));
     if (sources.includes(null)) {
-      return taskMergeRefusal("unnamed", "Bob can't file this task from here. Nothing was filed.");
+      return taskMergeRefusal("unnamed", "Bob can't file this task from here.");
     }
     return { ok: true, sources, into, picks: null };
   }

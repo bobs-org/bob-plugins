@@ -139,6 +139,7 @@
   "251-task-move-residence.js",
   "252-send-task-model.js",
   "252a-send-task-view.js",
+  "252b-send-task-preview.js",
   "253-send-task-picker.js",
   "255-inbox-route.js",
   "256-task-split-plan.js",

@@ -11,6 +11,7 @@ const TASK_MERGE_MESSAGES = Object.freeze({
   "editor-conflict":
     "Two open copies of a note differ, so nothing was changed. Close one and try again.",
   "save-failed": "Could not save the open notes, so nothing was changed.",
+  unsaved: "An open note has changes that are not saved yet.",
   unread: "Could not read a note that would change, so nothing was changed.",
   changed: "The notes changed while bob was checking. Look at the result and press Enter again.",
   timeout: "bob took too long, so the result is unknown. Check the note before you try again.",
@@ -49,14 +50,32 @@ function taskMergeDiskRefusal(result) {
   return taskMergeRefusal(code === "editor-conflict" || code === "save-failed" ? code : "unread");
 }
 
+// Whether every open editor shows what is on disk, which is what bob reads.
+// Obsidian's editors have no CRLF, whatever the file has.
+async function openNotesAreSaved(app) {
+  const open = collectRelationDiskEditorTexts(app, []);
+  if (!open.ok) return false;
+  for (const [path, { text }] of open.texts) {
+    const onDisk = await readVaultDiskText(app, path);
+    if (onDisk === null || onDisk.replace(/\r\n/g, "\n") !== text) return false;
+  }
+  return true;
+}
+
 // Ask bob what a merge would do. `request` is `{ sources, into, picks }`, as
 // `api.taskMerge` takes them. Bob reads the notes on disk, and any note can
-// matter, so every open editor is saved first. Nothing else is written.
-async function checkTaskMerge(app, request) {
+// matter, so every open editor is saved first. Nothing else is written. With
+// `save: false`, for a check that nobody asked for, not even that is: when an
+// editor has text to save, it stops with `code: "unsaved"`.
+async function checkTaskMerge(app, request, options = {}) {
   const api = findTaskMergeApi(app);
   if (!api) return taskMergeRefusal("no-api");
-  const saved = await snapshotVaultDiskPaths(app, [], { save: true });
-  if (!saved || saved.ok !== true) return taskMergeDiskRefusal(saved);
+  if (options.save === false) {
+    if (!(await openNotesAreSaved(app))) return taskMergeRefusal("unsaved");
+  } else {
+    const saved = await snapshotVaultDiskPaths(app, [], { save: true });
+    if (!saved || saved.ok !== true) return taskMergeDiskRefusal(saved);
+  }
   let result = null;
   try {
     result = await api.preview(request.sources, request.into, { picks: request.picks });

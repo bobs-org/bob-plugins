@@ -192,56 +192,6 @@ function relationMoveJumpFollow(summary, jumpKey) {
   };
 }
 
-async function relationMoveBuildUndoRestores(app, snapshots, report) {
-  const applied = relationMoveAppliedPaths(report);
-  if (!applied) return { ok: false, restores: [] };
-  const images = relationMoveWriteImageMap(report);
-  const byPath = new Map(
-    (Array.isArray(snapshots) ? snapshots : []).map((row) => [row.path, row]),
-  );
-  const restores = [];
-  for (const path of applied) {
-    const image = images.get(path);
-    const before = byPath.get(path);
-    if (!image || !before) return { ok: false, restores: [] };
-    const beforeMissing = before.missing === true;
-    if (!beforeMissing && (before.text == null || !before.sha256)) {
-      return { ok: false, restores: [] };
-    }
-    if (!relationMoveHashEquals(image.before_sha256, beforeMissing ? null : before.sha256)) {
-      return { ok: false, restores: [] };
-    }
-    const after = typeof readVaultDiskImage === "function"
-      ? await readVaultDiskImage(app, path)
-      : null;
-    if (!after || after.ok !== true) return { ok: false, restores: [] };
-    const afterHash = after.missing ? null : after.sha256;
-    if (!relationMoveHashEquals(image.after_sha256, afterHash)) {
-      return { ok: false, restores: [] };
-    }
-    const afterText = after.missing ? null : after.text;
-    if (afterText === before.text) continue;
-    let file = null;
-    try {
-      const vault = app && app.vault;
-      file = vault && typeof vault.getAbstractFileByPath === "function"
-        ? vault.getAbstractFileByPath(path)
-        : null;
-    } catch (_fileError) {
-      file = null;
-    }
-    const created = beforeMissing;
-    restores.push({
-      path,
-      file,
-      before: created ? "" : String(before.text || ""),
-      after: typeof afterText === "string" ? afterText : "",
-      ...(created ? { created: true } : {}),
-    });
-  }
-  return { ok: true, restores };
-}
-
 class BulletPropertyPickerRelationMoveCommitMixin {
   resetRelationMoveCommit() {
     this.relationMovePendingPicks = null;
@@ -673,7 +623,7 @@ class BulletPropertyPickerRelationMoveCommitMixin {
         const landedJump = jump && jump.key
           ? (relationMoveJumpFollow(appliedSummary, jump.key) || jump)
           : jump;
-        const undo = await relationMoveBuildUndoRestores(
+        const undo = await buildVaultUndoRestores(
           this.app,
           preimages.snapshots,
           applied.report,

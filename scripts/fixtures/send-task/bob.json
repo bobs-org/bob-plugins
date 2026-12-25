@@ -1,5 +1,5 @@
 {
- "recorded_from": "bob 0.10.0+253.g5284715",
+ "recorded_from": "bob 0.10.0+unstamped",
  "typed": {
   "dev": [
    "",
@@ -1525,6 +1525,11 @@
      ],
      "dependents_repointed": [],
      "label": "merged into",
+     "landing": {
+      "line": 10,
+      "path": "dev_ideas.md",
+      "text": "- Try the noodle place [created::2026-12-25]"
+     },
      "links_pruned": 0,
      "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
      "moved_lines": 2,
@@ -1534,6 +1539,10 @@
      "prerequisites_left": [],
      "previous_status": " ",
      "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
      "source": {
       "block_id": "noodle",
       "line": 8,
@@ -1553,6 +1562,10 @@
     }
    ],
    "ok": true,
+   "planned_paths": [
+    "dev_ideas.md",
+    "dev.md"
+   ],
    "pull_in": {
     "choice": "none",
     "offer_count": 0,
@@ -1561,7 +1574,20 @@
    "recovery_directory": null,
    "repaired_files": [],
    "schema_version": 1,
-   "warnings": []
+   "summary": "Merge 1 task into 📓 Ideas lab",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "54825f82fab4bab8af8db4432f7156d867b02df1f8fd08fb863ebec1823e293a",
+     "before_sha256": "8f73a3f9cf2c0ccf1209c2efa2a8ef88ff0a66a95ee27ac3b55ff20d17618db5",
+     "path": "dev_ideas.md"
+    },
+    {
+     "after_sha256": "1e9ed32f4ce5e1d031b4b9aedc655ca58760cb9afe73a658cf74f607217afc10",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
   },
   "several": {
    "applied_paths": [],
@@ -1580,6 +1606,11 @@
      "consequences": [],
      "dependents_repointed": [],
      "label": "merged into",
+     "landing": {
+      "line": 10,
+      "path": "travel.md",
+      "text": "- Try the noodle place"
+     },
      "links_pruned": 0,
      "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
      "moved_lines": 2,
@@ -1589,6 +1620,10 @@
      "prerequisites_left": [],
      "previous_status": " ",
      "previous_status_name": "Unknown",
+     "retired": {
+      "line": 17,
+      "path": "dev.md"
+     },
      "source": {
       "block_id": "noodle",
       "line": 8,
@@ -1611,6 +1646,11 @@
      "consequences": [],
      "dependents_repointed": [],
      "label": "merged into",
+     "landing": {
+      "line": 13,
+      "path": "travel.md",
+      "text": "- [[ref/paper|Paper]]"
+     },
      "links_pruned": 0,
      "message": "🔗 Paper  dev.md:15 · stays Unknown",
      "moved_lines": 0,
@@ -1639,6 +1679,10 @@
     }
    ],
    "ok": true,
+   "planned_paths": [
+    "travel.md",
+    "dev.md"
+   ],
    "pull_in": {
     "choice": "none",
     "offer_count": 0,
@@ -1647,7 +1691,20 @@
    "recovery_directory": null,
    "repaired_files": [],
    "schema_version": 1,
-   "warnings": []
+   "summary": "Merge 1 task and link 1 reading into travel › Ideas",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "f3befebc4da6f51d101f8f81c72d1b577a6a86bcdd145adc110cbbb7b6a53b07",
+     "before_sha256": "e39621575657d541de17eac54963be6de68b248ec2c50deaa1f80a4bc91e8284",
+     "path": "travel.md"
+    },
+    {
+     "after_sha256": "361c18085b0d15d43e4cfced60a859243ce6cb1226410e93b6fe5d34a5313918",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
   },
   "reading": {
    "applied_paths": [],
@@ -1666,6 +1723,11 @@
      "consequences": [],
      "dependents_repointed": [],
      "label": "merged into",
+     "landing": {
+      "line": 10,
+      "path": "travel.md",
+      "text": "- [[ref/paper|Paper]]"
+     },
      "links_pruned": 0,
      "message": "🔗 Paper  dev.md:15 · stays Unknown",
      "moved_lines": 0,
@@ -1694,6 +1756,9 @@
     }
    ],
    "ok": true,
+   "planned_paths": [
+    "travel.md"
+   ],
    "pull_in": {
     "choice": "none",
     "offer_count": 0,
@@ -1702,7 +1767,15 @@
    "recovery_directory": null,
    "repaired_files": [],
    "schema_version": 1,
-   "warnings": []
+   "summary": "Link 1 reading in travel › Ideas",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "ce68d00400bcf1e3ab508ffcaed659f371ea2934a4ee087b9a312ba935282f7c",
+     "before_sha256": "e39621575657d541de17eac54963be6de68b248ec2c50deaa1f80a4bc91e8284",
+     "path": "travel.md"
+    }
+   ]
   },
   "waits": {
    "applied_paths": [],
@@ -1730,6 +1803,11 @@
      ],
      "dependents_repointed": [],
      "label": "merged into",
+     "landing": {
+      "line": 10,
+      "path": "dev_ideas.md",
+      "text": "- Wait for the disk [created::2026-12-25]"
+     },
      "links_pruned": 0,
      "message": "⊘ Wait for the disk  dev.md:13 · Unknown → Cancelled · title only",
      "moved_lines": 0,
@@ -1741,6 +1819,10 @@
      ],
      "previous_status": " ",
      "previous_status_name": "Unknown",
+     "retired": {
+      "line": 18,
+      "path": "dev.md"
+     },
      "source": {
       "block_id": "waiting",
       "line": 13,
@@ -1760,6 +1842,10 @@
     }
    ],
    "ok": true,
+   "planned_paths": [
+    "dev_ideas.md",
+    "dev.md"
+   ],
    "pull_in": {
     "choice": "none",
     "offer_count": 0,
@@ -1768,7 +1854,20 @@
    "recovery_directory": null,
    "repaired_files": [],
    "schema_version": 1,
-   "warnings": []
+   "summary": "Merge 1 task into 📓 Ideas lab",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "a8a25c9ffdef66d959e3e93963eeeb65cf59adf4a9ab74600b9de2d9e7dc401b",
+     "before_sha256": "8f73a3f9cf2c0ccf1209c2efa2a8ef88ff0a66a95ee27ac3b55ff20d17618db5",
+     "path": "dev_ideas.md"
+    },
+    {
+     "after_sha256": "cf1263e1b31c464711cd65a6f165644b00ed08d40be68818e4910b62938acd98",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
   },
   "project": {
    "applied_paths": [],
@@ -1787,6 +1886,11 @@
      "consequences": [],
      "dependents_repointed": [],
      "label": "merged into",
+     "landing": {
+      "line": 10,
+      "path": "travel.md",
+      "text": "- #prj Mend the fence"
+     },
      "links_pruned": 0,
      "message": "⊘ #prj Mend the fence  garden_fence.md:10 · Unknown → Cancelled · title only",
      "moved_lines": 0,
@@ -1796,6 +1900,10 @@
      "prerequisites_left": [],
      "previous_status": " ",
      "previous_status_name": "Unknown",
+     "retired": {
+      "line": 13,
+      "path": "garden_fence.md"
+     },
      "source": {
       "block_id": "prj",
       "line": 10,
@@ -1815,6 +1923,10 @@
     }
    ],
    "ok": true,
+   "planned_paths": [
+    "travel.md",
+    "garden_fence.md"
+   ],
    "pull_in": {
     "choice": "none",
     "offer_count": 0,
@@ -1823,7 +1935,20 @@
    "recovery_directory": null,
    "repaired_files": [],
    "schema_version": 1,
-   "warnings": []
+   "summary": "Merge 1 task into travel › Ideas",
+   "warnings": [],
+   "write_images": [
+    {
+     "after_sha256": "ac15ed84c418808b3f041d0558af6e4d3512f598faeb332a5301171ccd446edc",
+     "before_sha256": "e39621575657d541de17eac54963be6de68b248ec2c50deaa1f80a4bc91e8284",
+     "path": "travel.md"
+    },
+    {
+     "after_sha256": "cc522de203f8a99c4452691f23ad03f0aad9c08b34a4e1839cea4d5676d80cf5",
+     "before_sha256": "8fbb1a96c3b74ac6b4489d61d06ce0b796f11d2cf557951a063591aa93b9d7d9",
+     "path": "garden_fence.md"
+    }
+   ]
   },
   "refused": {
    "applied_paths": [],
@@ -1843,6 +1968,7 @@
    },
    "merges": [],
    "ok": false,
+   "planned_paths": [],
    "pull_in": {
     "choice": null,
     "offer_count": 0,
@@ -1851,7 +1977,8 @@
    "recovery_directory": null,
    "repaired_files": [],
    "schema_version": 1,
-   "warnings": []
+   "warnings": [],
+   "write_images": []
   }
  }
 }

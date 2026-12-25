@@ -139,6 +139,7 @@ now Notice, with the destination-name segment omitted.
 | `answers` | 2 | Tell whether a task is a question with a filed answer, confirm the answer on the Answer Card, and file it through bob: [Answer Card v2](#answer-card-v2). |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog, what each label means, and the closest existing label; delegate hide, unhide, describe, and previewed rename writes to bob. |
+| `taskMerge` | 1 | Merge tasks into a task, or file them as notes, through `bob task merge`, and list the places inside a note: [`taskMerge` v1](#taskmerge-v1). |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
 | `projectLifecycle` | 1 | Cancel, reopen, and settle projects through bob. A `reopen(path)` that bob refuses until someone confirms its TODOs carries the report as `agentTodo`: ask with [`confirmReport`](#agenttodoguard-v2), then call `reopen(path, { agentTodos: digest })`. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
@@ -385,6 +386,40 @@ report? }` without rejecting. Writes spawn bob with `--via` and refresh the
 read-only journal fold; rename previews return the dry-run report without
 writing. Bob checks the sentence, so show its `message` on a refusal. A bob
 without the command resolves as `unsupported`, and mobile as `desktop_only`.
+
+### `taskMerge` v1
+
+Every call resolves `{ ok: true, … }` or `{ ok: false, code, message }` and never
+rejects. A bob refusal keeps bob's own code and message, and mobile resolves
+`desktop_only`.
+
+`preview(sources, into, { picks? })` is the dry run, and
+`apply(sources, into, picks)` writes. Both resolve `report`, the
+[`bob task merge` JSON](https://bobs-org.github.io/task-merge/#9-command-line). A
+source is `{ path, blockId }`, or `{ key }` with bob's stable key for a task that has
+no block ID. When one source can't be named, the whole call is refused.
+
+| `into` | Destination |
+| --- | --- |
+| `{ path, blockId }` | A task, or a note inside a notebook |
+| `{ path, blockId, drawer }` | A drawer of that task |
+| `{ note }` | A notebook, or a record's Notes |
+| `{ note, section }` | A section, created when it is missing; `'"Title"'` keeps the spelling |
+
+A failed `apply` that still wrote notes has a `report` too. After the code `timeout`,
+nobody knows whether bob wrote.
+
+`capability()` says whether this bob can file. Only `{ path, blockId }` for both ends
+works with a bob from before that; anything else resolves `unsupported`.
+
+`places({ source, note, place, text })` lists what is inside one note through
+`bob capture-complete`: H2s for `place: "section"`, tasks and drawers for `"task"`. The
+rows are `report.candidates`. One bob runs at a time, and a waiting request that a newer
+one replaces resolves `superseded`.
+
+Navigation Hotkeys calls this through `checkTaskMerge` and `runTaskMerge` in
+`src/429d-task-merge-run.js`. They save the open notes and build an Undo of every file
+that bob wrote. Use them rather than calling `apply` directly.
 
 ### `taskRecur` v1
 

@@ -1054,7 +1054,7 @@ test("clearing confirmation during a preview aborts apply and keeps the busy loc
 
 test("Undo withholds the whole restore when an applied path has no preimage", async () => {
   const fixture = cancelReport();
-  const undo = await helpers.relationMoveBuildUndoRestores(
+  const undo = await helpers.buildVaultUndoRestores(
     {
       vault: {
         adapter: {
@@ -1073,6 +1073,7 @@ test("Undo withholds the whole restore when an applied path has no preimage", as
     fixture.report,
   );
   assert.equal(undo.ok, false);
+  assert.equal(undo.code, "unlisted");
   assert.deepEqual(undo.restores, []);
 });
 

@@ -2,6 +2,7 @@
 // nav-merge): merge-label effect and four-list overlap, `⤵ merges` rows,
 // the preview strip copy, and the Return commit path with offers and Undo.
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const Module = require("node:module");
 const test = require("node:test");
 const { ModalStub, pressKey } = require("./modal-harness.cjs");
@@ -400,14 +401,15 @@ function makePicker(overrides = {}) {
   const editorTexts = { ...(overrides.editorText || {}) };
   const rawApi = overrides.api === undefined
     ? {
-      preview: async (sources, into) => {
-        calls.api.push({ op: "preview", sources, into });
+      preview: async (sources, into, options) => {
+        calls.api.push({ op: "preview", sources, into, picks: options && options.picks });
         return overrides.previewResult !== undefined
           ? overrides.previewResult
           : { ok: true, report: offerlessReport() };
       },
       apply: async (sources, into, picks) => {
         calls.apply.push({ sources, into, picks });
+        Object.assign(diskTexts || {}, overrides.writes);
         return overrides.applyResult !== undefined
           ? overrides.applyResult
           : { ok: true, report: offerlessReport() };
@@ -613,16 +615,46 @@ test("a preview refusal notifies and never applies", async () => {
   assert.ok(notices.includes("“S” has 2 open subtasks; move or close ^sub first"));
 });
 
-test("one source without offers applies and offers Undo merge", async () => {
+const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+// The report fields that name what a run writes: `before` and `after` map each
+// path to its text.
+function writeScope(before, after) {
+  const paths = Object.keys(after);
+  return {
+    planned_paths: paths,
+    write_images: paths.map((path) => ({
+      path, before_sha256: sha(before[path]), after_sha256: sha(after[path]),
+    })),
+  };
+}
+
+const MERGE_BEFORE = {
+  "db.md": "# pre",
+  "2026/20261225.md": "- [ ] [[inbox#^bench]]",
+  "inbox.md": "- [*] #task pre",
+};
+const MERGE_AFTER = {
+  "db.md": "# post",
+  "2026/20261225.md": "",
+  "inbox.md": "- [-] #task post",
+};
+
+test("Undo merge restores every file bob wrote, the daily note too", async () => {
   notices.length = 0;
-  const applied = offerlessReport();
-  applied.applied_paths = ["inbox.md", "db.md"];
+  const scope = writeScope(MERGE_BEFORE, MERGE_AFTER);
   const { picker, calls } = makePicker({
     sources: [OPEN_SOURCE],
     targets: [INTO_TARGET],
-    previewResult: { ok: true, report: offerlessReport() },
-    applyResult: { ok: true, report: applied },
-    vaultText: { "inbox.md": ["- [*] #task pre", "- [-] #task post"], "db.md": ["# pre", "# post"] },
+    previewResult: { ok: true, report: { ...offerlessReport(), ...scope } },
+    applyResult: {
+      ok: true,
+      report: { ...offerlessReport(), ...scope, applied_paths: Object.keys(MERGE_AFTER) },
+    },
+    diskText: MERGE_BEFORE,
+    writes: MERGE_AFTER,
+    // The editor still shows the old text: Undo goes by the file on disk.
+    editorText: { "inbox.md": MERGE_BEFORE["inbox.md"] },
   });
   const committed = await picker.commitRelationMergeLabel({}, "merged into", WITH_LABEL);
   assert.equal(committed, true);
@@ -639,8 +671,55 @@ test("one source without offers applies and offers Undo merge", async () => {
   assert.equal(options.actionLabel, "Undo merge");
   assert.deepEqual(
     restores.map((restore) => [restore.path, restore.before, restore.after]),
-    [["inbox.md", "- [*] #task pre", "- [-] #task post"], ["db.md", "# pre", "# post"]],
+    Object.keys(MERGE_AFTER).map((path) => [path, MERGE_BEFORE[path], MERGE_AFTER[path]]),
   );
+});
+
+test("a merge by a bob that lists no files says why there is no Undo", async () => {
+  notices.length = 0;
+  const applied = { ...offerlessReport(), applied_paths: ["inbox.md", "db.md"] };
+  const { picker, calls } = makePicker({
+    sources: [OPEN_SOURCE],
+    targets: [INTO_TARGET],
+    applyResult: { ok: true, report: applied },
+    diskText: MERGE_BEFORE,
+    writes: MERGE_AFTER,
+  });
+  assert.equal(await picker.commitRelationMergeLabel({}, "merged into", WITH_LABEL), true);
+  assert.equal(calls.apply.length, 1);
+  assert.equal(calls.undo.length, 0);
+  assert.match(notices.at(-1), /⤵ Merged 1 task into[^]*\nNo Undo: update bob to undo a merge$/);
+});
+
+test("a merge that changed while bob checked waits for one more Return", async () => {
+  notices.length = 0;
+  const scope = writeScope(MERGE_BEFORE, MERGE_AFTER);
+  const moved = offerlessReport();
+  moved.merges[0].target.path = "elsewhere.md";
+  const reports = [
+    { ...offerlessReport(), ...writeScope({ ...MERGE_BEFORE, "db.md": "# older" }, MERGE_AFTER) },
+    { ...moved, ...scope },
+    { ...moved, ...scope },
+  ];
+  const calls = { apply: 0 };
+  const { picker } = makePicker({
+    sources: [OPEN_SOURCE],
+    targets: [INTO_TARGET],
+    diskText: MERGE_BEFORE,
+    api: {
+      preview: async () => ({ ok: true, report: reports.shift() }),
+      apply: async () => {
+        calls.apply += 1;
+        return { ok: true, report: { ...moved, ...scope } };
+      },
+    },
+  });
+  assert.equal(await picker.commitRelationMergeLabel({}, "merged into", WITH_LABEL), false);
+  assert.equal(calls.apply, 0);
+  assert.equal(notices.at(-1), helpers.TASK_MERGE_MESSAGES.changed);
+  assert.equal(picker.relationMergePreview.targetPath, "elsewhere.md");
+  assert.equal(await picker.commitRelationMergeLabel({}, "merged into", WITH_LABEL), true);
+  assert.equal(calls.apply, 1);
 });
 
 test("offers open the successor picker and ride -p into apply", async () => {
@@ -663,6 +742,8 @@ test("offers open the successor picker and ride -p into apply", async () => {
   assert.equal(calls.picker[0].options.retarget, false);
   assert.equal(calls.apply.length, 1);
   assert.deepEqual(calls.apply[0].picks, [{ key: "db.md#^upgrade::BUILD" }]);
+  // The pick changes which files are written, so bob plans it before the merge.
+  assert.deepEqual(calls.api.map((call) => call.picks), [null, calls.apply[0].picks]);
 });
 
 test("dismissing the offer picker applies unpicked", async () => {
@@ -739,29 +820,6 @@ test("linked-from merges the picked task into the cursor task", async () => {
   assert.equal(calls.api.length, 1);
   assert.deepEqual(calls.api[0].sources, [OPEN_SOURCE]);
   assert.deepEqual(calls.api[0].into, INTO_TARGET);
-});
-
-test("merge postimages read disk even when the editor still holds the old text", async () => {
-  notices.length = 0;
-  const applied = offerlessReport();
-  applied.applied_paths = ["inbox.md"];
-  const { picker, calls } = makePicker({
-    sources: [OPEN_SOURCE],
-    targets: [INTO_TARGET],
-    previewResult: { ok: true, report: offerlessReport() },
-    applyResult: { ok: true, report: applied },
-    vaultText: { "inbox.md": "old editor text" },
-    diskText: { "inbox.md": "disk after bob" },
-    editorText: { "inbox.md": "old editor text" },
-  });
-  const committed = await picker.commitRelationMergeLabel({}, "merged into", WITH_LABEL);
-  assert.equal(committed, true);
-  assert.equal(calls.undo.length, 1);
-  const restores = calls.undo[0][1];
-  assert.deepEqual(
-    restores.map((restore) => [restore.path, restore.before, restore.after]),
-    [["inbox.md", "old editor text", "disk after bob"]],
-  );
 });
 
 test("disk snapshots hash exact bytes including CRLF and null created files", async () => {
@@ -976,32 +1034,6 @@ test("an abandoned queue triggers no preview and no apply", async () => {
   const remaining = queue.slice(1);
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].path, "db.md");
-});
-
-test("a non-active open editor is saved before preview", async () => {
-  notices.length = 0;
-  const targetView = { file: { path: "db.md" }, editor: {}, saveCalls: 0 };
-  targetView.save = async () => {
-    targetView.saveCalls += 1;
-  };
-  const activeView = { file: { path: "inbox.md" }, editor: {}, saveCalls: 0 };
-  activeView.save = async () => {
-    activeView.saveCalls += 1;
-  };
-  const app = {
-    workspace: {
-      getActiveViewOfType: () => activeView,
-      iterateAllLeaves: (visit) => {
-        visit({ view: activeView });
-        visit({ view: targetView });
-        visit({ view: { file: { path: "other.md" }, editor: {}, save: async () => { throw new Error("must not save"); } } });
-      },
-    },
-  };
-  const result = await helpers.saveRelationMergeEditors(app, ["inbox.md", "db.md"]);
-  assert.equal(result.ok, true);
-  assert.equal(activeView.saveCalls, 1);
-  assert.equal(targetView.saveCalls, 1);
 });
 
 test("merge block-ID copy pins subtitle and footer labels", () => {

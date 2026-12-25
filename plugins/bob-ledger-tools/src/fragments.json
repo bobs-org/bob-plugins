@@ -714,6 +714,7 @@
   "351a-exports-task-anatomy.js",
   "351a-exports-task-todos.js",
   "351-exports-task-settle.js",
+  "351-exports-task-merge.js",
   "351-exports-task-relate.js",
   "351-exports-ref-reparent.js",
   "351-exports-project-lifecycle.js",

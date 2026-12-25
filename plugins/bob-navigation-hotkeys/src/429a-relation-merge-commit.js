@@ -5,10 +5,10 @@
 // (desktop-only, built on `bobSpawnJson` like `api.relationLabels.rename`),
 // fills the consequence strip from the preview, routes offers through the
 // existing `SuccessorOfferPickerModal`, applies with `-p` picks, and shows
-// an Undo merge notice from the shared helper. An already-closed source
-// takes the plain relation through the existing JS writer with
-// "Already Cancelled · link only"; mobile resolves the desktop refusal and
-// writes nothing. Walk parity with cancel labels is structural: the merge
+// an Undo merge notice. 429d runs bob and keeps what Undo needs. An
+// already-closed source takes the plain relation through the existing JS
+// writer with "Already Cancelled · link only"; mobile resolves the desktop
+// refusal and writes nothing. Walk parity with cancel labels is structural: the merge
 // rides the same chord entries and the same guarded settle call cancel
 // uses, which is a no-op where cancel is one.
 const RELATION_MERGE_MOBILE_MESSAGE = "⤵ merging needs the desktop app";
@@ -103,69 +103,6 @@ function relationMergeBlockIdSubtitle(position, total, lineIndex) {
   return `⤵ Merging needs an ID · ${linePart}`;
 }
 
-// Save every touched open editor before `bob` reads disk. The minted IDs
-// may have landed in an open buffer that is not the active view, for
-// example a target note in another tab.
-async function saveRelationMergeEditors(app, paths) {
-  let saved;
-  try {
-    saved = await saveActiveRelationLabelEditor(app);
-  } catch (_error) {
-    saved = { ok: false, message: "Could not save the active note before merging." };
-  }
-  if (!saved || saved.ok !== true) return saved;
-  try {
-    const workspace = app && app.workspace;
-    if (!workspace) return { ok: true };
-    const wanted = new Set(
-      (Array.isArray(paths) ? paths : [])
-        .map((path) => normalizeVaultRelativePath(path || ""))
-        .filter(Boolean),
-    );
-    if (wanted.size === 0) return { ok: true };
-    const leaves = [];
-    if (typeof workspace.iterateAllLeaves === "function") {
-      workspace.iterateAllLeaves((leaf) => leaves.push(leaf));
-    } else if (typeof workspace.getLeavesOfType === "function") {
-      for (const type of ["markdown"]) {
-        try {
-          for (const leaf of workspace.getLeavesOfType(type) || []) leaves.push(leaf);
-        } catch (_typeError) {
-          // Other leaf types are not Markdown editors.
-        }
-      }
-    }
-    let activeView = null;
-    try {
-      if (typeof workspace.getActiveViewOfType === "function") {
-        activeView = workspace.getActiveViewOfType(MarkdownView);
-      }
-      if (!activeView && workspace.activeLeaf) activeView = workspace.activeLeaf.view || null;
-    } catch (_activeError) {
-      activeView = null;
-    }
-    for (const leaf of leaves) {
-      try {
-        const view = leaf && leaf.view;
-        const file = view && view.file;
-        if (!view || !file) continue;
-        if (view === activeView) continue;
-        const normalized = normalizeVaultRelativePath(file.path || "");
-        if (!wanted.has(normalized)) continue;
-        if (typeof view.save !== "function") {
-          return { ok: false, message: "Could not save the active note before merging." };
-        }
-        await view.save();
-      } catch (_leafError) {
-        return { ok: false, message: "Could not save the active note before merging." };
-      }
-    }
-    return { ok: true };
-  } catch (_error) {
-    return { ok: false, message: "Could not save the active note before merging." };
-  }
-}
-
 // The successor-picker model for one merge preview. Every offer reuses
 // group `hand_off` with its additive `merged_from` source key, so the
 // Mac Pull-In card and capture need no new group. Jump is withheld: the
@@ -227,20 +164,6 @@ function formatTaskMergeSuccessNotice(summary, label) {
 }
 
 class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
-  taskMergeLedgerApi() {
-    try {
-      const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
-      const holder = plugins && plugins["bob-ledger-tools"];
-      const api = holder && holder.api && holder.api.taskMerge;
-      return api && Number(api.version) >= 1 &&
-        typeof api.preview === "function" && typeof api.apply === "function"
-        ? api
-        : null;
-    } catch (_error) {
-      return null;
-    }
-  }
-
   resetRelationMergeCommit() {
     this.relationMergePreview = null;
     this.relationMergePreviewing = false;
@@ -248,67 +171,17 @@ class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
     this.relationMergeArmedKey = null;
   }
 
-  // Live vault text for Undo preimages: open editor buffers first, then
-  // the vault. Null when the note cannot be read.
-  async readRelationMergeNoteText(path) {
-    const normalized = normalizeVaultRelativePath(path || "");
-    if (!normalized) return null;
-    try {
-      const workspace = this.app && this.app.workspace;
-      if (workspace && typeof workspace.iterateAllLeaves === "function") {
-        const found = [];
-        workspace.iterateAllLeaves((leaf) => {
-          try {
-            if (leaf && leaf.view && leaf.view.file &&
-              normalizeVaultRelativePath(leaf.view.file.path || "") === normalized &&
-              leaf.view.editor && typeof leaf.view.editor.getValue === "function") {
-              found.push(String(leaf.view.editor.getValue() || ""));
-            }
-          } catch (_leafError) {
-            // An unreadable buffer is not the vault text.
-          }
-        });
-        if (found.length === 1) return found[0];
-        if (found.length > 1) return null;
-      }
-      const vault = this.app && this.app.vault;
-      if (!vault || typeof vault.cachedRead !== "function") return null;
-      const file = typeof vault.getAbstractFileByPath === "function"
-        ? vault.getAbstractFileByPath(normalized)
-        : null;
-      if (!file) return null;
-      return String((await vault.cachedRead(file)) || "");
-    } catch (_error) {
-      return null;
+  // The dry run for `request`, with the strip's summary of it.
+  async previewRelationMerge(request) {
+    const check = await checkTaskMerge(this.app, request);
+    if (check.ok) {
+      return { ok: true, report: check.report, summary: taskMergePreviewSummary(check.report) };
     }
-  }
-
-  async previewRelationMerge(sources, into) {
-    const api = this.taskMergeLedgerApi();
-    if (!api) {
-      return {
-        ok: false,
-        error: "Update Bob Ledger Tools to merge from a relation label.",
-      };
-    }
-    let result;
-    try {
-      result = await api.preview(sources, into);
-    } catch (_error) {
-      return { ok: false, error: "bob task merge preview failed." };
-    }
-    if (!result || result.ok !== true) {
-      const code = result && result.code ? String(result.code) : "";
-      if (code === "desktop_only") {
-        return { ok: false, error: RELATION_MERGE_MOBILE_MESSAGE };
-      }
-      return {
-        ok: false,
-        error: (result && result.message) || "bob task merge preview failed.",
-      };
-    }
-    const summary = taskMergePreviewSummary(result.report);
-    return { ok: true, summary, report: result.report };
+    const error = {
+      "no-api": "Update Bob Ledger Tools to merge from a relation label.",
+      desktop_only: RELATION_MERGE_MOBILE_MESSAGE,
+    }[check.code];
+    return { ok: false, error: error || check.message };
   }
 
   // The merge branch of `commitRelationLabel`. Returns true when the
@@ -402,19 +275,7 @@ class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
       };
       return this.promptNextRelationTargetId();
     }
-    let saved;
-    try {
-      saved = await saveRelationMergeEditors(
-        this.app,
-        [...sources.map((ref) => ref.path), into.path],
-      );
-    } catch (_error) {
-      saved = { ok: false, message: "Could not save the active note before merging." };
-    }
-    if (!saved || saved.ok !== true) {
-      new Notice((saved && saved.message) || "Could not save the active note before merging.");
-      return false;
-    }
+    const request = { sources, into, picks: null };
     this.relationMergePreview = null;
     this.relationMergePreviewing = true;
     try {
@@ -424,7 +285,7 @@ class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
     } catch (_stripError) {
       // The strip is a preview aid; the commit continues without it.
     }
-    const preview = await this.previewRelationMerge(sources, into);
+    let preview = await this.previewRelationMerge(request);
     this.relationMergePreviewing = false;
     if (!preview.ok) {
       try {
@@ -482,63 +343,45 @@ class BulletPropertyPickerRelationMergeMixin extends FilteredPickerModal {
         picks = null;
       }
     }
-    const candidatePaths = [...new Set(
-      [...sources.map((ref) => ref.path), into.path]
-        .map((path) => normalizeVaultRelativePath(path || ""))
-        .filter(Boolean),
-    )];
-    const preimages = new Map();
-    for (const path of candidatePaths) {
-      preimages.set(path, await this.readRelationMergeNoteText(path));
+    if (picks && picks.length > 0) {
+      // A picked offer links the target in Today, which can write other notes.
+      request.picks = picks;
+      preview = await this.previewRelationMerge(request);
+      if (!preview.ok) {
+        new Notice(preview.error);
+        return false;
+      }
     }
-    const api = this.taskMergeLedgerApi();
-    let applied;
-    try {
-      applied = await api.apply(sources, into, picks);
-    } catch (_error) {
-      applied = { ok: false, code: "failed", message: "bob task merge failed." };
-    }
-    if (!applied || applied.ok !== true) {
-      new Notice((applied && applied.message) || "bob task merge failed.");
+    const nonce = preview.summary.nonce;
+    const merged = await runTaskMerge(this.app, request, preview.report,
+      (report) => taskMergePreviewSummary(report).nonce === nonce);
+    const undoLabels = {
+      actionLabel: "Undo merge",
+      successMessage: "Undid merge",
+      failureLabel: "Could not undo merge",
+    };
+    if (!merged.ok) {
+      if (merged.code === "changed") {
+        const changed = taskMergePreviewSummary(merged.report);
+        this.relationMergePreview = changed;
+        this.relationMergeConfirmNonce = changed.nonce;
+        this.relationMergeArmedKey = relationMergeRefsKey(sources, into, label);
+        try {
+          if (typeof this.refreshRelationConsequenceStrip === "function") {
+            this.refreshRelationConsequenceStrip();
+          }
+        } catch (_stripError) {
+          // The notice still asks for another look.
+        }
+      }
+      showTaskMergeNotice(this.plugin, merged.message, merged.undo, undoLabels);
       return false;
     }
-    const appliedSummary = taskMergePreviewSummary(applied.report);
-    const restores = [];
-    const appliedPaths = applied.report && Array.isArray(applied.report.applied_paths)
-      ? applied.report.applied_paths
-      : [];
-    for (const rawPath of appliedPaths) {
-      const path = normalizeVaultRelativePath(String(rawPath || ""));
-      if (!path || !preimages.has(path)) continue;
-      const before = preimages.get(path);
-      if (typeof before !== "string") continue;
-      const after = await readVaultDiskText(this.app, path);
-      if (typeof after !== "string" || after === before) continue;
-      let file = null;
-      try {
-        const vault = this.app && this.app.vault;
-        file = vault && typeof vault.getAbstractFileByPath === "function"
-          ? vault.getAbstractFileByPath(path)
-          : null;
-      } catch (_fileError) {
-        file = null;
-      }
-      restores.push({ path, file, before, after });
-    }
-    const notice = formatTaskMergeSuccessNotice(appliedSummary, label);
-    try {
-      if (this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
-        this.plugin.showGuardedUndoNotice(notice, restores, {
-          actionLabel: "Undo merge",
-          successMessage: "Undid merge",
-          failureLabel: "Could not undo merge",
-        });
-      } else {
-        new Notice(notice);
-      }
-    } catch (_noticeError) {
-      new Notice(notice);
-    }
+    const notice = [
+      formatTaskMergeSuccessNotice(taskMergePreviewSummary(merged.report), label),
+      merged.message,
+    ].filter(Boolean).join("\n");
+    showTaskMergeNotice(this.plugin, notice, merged.undo, undoLabels);
     try {
       const walkOrigin = this.reviewOrigin || null;
       if (walkOrigin && typeof this.settleReviewOrigin === "function") {

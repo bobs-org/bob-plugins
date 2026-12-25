@@ -127,3 +127,193 @@ test("the taskMerge api shape carries version 1 with preview and apply", () => {
   assert.equal(helpers.TASK_MERGE_API_VERSION, 1);
   assert.equal(helpers.TASK_MERGE_MOBILE_MESSAGE, "⤵ merging needs the desktop app");
 });
+
+// Filing (plan:202612/send_task_from_obsidian_1.md, bridge): notes, sections,
+// drawers, tasks without an ID, and the places inside a note.
+const KEYED = { key: "inbox.md@4f1c09ab~2" };
+const BENCH = { path: "inbox.md", blockId: "bench" };
+
+test("a destination is a task, a drawer, a note, or a section", () => {
+  const into = helpers.taskMergeIntoArgs;
+  assert.deepEqual(into({ path: "db.md", blockId: "upgrade" }), ["-i", "db:upgrade"]);
+  assert.deepEqual(
+    into({ path: "db.md", blockId: "upgrade", drawer: "Future Work" }),
+    ["-i", "db:upgrade", "--drawer=Future Work"],
+  );
+  assert.deepEqual(into({ note: "question/disk_life.md" }), ["-i", "question/disk_life"]);
+  assert.deepEqual(
+    into({ note: "dev.md", section: '"-iOS ideas"' }),
+    ["-i", "dev", '--section="-iOS ideas"'],
+  );
+  assert.equal(into({ note: "dev.md", section: " " }), null, "a blank section is not the whole note");
+  assert.equal(into({ note: "" }), null);
+  assert.equal(into(null), null);
+});
+
+test("a Links stage row never files into the section its task sits in", () => {
+  // These rows carry the note, section, and key that the task was found under.
+  const row = { path: "db.md", note: "db", section: "Tasks", key: "db.md#^upgrade" };
+  assert.equal(helpers.taskMergeIntoArgs({ ...row, blockId: "" }), null);
+  assert.deepEqual(helpers.taskMergeIntoArgs({ ...row, blockId: "upgrade" }), ["-i", "db:upgrade"]);
+  assert.equal(helpers.taskMergeSourceText({ ...row, blockId: "" }), "");
+});
+
+test("one source that can't be named refuses the whole merge", async () => {
+  const seen = [];
+  const plugin = makePlugin(async (args) => seen.push(args));
+  assert.equal(helpers.taskMergeSourceText(KEYED), "inbox.md@4f1c09ab~2");
+  for (const bad of [{ path: "inbox.md", blockId: "" }, { key: "inbox.md@4f1c" }]) {
+    const result = await plugin.apiTaskMergeApply([BENCH, bad], { path: "db.md", blockId: "upgrade" });
+    assert.equal(result.code, "missing");
+  }
+  assert.deepEqual(seen, []);
+});
+
+// A bob that answers the capability question, then every other call.
+function makeFilingPlugin(answer) {
+  const seen = [];
+  const plugin = makePlugin(async (args, options = {}) => {
+    seen.push(args);
+    if (options.decode === helpers.taskMergeDecodeCapability) {
+      return answer.capability
+        ? helpers.taskMergeDecodeCapability(answer.capability, "")
+        : { ok: true, report: { present: true } };
+    }
+    return { ok: true, report: okReport() };
+  });
+  plugin.taskMergeIsDesktop = () => answer.desktop !== false;
+  return { plugin, seen };
+}
+
+test("filing asks once whether bob can, then previews and applies", async () => {
+  const { plugin, seen } = makeFilingPlugin({});
+  const into = { note: "travel.md", section: '"Ideas"' };
+  assert.equal((await plugin.apiTaskMergePreview([KEYED], into)).ok, true);
+  assert.equal((await plugin.apiTaskMergeApply([KEYED], into, null)).ok, true);
+  const place = ["-i", "travel", '--section="Ideas"', "inbox.md@4f1c09ab~2"];
+  assert.deepEqual(seen, [
+    ["task", "merge", "--dry-run", "-f", "json", "-p", ",", "-i", "x", "x:x"],
+    ["task", "merge", "--dry-run", "-f", "json", ...place],
+    ["task", "merge", "-o", "-r", "10", "-f", "json", ...place],
+  ]);
+});
+
+test("an older bob still merges tasks, and is never asked to file one", async () => {
+  // What bob 0.10.0+253 printed: the same refusal, without the new fields.
+  const { plugin, seen } = makeFilingPlugin({
+    capability: JSON.stringify(okReport({ ok: false, error: { code: "merge_pull_in_invalid" } })),
+  });
+  const filings = [
+    [[BENCH], { note: "dev_ideas.md" }],
+    [[BENCH], { path: "db.md", blockId: "upgrade", drawer: "Ideas" }],
+    [[KEYED], { path: "lab.md", blockId: "cloning" }],
+  ];
+  for (const [sources, into] of filings) {
+    for (const result of [
+      await plugin.apiTaskMergePreview(sources, into),
+      await plugin.apiTaskMergeApply(sources, into, null),
+    ]) {
+      assert.deepEqual(
+        [result.ok, result.code, result.message],
+        [false, "unsupported", "Update bob to file tasks as notes"],
+      );
+    }
+  }
+  assert.ok(seen.every((args) => args.includes("x:x")), "only the question ran");
+  seen.length = 0;
+  const task = { path: "db.md", blockId: "upgrade" };
+  assert.equal((await plugin.apiTaskMergeApply([BENCH], task, null)).ok, true);
+  assert.deepEqual(seen, [
+    ["task", "merge", "-o", "-r", "10", "-f", "json", "-i", "db:upgrade", "inbox:bench"],
+  ]);
+});
+
+test("a bob that was updated files at once, and a phone never can", async () => {
+  const answer = { capability: "not json" };
+  const { plugin, seen } = makeFilingPlugin(answer);
+  assert.equal((await plugin.apiTaskMergeCapability()).code, "unsupported");
+  answer.capability = JSON.stringify(okReport({ ok: false, planned_paths: [], write_images: [] }));
+  assert.deepEqual(await plugin.apiTaskMergeCapability(), { ok: true });
+  assert.deepEqual(await plugin.apiTaskMergeCapability(), { ok: true });
+  assert.equal(seen.length, 2, "a yes is remembered");
+  const phone = makeFilingPlugin({ desktop: false });
+  assert.deepEqual(await phone.plugin.apiTaskMergeCapability(), {
+    ok: false, code: "desktop_only", message: helpers.TASK_MERGE_FILING_MOBILE_MESSAGE,
+  });
+  assert.deepEqual(phone.seen, []);
+});
+
+test("a preview can plan the offers that apply will take", async () => {
+  const { plugin, seen } = makeFilingPlugin({});
+  const picks = [{ key: "a" }, { key: "b" }, { key: "a" }];
+  await plugin.apiTaskMergePreview([BENCH], { path: "db.md", blockId: "upgrade" }, { picks });
+  assert.deepEqual(seen, [
+    ["task", "merge", "--dry-run", "-f", "json", "-p", "a,b", "-i", "db:upgrade", "inbox:bench"],
+  ]);
+});
+
+test("a run that failed after it wrote keeps its report", () => {
+  const failed = (extra) => helpers.taskMergeDecodeReport(JSON.stringify(okReport({
+    ok: false, dry_run: false, error: { code: "git_commit_failed", message: "no commit" }, ...extra,
+  })), "");
+  const wrote = failed({ applied_paths: ["dev.md"], summary: "Merged 1 task into “T”" });
+  assert.equal(wrote.ok, false);
+  assert.equal(wrote.report.summary, "Merged 1 task into “T”");
+  assert.equal(failed({}).report, undefined);
+});
+
+test("the shared spawn hands a failed run's report to its caller", async () => {
+  const report = okReport({
+    ok: false, applied_paths: ["dev.md"], error: { code: "partial_write", message: "locked" },
+  });
+  const result = await helpers.bobSpawnJson(["task", "merge"], helpers.taskMergeDecodeReport, {
+    execFile: (_path, _args, _options, done) => done(
+      Object.assign(new Error("exit 1"), { code: 1 }), JSON.stringify(report), "",
+    ),
+  });
+  assert.deepEqual([result.ok, result.code, result.message], [false, "partial_write", "locked"]);
+  assert.deepEqual(result.report.applied_paths, ["dev.md"]);
+});
+
+test("places are read from the draft that capture would complete", () => {
+  const draft = helpers.taskMergePlacesDraft;
+  const source = { path: "dev.md", blockId: "noodle" };
+  assert.equal(draft({ source, note: "sase.md", place: "section", text: '"iOS' }), '@dev+noodle > @sase#"iOS');
+  assert.equal(draft({ source, note: "dev.md", place: "task", text: "disk#" }), "@dev+noodle > @dev+disk#");
+  assert.equal(draft({ source: { path: "dev.md" }, note: "dev.md", place: "section" }), "@dev+x > @dev#");
+  assert.equal(draft({ source: { path: "my note.md" }, note: "dev.md", place: "section" }), "@x+x > @dev#");
+  assert.equal(draft({ source, note: "", place: "section" }), "");
+  assert.equal(draft({ source, note: "dev.md", place: "drawer" }), "");
+});
+
+test("places decode bob's rows, and its refusals", () => {
+  const decode = (body) => helpers.taskMergeDecodePlaces(JSON.stringify(body), "");
+  const rows = { ok: true, schema_version: 1, context: "section", candidates: [{ title: "Ideas" }] };
+  assert.deepEqual(decode(rows), { ok: true, report: rows });
+  assert.equal(decode({ ...rows, context: null }).code, "no-places");
+  assert.equal(decode({ ok: false, error: "bad cursor" }).message, "bad cursor");
+  assert.equal(decode({ ...rows, schema_version: 2 }).code, "unsupported");
+  assert.equal(helpers.taskMergeDecodePlaces("", "boom").code, "unsupported");
+});
+
+test("one places request runs at a time, and the newest one waits", async () => {
+  const started = [];
+  const plugin = makePlugin((args) => new Promise((resolve) => {
+    started.push({ args, resolve: (rows) => resolve({ ok: true, report: { candidates: rows } }) });
+  }));
+  const ask = (text) => plugin.taskMergeApi().places({
+    source: { path: "dev.md" }, note: "dev.md", place: "section", text,
+  });
+  const answers = ["é", "éc", "écl"].map(ask);
+  assert.equal(started.length, 1);
+  // The cursor counts bytes.
+  assert.deepEqual(started[0].args, ["capture-complete", "-c", "16", "-f", "json", "--", "@dev+x > @dev#é"]);
+  assert.equal((await answers[1]).code, "superseded");
+  started[0].resolve(["first"]);
+  assert.deepEqual((await answers[0]).report.candidates, ["first"]);
+  await new Promise(setImmediate);
+  assert.equal(started.length, 2);
+  assert.equal(started[1].args.at(-1), "@dev+x > @dev#écl");
+  started[1].resolve(["last"]);
+  assert.deepEqual((await answers[2]).report.candidates, ["last"]);
+});

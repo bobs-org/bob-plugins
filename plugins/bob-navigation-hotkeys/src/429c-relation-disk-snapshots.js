@@ -335,3 +335,52 @@ async function snapshotVaultDiskPaths(app, paths, options = {}) {
   }
   return { ok: true, snapshots };
 }
+
+// The exact texts that undo one bob run, from the snapshots taken before it
+// and the report it printed: every file that it wrote, or none. Bob's hashes
+// prove that a snapshot is what bob read, and that the file on disk is what
+// bob wrote. A refusal has the `path` that failed, and a `code`: "unlisted"
+// (written, but never snapshotted), "before" (changed before bob read it), or
+// "after" (changed since bob wrote it).
+async function buildVaultUndoRestores(app, snapshots, report) {
+  const refuse = (code, path = "") => ({ ok: false, restores: [], code, path });
+  const applied = relationMoveAppliedPaths(report);
+  if (!applied) return refuse("unlisted");
+  const images = relationMoveWriteImageMap(report);
+  const byPath = new Map(
+    (Array.isArray(snapshots) ? snapshots : []).map((row) => [row.path, row]),
+  );
+  const restores = [];
+  for (const path of applied) {
+    const image = images.get(path);
+    const before = byPath.get(path);
+    if (!image || !before) return refuse("unlisted", path);
+    const created = before.missing === true;
+    if (
+      (!created && (before.text == null || !before.sha256)) ||
+      !relationMoveHashEquals(image.before_sha256, created ? null : before.sha256)
+    ) {
+      return refuse("before", path);
+    }
+    const after = await readVaultDiskImage(app, path);
+    if (
+      !after || after.ok !== true ||
+      !relationMoveHashEquals(image.after_sha256, after.missing ? null : after.sha256)
+    ) {
+      return refuse("after", path);
+    }
+    const afterText = after.missing ? null : after.text;
+    if (afterText === before.text) continue;
+    const vault = app && app.vault;
+    restores.push({
+      path,
+      file: vault && typeof vault.getAbstractFileByPath === "function"
+        ? vault.getAbstractFileByPath(path)
+        : null,
+      before: created ? "" : String(before.text || ""),
+      after: typeof afterText === "string" ? afterText : "",
+      ...(created ? { created: true } : {}),
+    });
+  }
+  return { ok: true, restores };
+}

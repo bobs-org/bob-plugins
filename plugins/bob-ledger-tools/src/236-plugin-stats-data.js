@@ -656,6 +656,10 @@ function bobSpawnJson(args, decode, options = {}) {
       if (failure.agentTodo && typeof failure.agentTodo === "object") {
         outcome.agentTodo = failure.agentTodo;
       }
+      // A run that failed after it wrote notes: the caller can still undo them.
+      if (failure.report && typeof failure.report === "object") {
+        outcome.report = failure.report;
+      }
       if (Array.isArray(failure.applied)) {
         outcome.applied = failure.applied;
       }

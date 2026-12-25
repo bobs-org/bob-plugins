@@ -30,7 +30,7 @@ Object.assign(module.exports.helpers, {
   relationMoveOfferPickerModel,
   formatRelationMoveSuccessNotice,
   relationMoveAppliedPaths,
-  relationMoveBuildUndoRestores,
+  buildVaultUndoRestores,
   relationMoveJumpFollow,
   RELATION_MOVE_MISSING_ID_MESSAGE,
   RELATION_MOVE_UNDO_ACTION,

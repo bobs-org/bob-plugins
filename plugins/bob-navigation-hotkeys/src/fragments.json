@@ -137,6 +137,7 @@
   "245-task-link-lane.js",
   "250-task-move.js",
   "251-task-move-residence.js",
+  "252-send-task-model.js",
   "255-inbox-route.js",
   "256-task-split-plan.js",
   "257-task-split-apply.js",
@@ -437,5 +438,6 @@
   "764-agent-walk-exports.js",
   "765-relation-label-exports.js",
   "766-review-answer-jump-exports.js",
-  "767-review-lane-exports.js"
+  "767-review-lane-exports.js",
+  "768-send-task-exports.js"
 ]

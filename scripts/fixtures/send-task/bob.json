@@ -1,0 +1,1857 @@
+{
+ "recorded_from": "bob 0.10.0+253.g5284715",
+ "typed": {
+  "dev": [
+   "",
+   "futur",
+   "future work",
+   "Future Work",
+   "futre work",
+   "Futre Work",
+   "work",
+   "plans",
+   "new thing",
+   "iOS stuff",
+   "C++",
+   "éclair",
+   "tasks",
+   "-ideas",
+   "\"futur\"",
+   "\"iOS stu",
+   "say \"hi\"",
+   "a\\b",
+   "2026"
+  ],
+  "sase": [
+   "",
+   "notes",
+   "C++"
+  ],
+  "food": [
+   "ideas"
+  ],
+  "home/garage": [
+   "shelves"
+  ],
+  "dev_ideas": [
+   "",
+   "git",
+   "gi",
+   "dockr",
+   "Dockr",
+   "plans"
+  ],
+  "dev_empty": [
+   "",
+   "ideas"
+  ],
+  "dev_tools": [
+   "",
+   "git"
+  ],
+  "essay": [
+   "",
+   "cau",
+   "fixs",
+   "fixes"
+  ],
+  "question/disk_life": [
+   "",
+   "read",
+   "readngs",
+   "notes"
+  ],
+  "question/doubles": [
+   "ideas"
+  ],
+  "question/album_names": [
+   ""
+  ]
+ },
+ "sections": {
+  "dev": {
+   "2026": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 18,
+    "replacement": {
+     "start": 14,
+     "end": 18
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "2026-goals",
+      "title": "2026 goals",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ],
+    "warnings": [
+     "did you mean `## 2026 goals`?"
+    ]
+   },
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 14,
+    "replacement": {
+     "start": 14,
+     "end": 14
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "future-work",
+      "title": "Future Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "ideas-for-ios",
+      "title": "Ideas for iOS",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "c++-&-rust",
+      "title": "C++ & Rust",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "api-design",
+      "title": "API Design",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "2026-goals",
+      "title": "2026 goals",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   },
+   "futur": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 19,
+    "replacement": {
+     "start": 14,
+     "end": 19
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "future-work",
+      "title": "Future Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ],
+    "warnings": [
+     "did you mean `## Future Work`?"
+    ]
+   },
+   "\"futur\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 21,
+    "replacement": {
+     "start": 14,
+     "end": 21
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "future-work",
+      "title": "Future Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "\"futur\"",
+      "title": "futur",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## futur",
+      "creates": true
+     }
+    ]
+   },
+   "future-work": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 25,
+    "replacement": {
+     "start": 14,
+     "end": 25
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "future-work",
+      "title": "Future Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   },
+   "\"Future Work\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 27,
+    "replacement": {
+     "start": 14,
+     "end": 27
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "future-work",
+      "title": "Future Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   },
+   "futre-work": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 24,
+    "replacement": {
+     "start": 14,
+     "end": 24
+    },
+    "context": "section",
+    "candidates": [],
+    "warnings": [
+     "did you mean `## Future Work`?"
+    ]
+   },
+   "\"futre work\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 26,
+    "replacement": {
+     "start": 14,
+     "end": 26
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"futre work\"",
+      "title": "futre work",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## futre work",
+      "creates": true
+     }
+    ]
+   },
+   "\"Futre Work\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 26,
+    "replacement": {
+     "start": 14,
+     "end": 26
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"Futre Work\"",
+      "title": "Futre Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## Futre Work",
+      "creates": true
+     }
+    ]
+   },
+   "work": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 18,
+    "replacement": {
+     "start": 14,
+     "end": 18
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "future-work",
+      "title": "Future Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "Work",
+      "title": "Work",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## Work",
+      "creates": true
+     }
+    ]
+   },
+   "plans": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 19,
+    "replacement": {
+     "start": 14,
+     "end": 19
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Plans",
+      "title": "Plans",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## Plans",
+      "creates": true
+     }
+    ]
+   },
+   "new-thing": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 23,
+    "replacement": {
+     "start": 14,
+     "end": 23
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "new-thing",
+      "title": "New Thing",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## New Thing",
+      "creates": true
+     }
+    ]
+   },
+   "\"iOS stuff\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 25,
+    "replacement": {
+     "start": 14,
+     "end": 25
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"iOS stuff\"",
+      "title": "iOS stuff",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## iOS stuff",
+      "creates": true
+     }
+    ]
+   },
+   "ios-stuff": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 23,
+    "replacement": {
+     "start": 14,
+     "end": 23
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "ios-stuff",
+      "title": "Ios Stuff",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## Ios Stuff",
+      "creates": true
+     }
+    ]
+   },
+   "\"C++\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 19,
+    "replacement": {
+     "start": 14,
+     "end": 19
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "c++-&-rust",
+      "title": "C++ & Rust",
+      "level": 2
+     }
+    ]
+   },
+   "\"éclair\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 23,
+    "replacement": {
+     "start": 14,
+     "end": 23
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"éclair\"",
+      "title": "éclair",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## éclair",
+      "creates": true
+     }
+    ]
+   },
+   "tasks": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 19,
+    "replacement": {
+     "start": 14,
+     "end": 19
+    },
+    "context": "section",
+    "candidates": [],
+    "warnings": [
+     "`tasks` is a reserved section heading"
+    ]
+   },
+   "-ideas": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 14,
+     "end": 20
+    },
+    "context": "section",
+    "candidates": [],
+    "warnings": [
+     "did you mean `## Ideas for iOS`?"
+    ]
+   },
+   "\"-ideas\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 22,
+    "replacement": {
+     "start": 14,
+     "end": 22
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"-ideas\"",
+      "title": "-ideas",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## -ideas",
+      "creates": true
+     }
+    ]
+   },
+   "\"iOS stu\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 23,
+    "replacement": {
+     "start": 14,
+     "end": 23
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"iOS stu\"",
+      "title": "iOS stu",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## iOS stu",
+      "creates": true
+     }
+    ]
+   },
+   "\"say \\\"hi\\\"\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 26,
+    "replacement": {
+     "start": 14,
+     "end": 26
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"say \\\"hi\\\"\"",
+      "title": "say \"hi\"",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## say \"hi\"",
+      "creates": true
+     }
+    ]
+   },
+   "\"a\\\\b\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 14,
+     "end": 20
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"a\\\\b\"",
+      "title": "a\\b",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## a\\b",
+      "creates": true
+     }
+    ]
+   },
+   "\"2026\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 14,
+     "end": 20
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "2026-goals",
+      "title": "2026 goals",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "\"2026\"",
+      "title": "2026",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## 2026",
+      "creates": true
+     }
+    ]
+   }
+  },
+  "sase": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 15,
+    "replacement": {
+     "start": 15,
+     "end": 15
+    },
+    "context": "section",
+    "candidates": []
+   },
+   "notes": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 15,
+     "end": 20
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Notes",
+      "title": "Notes",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## Notes",
+      "creates": true
+     }
+    ]
+   },
+   "\"C++\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 15,
+     "end": 20
+    },
+    "context": "section",
+    "candidates": []
+   }
+  },
+  "food": {
+   "ideas": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 15,
+     "end": 20
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "future-ideas",
+      "title": "Future Ideas",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ],
+    "warnings": [
+     "section `ideas` matches more than one heading"
+    ]
+   }
+  },
+  "home/garage": {
+   "shelves": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 29,
+    "replacement": {
+     "start": 22,
+     "end": 29
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Shelves",
+      "title": "Shelves",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   }
+  },
+  "dev_ideas": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 20,
+     "end": 20
+    },
+    "context": "section",
+    "initial_selection": "none",
+    "candidates": [
+     {
+      "replacement": "Git",
+      "title": "Git",
+      "level": 2,
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 10,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “First idea” in ## Git"
+     },
+     {
+      "replacement": "Docker",
+      "title": "Docker",
+      "level": 2,
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 14,
+      "note_count": 0,
+      "detail": "empty",
+      "consequence": "⤵ becomes a note · first note in ## Docker"
+     }
+    ],
+    "query": "",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Ideas lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "git": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 23,
+    "replacement": {
+     "start": 20,
+     "end": 23
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Git",
+      "title": "Git",
+      "level": 2,
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 10,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “First idea” in ## Git"
+     }
+    ],
+    "query": "git",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Ideas lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "gi": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 22,
+    "replacement": {
+     "start": 20,
+     "end": 22
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Git",
+      "title": "Git",
+      "level": 2,
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 10,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “First idea” in ## Git"
+     }
+    ],
+    "warnings": [
+     "no section `gi` in dev_ideas.md — did you mean `#git`? Write `#\"Gi\"` to create it"
+    ],
+    "query": "gi",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Ideas lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "\"gi\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 24,
+    "replacement": {
+     "start": 20,
+     "end": 24
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Git",
+      "title": "Git",
+      "level": 2,
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 10,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “First idea” in ## Git"
+     }
+    ],
+    "query": "gi",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Ideas lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "dockr": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 25,
+    "replacement": {
+     "start": 20,
+     "end": 25
+    },
+    "context": "section",
+    "initial_selection": "none",
+    "candidates": [
+     {
+      "kind": "notebook_section_create",
+      "replacement": "\"Dockr\"",
+      "label": "New section “Dockr”",
+      "title": "Dockr",
+      "group": "new",
+      "detail": "did you mean Docker?",
+      "consequence": "⤵ becomes a note · creates ## Dockr at the end of Ideas lab",
+      "creates": true
+     }
+    ],
+    "warnings": [
+     "no section `dockr` in dev_ideas.md — did you mean `#docker`? Write `#\"Dockr\"` to create it"
+    ],
+    "query": "dockr",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Ideas lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "\"Dockr\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 27,
+    "replacement": {
+     "start": 20,
+     "end": 27
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "kind": "notebook_section_create",
+      "replacement": "\"Dockr\"",
+      "label": "New section “Dockr”",
+      "title": "Dockr",
+      "group": "new",
+      "consequence": "⤵ becomes a note · creates ## Dockr at the end of Ideas lab",
+      "creates": true
+     }
+    ],
+    "query": "Dockr",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Ideas lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "plans": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 25,
+    "replacement": {
+     "start": 20,
+     "end": 25
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "kind": "notebook_section_create",
+      "replacement": "plans",
+      "label": "New section “Plans”",
+      "title": "Plans",
+      "group": "new",
+      "consequence": "⤵ becomes a note · creates ## Plans at the end of Ideas lab",
+      "creates": true
+     }
+    ],
+    "query": "plans",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Ideas lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   }
+  },
+  "dev_empty": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 20,
+     "end": 20
+    },
+    "context": "section",
+    "initial_selection": "none",
+    "candidates": [],
+    "query": "",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Empty lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "ideas": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 25,
+    "replacement": {
+     "start": 20,
+     "end": 25
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "kind": "notebook_section_create",
+      "replacement": "ideas",
+      "label": "New section “Ideas”",
+      "title": "Ideas",
+      "group": "new",
+      "consequence": "⤵ becomes a note · creates ## Ideas at the end of Empty lab",
+      "creates": true
+     }
+    ],
+    "query": "ideas",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Empty lab · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   }
+  },
+  "dev_tools": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 20,
+     "end": 20
+    },
+    "context": "section",
+    "initial_selection": "none",
+    "candidates": [
+     {
+      "replacement": "\"Git\"",
+      "title": "Git",
+      "level": 2,
+      "refused": "dev_tools.md has 2 sections titled “Git” (lines 8 and 12); rename one, then capture again",
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 8,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “One” in ## Git"
+     },
+     {
+      "replacement": "\"Git\"",
+      "title": "Git",
+      "level": 2,
+      "refused": "dev_tools.md has 2 sections titled “Git” (lines 8 and 12); rename one, then capture again",
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 12,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “Two” in ## Git"
+     }
+    ],
+    "query": "",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Tools · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   },
+   "git": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 23,
+    "replacement": {
+     "start": 20,
+     "end": 23
+    },
+    "context": "section",
+    "initial_selection": "none",
+    "candidates": [
+     {
+      "replacement": "\"Git\"",
+      "title": "Git",
+      "level": 2,
+      "refused": "dev_tools.md has 2 sections titled “Git” (lines 8 and 12); rename one, then capture again",
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 8,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “One” in ## Git"
+     },
+     {
+      "replacement": "\"Git\"",
+      "title": "Git",
+      "level": 2,
+      "refused": "dev_tools.md has 2 sections titled “Git” (lines 8 and 12); rename one, then capture again",
+      "kind": "notebook_section",
+      "group": "notebook",
+      "line": 12,
+      "note_count": 1,
+      "detail": "1 note",
+      "consequence": "⤵ becomes a note · adds after “Two” in ## Git"
+     }
+    ],
+    "warnings": [
+     "dev_tools.md has 2 sections titled “Git” (lines 8 and 12); rename one, then capture again"
+    ],
+    "query": "git",
+    "place_menu": {
+     "kind": "notebook_section",
+     "title": "Section",
+     "caption": "📓 Tools · dev",
+     "groups": [
+      {
+       "id": "notebook",
+       "title": "In this notebook"
+      },
+      {
+       "id": "draft",
+       "title": "Earlier in this draft"
+      },
+      {
+       "id": "new",
+       "title": ""
+      }
+     ],
+     "new_row_prefix": "＋ ",
+     "empty_hint": "Type a section name",
+     "results_label": "sections",
+     "footer_hint": "⏎ choose · ⎋ close"
+    }
+   }
+  },
+  "essay": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 16,
+    "replacement": {
+     "start": 16,
+     "end": 16
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "1.-causes",
+      "title": "1. Causes",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "Fixes",
+      "title": "Fixes",
+      "level": 3,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   },
+   "cau": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 19,
+    "replacement": {
+     "start": 16,
+     "end": 19
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "1.-causes",
+      "title": "1. Causes",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   },
+   "\"cau\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 21,
+    "replacement": {
+     "start": 16,
+     "end": 21
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "1.-causes",
+      "title": "1. Causes",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "\"cau\"",
+      "title": "cau",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## cau",
+      "creates": true
+     }
+    ]
+   },
+   "fixs": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 20,
+    "replacement": {
+     "start": 16,
+     "end": 20
+    },
+    "context": "section",
+    "candidates": [],
+    "warnings": [
+     "no section `fixs` in essay.md. Did you mean `Fixes`? To add a section, write `#\"Fixs\"` to create `## Fixs`"
+    ]
+   },
+   "\"fixs\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 22,
+    "replacement": {
+     "start": 16,
+     "end": 22
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"fixs\"",
+      "title": "fixs",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## fixs",
+      "creates": true
+     }
+    ]
+   },
+   "fixes": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 21,
+    "replacement": {
+     "start": 16,
+     "end": 21
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Fixes",
+      "title": "Fixes",
+      "level": 3,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   }
+  },
+  "question/disk_life": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 29,
+    "replacement": {
+     "start": 29,
+     "end": 29
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Notes",
+      "title": "Notes",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "Readings",
+      "title": "Readings",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   },
+   "read": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 33,
+    "replacement": {
+     "start": 29,
+     "end": 33
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Readings",
+      "title": "Readings",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ],
+    "warnings": [
+     "did you mean `#readings`? write `#\"Read\"` to create Read"
+    ]
+   },
+   "\"read\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 35,
+    "replacement": {
+     "start": 29,
+     "end": 35
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Readings",
+      "title": "Readings",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     },
+     {
+      "replacement": "\"read\"",
+      "title": "read",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## read",
+      "creates": true
+     }
+    ]
+   },
+   "readngs": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 36,
+    "replacement": {
+     "start": 29,
+     "end": 36
+    },
+    "context": "section",
+    "candidates": [],
+    "warnings": [
+     "did you mean `#readings`? write `#\"Readngs\"` to create Readngs"
+    ]
+   },
+   "\"readngs\"": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 38,
+    "replacement": {
+     "start": 29,
+     "end": 38
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "\"readngs\"",
+      "title": "readngs",
+      "level": 2,
+      "consequence": "⤵ becomes a note · creates ## readngs",
+      "creates": true
+     }
+    ]
+   },
+   "notes": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 34,
+    "replacement": {
+     "start": 29,
+     "end": 34
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Notes",
+      "title": "Notes",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
+    ]
+   }
+  },
+  "question/doubles": {
+   "ideas": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 32,
+    "replacement": {
+     "start": 27,
+     "end": 32
+    },
+    "context": "section",
+    "candidates": [],
+    "warnings": [
+     "question/doubles.md has 2 sections titled “Ideas” (lines 11 and 13); rename one, then merge again"
+    ]
+   }
+  },
+  "question/album_names": {
+   "": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 31,
+    "replacement": {
+     "start": 31,
+     "end": 31
+    },
+    "context": "section",
+    "candidates": []
+   }
+  }
+ },
+ "merges": {
+  "plain": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [
+      {
+       "kind": "checkboxes_plain",
+       "text": "1 checkbox becomes a plain bullet",
+       "tone": "info"
+      }
+     ],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "notebook",
+      "note_kind": "notebook",
+      "path": "dev_ideas.md",
+      "title": "📓 Ideas lab"
+     }
+    }
+   ],
+   "ok": true,
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "warnings": []
+  },
+  "several": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "links_pruned": 0,
+     "message": "⊘ Try the noodle place  dev.md:8 · Unknown → Cancelled · 2 notes copied",
+     "moved_lines": 2,
+     "moved_notes": 2,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "source": {
+      "block_id": "noodle",
+      "line": 8,
+      "path": "dev.md",
+      "title": "Try the noodle place"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "section",
+      "line": 8,
+      "path": "travel.md",
+      "section": "Ideas"
+     }
+    },
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "links_pruned": 0,
+     "message": "🔗 Paper  dev.md:15 · stays Unknown",
+     "moved_lines": 0,
+     "moved_notes": 0,
+     "offers": [],
+     "outcome": "linked",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "source": {
+      "block_id": "paper",
+      "line": 15,
+      "path": "dev.md",
+      "title": "Paper"
+     },
+     "status_name": "Unknown",
+     "status_symbol": " ",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "section",
+      "line": 8,
+      "path": "travel.md",
+      "section": "Ideas"
+     }
+    }
+   ],
+   "ok": true,
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "warnings": []
+  },
+  "reading": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "links_pruned": 0,
+     "message": "🔗 Paper  dev.md:15 · stays Unknown",
+     "moved_lines": 0,
+     "moved_notes": 0,
+     "offers": [],
+     "outcome": "linked",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "source": {
+      "block_id": "paper",
+      "line": 15,
+      "path": "dev.md",
+      "title": "Paper"
+     },
+     "status_name": "Unknown",
+     "status_symbol": " ",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "section",
+      "line": 8,
+      "path": "travel.md",
+      "section": "Ideas"
+     }
+    }
+   ],
+   "ok": true,
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "warnings": []
+  },
+  "waits": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [
+      {
+       "keys": [
+        "dev.md#^disk"
+       ],
+       "kind": "prerequisite_left",
+       "text": "“Wait for the disk” waited on “Buy a disk”; “📓 Ideas lab” does not · add &dev:disk",
+       "tone": "warning"
+      }
+     ],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "links_pruned": 0,
+     "message": "⊘ Wait for the disk  dev.md:13 · Unknown → Cancelled · title only",
+     "moved_lines": 0,
+     "moved_notes": 0,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [
+      "dev.md#^disk"
+     ],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "source": {
+      "block_id": "waiting",
+      "line": 13,
+      "path": "dev.md",
+      "title": "Wait for the disk"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "notebook",
+      "note_kind": "notebook",
+      "path": "dev_ideas.md",
+      "title": "📓 Ideas lab"
+     }
+    }
+   ],
+   "ok": true,
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "warnings": []
+  },
+  "project": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [
+    {
+     "absorbed_plain_links": [],
+     "consequences": [],
+     "dependents_repointed": [],
+     "label": "merged into",
+     "links_pruned": 0,
+     "message": "⊘ #prj Mend the fence  garden_fence.md:10 · Unknown → Cancelled · title only",
+     "moved_lines": 0,
+     "moved_notes": 0,
+     "offers": [],
+     "outcome": "merged",
+     "prerequisites_left": [],
+     "previous_status": " ",
+     "previous_status_name": "Unknown",
+     "source": {
+      "block_id": "prj",
+      "line": 10,
+      "path": "garden_fence.md",
+      "title": "#prj Mend the fence"
+     },
+     "status_name": "Cancelled",
+     "status_symbol": "-",
+     "successors_orphaned": [],
+     "target": {
+      "created": false,
+      "kind": "section",
+      "line": 8,
+      "path": "travel.md",
+      "section": "Ideas"
+     }
+    }
+   ],
+   "ok": true,
+   "pull_in": {
+    "choice": "none",
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "warnings": []
+  },
+  "refused": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": {
+    "code": "merge_section_has_dependents",
+    "hint": null,
+    "message": "“Wait for the disk” waits on ^waiting; merge into a task so it can wait there",
+    "stage": "plan"
+   },
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "merges": [],
+   "ok": false,
+   "pull_in": {
+    "choice": null,
+    "offer_count": 0,
+    "picked_count": 0
+   },
+   "recovery_directory": null,
+   "repaired_files": [],
+   "schema_version": 1,
+   "warnings": []
+  }
+ }
+}

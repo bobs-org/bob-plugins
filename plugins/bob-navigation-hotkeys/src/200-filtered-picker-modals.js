@@ -528,67 +528,6 @@ class ChildNotePickerModal extends FilteredPickerModal {
   }
 }
 
-class TaskMoveDestinationPickerModal extends FilteredPickerModal {
-  constructor(app, plugin, destinations, session) {
-    const selectedCount = session.discovery.actualCount;
-    const requestedCount = session.discovery.requestedCount;
-    super(app, {
-      items: destinations,
-      title: "Move tasks to note",
-      headerIcon: "move-right",
-      inputLabel: "Filter task destinations",
-      placeholder: "Filter areas and open projects",
-      resultsLabel: "Task move destinations",
-      emptyText: "No matching areas or open projects",
-      getSubtitle: (visible, all) => {
-        return formatTaskMoveDestinationPickerSubtitle({
-          selectedCount,
-          visibleCount: visible.length,
-          allCount: all.length,
-          clamped: session.discovery.clamped === true,
-          requestedCount,
-          referenceFollows: session.referenceFollows === true,
-        });
-      },
-      filterItem: (entry, query) =>
-        childNoteMatchesQuery(entry.file, entry.noteInfo, query),
-      renderItem: (entry, rowEl, query) =>
-        renderTypedNotePickerRow(entry.file, entry.noteInfo, rowEl, query),
-      closeBeforeOpenItem: true,
-      openItem: (entry) => plugin.commitTaskMoveSession(session, entry),
-    });
-    this.plugin = plugin;
-    this.session = session;
-  }
-
-  onClose() {
-    if (
-      this.plugin &&
-      this.plugin.activeTaskMoveDestinationPicker === this
-    ) {
-      this.plugin.activeTaskMoveDestinationPicker = null;
-    }
-    // Review-walk (nav-gestures): the picker uses `closeBeforeOpenItem`,
-    // so this runs before the commit. Dismissing settles without advancing;
-    // a started commit parks or settles itself.
-    const plugin = this.plugin;
-    const origin = this.session ? this.session.reviewOrigin : null;
-    if (plugin && origin) {
-      setTimeout(() => {
-        try {
-          if (plugin.taskMoveReviewCommitStarted === true) {
-            return;
-          }
-          void plugin.continueReviewWalkAfter(origin, null);
-        } catch (error) {
-          // Settle is best effort after close.
-        }
-      }, 0);
-    }
-    super.onClose();
-  }
-}
-
 class PomodoroBulletMovePickerModal extends FilteredPickerModal {
   constructor(app, plugin, session) {
     let modal = null;

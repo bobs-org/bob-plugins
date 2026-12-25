@@ -1758,6 +1758,147 @@
   }
 }
 
+/* --- Send task to… ------------------------------------------------------ */
+
+/* Purple means "becomes a note", as it does for a merge. */
+.bob-cnp-send-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--size-4-2);
+  padding: var(--size-4-3) var(--size-4-3) var(--size-4-1);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.bob-cnp-send-group:first-child {
+  padding-top: var(--size-4-1);
+}
+
+.bob-cnp-send-group.is-note {
+  color: var(--text-accent);
+}
+
+.bob-cnp-send-missing {
+  min-width: 0;
+  color: var(--text-warning, var(--text-muted));
+  font-weight: var(--font-normal);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.bob-cnp-send-outcome {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  white-space: nowrap;
+}
+
+.bob-cnp-send-outcome.is-note {
+  color: var(--text-accent);
+}
+
+/* One run of text, so a match has no gap after it and a long name is cut. */
+.bob-cnp-send-row .bob-cnp-row-title {
+  display: block;
+}
+
+.bob-cnp-send-row.is-disabled {
+  cursor: default;
+}
+
+.bob-cnp-send-row.is-disabled > * {
+  opacity: 0.55;
+}
+
+.bob-cnp-send-row.is-disabled > .bob-cnp-row-enter {
+  opacity: 0;
+}
+
+/* The rows of the text before this one, until bob answers. */
+.bob-cnp-results.is-stale {
+  opacity: 0.6;
+}
+
+.bob-cnp-send-more {
+  padding: var(--size-4-2) var(--size-4-3);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+button.bob-cnp-send-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 50%;
+  height: auto;
+  padding: 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--text-accent) 42%, transparent);
+  border-radius: var(--radius-s);
+  box-shadow: none;
+  color: var(--text-accent);
+  background-color: color-mix(in srgb, var(--text-accent) 8%, transparent);
+  font-size: var(--font-ui-smaller);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.bob-cnp-send-chip-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bob-cnp-send-chip-kind {
+  flex: 0 0 auto;
+  white-space: pre;
+}
+
+.bob-cnp-send-status {
+  padding: var(--size-4-2) var(--size-4-4);
+  border-top: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.bob-cnp-send-status.is-confirm {
+  color: var(--text-warning, var(--text-normal));
+}
+
+.bob-cnp-send-status.is-refused {
+  color: var(--text-error, var(--text-normal));
+}
+
+button.bob-cnp-send-chip.is-hidden,
+.bob-cnp-send-status.is-hidden {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  .bob-cnp-send-row {
+    row-gap: var(--size-4-1);
+  }
+
+  .bob-cnp-send-row .bob-cnp-row-badges {
+    flex: 0 1 auto;
+  }
+
+  .bob-cnp-send-row:has(.bob-cnp-row-badges) .bob-cnp-send-outcome {
+    margin-left: auto;
+  }
+
+  /* Without a pointer that moves, the corner arrow only takes up room. */
+  .bob-cnp-send-row .bob-cnp-row-enter {
+    display: none;
+  }
+}
+
 /* Rename Current File ---------------------------------------------------- */
 
 .modal.bob-rename-file-modal {

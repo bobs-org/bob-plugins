@@ -20,8 +20,9 @@ falls back to `note`. See [Block ID defaults](block-id-defaults.md).
 
 Notebooks show the `notebook-tabs` icon and a 📓 **Notebook** badge in the
 child-note and parent pickers, and Open child note counts them
-(`2 notebooks`). Task move (`Ctrl+Shift+M`) and inbox routing never offer a
-notebook, because notebooks hold no tasks.
+(`2 notebooks`). Notebooks hold no tasks, so inbox routing never offers one, and
+`Ctrl+Shift+M` offers them under **Becomes a note**: Enter
+[files the task](send-task.md#filing) as a note there.
 
 ## Parent rules
 

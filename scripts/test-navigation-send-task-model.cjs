@@ -104,8 +104,10 @@ test("every prefix that found a move still finds the same one first", async () =
       const label = `${sourcePath}: ${JSON.stringify(query)}`;
       // The picker itself, so a change to its matching is caught here too.
       picker.inputEl = { value: query };
-      const today = picker.getFilteredItems().map((entry) => entry.file.path);
+      const shown = picker.getFilteredItems();
+      const today = shown.filter((row) => row.action === "move").map((row) => row.path);
       assert.deepEqual(today.length ? [today[0], today.length] : null, top, label);
+      if (top) assert.equal(shown[0].entry.file.path, top[0], label);
 
       const screen = rows(query);
       assert.deepEqual(groupPaths(screen, "task"), today, label);

@@ -89,25 +89,7 @@ test("task moves update the reference parent and embed in the shared move plan",
   assert.ok(movedRef.includes("![[sase_blog#^ref-paper]]"));
 });
 
-test("task-move picker and naming toast identify a reference follow", () => {
-  assert.equal(
-    helpers.formatTaskMoveDestinationPickerSubtitle({
-      selectedCount: 1,
-      visibleCount: 4,
-      allCount: 4,
-      referenceFollows: true,
-    }),
-    "1 selected task · 4 destinations · 📖 reference follows",
-  );
-  assert.equal(
-    helpers.formatTaskMoveDestinationPickerSubtitle({
-      selectedCount: 1,
-      visibleCount: 4,
-      allCount: 4,
-      referenceFollows: false,
-    }),
-    "1 selected task · 4 destinations",
-  );
+test("the move toast names a reference that followed its task", () => {
   assert.equal(
     helpers.formatTaskMoveReferenceResidenceNotice(
       [{ title: "Paper" }],

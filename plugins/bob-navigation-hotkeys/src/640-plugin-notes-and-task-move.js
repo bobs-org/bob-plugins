@@ -692,7 +692,8 @@ class BobNavigationHotkeysNotesMoveMixin {
       const activeCountExplicit = Boolean(
         activePicker.session && activePicker.session.countExplicit,
       );
-      if (!incomingCountExplicit || activeCountExplicit) {
+      const filing = typeof activePicker.isFiling === "function" && activePicker.isFiling();
+      if (!incomingCountExplicit || activeCountExplicit || filing) {
         return true;
       }
       activePicker.close();

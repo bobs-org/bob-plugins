@@ -516,18 +516,3 @@ function formatTaskMoveReferenceResidenceNotice(updates, destinationName) {
   if (rows.length === 2) return " · 📖 " + names[0] + " and " + names[1] + " now live under " + destination;
   return " · 📖 " + names[0] + " and " + (rows.length - 1) + " more references now live under " + destination;
 }
-
-function formatTaskMoveDestinationPickerSubtitle(options = {}) {
-  const selectedCount = Math.max(0, Math.floor(numericOrDefault(options.selectedCount, 0)));
-  const visibleCount = Math.max(0, Math.floor(numericOrDefault(options.visibleCount, 0)));
-  const allCount = Math.max(0, Math.floor(numericOrDefault(options.allCount, 0)));
-  const shown = visibleCount === allCount
-    ? allCount + " destination" + (allCount === 1 ? "" : "s")
-    : "showing " + visibleCount + " of " + allCount + " destinations";
-  const clampedText = options.clamped === true
-    ? " · requested " + Math.max(0, Math.floor(numericOrDefault(options.requestedCount, selectedCount))) + "; reached end of note"
-    : "";
-  const referenceText = options.referenceFollows === true ? " · 📖 reference follows" : "";
-  return selectedCount + " selected task" + (selectedCount === 1 ? "" : "s") +
-    " · " + shown + clampedText + referenceText;
-}

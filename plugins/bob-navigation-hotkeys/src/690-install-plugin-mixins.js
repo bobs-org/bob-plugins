@@ -88,6 +88,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysPomodoroThemesManagerMixin,
   BobNavigationHotkeysRelationLabelsManagerMixin,
   BobNavigationHotkeysNotesMoveMixin,
+  BobNavigationHotkeysSendTaskMixin,
   BobNavigationHotkeysCopyCardMixin,
   BobNavigationHotkeysMoveCommitMixin,
   BobNavigationHotkeysInboxRouteMixin,

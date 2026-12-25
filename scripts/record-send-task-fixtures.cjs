@@ -26,6 +26,7 @@ const TYPED = {
   // Bob offers no row for a quoted title with a `+`.
   sase: ["", "notes", "C++"],
   food: ["ideas"],
+  travel: ["ideas"],
   "home/garage": ["shelves"],
   dev_ideas: ["", "git", "gi", "dockr", "Dockr", "plans"],
   dev_empty: ["", "ideas"],

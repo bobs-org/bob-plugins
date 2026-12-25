@@ -11,5 +11,7 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     buildSendTaskSectionRows,
     sendTaskConfirmReasons,
     formatSendTaskConfirm,
+    countSendTaskNotes,
+    formatTaskFiledNotice,
   });
 }

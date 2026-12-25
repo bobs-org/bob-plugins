@@ -1043,10 +1043,7 @@ test("reading task move picker says the reference follows", () => {
   const picker = plugin.activeTaskMoveDestinationPicker;
   assert.ok(picker instanceof helpers.TaskMoveDestinationPickerModal);
   assert.equal(picker.session.referenceFollows, true);
-  assert.match(
-    picker.getSubtitle(picker.items, picker.items),
-    /📖 reference follows/,
-  );
+  assert.equal(picker.subtitleEl.textContent, "📖 Paper · 📖 reference follows");
 });
 
 test("already handled task move event leaves pending Vim state alone", () => {
@@ -1355,7 +1352,9 @@ test("Ctrl+Shift+M runtime move preserves bracket and parenthesis theme fields",
     assert.equal(plugin.handleCountedTaskMovePhysicalKeydown(taskMoveDispatchEvent()), true);
     const picker = plugin.activeTaskMoveDestinationPicker;
     assert.ok(picker, "Ctrl+Shift+M opened the real destination picker");
-    const destinationIndex = picker.visibleItems.findIndex((item) => item.file.path === destinationFile.path);
+    const destinationIndex = picker.visibleItems.findIndex(
+      (row) => row.action === "move" && row.path === destinationFile.path,
+    );
     assert.notEqual(destinationIndex, -1);
     await picker.openItemAtIndex(destinationIndex);
 

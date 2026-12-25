@@ -16,6 +16,7 @@ These previews name the agents that would stop:
 | [Cancel step](task-card.md) | `Also stops 🤖 sase-249 · running 12m` |
 | Cancel step for several tasks | `Also stops 2 agents · 🤖 sase-249 · 🤖 sase-250` |
 | Cancel project | `🤖 Stops 2 agents`, with their names and states |
+| [Send task to…](send-task.md#filing), when the task becomes a note | `Enter again to file: stops 🤖 sase-249 · running 12m` |
 | [Merge and cancel labels](task-relations.md) | `stops 🤖 sase-249 · running 12m` after the other effects |
 
 At most three agents are named; the rest read `+2 more`.

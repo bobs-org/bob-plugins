@@ -1,5 +1,5 @@
 {
- "recorded_from": "bob 0.10.0+unstamped",
+ "recorded_from": "bob 0.10.0+269.gba39a3b",
  "typed": {
   "dev": [
    "",
@@ -28,6 +28,9 @@
    "C++"
   ],
   "food": [
+   "ideas"
+  ],
+  "travel": [
    "ideas"
   ],
   "home/garage": [
@@ -624,6 +627,27 @@
     ],
     "warnings": [
      "section `ideas` matches more than one heading"
+    ]
+   }
+  },
+  "travel": {
+   "ideas": {
+    "ok": true,
+    "schema_version": 1,
+    "grammar": 63,
+    "cursor": 22,
+    "replacement": {
+     "start": 17,
+     "end": 22
+    },
+    "context": "section",
+    "candidates": [
+     {
+      "replacement": "Ideas",
+      "title": "Ideas",
+      "level": 2,
+      "consequence": "⤵ becomes a note"
+     }
     ]
    }
   },
@@ -1583,7 +1607,7 @@
      "path": "dev_ideas.md"
     },
     {
-     "after_sha256": "1e9ed32f4ce5e1d031b4b9aedc655ca58760cb9afe73a658cf74f607217afc10",
+     "after_sha256": "f1ff7e05ed8f6b22414cf7e9ed0eba640a429826cc028bf490a1431cae221ffd",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1700,7 +1724,7 @@
      "path": "travel.md"
     },
     {
-     "after_sha256": "361c18085b0d15d43e4cfced60a859243ce6cb1226410e93b6fe5d34a5313918",
+     "after_sha256": "69619a0f6099aa064cd70bb80ab14accd77ea1e16be5f398c254c49688c06157",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1863,7 +1887,7 @@
      "path": "dev_ideas.md"
     },
     {
-     "after_sha256": "cf1263e1b31c464711cd65a6f165644b00ed08d40be68818e4910b62938acd98",
+     "after_sha256": "3ddc845638f4d99953bbded854c741288c98a6936baa08836afb9cbb378e67b6",
      "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
      "path": "dev.md"
     }
@@ -1944,7 +1968,7 @@
      "path": "travel.md"
     },
     {
-     "after_sha256": "cc522de203f8a99c4452691f23ad03f0aad9c08b34a4e1839cea4d5676d80cf5",
+     "after_sha256": "1b1c73a027d68b2b71fb5adb44eefa6b25581d65e5c314dda5acef4a90ec0f2c",
      "before_sha256": "8fbb1a96c3b74ac6b4489d61d06ce0b796f11d2cf557951a063591aa93b9d7d9",
      "path": "garden_fence.md"
     }

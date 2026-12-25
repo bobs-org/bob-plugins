@@ -150,7 +150,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
 
     this.addCommand({
       id: "move-tasks-to-note",
-      name: "Move tasks to note",
+      name: "Send task to…",
       hotkeys: [{ modifiers: ["Ctrl", "Shift"], key: "M" }],
       editorCallback: (editor, view) =>
         this.openTaskMoveOrPomodoroBulletPicker(editor, view),

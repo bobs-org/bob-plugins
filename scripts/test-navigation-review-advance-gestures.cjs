@@ -484,6 +484,132 @@ test("[s after a landed move resumes at the predecessor", async () => {
   assert.equal(fixture.plugin.reviewLanding.text, "- [*] #task One");
 });
 
+// Send task to… filing Source.md's first task as a note in Area.md. `linked`
+// is a reading: bob links it, and the task stays open and due.
+function openFilingPicker(fixture, { linked = false, preview = null } = {}) {
+  const { plugin } = fixture;
+  const ledger = plugin.app.plugins.plugins["bob-ledger-tools"].api;
+  const applied = [];
+  const reply = () => ({
+    ok: true,
+    report: {
+      merges: [{
+        outcome: linked ? "linked" : "merged",
+        source: { path: "Source.md" },
+        landing: { path: "Area.md", line: 6, text: "- One" },
+        ...(linked ? {} : { retired: { path: "Source.md", line: 1 } }),
+      }],
+      planned_paths: ["Area.md"],
+      write_images: [],
+      summary: linked ? "Linked 1 reading in Area › Ideas" : "Merged 1 task into Area › Ideas",
+    },
+  });
+  ledger.taskMerge = {
+    version: 1,
+    capability: async () => ({ ok: true }),
+    places: async () => ({ ok: true, report: { ok: true, candidates: [] } }),
+    preview: async () => preview || reply(),
+    apply: async () => {
+      applied.push(true);
+      if (!linked) {
+        fixture.editor.content = fixture.editor.content.replace("- [*] #task One", "- [-] #task One");
+        fixture.queueState.splice(0, 1);
+      }
+      return reply();
+    },
+  };
+  plugin.app.vault.adapter = {
+    exists: async (name) => fixture.contents.has(name),
+    readBinary: async (name) => Buffer.from(fixture.contents.get(name), "utf8"),
+  };
+  // The note on disk never changes here, so the check always still holds.
+  const crypto = require("node:crypto");
+  const report = reply().report;
+  report.write_images = [{
+    path: "Area.md",
+    before_sha256: crypto.createHash("sha256").update(fixture.contents.get("Area.md")).digest("hex"),
+  }];
+  if (!preview) ledger.taskMerge.preview = async () => ({ ok: true, report });
+  const picker = openMovePicker(fixture);
+  return { picker, applied, file: () => picker.fileInto({ note: "Area.md", section: "Ideas" }) };
+}
+
+function filingFixture() {
+  return makePlugin({
+    rows: nextQueue(["One", "Two", "Three"], "Source.md"),
+    activePath: "Source.md",
+    areaPaths: ["Area.md"],
+  });
+}
+
+test("filing a landed task as a note parks the review and follows the task", async () => {
+  const fixture = filingFixture();
+  await land(fixture, "first");
+  const followed = [];
+  fixture.plugin.followFiledTask = async (_session, report) => {
+    followed.push([report.merges[0].landing.path, fixture.plugin.reviewLanding]);
+  };
+  const { applied, file } = openFilingPicker(fixture);
+
+  await file();
+  await flushAll(fixture.plugin);
+
+  assert.equal(applied.length, 1);
+  assert.deepEqual(followed, [["Area.md", null]], "parked before it follows");
+  assert.equal(fixture.plugin.reviewWalkBusy(), false);
+  assert.equal(fixture.plugin.reviewAnchor.resumeNext.text, "- [*] #task Two");
+  assert.equal(fixture.plugin.reviewAnsweredKeys.keys.size, 0);
+  assert.match(notices[0], /^Merged 1 task into Area › Ideas/);
+  assert.equal(notices.length, 1, `one notice, saw: ${JSON.stringify(notices)}`);
+
+  clearNotices();
+  assert.equal(await fixture.plugin.jumpToDueTask(1), true);
+  assert.equal(fixture.plugin.reviewLanding.text, "- [*] #task Two");
+});
+
+test("the review comes back to a reading that was only linked", async () => {
+  const fixture = filingFixture();
+  await land(fixture, "first");
+  fixture.plugin.followFiledTask = async () => {};
+  const { applied, file } = openFilingPicker(fixture, { linked: true });
+
+  await file();
+  await flushAll(fixture.plugin);
+  assert.equal(applied.length, 1);
+
+  const visited = [];
+  for (let step = 0; step < 3; step += 1) {
+    clearNotices();
+    assert.equal(await fixture.plugin.jumpToDueTask(1), true);
+    visited.push(fixture.plugin.reviewLanding.text.replace("- [*] #task ", ""));
+  }
+  assert.deepEqual(visited, ["Two", "Three", "One"]);
+});
+
+test("a refused filing keeps the landing, and closing the picker frees the lock", async () => {
+  const fixture = filingFixture();
+  await land(fixture, "first");
+  const landedKey = fixture.plugin.reviewLanding.key;
+  const { picker, applied, file } = openFilingPicker(fixture, {
+    preview: { ok: false, code: "merge_refused", message: "Bob says no" },
+  });
+
+  await file();
+  await flushAll(fixture.plugin);
+
+  assert.equal(applied.length, 0);
+  assert.equal(picker.pickerOpen, true);
+  assert.equal(picker.message, "Bob says no");
+  assert.equal(fixture.plugin.reviewWalkBusy(), true, "the open picker holds the lock");
+
+  picker.close();
+  await flushAll(fixture.plugin);
+
+  assert.deepEqual(notices, []);
+  assert.equal(fixture.plugin.reviewWalkBusy(), false);
+  assert.equal(fixture.plugin.reviewLanding.key, landedKey);
+});
+
 test("a counted move from a landing resumes past every moved target", async () => {
   const fixture = makePlugin({
     rows: nextQueue(["One", "Two", "Three"], "Source.md"),

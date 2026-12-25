@@ -524,32 +524,17 @@ A gate with a plan, or with one other Markdown file, can be
 [read and answered in the same window](agent-plan-reader.md).
 
 Pairing is per device and per gateway. Run `sase mobile gateway pair` on the
-machine, then run **Pair SASE gateway** in Obsidian. It lists each machine as
-**Paired**, **Not paired**, or **No gateway URL**. Choose **Pair**, paste
-everything the command printed into **Pairing output**, and press Enter. The line
-under the box says when the ID or the code is missing. The two bare values work
-too, in either order. Pasting sends nothing until you press Enter or choose
-**Pair**.
-
-A pairing code works once and expires in five minutes. If the gateway refuses it,
-run the command again and paste the new output over the old one.
-
-Listing sends nothing. Pairing or clearing one machine leaves the others alone,
-and without `agents.machines` the command opens the one pairing form. A pairing
-made before gateways were per machine carries over to the default machine, so
-there is no need to pair it again.
-
-The bearer tokens live only in Obsidian device-local storage
-(`bob-ledger-tools:sase-gateway-auth:v2`) — never in vault notes,
-`data.json`, `~/.config/bob/config.yml`, the ledger, or audit logs.
-**Clear SASE gateway pairing** removes every pairing from the device.
+machine, then **Pair SASE gateway** in Obsidian and paste everything it
+printed. A code works once and expires in five minutes. Tokens live only in
+device-local storage (`bob-ledger-tools:sase-gateway-auth:v2`), never in the
+vault, `data.json`, config, ledger, or logs.
 
 Every safety case renders before any answer button is enabled:
 
 - stale or edited gate (`410 gone_stale`) — "Gate changed or expired", or "This
   plan changed" when it was your answer that found out, plus **Reload**
-- already answered elsewhere (`409 conflict_already_handled`) —
-  "Already answered · waiting for harvest". A plan you have open stays readable
+- already handled elsewhere (`409 conflict_already_handled`) —
+  "Already handled · Its task updates in a few minutes". A plan you have open stays readable
 - disconnected — "Gateway disconnected · answer in SASE or Telegram", plus
   Retry
 - any other error from the gateway — "Gateway had a problem", plus Retry, which
@@ -563,10 +548,16 @@ If SASE refuses an answer (`400`), the card shows SASE's reason and the buttons
 stay active, with your decisions and feedback as you left them. An approval can
 take a minute or more: after 10 seconds the card says "SASE is still working.
 You can close this card.", and it waits up to three minutes. If no reply comes,
-it checks the gate once and shows "Answered" or brings the buttons back. Closing the card does not cancel the answer; a notice
-then says how it ended. Typed feedback stays until its answer succeeds or you
-choose **Cancel**, but closing the card before sending discards it. The reader
-has no **Cancel**: leaving it keeps the text, and the card says "unsent feedback".
+it checks the gate once: a handled gate shows "Already handled" with "SASE
+didn't confirm your answer.", while an open gate brings the buttons back.
+On confirmation one notice says "Answered <run>. Its task updates in a few
+minutes." and the window closes. A conflict keeps the window open with
+"Already handled", without claiming whose answer won. Closing the card does
+not cancel the answer; a notice then says how it ended. Typed feedback stays
+until its answer succeeds or you choose **Cancel**, but closing the card
+before sending discards it. The reader has no **Cancel**: leaving it keeps
+the text, and the card says "unsent feedback". You can reopen the card
+before its note updates; it follows the note when it changes.
 
 Messages name the machine, such as "apollo gateway disconnected". Telegram
 carries only the default machine's gates, so for any other machine the card
@@ -576,8 +567,7 @@ Gates that need a terminal (`requires_tty`), structured option inputs, or
 multi-question forms fail closed to "Answer in SASE or Telegram" — never a
 dead button. On mobile the card always shows the calm fallback (`Needs you ·
 <reason>`, "Answer in Telegram or SASE on desktop") with zero network
-requests. Answering never writes any vault file; the card locks to
-"Answered · waiting for harvest" until harvest updates the note.
+requests. Answering never writes any vault file.
 
 ## Agents Dash {#agents-dash}
 

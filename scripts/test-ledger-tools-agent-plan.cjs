@@ -336,10 +336,16 @@ test("AP-submit-11: each error status says what happened, and only no reply read
     if (state === "problem") assert.deepEqual([result.view.headline, result.view.retry], ["Gateway had a problem", true]);
   }
 
-  // No reply: ask the gate once.
+  // No reply: ask the gate once. A handled or dismissed gate never counts as
+  // success: the reply was lost, so the card stays open with the locked view.
   const down = new Error("down " + BEARER);
-  const accepted = await answer(down, { gate: [gateBody({ notification: { dismissed: true } })] });
-  assert.deepEqual([accepted.ok, accepted.view.state, accepted.kinds], [true, "answered", ["answer", "gate"]]);
+  const dismissed = await answer(down, { gate: [gateBody({ notification: { dismissed: true } })] });
+  assert.deepEqual([dismissed.ok, dismissed.view.state, dismissed.kinds], [false, "already_answered", ["answer", "gate"]]);
+  assert.match(dismissed.problem, /didn't confirm your answer/);
+  assert.equal(dismissed.view.headline, "Already handled");
+  const handled = await answer(down, { gate: [gateBody({ state: "already_handled" })] });
+  assert.deepEqual([handled.ok, handled.view.state, handled.kinds], [false, "already_answered", ["answer", "gate"]]);
+  assert.match(handled.problem, /didn't confirm your answer/);
   const open = await answer(down);
   assert.deepEqual([open.ok, open.view === view, open.kinds], [false, true, ["answer", "gate"]]);
   assert.match(open.problem, /no reply, and the gate is still open/);
@@ -377,11 +383,16 @@ test("AP-card-12: opening the card loads the plan and keeps its text and tokens 
     plan: [errorReply(410, { code: "attachment_expired" }), fileReply(planText(null))],
   });
   const later = await openCard(moved);
+  notices.length = 0;
   await later.click("option", "Tale");
   const { body } = moved.requests.at(-1);
   assert.deepEqual([moved.kinds(), body.expected_version, body.option_inputs], [["gate", "plan", "gate", "plan", "answer"], "v2", undefined]);
-  assert.match(later.text(), /Answered/);
-  later.modal.close();
+  assert.equal(later.modal.closed, true, "a confirmed answer closes the card");
+  assert.equal(later.modal.cardEl, null, "the modal and reader are gone");
+  assert.equal(notices.length, 1, "one notice on confirmation");
+  assert.match(notices[0], /Answered.*Its task updates in a few minutes\./);
+  assert.equal(later.modal.gateDraft, null, "no draft on reopen");
+  assert.equal(later.modal.gateSubmitInFlight, false, "no stuck busy state");
 });
 
 test("AP-card-13: typed feedback survives a refusal, an error, and a reload, until it is sent", async () => {
@@ -411,13 +422,17 @@ test("AP-card-13: typed feedback survives a refusal, an error, and a reload, unt
   assert.match(card.text(), /Gate changed or expired/);
   await card.click("retry");
   assert.equal(card.modal.gateFeedbackEl.value, "Use two panes");
+  notices.length = 0;
   await card.click("confirm");
   assert.deepEqual(server.requests.filter((request) => request.kind === "answer").map((request) => [request.body.feedback, request.body.expected_version]), [
     ["Use two panes", "v1"], ["Use two panes", "v1"], ["Use two panes", "v2"], ["Use two panes", "v2"],
   ]);
-  assert.match(card.text(), /Answered/);
+  assert.equal(card.modal.closed, true, "a confirmed answer closes the card");
+  assert.equal(card.modal.cardEl, null);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /Its task updates in a few minutes\./);
   assert.equal(card.modal.gateDraft, null);
-  card.modal.close();
+  assert.equal(card.modal.gateSubmitInFlight, false);
 
   // Another gate's draft never appears, and a refused answer keeps the text.
   const other = await openCard(formGate({ gate: [formBody(), formBody({ gate_id: "req-plan-2" })], answer: [errorReply(400)] }));
@@ -433,7 +448,8 @@ test("AP-card-14: a slow approval says so after ten seconds and never reads as a
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let release;
   const slow = () => new Promise((resolve) => { release = resolve; });
-  const card = await openCard(formGate({ answer: [slow] }));
+  const slowServer = formGate({ answer: [slow] });
+  const card = await openCard(slowServer);
   await card.click("option", "Tale");
   assert.match(card.text(), /Answering…/);
   t.mock.timers.tick(9999);
@@ -443,12 +459,16 @@ test("AP-card-14: a slow approval says so after ten seconds and never reads as a
   assert.equal(card.buttons("option").length, 0, "still locked");
   t.mock.timers.tick(133000);
   await tick();
+  notices.length = 0;
   release({ status: 200, json: {} });
   await tick();
-  assert.match(card.text(), /Answered/);
-  card.modal.close();
+  assert.deepEqual(slowServer.kinds().filter((kind) => kind === "answer"), ["answer"], "a slow answer sends once");
+  assert.equal(card.modal.closed, true, "a confirmed answer closes the card");
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /Its task updates in a few minutes\./);
 
   // After 180 seconds without a reply, the gate itself says what happened.
+  // A handled gate never counts as success and never closes.
   const handled = formGate({ gate: [formBody(), formBody({ notification: { dismissed: true } })], answer: [slow] });
   const done = await openCard(handled);
   await done.click("option", "Tale");
@@ -458,7 +478,9 @@ test("AP-card-14: a slow approval says so after ten seconds and never reads as a
   t.mock.timers.tick(1);
   await tick();
   assert.deepEqual(handled.kinds(), ["gate", "answer", "gate"], "one check");
-  assert.match(done.text(), /Answered/);
+  assert.equal(done.modal.closed, false, "a handled 409 never closes the card");
+  assert.match(done.text(), /Already handled/);
+  assert.match(done.text(), /didn't confirm your answer/);
   done.modal.close();
 
   const open = formGate({ answer: [slow] });
@@ -499,10 +521,32 @@ test("AP-card-15: closing the card keeps the answer going, reports it, and keeps
   notices.length = 0;
   release({ status: 200, json: {} });
   await tick();
-  assert.deepEqual(notices, ["Answered. Waiting for harvest."]);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /Answered.*Its task updates in a few minutes\./);
+  assert.doesNotMatch(notices[0], /Do not lose this/);
   const clean = await openCard(server, card.plugin);
   assert.ok(clean.modal.gateFeedbackEl === null, "sent feedback does not come back");
   clean.modal.close();
+});
+
+test("AP-card-15b: a late answer never closes a newer card and keeps only unsent feedback", async () => {
+  let release;
+  const slow = () => new Promise((resolve) => { release = resolve; });
+  const server = formGate({ answer: [slow] });
+  const first = await openCard(server);
+  await typeFeedback(first, "First feedback");
+  await first.click("confirm");
+  first.modal.close();
+  const second = await openCard(server, first.plugin);
+  assert.equal(second.modal.closed, false, "the newer card stays open");
+  notices.length = 0;
+  release({ status: 200, json: {} });
+  await tick();
+  assert.equal(notices.length, 1, "one notice for the late success");
+  assert.match(notices[0], /Its task updates in a few minutes\./);
+  assert.equal(second.modal.closed, false, "the newer card is left alone");
+  assert.ok(second.modal.gateFeedbackEl === null, "only unsent feedback is retained");
+  second.modal.close();
 });
 
 test("AP-mobile-16: mobile sends nothing", async () => {

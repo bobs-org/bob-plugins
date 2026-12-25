@@ -449,6 +449,7 @@ class AgentCardModal extends AgentCardModalBase {
         if (!file || !this.file || !agentCardSameLinkPath(file.path, this.file.path)) return;
         this.agentCardCacheRevision += 1;
         if (this.agentCardWaitingForMetadata) this.agentCardRefreshFromCache();
+        try { if (typeof this.agentGatewayFollowNote === "function") this.agentGatewayFollowNote(); } catch (_error) {}
       };
       this.metadataChangeRef = metadata.on("changed", this.metadataChangeListener);
     } catch (_error) {}

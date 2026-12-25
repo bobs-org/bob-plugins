@@ -41368,7 +41368,7 @@ function agentGatewayDisconnectedView(target) {
 const AGENT_GATEWAY_ANSWERED_VIEW = Object.freeze({
   state: "answered",
   headline: "Answered",
-  detail: "Waiting for harvest.",
+  detail: "Its task updates in a few minutes.",
   options: Object.freeze([]),
   retry: false,
 });
@@ -41687,7 +41687,7 @@ function agentGatewayViewFromResponse(status, body, context) {
     if (status === 409) {
       const detail = body && typeof body === "object" ? String(body.detail || body.code || "") : "";
       if (/already_handled|conflict_already_handled/i.test(detail)) {
-        return fail("already_answered", "Already answered", "Waiting for harvest.");
+        return fail("already_answered", "Already handled", "Its task updates in a few minutes.");
       }
       return fail("stale", "Gate changed or expired", "Refresh to check.");
     }
@@ -41708,7 +41708,7 @@ function agentGatewayViewFromResponse(status, body, context) {
     const dismissed = Boolean(notification && notification.dismissed === true);
     const state = action && typeof action.state === "string" ? action.state : "";
     if (state === "already_handled" || dismissed) {
-      return fail("already_answered", "Already answered", "Waiting for harvest.");
+      return fail("already_answered", "Already handled", "Its task updates in a few minutes.");
     }
     if (state === "stale" || state === "missing_request" || state === "missing_target") {
       return fail("stale", "Gate changed or expired", "Refresh to check.");
@@ -240740,6 +240740,7 @@ class AgentCardModal extends AgentCardModalBase {
         if (!file || !this.file || !agentCardSameLinkPath(file.path, this.file.path)) return;
         this.agentCardCacheRevision += 1;
         if (this.agentCardWaitingForMetadata) this.agentCardRefreshFromCache();
+        try { if (typeof this.agentGatewayFollowNote === "function") this.agentGatewayFollowNote(); } catch (_error) {}
       };
       this.metadataChangeRef = metadata.on("changed", this.metadataChangeListener);
     } catch (_error) {}
@@ -241692,13 +241693,15 @@ class BobLedgerToolsAgentGatewayMixin {
 
   // An answer that ended without a reply may still have been accepted: SASE
   // marks the gate handled first and does the slow work after. So ask the gate,
-  // once.
+  // once. A handled gate here never counts as success: the reply was lost, so
+  // the card stays open with the locked view and a retry only when the same
+  // gate version is still open.
   async agentGatewayCheckAnswer(view, options) {
     const gateId = view.notificationId || view.gateId;
     const response = await this.agentGatewayFetchDetail(gateId, { ...options, timeoutMs: undefined });
     if (!response) return { ok: false, view: agentGatewayDisconnectedView(options.target) };
     const now = agentGatewayViewFromResponse(response.status, response.body, { gateId, paired: true, target: options.target });
-    if (now.state === "already_answered") return { ok: true, view: AGENT_GATEWAY_ANSWERED_VIEW };
+    if (now.state === "already_answered") return { ok: false, view: now, problem: "SASE didn't confirm your answer." };
     if (now.state !== "ready") return { ok: false, view: now };
     return now.gateId === view.gateId && now.gateVersion === view.gateVersion
       ? { ok: false, view, problem: "SASE sent no reply, and the gate is still open. Try again." }
@@ -241753,6 +241756,7 @@ AgentCardModal.prototype.agentGatewayMountSection = function () {    const plugi
       this.agentGatewayPaintView(agentGatewayMobileFallback({ reason: model.status, gateId: model.gateId }), "");
       return true;
     }
+    try { if (typeof this.agentCardWatchMetadata === "function") this.agentCardWatchMetadata(); } catch (_error) {}
     this.agentGatewayPaintView({ state: "loading", headline: "Checking gate…", detail: "", options: [], retry: false }, "");
     void this.agentGatewayRefresh();
     return true;
@@ -242008,9 +242012,11 @@ AgentCardModal.prototype.agentGatewayAnswer = async function (button, action) { 
     return this.agentGatewaySend(view, option, feedback);
 };
 
-// Send one chosen answer: lock, show progress, then paint the outcome. The
-// plan's decisions go with it, at `values` or their defaults. Closing the card
-// does not cancel the answer, so its outcome is then a notice. Never throws.
+// Send one chosen answer: lock, show progress, then close on confirmation.
+// The plan's decisions go with it, at `values` or their defaults. Closing the
+// card does not cancel the answer, so its outcome is then a notice. Never
+// throws. After a confirmed answer the window closes by default with one
+// notice; a conflict or handled gate keeps the window open.
 AgentCardModal.prototype.agentGatewaySend = async function (view, option, feedback, values) {
     const plugin = this.agentCardPlugin;
     if (!plugin || this.gateSubmitInFlight || this.closed) return false;
@@ -242032,20 +242038,73 @@ AgentCardModal.prototype.agentGatewaySend = async function (view, option, feedba
     const answered = Boolean(result && result.ok);
     const nextView = (result && result.view) || agentGatewayDisconnectedView(this.gateTarget);
     if (answered) this.gateDraft = null;
+    const runName = this.model && this.model.name ? " " + this.model.name : "";
+    const successText = "Answered" + runName + ". Its task updates in a few minutes.";
     if (this.closed) {
+      this.gateSubmitInFlight = false;
+      this.gateSubmitSlow = false;
       if (!answered) plugin.agentGatewayUnsentDraft = this.gateDraft;
       const reason = (result && result.problem) || nextView.headline + ".";
       try {
-        new Notice(answered ? "Answered. Waiting for harvest." : "Your answer did not go through. " + reason + " Open the card to check.");
+        new Notice(answered ? successText : "Your answer did not go through. " + reason + " Open the card to check.");
       } catch (_error) {}
       return answered;
     }
     this.gateSubmitInFlight = false;
-    this.agentGatewayPaintView(nextView, "", result && result.problem);
+    this.gateSubmitSlow = false;
     if (answered) {
-      try { new Notice("Answered. Waiting for harvest."); } catch (_error) {}
+      try { new Notice(successText); } catch (_error) {}
+      const current = plugin.agentCardModal;
+      if (!current || current === this) {
+        try { this.close(); } catch (_error) {}
+      }
+      return true;
     }
-    return answered;
+    this.agentGatewayPaintView(nextView, "", result && result.problem);
+    if (nextView.state === "already_answered") {
+      try { if (typeof this.agentGatewayFollowNote === "function") this.agentGatewayFollowNote(); } catch (_error) {}
+    }
+    return false;
+};
+
+// Follow the agent note after a gateway answer. Only an open card still
+// showing its gate in `answered` or `already_answered` moves: missing or
+// damaged cache entries, sends in flight, and editable forms are ignored.
+// While the note still says `needs_you` for the same notification ID the card
+// stays; when the state moves on or the gate changes the card refreshes once
+// from the cache. Old loads are invalidated so late replies cannot repaint.
+// Never throws.
+AgentCardModal.prototype.agentGatewayFollowNote = function () {
+  try {
+    if (this.closed) return false;
+    if (this.gateSubmitInFlight) return false;
+    const view = this.gateView;
+    if (!view || (view.state !== "answered" && view.state !== "already_answered")) return false;
+    if (this.gatePendingOption || this.gateFeedbackEl) return false;
+    const plugin = this.agentCardPlugin;
+    const model = this.model;
+    const file = this.file;
+    if (!plugin || !model || !file) return false;
+    const metadata = this.app && this.app.metadataCache;
+    if (!metadata || typeof metadata.getFileCache !== "function") return false;
+    const cache = metadata.getFileCache(file);
+    if (!cache) return false;
+    let machines = null;
+    try { machines = typeof plugin.agentMachines === "function" ? plugin.agentMachines() : null; } catch (_error) { machines = null; }
+    let facts = null;
+    try { facts = agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), machines) || Object.freeze({ damaged: true }); } catch (_error) { return false; }
+    if (!facts || facts.damaged || facts.unindexed) return false;
+    const noteGateId = facts.gateId || "";
+    const noteState = facts.state || "";
+    const modelGateId = model.gateId || "";
+    if (noteState === "needs_you" && noteGateId && noteGateId === modelGateId) return false;
+    this.gateRequestSeq = (this.gateRequestSeq || 0) + 1;
+    this.gateView = null;
+    if (typeof this.agentCardRefreshFromCache === "function") return this.agentCardRefreshFromCache();
+    return false;
+  } catch (_error) {
+    return false;
+  }
 };
 // ---- src/271ma-plugin-agent-plan-load.js ----
 // --- Agent Card plan under review: download and card wiring ----------------
@@ -242241,6 +242300,8 @@ class AgentPlanPanel {
       if (agentPlanDecisionChoices(decision).some((choice) => choice.value === start)) this.selected[decision.id] = start;
     }
     this.sending = false;
+    this.sendingOption = null;
+    this.confirmed = false;
     this.locked = false;
     this.missingFeedback = false;
     this.groups = [];
@@ -242267,7 +242328,7 @@ class AgentPlanPanel {
 
   // True while nothing in the panel may be used.
   get off() {
-    return this.sending || this.locked || !this.options.length;
+    return this.sending || this.confirmed || this.locked || !this.options.length;
   }
 
   // The host's own lock, such as for a plan that changed. It is separate from
@@ -242413,6 +242474,7 @@ class AgentPlanPanel {
     }
     const held = this.doc.activeElement;
     this.sending = true;
+    this.sendingOption = option;
     this.paint();
     if (this.restEl) this.restEl.focus({ preventScroll: true });
     let answered = false;
@@ -242421,8 +242483,13 @@ class AgentPlanPanel {
     } catch (_error) {
       // The host reports its own failures; the panel only unlocks.
     }
-    if (answered) return true;
     this.sending = false;
+    this.sendingOption = null;
+    if (answered) {
+      this.confirmed = true;
+      this.paint();
+      return true;
+    }
     this.paint();
     // Disabling a focused control drops the focus. Give it back unless the
     // reviewer has moved on.
@@ -242448,7 +242515,9 @@ class AgentPlanPanel {
     const tooLong = length > AGENT_GATEWAY_FEEDBACK_MAX;
     for (const { button, option, approves } of this.buttons) {
       button.disabled = off || (tooLong && agentPlanTakesFeedback(option));
-      if (approves) button.textContent = agentPlanApproveLabel(option.label, this.decisions, this.selected);
+      if (this.sending && option === this.sendingOption) button.textContent = "Sending…";
+      else if (approves) button.textContent = agentPlanApproveLabel(option.label, this.decisions, this.selected);
+      else button.textContent = option.label;
     }
     if (!this.feedbackEl) return;
     this.feedbackEl.disabled = off;

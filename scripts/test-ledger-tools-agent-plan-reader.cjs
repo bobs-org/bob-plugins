@@ -203,14 +203,16 @@ test("AR-decide-8: a decision marks its passage, and approve sends what is on sc
   ui.press("p");
   assert.ok(ui.button("Tale · 2 of 2 decisions changed"));
   ui.pick(1, 0);
+  notices.length = 0;
   await ui.click("Tale · 1 of 2 decisions changed");
   const values = { decision_layout: "split", decision_keep_log: true };
   assert.deepEqual(ui.answers().map((body) => [body.selected_option_ids, body.option_inputs, body.expected_version]), [
     [["approve", "commit"], { approve: values, commit: values }, "v1"],
   ]);
-  assert.equal(ui.status(), "Answered. Waiting for harvest.");
-  assert.ok(ui.button("Reject").disabled);
-  assert.match(ui.page().textContent, /Opening words/, "the text stays");
+  assert.equal(ui.modal.closed, true, "a confirmed answer closes the card");
+  assert.equal(ui.modal.cardEl, null, "the modal and reader are gone");
+  assert.equal(notices.length, 1, "one notice on confirmation");
+  assert.match(notices[0], /Its task updates in a few minutes\./);
 });
 
 test("AR-decide-9: Reject sends no decision", async () => {
@@ -287,9 +289,10 @@ test("AR-slow-12: a slow approval leaves the plan readable, and Space never pres
   await ui.click("Tale");
   assert.equal(ui.status(), "Answering…");
   assert.equal(ui.focused(), ui.page(), "the keys still scroll");
+  assert.ok(ui.button("Sending…"), "only the pressed button reads Sending…");
   t.mock.timers.tick(10000);
   assert.equal(ui.status(), "SASE is still working. You can close this card.");
-  assert.ok(ui.button("Tale").disabled);
+  assert.ok(ui.button("Sending…").disabled);
 
   // The card and back while it runs.
   ui.press("p");
@@ -300,7 +303,8 @@ test("AR-slow-12: a slow approval leaves the plan readable, and Space never pres
   await tick();
   assert.equal(ui.status(), "no capacity");
   assert.equal(ui.focused(), ui.page());
-  assert.equal(ui.button("Tale").disabled, false);
+  assert.ok(ui.button("Tale · 2 decisions at their defaults"), "a refusal restores the label");
+  assert.equal(ui.button("Tale · 2 decisions at their defaults").disabled, false);
   assert.equal(ui.answers().length, 1);
 });
 
@@ -421,7 +425,7 @@ test("AR-gone-19: answered elsewhere, and a run that moved on, lock the answers 
   const handled = gateBody({ notification: { dismissed: true }, attachments: [] });
   const ui = await read(plans({ gate: [gateBody(), handled], answer: [errorReply(409, { code: "conflict_already_handled" })] }));
   await ui.click("Tale");
-  assert.equal(ui.status(), "Already answered. Waiting for harvest.");
+  assert.equal(ui.status(), "Already handled. Its task updates in a few minutes.");
   assert.ok(ui.button("Reject").disabled);
   await ui.modal.agentGatewayRefresh();
   await tick();

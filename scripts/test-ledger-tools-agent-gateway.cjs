@@ -984,15 +984,18 @@ test("GW-modal-8: inert by default, live when enabled, locked on double-tap", as
   let submits = 0;
   let releaseSubmit;
   const submitGate = new Promise((resolve) => { releaseSubmit = resolve; });
-  plugin.agentGatewaySubmitAnswer = async () => { submits += 1; await submitGate; return { ok: true, view: { state: "answered", headline: "Answered", detail: "Waiting for harvest.", options: [], retry: false } }; };
+  noticeCalls.length = 0;
+  plugin.agentGatewaySubmitAnswer = async () => { submits += 1; await submitGate; return { ok: true, view: { state: "answered", headline: "Answered", detail: "Its task updates in a few minutes.", options: [], retry: false } }; };
   const first = modal.agentGatewayAnswer(options[0], "gateway-option");
   const second = modal.agentGatewayAnswer(options[0], "gateway-option");
   assert.equal(await second, false, "the second tap while in flight is ignored");
   releaseSubmit();
   assert.equal(await first, true);
   assert.equal(submits, 1, "the bridge runs once");
-  assert.equal(modal.cardEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-option"]`).length, 0, "answered locks the buttons");
-  modal.close();
+  assert.equal(modal.closed, true, "a confirmed answer closes the card");
+  assert.equal(modal.cardEl, null, "the modal and reader are gone");
+  assert.equal(noticeCalls.length, 1, "one notice on confirmation");
+  assert.match(noticeCalls[0], /Its task updates in a few minutes\./);
 
   // A late response after close paints nothing.
   const lateApp = fakeApp(makeDom());
@@ -1668,4 +1671,76 @@ test("GW-pair-18: only a plain Enter or Pair sends, once, and a refusal is repla
   assert.equal(doc.activeElement, null);
   assert.equal(modal.contentEl.childNodes.length, 0);
   assert.equal(noticeCalls.at(-1), "Pairing code expired. Run “sase mobile gateway pair” again on apollo and paste the new output.");
+});
+
+test("GW-modal-8d: a handled 409 delayed past five seconds never succeeds or closes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const app = fakeApp(makeDom());
+  let release;
+  const slow409 = new Promise((resolve) => { release = resolve; });
+  const plugin = gatewayPlugin(app, {
+    agentGatewayFetchDetail: async () => ({ status: 200, body: READY_BODY }),
+  });
+  const modal = openGateModal(app, plugin, { ...DISPATCH, gate_id: READY_BODY.notification.id });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  const options = modal.cardEl.querySelectorAll(`button[${h.AGENT_GATEWAY_ACTION_ATTR}="gateway-option"]`);
+  assert.equal(options.length, 2);
+  noticeCalls.length = 0;
+  plugin.agentGatewaySubmitAnswer = async () => { await slow409; return { ok: false, view: { state: "already_answered", headline: "Already handled", detail: "Its task updates in a few minutes.", options: [], retry: false } }; };
+  const sending = modal.agentGatewayAnswer(options[0], "gateway-option");
+  t.mock.timers.tick(6000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(modal.closed, false, "a delayed 409 keeps the window open");
+  release();
+  assert.equal(await sending, false);
+  assert.equal(modal.closed, false);
+  assert.equal(modal.gateView.state, "already_answered");
+  assert.equal(modal.gateView.headline, "Already handled");
+  assert.equal(noticeCalls.length, 0, "no success notice");
+  modal.close();
+});
+
+test("GW-follow-19: with actions off, a handled gate follows the note once", async () => {
+  const doc = makeDom();
+  const frontmatter = (gateId, state) => ({
+    parent: "[[work]]", agent: "sase-1yx.9", run: "8d3f0c2a", task: "[[work#^x]]", project: "P", mode: "direct",
+    origin: "dispatch", state, state_since: "2026-12-14T19:05:00-05:00", host: "athena",
+    gate_id: gateId, evidence: 0, content: "agent-authored",
+  });
+  let current = frontmatter("notif-abc123", "needs_you");
+  const app = fakeApp(doc);
+  app.metadataCache = {
+    on() { return {}; }, offref() {},
+    getFirstLinkpathDest: () => ({ path: "agents/2026/sase-1yx.9.md" }),
+    getFileCache: () => ({ frontmatter: current }),
+  };
+  const plugin = gatewayPlugin(app, {
+    agentMachines: () => null,
+    agentGatewayFetchDetail: async () => ({ status: 200, body: READY_BODY }),
+  });
+  plugin.agentCardModal = null;
+  const modal = new h.AgentCardModal(app, {
+    plugin, model: cardFor({ ...DISPATCH, gate_id: "notif-abc123" }, { cardActionsEnabled: false }),
+    file: { path: "agents/2026/sase-1yx.9.md" }, sourcePath: "work.md", stem: "sase-1yx.9", lineText: LINE, cardActionsEnabled: false,
+  });
+  modal.contentEl = doc.createElement("div");
+  modal.contentEl.empty = function empty() { this.childNodes = []; };
+  modal.modalEl = doc.createElement("div");
+  modal.open();
+  assert.ok(modal.metadataChangeListener, "the gateway section watches the note even with actions off");
+  modal.gateView = { state: "already_answered", headline: "Already handled", detail: "Its task updates in a few minutes.", options: [], retry: false };
+  let refreshes = 0;
+  const origRefresh = modal.agentCardRefreshFromCache.bind(modal);
+  modal.agentCardRefreshFromCache = (...args) => { refreshes += 1; return origRefresh(...args); };
+  modal.agentGatewayFollowNote();
+  assert.equal(refreshes, 0, "an unchanged gate causes no refresh");
+  current = frontmatter("notif-abc123", "accepted");
+  modal.agentGatewayFollowNote();
+  assert.equal(refreshes, 1, "a new state refreshes once");
+  modal.gateView = { state: "already_answered", headline: "Already handled", detail: "Its task updates in a few minutes.", options: [], retry: false };
+  current = frontmatter("notif-other", "needs_you");
+  modal.agentGatewayFollowNote();
+  assert.equal(refreshes, 2, "a new gate refreshes once, even if the change came before the reply");
+  modal.close();
 });

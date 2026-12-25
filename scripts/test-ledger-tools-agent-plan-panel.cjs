@@ -251,6 +251,23 @@ test("PP-feedback-8: Ctrl+Enter or Cmd+Enter sends feedback, and no other key do
   }
 });
 
+test("PP-feedback-8b: feedback by keyboard shows Sending… only on its button", async () => {
+  let finish;
+  const ui = mount({ onAnswer: () => new Promise((resolve) => { finish = resolve; }) });
+  ui.type("Shorter, please");
+  const key = fire(ui.box(), "keydown", { key: "Enter", ctrlKey: true });
+  assert.equal(key.defaultPrevented, true);
+  await settle();
+  assert.ok(ui.button("Sending…"), "the feedback button reads Sending…");
+  assert.equal(ui.texts("button").filter((text) => text === "Sending…").length, 1);
+  assert.equal(ui.panel.el.getAttribute("aria-busy"), "true");
+  finish(false);
+  await settle();
+  assert.equal(ui.panel.el.getAttribute("aria-busy"), "false");
+  assert.ok(ui.button("Send Feedback"), "the label is restored");
+  assert.equal(ui.box().value, "Shorter, please", "feedback is kept");
+});
+
 test("PP-lock-9: one lock covers every control while an answer is in flight", async () => {
   let finish;
   const calls = [];
@@ -264,9 +281,11 @@ test("PP-lock-9: one lock covers every control while an answer is in flight", as
   fire(ui.button("Tale"), "click");
   assert.deepEqual(locked(), all(true), "locked before the click returns");
   assert.equal(ui.panel.el.getAttribute("aria-busy"), "true");
+  assert.ok(ui.button("Sending…"), "only the pressed button reads Sending…");
+  assert.equal(ui.texts("button").filter((text) => text === "Sending…").length, 1);
 
   // Nothing gets through, by any route.
-  fire(ui.button("Tale"), "click");
+  fire(ui.button("Sending…"), "click");
   await ui.key({ ctrlKey: true });
   assert.equal(await ui.panel.answer(TALE[1]), false);
   const changes = ui.seen.changes.length;
@@ -278,21 +297,27 @@ test("PP-lock-9: one lock covers every control while an answer is in flight", as
   finish.resolve(false);
   await settle();
   assert.deepEqual(locked(), all(false));
+  assert.equal(ui.panel.el.getAttribute("aria-busy"), "false");
+  assert.ok(ui.button("Tale · 1 of 2 decisions changed"), "a refusal restores the label with its count");
   assert.deepEqual([ui.box().value, ui.panel.values.layout], ["Kept", "split"], "the text and values are kept");
   assert.equal(ui.doc.activeElement, ui.button("Tale"), "focus comes back");
 
   // Focus that moved elsewhere stays there, and a thrown error also unlocks.
   fire(ui.button("Reject"), "click");
+  assert.ok(ui.button("Sending…"), "a direct choice also reads Sending…");
   const elsewhere = ui.doc.createElement("div");
   elsewhere.focus();
   finish.reject(new Error("down"));
   await settle();
   assert.deepEqual([locked(), ui.doc.activeElement === elsewhere], [all(false), true]);
+  assert.equal(ui.panel.el.getAttribute("aria-busy"), "false");
 
   fire(ui.button("Tale"), "click");
   finish.resolve(true);
   await settle();
   assert.deepEqual(locked(), all(true), "an accepted answer stays locked");
+  assert.equal(ui.panel.el.getAttribute("aria-busy"), "false", "no stuck busy state");
+  assert.ok(ui.button("Tale · 1 of 2 decisions changed"), "the label is restored, locked separately");
 });
 
 test("PP-lock-10: the host's lock and the answer's lock do not release each other", async () => {

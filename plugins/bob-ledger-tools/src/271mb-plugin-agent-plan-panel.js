@@ -76,6 +76,8 @@ class AgentPlanPanel {
       if (agentPlanDecisionChoices(decision).some((choice) => choice.value === start)) this.selected[decision.id] = start;
     }
     this.sending = false;
+    this.sendingOption = null;
+    this.confirmed = false;
     this.locked = false;
     this.missingFeedback = false;
     this.groups = [];
@@ -102,7 +104,7 @@ class AgentPlanPanel {
 
   // True while nothing in the panel may be used.
   get off() {
-    return this.sending || this.locked || !this.options.length;
+    return this.sending || this.confirmed || this.locked || !this.options.length;
   }
 
   // The host's own lock, such as for a plan that changed. It is separate from
@@ -248,6 +250,7 @@ class AgentPlanPanel {
     }
     const held = this.doc.activeElement;
     this.sending = true;
+    this.sendingOption = option;
     this.paint();
     if (this.restEl) this.restEl.focus({ preventScroll: true });
     let answered = false;
@@ -256,8 +259,13 @@ class AgentPlanPanel {
     } catch (_error) {
       // The host reports its own failures; the panel only unlocks.
     }
-    if (answered) return true;
     this.sending = false;
+    this.sendingOption = null;
+    if (answered) {
+      this.confirmed = true;
+      this.paint();
+      return true;
+    }
     this.paint();
     // Disabling a focused control drops the focus. Give it back unless the
     // reviewer has moved on.
@@ -283,7 +291,9 @@ class AgentPlanPanel {
     const tooLong = length > AGENT_GATEWAY_FEEDBACK_MAX;
     for (const { button, option, approves } of this.buttons) {
       button.disabled = off || (tooLong && agentPlanTakesFeedback(option));
-      if (approves) button.textContent = agentPlanApproveLabel(option.label, this.decisions, this.selected);
+      if (this.sending && option === this.sendingOption) button.textContent = "Sending…";
+      else if (approves) button.textContent = agentPlanApproveLabel(option.label, this.decisions, this.selected);
+      else button.textContent = option.label;
     }
     if (!this.feedbackEl) return;
     this.feedbackEl.disabled = off;

@@ -347,14 +347,15 @@ async function scenarios(client, gateway) {
   await click(".bob-agent-plan-feedback");
   await type("Please keep the old data — ✅");
   await press("Enter", CTRL);
-  await look("the feedback to be accepted", ({ status }) => /^Answered/.test(status));
+  await closed();
+  assert.equal(await client.evaluate(LOOK), null, "a confirmed answer closes the card");
   const [{ selected_option_ids: picked, feedback, option_inputs: inputs }, ...more] = sent("feedback");
   assert.deepEqual([picked, feedback, inputs, more.length], [["feedback"], "Please keep the old data — ✅", { feedback: values }, 0]);
-  for (let layers = 3; layers && (await client.evaluate(LOOK)); layers -= 1) await press("Escape");
-  await closed();
   pass("Ctrl+Enter sends the feedback with the values on screen");
 
-  // An approval that outlasts the old ten-second limit.
+  // An approval that outlasts the old ten-second limit. The stub marks the
+  // gate handled immediately and replies after 15 seconds; the reader stays
+  // locked until the reply, then the window closes.
   await open("slow");
   await press("p");
   await look("the reader", ({ reading }) => reading);
@@ -362,21 +363,24 @@ async function scenarios(client, gateway) {
   await look("the changed decision", ({ buttons }) => buttons[0] === "Tale · 1 of 2 decisions changed");
   await click(".bob-agent-plan-button", "Tale");
   const seen = [];
-  for (const end = Date.now() + SLOW_MS + 10000; Date.now() < end && !/^Answered/.test(seen.at(-1));) {
-    const { status, gate, buttons } = await client.evaluate(LOOK);
+  for (const end = Date.now() + SLOW_MS + 10000; Date.now() < end;) {
+    const card = await client.evaluate(LOOK);
+    if (card === null) break;
+    const { status, gate, buttons } = card;
     if (status !== seen.at(-1)) {
       seen.push(status);
       if (/still working/.test(status)) await shoot("slow");
     }
     assert.doesNotMatch(status + gate, /disconnected|problem|expired/i);
-    assert.ok(/^Answered/.test(status) || buttons.every((button) => button.startsWith("off: ")), "the answers stay locked: " + buttons);
+    assert.ok(buttons.every((button) => button.startsWith("off: ")), "the answers stay locked: " + buttons);
     await shared.sleep(200);
   }
-  assert.deepEqual(seen.filter(Boolean), ["Answering…", "SASE is still working. You can close this card.", "Answered. Waiting for harvest."]);
+  assert.deepEqual(seen.filter(Boolean), ["Answering…", "SASE is still working. You can close this card."]);
+  await closed();
+  assert.equal(await client.evaluate(LOOK), null);
   const [approval, ...again] = sent("slow");
   assert.deepEqual([approval.selected_option_ids, approval.option_inputs, again.length], [["approve", "commit"], { approve: values, commit: values }, 0]);
   assert.ok(gateway.of("slow").find(({ kind }) => kind === "actions/gate").took >= SLOW_MS);
-  await shoot("answered");
   pass("a 15-second approval sends the values on screen once and never reads as an outage");
 }
 

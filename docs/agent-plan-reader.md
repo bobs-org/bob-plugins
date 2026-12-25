@@ -26,7 +26,8 @@ the card, until you close it.
 
 Because the card itself does not show decisions, you approve a plan that has any only
 in the reader. The card still offers **Reject**, and **Send Feedback** opens the reader
-at the feedback box. A plan without decisions can be approved from either.
+at the feedback box. A plan without decisions can be approved from either. After
+you answer, one notice confirms it and the window closes.
 
 ## Keys {#keys}
 

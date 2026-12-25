@@ -380,7 +380,7 @@ function agentGatewayDisconnectedView(target) {
 const AGENT_GATEWAY_ANSWERED_VIEW = Object.freeze({
   state: "answered",
   headline: "Answered",
-  detail: "Waiting for harvest.",
+  detail: "Its task updates in a few minutes.",
   options: Object.freeze([]),
   retry: false,
 });
@@ -699,7 +699,7 @@ function agentGatewayViewFromResponse(status, body, context) {
     if (status === 409) {
       const detail = body && typeof body === "object" ? String(body.detail || body.code || "") : "";
       if (/already_handled|conflict_already_handled/i.test(detail)) {
-        return fail("already_answered", "Already answered", "Waiting for harvest.");
+        return fail("already_answered", "Already handled", "Its task updates in a few minutes.");
       }
       return fail("stale", "Gate changed or expired", "Refresh to check.");
     }
@@ -720,7 +720,7 @@ function agentGatewayViewFromResponse(status, body, context) {
     const dismissed = Boolean(notification && notification.dismissed === true);
     const state = action && typeof action.state === "string" ? action.state : "";
     if (state === "already_handled" || dismissed) {
-      return fail("already_answered", "Already answered", "Waiting for harvest.");
+      return fail("already_answered", "Already handled", "Its task updates in a few minutes.");
     }
     if (state === "stale" || state === "missing_request" || state === "missing_target") {
       return fail("stale", "Gate changed or expired", "Refresh to check.");

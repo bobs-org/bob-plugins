@@ -39919,7 +39919,8 @@ if (typeof WidgetType === "function") {
 // `· reason` render only from states and keys that only the dispatch loop
 // writes, so a manual bind's chip never shows them. It can name the machine it
 // was seen on (`142p`). Only a dispatch run's chip (`origin: dispatch`) is
-// armed to open the view-only Agent Card (`142n`, `271l`).
+// armed to open the view-only Agent Card (`142n`, `271l`). A change made to the
+// task during the run adds a pencil or `1 change missed` (`142s`).
 
 const AGENT_CHIP_SIDE = 1;
 const AGENT_CHIP_CLASS = "bob-agent-chip";
@@ -39941,10 +39942,13 @@ const AGENT_CHIP_SUMMARY_MAX = 160;
 // still reads as just started; anything further ahead hides the elapsed time.
 const AGENT_CHIP_SKEW_MS = 5 * 60 * 1000;
 // A dispatch run whose host last saw it alive within this window reads as
-// Running; past it, as Checking (the bridge cannot confirm it right now).
-const AGENT_CHIP_CHECKING_AFTER_MS = 3 * 60 * 1000;
-// Chip text holds at most this many words, not counting the shape or the
-// `·` separators; a reason gets what the state word leaves and ends in `…`.
+// Running; past it, as Checking (the bridge cannot confirm it right now). The
+// bridge writes a sighting on its own only every ten minutes, so the window
+// leaves room for a late one.
+const AGENT_CHIP_CHECKING_AFTER_MS = 25 * 60 * 1000;
+// Chip text holds at most this many words, not counting the shape, the pencil,
+// or the `·` separators; a reason gets what the state word leaves and ends in
+// `…`.
 const AGENT_CHIP_MAX_WORDS = 6;
 const AGENT_CHIP_REASON_MAX = 32;
 const AGENT_CHIP_PROGRESS_MAX = 40;
@@ -40150,6 +40154,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       // Redo stamps this on a returned run without changing its state, so a
       // nonempty value means Bryan already answered it.
       changeRequest: agentChipString(frontmatter.change_request),
+      taskChanges: agentTaskChangesFromFrontmatter(frontmatter),
     });
   } catch (error) {
     return null;
@@ -40227,10 +40232,12 @@ function agentChipReasonText(reason, words) {
   }
 }
 
-// Words in chip text, not counting the shape or the `·` separators.
+// Words in chip text, not counting the shape, the pencil, or the `·`
+// separators.
 function agentChipWordCount(text) {
   try {
-    const parts = String(text || "").trim().split(/\s+/).filter((part) => part && part !== "·");
+    const parts = String(text || "").trim().split(/\s+/)
+      .filter((part) => part && part !== "·" && part !== AGENT_CHANGES_PENCIL);
     return Math.max(0, parts.length - 1);
   } catch (error) {
     return 0;
@@ -40271,18 +40278,34 @@ function agentChipProgressText(progress, maxWords) {
   }
 }
 
+// An elapsed time in at most `words` words. A pencil's `not sent` can leave
+// room for the larger unit only (`2h 5m` → `2h`), which still rounds down.
+function agentChipElapsedText(elapsed, words) {
+  const units = String(elapsed || "").split(" ");
+  return units.length <= words ? units.join(" ") : units[0];
+}
+
+// `seen 1h 5m ago` in at most `words` words: the smaller unit goes first, then
+// `seen`.
+function agentChipSeenText(seen, words) {
+  if (!seen) return "";
+  const text = "seen " + agentChipElapsedText(seen, words - 2) + " ago";
+  return text.split(" ").length <= words ? text : text.slice("seen ".length);
+}
+
 // A running dispatch note with `observed_at`: Running (or compact progress)
 // while the host saw it within AGENT_CHIP_CHECKING_AFTER_MS, else Checking
 // with the time since it was last seen. An unreadable or far-future
 // `observed_at` proves nothing, so it reads as Checking without a time.
-function agentChipRunningDispatch(facts, now) {
+// `maxWords` is what a pencil leaves of the chip's word limit.
+function agentChipRunningDispatch(facts, now, maxWords = AGENT_CHIP_MAX_WORDS) {
   const elapsed = agentChipElapsed(facts.stateSince, now);
   const seenMs = agentChipAgeMs(facts.observedAt, now);
   const seen = seenMs === null ? "" : agentChipElapsed(facts.observedAt, now);
   const progress = facts.progress || "";
   if (seenMs !== null && seenMs <= AGENT_CHIP_CHECKING_AFTER_MS) {
     const spec = AGENT_CHIP_STATES.running;
-    const shown = progress ? agentChipProgressText(progress, AGENT_CHIP_MAX_WORDS) : "";
+    const shown = progress ? agentChipProgressText(progress, maxWords) : "";
     return {
       shape: spec.shape,
       tone: spec.tone,
@@ -40295,7 +40318,8 @@ function agentChipRunningDispatch(facts, now) {
   return {
     shape: AGENT_CHIP_CHECKING.shape,
     tone: AGENT_CHIP_CHECKING.tone,
-    text: AGENT_CHIP_CHECKING.shape + " " + AGENT_CHIP_CHECKING.word + (seen ? " · seen " + seen + " ago" : ""),
+    text: AGENT_CHIP_CHECKING.shape + " " + AGENT_CHIP_CHECKING.word +
+      (seen ? " · " + agentChipSeenText(seen, maxWords - 1) : ""),
     headline: AGENT_CHIP_CHECKING.word,
     detail: progress
       ? [
@@ -40321,8 +40345,9 @@ const AGENT_CHIP_MACHINE_JOINS = Object.freeze({
 // name follows the state word, so a clipped chip still shows it. Live progress
 // replaces the state word, and the live dot then sits right before the name.
 // Returns `{ parts: [lead, name, tail], headline }`; the parts join into the
-// chip text and only the name takes the machine's hue.
-function agentChipMachineWording(facts, spec, checking, now) {
+// chip text and only the name takes the machine's hue. `missed` replaces a
+// returned run's tail, and `maxWords` is what a pencil leaves of the limit.
+function agentChipMachineWording(facts, spec, checking, now, missed = "", maxWords = AGENT_CHIP_MAX_WORDS) {
   const name = facts.machine.name;
   const running = facts.state === "running";
   const word = checking ? AGENT_CHIP_CHECKING.word : agentChipTitleWord(spec.word);
@@ -40333,21 +40358,23 @@ function agentChipMachineWording(facts, spec, checking, now) {
   let lead = shape + " " + phrase;
   let tail = "";
   let headline = phrase + name;
+  const room = maxWords - agentChipWordCount(lead + name);
   if (checking) {
-    const seen = agentChipElapsed(facts.observedAt, now);
-    if (seen) tail = "seen " + seen + " ago";
+    tail = agentChipSeenText(agentChipElapsed(facts.observedAt, now), room);
   } else if (running) {
     const elapsed = agentChipElapsed(facts.stateSince, now);
     if (elapsed) headline += " for " + elapsed;
-    const shown = facts.observedAt ? agentChipProgressText(facts.progress, AGENT_CHIP_MAX_WORDS - 1) : "";
+    const shown = facts.observedAt ? agentChipProgressText(facts.progress, maxWords - 1) : "";
     if (shown) lead = shape + " ";
-    tail = shown || elapsed;
+    tail = shown || agentChipElapsedText(elapsed, room);
+  } else if (missed) {
+    tail = missed;
   } else if (facts.state === "review_thin") {
     tail = "no evidence";
   } else if (facts.state === "review") {
     tail = facts.evidence > 0 ? String(facts.evidence) : "";
   } else if (AGENT_CHIP_REASON_STATES.indexOf(facts.state) !== -1) {
-    tail = agentChipReasonText(facts.reason, AGENT_CHIP_MAX_WORDS - agentChipWordCount(lead + name));
+    tail = agentChipReasonText(facts.reason, room);
   }
   return { parts: Object.freeze([lead, name, tail ? " · " + tail : ""]), headline };
 }
@@ -40392,8 +40419,16 @@ function agentChipModel(facts, now, name) {
     let tone = spec.tone;
     let checking = false;
     const reason = typeof facts.reason === "string" ? facts.reason.trim() : "";
+    const changes = agentTaskChangesKind(facts);
+    const mark = agentTaskChangesMark(changes);
+    const maxWords = AGENT_CHIP_MAX_WORDS - (mark ? mark.words : 0);
+    // Only a Review chip has room to say it; Failed and Declined give their
+    // reason there, so their tooltip and the Agent Card say it instead.
+    const missed = changes === "missed" && (tone === "review" || tone === "thin")
+      ? agentTaskChangesMissedText(facts)
+      : "";
     if (facts.state === "running" && facts.observedAt) {
-      const live = agentChipRunningDispatch(facts, now);
+      const live = agentChipRunningDispatch(facts, now, maxWords);
       text = live.text;
       headline = live.headline;
       detail = live.detail;
@@ -40416,25 +40451,32 @@ function agentChipModel(facts, now, name) {
     }
     if (reason && AGENT_CHIP_REASON_STATES.indexOf(facts.state) !== -1) {
       const word = agentChipTitleWord(spec.word);
-      const room = AGENT_CHIP_MAX_WORDS - agentChipWordCount(spec.shape + " " + word);
+      const room = maxWords - agentChipWordCount(spec.shape + " " + word);
       const shown = agentChipReasonText(reason, room);
       text = spec.shape + " " + word + (shown ? " · " + shown : "");
       headline = word;
     }
+    if (missed) {
+      headline = agentChipTitleWord(spec.word);
+      text = spec.shape + " " + headline + " · " + missed;
+      tone = "thin";
+    }
     const machine = facts.machine || null;
     let textParts = null;
     if (machine) {
-      const named = agentChipMachineWording(facts, spec, checking, now);
+      const named = agentChipMachineWording(facts, spec, checking, now, missed, maxWords);
       textParts = named.parts;
       text = textParts.join("");
       headline = named.headline;
     }
+    if (mark) text += " " + mark.text;
     const parts = [];
     if (label) parts.push(label);
     parts.push(headline);
     if (reason) parts.push(reason);
     if (facts.progress && !(facts.state === "running" && facts.observedAt)) parts.push(facts.progress);
     if (detail) parts.push(detail);
+    if (changes) parts.push(agentTaskChangesTooltip(facts, changes));
     if (machine && machine.kind === "unknown") parts.push(machine.name + " is not a configured machine");
     const summary = agentChipTrim(facts.summary, AGENT_CHIP_SUMMARY_MAX);
     if (summary && facts.state !== "running") parts.push(summary);
@@ -40451,32 +40493,41 @@ function agentChipModel(facts, now, name) {
       card: facts.origin === "dispatch",
       key: [facts.state, text, tooltip].concat(machine ? [machine.color || machine.kind] : []).join("\u0000"),
       ...(machine ? { machine, textParts } : {}),
+      ...(changes ? { changes } : {}),
+      ...(mark ? { mark } : {}),
     });
   } catch (error) {
     return null;
   }
 }
 
-// Paint chip text, with a named machine in its own hue. The host remembers
-// what it shows, so an unchanged repaint touches no DOM.
+// Paint chip text, with a named machine in its own hue and a pencil in the ink
+// of what it says. The host remembers what it shows, so an unchanged repaint
+// touches no DOM.
 function paintAgentChipText(host, model) {
   const text = String(model.text);
   const doc = host.ownerDocument || (typeof document !== "undefined" ? document : null);
-  const parts = model.machine && Array.isArray(model.textParts) && doc &&
-    typeof doc.createTextNode === "function" && typeof host.appendChild === "function"
-    ? model.textParts
-    : null;
-  const tint = parts ? String(model.machine.color || model.machine.kind) : "";
+  const canSplit = Boolean(doc) && typeof doc.createTextNode === "function" && typeof host.appendChild === "function";
+  const parts = canSplit && model.machine && Array.isArray(model.textParts) ? model.textParts : null;
+  const mark = canSplit && model.mark ? model.mark : null;
+  const tint = (parts ? String(model.machine.color || model.machine.kind) : "") + (mark ? " " + mark.kind : "");
   if (host.textContent === text && String(host.bobAgentChipTint || "") === tint) return;
   host.bobAgentChipTint = tint;
-  if (!parts) {
+  if (!parts && !mark) {
     host.textContent = text;
     return;
   }
   host.textContent = "";
-  host.appendChild(doc.createTextNode(parts[0]));
-  host.appendChild(agentMachineEl(doc, model.machine, parts[1]));
-  if (parts[2]) host.appendChild(doc.createTextNode(parts[2]));
+  if (parts) {
+    host.appendChild(doc.createTextNode(parts[0]));
+    host.appendChild(agentMachineEl(doc, model.machine, parts[1]));
+    if (parts[2]) host.appendChild(doc.createTextNode(parts[2]));
+  } else {
+    host.appendChild(doc.createTextNode(text.slice(0, -mark.text.length - 1)));
+  }
+  if (!mark) return;
+  host.appendChild(doc.createTextNode(" "));
+  host.appendChild(agentTaskChangesMarkEl(doc, mark));
 }
 
 function buildAgentChipElement(doc, model) {
@@ -40842,6 +40893,7 @@ function agentCardModel(facts, context) {
       dispatchHost: readable ? agentChipString(facts.dispatchHost) : "",
       pill: Object.freeze({
         ...(chip && chip.machine ? { machine: chip.machine, textParts: chip.textParts } : {}),
+        ...(chip && chip.mark ? { mark: chip.mark } : {}),
         text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
         tone: chip ? chip.tone : "neutral",
         state: chip ? chip.state : "",
@@ -40864,6 +40916,7 @@ function agentCardModel(facts, context) {
         : visibility ? "→ Checking project" : "→ Checking visibility",
       feedbackReady: Boolean(project && visibility),
       outcome: Object.freeze({ source: "agent", text: outcome, checkIt }),
+      changes: agentTaskChangesRow(facts, now),
       host: agentCardHostFacts(facts),
       agent: agentCardAgentFacts(facts),
       actions: Object.freeze(actions),
@@ -40995,8 +41048,8 @@ function agentCardFactsSection(doc, facts, className) {
 }
 
 // The card's DOM, top to bottom: name and pill, status, task, context,
-// outcome and Check it, Host-attested apart from Agent says, actions, and a
-// collapsed History. Listener-free: the modal delegates clicks and keys.
+// outcome and Check it, Task changes when there were any, Host-attested apart
+// from Agent says, actions, and a collapsed History. Listener-free: the modal delegates clicks and keys.
 function buildAgentCardElement(doc, model) {
   try {
     if (!doc || typeof doc.createElement !== "function" || !model) return null;
@@ -41025,6 +41078,7 @@ function buildAgentCardElement(doc, model) {
       }
     }
     const facts = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts"));
+    if (model.changes) facts.appendChild(agentTaskChangesSection(doc, model.changes));
     facts.appendChild(agentCardFactsSection(doc, model.host, "bob-agent-card-attested"));
     facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
@@ -42419,6 +42473,172 @@ function agentStopEntry(facts, now) {
   } catch (error) {
     return null;
   }
+}
+// ---- src/142s-agent-task-changes.js ----
+// --- Agent task changes: what became of an edit made during a run -----------
+// Bryan can change a task while its agent works. The dispatch host sends the
+// change to the run's bead and records on the agent note how far it got
+// (bob-cli `docs/agents.md#task-changes`). The chip shows a pencil only while
+// there is something to say, and the Agent Card has the whole story in one
+// row. A state or a code this release does not know leaves the chip plain. The
+// agent walk reads none of this. Pure and synchronous; never throws.
+
+const AGENT_CHANGES_CLASS = "bob-agent-changes";
+const AGENT_CHANGES_ATTR = "data-bob-agent-changes";
+const AGENT_CHANGES_PENCIL = "✎";
+const AGENT_CHANGES_STATES = Object.freeze(["sent", "read", "blocked", "missed"]);
+const AGENT_CHANGES_BLOCKED_WORDS = "not sent";
+// Run states that can still end with a change the agent never read.
+const AGENT_CHANGES_MISSED_STATES = Object.freeze(["review", "review_thin", "failed", "declined"]);
+// Why a change could not go to the bead and what to do about it, in one
+// sentence per code. The note holds only the code, never the task's text.
+const AGENT_CHANGES_REASONS = Object.freeze({
+  attachment_not_found: "A picture or file in the task is not in the vault, so add it or remove the embed.",
+  attachment_too_large: "A picture or file in the task is too large, so use a smaller one.",
+  attachment_unsupported: "Agents cannot read one of the task's files, so convert it or remove the embed.",
+  destination_changed: "The task now belongs to another project, so move it back, or drop this agent and ask again.",
+  needs_update: "A tool on the agent's machine is too old, so update that machine.",
+  other: "A check failed on the agent's machine, so look in its dispatch log.",
+  private_link: "The task has a link that its bead must not show, so remove the link.",
+  private_note: "The task is now in or under a private note, so move it back.",
+  store_unavailable: "The bead store could not be read or written, and the agent's machine tries again by itself.",
+  store_unknown: "The agent's machine cannot tell who can read the bead store, so fix the store's settings there.",
+  task_unavailable: "The task is gone or its block ID is not unique, so restore the task or its ID.",
+});
+const AGENT_CHANGES_REASON_MISSING = "The agent note does not say why, so look in the dispatch log on the agent's machine.";
+const AGENT_CHANGES_REASON_UNKNOWN = "This version of Bob Ledger Tools does not know why, so sync the plugins.";
+const AGENT_CHANGES_REDO = "Request changes to start a new run that reads the task again.";
+const AGENT_CHANGES_BLOCK_CHANGED = "Agent settings changed · applies to the next run";
+
+function agentChangesReasonKnown(reason) {
+  return Object.prototype.hasOwnProperty.call(AGENT_CHANGES_REASONS, reason);
+}
+
+// The sparse `task_*` keys, or null for a note that has none of them.
+function agentTaskChangesFromFrontmatter(frontmatter) {
+  try {
+    const changes = {
+      state: agentChipString(frontmatter.task_changes_state).toLowerCase(),
+      sent: agentChipCount(frontmatter.task_changes_sent) || 0,
+      at: agentChipString(frontmatter.task_changes_at),
+      readAt: agentChipString(frontmatter.task_changes_read_at),
+      missed: agentChipCount(frontmatter.task_changes_missed) || 0,
+      reason: agentChipString(frontmatter.task_changes_reason),
+      blockChanged: frontmatter.task_block_changed === true,
+    };
+    return changes.state || changes.sent || changes.blockChanged ? Object.freeze(changes) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// What the chip has to say: `sent` (on the bead, not read yet) or `blocked`
+// (could not go there) while the run is unfinished, `missed` once it returned,
+// or "" for the plain chip.
+function agentTaskChangesKind(facts) {
+  try {
+    const changes = facts && facts.taskChanges;
+    if (!changes) return "";
+    if (changes.state === "sent") return AGENT_UNFINISHED_STATES.includes(facts.state) ? "sent" : "";
+    if (changes.reason && !agentChangesReasonKnown(changes.reason)) return "";
+    if (changes.state === "blocked") return AGENT_UNFINISHED_STATES.includes(facts.state) ? "blocked" : "";
+    return changes.state === "missed" && AGENT_CHANGES_MISSED_STATES.includes(facts.state) ? "missed" : "";
+  } catch (error) {
+    return "";
+  }
+}
+
+// The pencil that ends an unfinished run's chip, or null. `words` is what it
+// takes from the chip's word limit; the pencil is a shape, not a word.
+function agentTaskChangesMark(kind) {
+  if (kind === "sent") return Object.freeze({ kind, text: AGENT_CHANGES_PENCIL, words: 0 });
+  if (kind !== "blocked") return null;
+  return Object.freeze({
+    kind,
+    text: AGENT_CHANGES_PENCIL + " " + AGENT_CHANGES_BLOCKED_WORDS,
+    words: AGENT_CHANGES_BLOCKED_WORDS.split(" ").length,
+  });
+}
+
+function agentTaskChangesMissedText(facts) {
+  const { missed } = facts.taskChanges;
+  return missed > 0 ? agentCardPlural(missed, "change", "changes") + " missed" : "changes missed";
+}
+
+// The chip's tooltip and accessible name say the same in words.
+function agentTaskChangesTooltip(facts, kind) {
+  if (kind === "sent") return "task changed, the agent has not read it yet";
+  if (kind === "blocked") return "task changed, the change was not sent to the agent";
+  return kind === "missed" ? agentTaskChangesMissedText(facts) + " by this run" : "";
+}
+
+function agentTaskChangesMarkEl(doc, mark) {
+  const el = doc.createElement("span");
+  el.setAttribute("class", AGENT_CHANGES_CLASS);
+  el.setAttribute(AGENT_CHANGES_ATTR, mark.kind);
+  el.textContent = mark.text;
+  return el;
+}
+
+// An instant as the reader's own clock, because the dispatch host writes UTC:
+// `10:19` on the same day as `reference`, else `2026-12-13 10:19`.
+function agentTaskChangesClock(instant, reference) {
+  try {
+    const at = new Date(Date.parse(agentChipString(instant)));
+    if (!Number.isFinite(at.getTime())) return "";
+    const pad = (value) => String(value).padStart(2, "0");
+    const day = (date) => date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+    const clock = pad(at.getHours()) + ":" + pad(at.getMinutes());
+    return day(at) === day(new Date(reference)) ? clock : day(at) + " " + clock;
+  } catch (error) {
+    return "";
+  }
+}
+
+// The Agent Card's `Task changes` row, or null when there is nothing to tell:
+// one line of facts, then a plain sentence for each thing Bryan can act on.
+function agentTaskChangesRow(facts, now) {
+  try {
+    const changes = facts && !facts.damaged && !facts.unindexed ? facts.taskChanges : null;
+    if (!changes) return null;
+    const { state, reason } = changes;
+    const kind = AGENT_CHANGES_STATES.includes(state) ? state : "";
+    const parts = [];
+    if (changes.sent > 0) parts.push(String(changes.sent) + " sent");
+    const last = agentTaskChangesClock(changes.at, now);
+    if (last) parts.push("last " + last);
+    if (kind === "sent") parts.push("not read yet");
+    if (kind === "read") {
+      parts.push(["read", agentTaskChangesClock(changes.readAt, last ? Date.parse(changes.at) : now)].filter(Boolean).join(" "));
+    }
+    if (kind === "blocked") parts.push(changes.sent > 0 ? "newest change not sent" : "not sent");
+    if (kind === "missed") parts.push(changes.missed > 0 ? String(changes.missed) + " missed" : "some missed");
+    const notes = [];
+    if (kind === "blocked" || kind === "missed") {
+      if (agentChangesReasonKnown(reason)) notes.push(AGENT_CHANGES_REASONS[reason]);
+      else if (reason) notes.push(AGENT_CHANGES_REASON_UNKNOWN);
+      else if (kind === "blocked") notes.push(AGENT_CHANGES_REASON_MISSING);
+    }
+    if (kind === "missed" && AGENT_CHANGES_MISSED_STATES.includes(facts.state)) notes.push(AGENT_CHANGES_REDO);
+    if (changes.blockChanged) notes.push(AGENT_CHANGES_BLOCK_CHANGED);
+    if (!parts.length && !notes.length) return null;
+    return Object.freeze({ kind, label: "Task changes", text: parts.join(" · "), notes: Object.freeze(notes) });
+  } catch (error) {
+    return null;
+  }
+}
+
+// The row's DOM. Its facts come from the host's records, so it wears the same
+// solid box as Host-attested.
+function agentTaskChangesSection(doc, row) {
+  const section = agentCardEl(doc, "section", "bob-agent-card-facts-group bob-agent-card-attested bob-agent-card-changes");
+  section.setAttribute(AGENT_CARD_SOURCE_ATTR, "host");
+  section.setAttribute(AGENT_CHANGES_ATTR, row.kind || "none");
+  section.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts-label", row.label));
+  const body = section.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts-text"));
+  if (row.text) body.appendChild(agentCardEl(doc, "div", "bob-agent-card-changes-text", row.text));
+  for (const note of row.notes) body.appendChild(agentCardEl(doc, "div", "bob-agent-card-changes-note", note));
+  return section;
 }
 // ---- src/142q-gmail-task-wires.js ----
 // --- Gmail task wires: which mail notes a task row belongs to --------------
@@ -218807,7 +219027,10 @@ function agentsDashRowFor(delegation, now) {
     } catch (_error) {
       seen = "";
     }
-    const pillText = agentsDashRowLabel(state, chip ? chip.text : "", chip && chip.machine ? chip.machine.name : "");
+    // A change to the task is news that the short labels leave out.
+    const pillText = chip && chip.changes
+      ? chip.text
+      : agentsDashRowLabel(state, chip ? chip.text : "", chip && chip.machine ? chip.machine.name : "");
     const pillTone = chip ? String(chip.tone || "neutral") : "neutral";
     const progress = state === "running" && !(chip && chip.tone === "checking")
       ? String(facts.progress || "")
@@ -315048,6 +315271,13 @@ try {
       agentStopStatus,
       agentStopEntry,
       agentNoteFactsFromFrontmatter,
+      AGENT_CHANGES_CLASS,
+      AGENT_CHANGES_ATTR,
+      AGENT_CHANGES_REASONS,
+      agentTaskChangesFromFrontmatter,
+      agentTaskChangesKind,
+      agentTaskChangesRow,
+      agentTaskChangesClock,
       TASK_LINK_AGENT_MARK_PIPS,
       taskLinkAgentMarkPip,
       taskLinkAgentMarkRank,

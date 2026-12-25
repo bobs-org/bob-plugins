@@ -397,11 +397,11 @@ test("connected paints renew liveness; detached editors do not (TL5)", () => {
   assert.equal(env.plugin.taskLinkAgentMarksLiveAt, 1);
 });
 
-test("TL4: the first minute tick past three minutes switches dot to dashed", () => {
+test("TL4: the first minute tick past 25 minutes switches dot to dashed", () => {
   let clock = new Date("2026-12-21T18:00:00Z");
   const env = baseEnv({
     agentFront: {
-      ...AGENT_FRONT, origin: "dispatch", observed_at: "2026-12-21T17:57:30Z",
+      ...AGENT_FRONT, origin: "dispatch", observed_at: "2026-12-21T17:35:30Z",
     },
   });
   env.plugin.agentChipsNow = () => clock;
@@ -412,7 +412,7 @@ test("TL4: the first minute tick past three minutes switches dot to dashed", () 
   assert.equal(marksOf(env, view)[0].widget.model.pip, "dashed");
 });
 
-test("TL7: restore after four minutes repaints dashed without tick eligibility", () => {
+test("TL7: restore after 26 minutes repaints dashed without tick eligibility", () => {
   let clock = new Date("2026-12-21T18:00:00Z");
   const env = baseEnv({
     agentFront: {
@@ -422,7 +422,7 @@ test("TL7: restore after four minutes repaints dashed without tick eligibility",
   env.plugin.agentChipsNow = () => clock;
   const view = makeView("See [[bob#^fix]] now", SOURCE);
   assert.equal(marksOf(env, view)[0].widget.model.pip, "dot");
-  clock = new Date("2026-12-21T18:04:00Z");
+  clock = new Date("2026-12-21T18:26:00Z");
   assert.equal(env.plugin.minuteTick.options.eligible(), false);
   const refreshes = [];
   const original = env.plugin.scheduleTaskLinkAgentMarksRefresh.bind(env.plugin);

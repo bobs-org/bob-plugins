@@ -117,8 +117,8 @@ test("TP1–TP12: tone mapping, status choice, and accessible tooltip", () => {
     origin: "dispatch", observed_at: "2026-12-21T17:59:00Z",
   }).tooltip.split("\n")[0], "bob-cli-k3 · Running for 12m · seen 1m ago"); // TP2
   assert.equal(model("bob-cli-k3", "running", {
-    origin: "dispatch", observed_at: "2026-12-21T17:56:00Z",
-  }).tooltip.split("\n")[0], "bob-cli-k3 · Checking · last seen running 4m ago"); // TP3
+    origin: "dispatch", observed_at: "2026-12-21T17:34:00Z",
+  }).tooltip.split("\n")[0], "bob-cli-k3 · Checking · last seen running 26m ago"); // TP3
   for (const state of ["claimed", "queued"]) assert.match(model("bob-cli-k3", state).tooltip, /Queued/u); // TP4
   assert.match(model("bob-cli-k3", "held", { reason: "waiting for budget" }).tooltip, /Held · waiting for budget/u); // TP5
   assert.equal(model("bob-cli-k3", "needs_you").pip, "ask"); // TP6

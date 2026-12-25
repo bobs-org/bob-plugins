@@ -240,7 +240,7 @@ test("AC5a: a dispatch chip names its assigned machine right after the state wor
     [on("running", running), "● Running on apollo · 12m"],
     [on("running"), "● Running on apollo · 12m"],
     [on("running", { ...running, progress: "Epic · 2/5" }), "● apollo · Epic · 2/5"],
-    [on("running", { observed_at: OBSERVED(4) }), "◌ Checking apollo · seen 4m ago"],
+    [on("running", { observed_at: OBSERVED(26) }), "◌ Checking apollo · seen 26m ago"],
     [on("running", { observed_at: "later" }), "◌ Checking apollo"],
     [on("needs_you"), "? Needs you · apollo"],
     [on("review"), "✓ Review · apollo"],
@@ -258,7 +258,7 @@ test("AC5a: a dispatch chip names its assigned machine right after the state wor
     assert.ok(h.agentChipWordCount(text) <= h.AGENT_CHIP_MAX_WORDS, text);
   }
   assert.equal(on("running", running).tooltip, "sase-1yx.9 · Running on apollo for 12m · seen 1m ago");
-  assert.equal(on("running", { observed_at: OBSERVED(4) }).tooltip, "sase-1yx.9 · Checking apollo · last seen running 4m ago");
+  assert.equal(on("running", { observed_at: OBSERVED(26) }).tooltip, "sase-1yx.9 · Checking apollo · last seen running 26m ago");
 });
 
 test("AC5b: dispatch_host names a dispatched run's machine, host never does, and no list means no name", () => {
@@ -530,7 +530,7 @@ test("AC37: agentStops lists each unfinished dispatch run once, with what it doe
   const run = (name, state, extra = {}) => ({ ...DISPATCH, agent: name, bead: name, run: `run-${name}`, state, ...extra });
   const plugin = pluginWith({
     "agents/2026/a.md": run("a", "running"),
-    "agents/2026/b.md": run("b", "running", { observed_at: OBSERVED(9) }),
+    "agents/2026/b.md": run("b", "running", { observed_at: OBSERVED(29) }),
     "agents/2026/c.md": run("c", "needs_you"),
     "agents/2026/d.md": run("d", "failed"),
     "agents/2026/e.md": { ...RUNNING, agent: "e" },
@@ -547,7 +547,7 @@ test("AC37: agentStops lists each unfinished dispatch run once, with what it doe
     null,
   ]);
   assert.deepEqual(stops.map((stop) => [stop.name, stop.status]), [
-    ["a", "running 12m"], ["b", "checking · seen 9m ago"], ["c", "needs you"],
+    ["a", "running 12m"], ["b", "checking · seen 29m ago"], ["c", "needs you"],
   ]);
   assert.deepEqual(api.forTasks(null), []);
   plugin.app = null;
@@ -557,7 +557,7 @@ test("AC37: agentStops lists each unfinished dispatch run once, with what it doe
     h.agentFactsWithMachine(factsFor(run("a", state, { dispatch_host: "apollo", ...extra })), MACHINES), NOW,
   );
   assert.equal(on("running"), "running on apollo · 12m");
-  assert.equal(on("running", { observed_at: OBSERVED(9) }), "checking apollo · seen 9m ago");
+  assert.equal(on("running", { observed_at: OBSERVED(29) }), "checking apollo · seen 29m ago");
   assert.equal(on("queued"), "queued for apollo");
   assert.equal(on("held"), "held · apollo");
 });
@@ -1061,14 +1061,14 @@ test("AC29: chip text stays within six words; the tooltip keeps the whole reason
       assert.ok(model.tooltip.includes(reason), `${state} tooltip keeps the reason`);
     }
   }
-  for (const minutes of [4, 125, 27 * 60 + 30]) {
+  for (const minutes of [26, 125, 27 * 60 + 30]) {
     const model = modelFor({ ...DISPATCH, state: "running", observed_at: OBSERVED(minutes) });
     assert.ok(h.agentChipWordCount(model.text) <= h.AGENT_CHIP_MAX_WORDS, model.text);
   }
   assert.equal(h.agentChipWordCount("◌ Checking · seen 2h 5m ago"), 5);
 });
 
-test("AC30: a running note with observed_at shows Running for 3 minutes, then Checking", () => {
+test("AC30: a running note with observed_at shows Running for 25 minutes, then Checking", () => {
   const running = (minutesAgo) => modelFor({ ...DISPATCH, state: "running", observed_at: OBSERVED(minutesAgo) });
   const fresh = running(1);
   assert.equal(fresh.text, "● Running · 12m");
@@ -1076,14 +1076,15 @@ test("AC30: a running note with observed_at shows Running for 3 minutes, then Ch
   assert.equal(fresh.checking, false);
   assert.equal(fresh.tooltip, "sase-1yx.9 · Running for 12m · seen 1m ago");
   assert.equal(running(0).text, "● Running · 12m");
-  assert.equal(running(3).text, "● Running · 12m", "exactly 3 minutes is still within the window");
-  const stale = running(4);
-  assert.equal(stale.text, "◌ Checking · seen 4m ago");
+  assert.equal(running(10).text, "● Running · 12m", "a heartbeat every 10 minutes keeps it Running");
+  assert.equal(running(25).text, "● Running · 12m", "exactly 25 minutes is still within the window");
+  const stale = running(26);
+  assert.equal(stale.text, "◌ Checking · seen 26m ago");
   assert.equal(stale.tone, "checking");
   assert.equal(stale.checking, true);
   assert.equal(stale.state, "running", "the note state stays running so the minute tick keeps it current");
-  assert.equal(stale.tooltip, "sase-1yx.9 · Checking · last seen running 4m ago");
-  assert.equal(running(3.05).text, "◌ Checking · seen 3m ago");
+  assert.equal(stale.tooltip, "sase-1yx.9 · Checking · last seen running 26m ago");
+  assert.equal(running(25.05).text, "◌ Checking · seen 25m ago");
   assert.equal(running(125).text, "◌ Checking · seen 2h 5m ago");
   assert.equal(running(-2).text, "● Running · 12m", "small clock skew reads as just seen");
   const future = modelFor({ ...DISPATCH, state: "running", observed_at: OBSERVED(-30) });
@@ -1097,14 +1098,14 @@ test("AC30: a running note with observed_at shows Running for 3 minutes, then Ch
     "no usable state_since keeps the word, never a wrong time",
   );
   assert.equal(modelFor({ ...DISPATCH, state: "running" }).text, "● 12m", "no observed_at renders as today");
-  assert.equal(modelFor({ ...DISPATCH, state: "held", observed_at: OBSERVED(9) }).text, "◌ Held", "observed_at only matters while running");
-  assert.equal(h.AGENT_CHIP_CHECKING_AFTER_MS, 3 * 60 * 1000);
+  assert.equal(modelFor({ ...DISPATCH, state: "held", observed_at: OBSERVED(29) }).text, "◌ Held", "observed_at only matters while running");
+  assert.equal(h.AGENT_CHIP_CHECKING_AFTER_MS, 25 * 60 * 1000);
 
   // Live Preview: a Checking chip keeps the minute tick eligible, so it
   // flips from Running and its "seen" time advances without a note edit.
-  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": { ...DISPATCH, state: "running", observed_at: OBSERVED(9) } });
+  const plugin = pluginWith({ "agents/2026/bob-cli-k3.md": { ...DISPATCH, state: "running", observed_at: OBSERVED(29) } });
   const decorations = plugin.buildAgentChipDecorations(makeView(TASK));
-  assert.equal(decorations.adds[1].value.widget.model.text, "◌ Checking · seen 9m ago");
+  assert.equal(decorations.adds[1].value.widget.model.text, "◌ Checking · seen 29m ago");
   assert.ok(plugin.agentChipsLiveAt > 0);
   const host = h.buildAgentChipElement({ createElement: fakeEl }, stale);
   assert.equal(host.getAttribute("data-bob-agent-state"), "running");
@@ -1223,15 +1224,15 @@ test("AC32: live dispatch progress overrides fresh Running text within the word 
   const stale = modelFor({
     ...DISPATCH,
     state: "running",
-    observed_at: OBSERVED(5),
+    observed_at: OBSERVED(35),
     progress: "Epic · 2/5",
   });
-  assert.equal(stale.text, "◌ Checking · seen 5m ago");
+  assert.equal(stale.text, "◌ Checking · seen 35m ago");
   assert.equal(stale.tone, "checking");
   assert.equal(stale.checking, true);
   assert.ok(stale.tooltip.includes("running for 12m"));
   assert.ok(stale.tooltip.includes("Epic · 2/5"));
-  assert.ok(stale.tooltip.includes("last seen running 5m ago"));
+  assert.ok(stale.tooltip.includes("last seen running 35m ago"));
 
   const unreadable = modelFor({
     ...DISPATCH,

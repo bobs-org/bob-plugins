@@ -241,7 +241,7 @@ function freePort() {
 }
 
 function buildFixture(vaultDir) {
-  const seenAt = new Date(Date.now() - 4 * 60 * 1000).toISOString();
+  const seenAt = new Date(Date.now() - 26 * 60 * 1000).toISOString();
   const files = {
     "areas/work.md": AREA_NOTE,
     "prose.md": PROSE_NOTE,

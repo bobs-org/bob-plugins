@@ -222,7 +222,7 @@ test("DASH3: closed tasks and resolved-terminal notes are omitted", () => {
 
 test("DASH4: Epic k/n, stale Checking, Review thin, and gh_* suppression", () => {
   const fresh = NOW.getTime() - 60 * 1000;
-  const stale = NOW.getTime() - 10 * 60 * 1000;
+  const stale = NOW.getTime() - 26 * 60 * 1000;
   const epic = h.agentsDashModelFromEntries([
     entry("epic-1", fm({
       agent: "epic-1", state: "running", bead: "b-e", request: "r-e",
@@ -245,6 +245,15 @@ test("DASH4: Epic k/n, stale Checking, Review thin, and gh_* suppression", () =>
   ], NOW);
   assert.equal(thin.sections[0].id, "review");
   assert.equal(thin.sections[0].rows[0].pillText, "✓ Review · thin");
+});
+
+test("DASH4b: a task changed during the run shows in the row", () => {
+  const pill = (extra) => h.agentsDashModelFromEntries([entry("c-1", fm({ ...extra }))], NOW).sections[0].rows[0];
+  assert.match(pill({ state: "running", task_changes_state: "blocked", task_changes_reason: "private_note" }).pillText, /✎ not sent$/);
+  const missed = pill({ state: "review_thin", task_changes_state: "missed", task_changes_missed: 2 });
+  assert.equal(missed.pillText, "✓ Review · 2 changes missed");
+  assert.equal(missed.pillTone, "thin");
+  assert.equal(pill({ state: "review_thin", task_changes_state: "read" }).pillText, "✓ Review · thin");
 });
 
 test("DASH4a: rows name the assigned machine", () => {
@@ -402,7 +411,7 @@ test("DASH10: same-state progress and stale transitions change the render key", 
   ], NOW);
   const stale = h.agentsDashModelFromEntries([
     entry("run-1", fm({ progress: "Epic · 2/2", observed_at: NOW.toISOString() })),
-  ], new Date(NOW.getTime() + 10 * 60 * 1000));
+  ], new Date(NOW.getTime() + 26 * 60 * 1000));
   const proto = h.BobLedgerToolsAgentsDashMixin.prototype;
   assert.notEqual(proto.agentsDashRenderKey(first), proto.agentsDashRenderKey(advanced));
   assert.notEqual(proto.agentsDashRenderKey(advanced), proto.agentsDashRenderKey(stale));

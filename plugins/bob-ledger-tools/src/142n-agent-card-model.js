@@ -294,6 +294,7 @@ function agentCardModel(facts, context) {
       dispatchHost: readable ? agentChipString(facts.dispatchHost) : "",
       pill: Object.freeze({
         ...(chip && chip.machine ? { machine: chip.machine, textParts: chip.textParts } : {}),
+        ...(chip && chip.mark ? { mark: chip.mark } : {}),
         text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
         tone: chip ? chip.tone : "neutral",
         state: chip ? chip.state : "",
@@ -316,6 +317,7 @@ function agentCardModel(facts, context) {
         : visibility ? "→ Checking project" : "→ Checking visibility",
       feedbackReady: Boolean(project && visibility),
       outcome: Object.freeze({ source: "agent", text: outcome, checkIt }),
+      changes: agentTaskChangesRow(facts, now),
       host: agentCardHostFacts(facts),
       agent: agentCardAgentFacts(facts),
       actions: Object.freeze(actions),
@@ -447,8 +449,8 @@ function agentCardFactsSection(doc, facts, className) {
 }
 
 // The card's DOM, top to bottom: name and pill, status, task, context,
-// outcome and Check it, Host-attested apart from Agent says, actions, and a
-// collapsed History. Listener-free: the modal delegates clicks and keys.
+// outcome and Check it, Task changes when there were any, Host-attested apart
+// from Agent says, actions, and a collapsed History. Listener-free: the modal delegates clicks and keys.
 function buildAgentCardElement(doc, model) {
   try {
     if (!doc || typeof doc.createElement !== "function" || !model) return null;
@@ -477,6 +479,7 @@ function buildAgentCardElement(doc, model) {
       }
     }
     const facts = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts"));
+    if (model.changes) facts.appendChild(agentTaskChangesSection(doc, model.changes));
     facts.appendChild(agentCardFactsSection(doc, model.host, "bob-agent-card-attested"));
     facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));

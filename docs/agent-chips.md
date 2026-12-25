@@ -36,15 +36,15 @@ dispatch key is unknown, never a damaged note.
 `declined`, and `dropped`: `✕ Failed · launch failed`, `⊘ Declined · out of
 scope`, `⊘ Dropped · task closed`. Without one, `failed` and `declined` keep
 `✕ failed` and `⊘ declined`. Chip text holds at most six words, not counting
-the shape or the `·`; a longer reason ends in `…`. The tooltip and the
+the shape, the `✎`, or the `·`; a longer reason ends in `…`. The tooltip and the
 `aria-label` always carry the whole reason, for every state (`Needs you ·
 launch`, for one).
 
 **Checking and progress.** A `running` note that carries `observed_at`, the
 instant a host last saw the run alive, reads `● Running · 12m` while that
-sighting is at most 3 minutes old, or `● <progress>` (capped cleanly at six
+sighting is at most 25 minutes old, or `● <progress>` (capped cleanly at six
 words) when sparse `progress` is present; the tooltip keeps the elapsed duration
-and the full `progress`. After 3 minutes it reads `◌ Checking · seen 4m ago`,
+and the full `progress`. After that it reads `◌ Checking · seen 26m ago`,
 dashed (keeping elapsed time and `progress` in the tooltip), until the next
 sighting lands. An unreadable or far-future `observed_at` reads `◌ Checking`
 with no time. A `running` note without `observed_at` (every manual bind) shows
@@ -57,7 +57,7 @@ names its run's machine, in that machine's color, right after the state word:
 | --- | --- |
 | `claimed`, `queued` | `◌ Queued for apollo` |
 | `running` | `● Running on apollo · 12m`, or `● apollo · <progress>` |
-| `running`, not seen for 3 minutes | `◌ Checking apollo · seen 4m ago` |
+| `running`, not seen for 25 minutes | `◌ Checking apollo · seen 26m ago` |
 | `review` | `✓ Review · apollo · <n>`; `✓ Review · apollo` with no count |
 | `review_thin` | `✓ Review · apollo · no evidence` |
 | `held`, `failed`, `declined`, `dropped` | `✕ Failed · apollo · <reason>` |
@@ -100,6 +100,10 @@ names the agent, the state, any reason, the evidence count, and the return
 summary. Forced colors draw the chip in system colors, with Checking still
 dashed, and chips never animate or pulse, whatever the motion setting. **Toggle agent
 chips** hides the chips, the robot glyph, and the task-link agent marks for the session.
+
+**Task changes.** `● Running · 12m ✎` means that the agent has not read your last change
+yet, `✎ not sent` that the change could not reach it, and `✓ Review · 1 change missed`
+that it came too late ([Changing a task while its agent works](agent-task-changes.md)).
 
 ## Task link agent marks {#task-link-agent-marks}
 
@@ -187,12 +191,12 @@ state model.
 
 | Agent state | Chip tone | Pip (`data-bob-agent-pip`) | Reads as | Quiet tint |
 | --- | --- | --- | --- | --- |
-| `running` without `observed_at`, or sighted within 3 minutes | `live` | `dot` | Working | robot ink |
-| `running` sighted over 3 minutes ago, unreadable, or far in the future | `checking` | `dashed` | Checking | robot ink |
+| `running` without `observed_at`, or sighted within 25 minutes | `live` | `dot` | Working | robot ink |
+| `running` sighted over 25 minutes ago, unreadable, or far in the future | `checking` | `dashed` | Checking | robot ink |
 | `claimed`, `queued`, `held` | `pending` | `ring` | Queued or held | robot ink |
 | `needs_you` | `asks` | `ask` | Needs you | accent robot, pip, and capsule |
 | `review` | `review` | `check` | Ready to review | robot ink |
-| `review_thin` | `thin` | `check` | Review · no evidence | warning pip |
+| `review_thin`, or a review that missed a change | `thin` | `check` | Review · no evidence | warning pip |
 | `failed` | `failed` | `cross` | Failed | error pip |
 | `accepted`, `dropped`, `declined`, `unknown`, neutral | `settled` or neutral | none | no robot | — |
 | `requested`: no active agent | `requested` | none | Armed for dispatch | only the machine tag |
@@ -386,7 +390,7 @@ part of the input. No machines are configured, except in TM, where `athena` (the
 | --- | --- | --- | --- | --- |
 | TP1 | running, manual, `state_since` 12m ago | `dot` | `live` | `agent-example · running for 12m\nClick to open the Agent Card` |
 | TP2 | running, dispatch, `observed_at` 1m ago | `dot` | `live` | line 1: `agent-example · Running for 12m · seen 1m ago` |
-| TP3 | running, dispatch, `observed_at` 4m ago | `dashed` | `checking` | line 1: `agent-example · Checking · last seen running 4m ago` |
+| TP3 | running, dispatch, `observed_at` 26m ago | `dashed` | `checking` | line 1: `agent-example · Checking · last seen running 26m ago` |
 | TP4 | `claimed`, `queued` | `ring` | `pending` | contains `Queued` |
 | TP5 | `held`, reason `waiting for budget` | `ring` | `pending` | contains `Held · waiting for budget` |
 | TP6 | `needs_you` | `ask` | `asks` | contains `Needs you` |
@@ -431,10 +435,10 @@ part of the input. No machines are configured, except in TM, where `athena` (the
 | TL1 | the agent note's `state` goes from running to needs_you | the mark repaints to `ask` within about 1 s in Live Preview and Reading view; detached Reading sections update quietly |
 | TL2 | `bob agents bind` writes a first agent link on the target line | the mark appears |
 | TL3 | the target task closes | the mark disappears; the link stays |
-| TL4 | a dispatch note's `observed_at` crosses 3 minutes with no new sighting | `dot` becomes `dashed` on the next minute tick |
+| TL4 | a dispatch note's `observed_at` crosses 25 minutes with no new sighting | `dot` becomes `dashed` on the next minute tick |
 | TL5 | no connected `live` or `checking` mark painted in the last 2 minutes | no interval repaint for these marks |
 | TL6 | switching between visible pip states | the robot box's width and the line height are unchanged |
-| TL7 | hide or detach a fresh dispatch mark, return after 4 minutes without a sighting | `dashed` on return without an edit |
+| TL7 | hide or detach a fresh dispatch mark, return after 26 minutes without a sighting | `dashed` on return without an edit |
 | TL8 | rebind the task to another run with the same visible state | activation opens only the current run |
 | TL9 | an unsaved edit in another pane changes only the target's machine | the tag changes; no TODO pill repaints |
 | TL10 | a requested task is claimed, runs, then is accepted | tag alone, robot and tag, then no mark |
@@ -461,13 +465,15 @@ The card reads top to bottom:
    <host>`. Missing values are omitted.
 3. The outcome, the agent's one-line `summary` (at most 160 characters), and
    one **Check it** line from `verify` (at most 240).
-4. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
+4. **Task changes**, only when [you changed the task during the
+   run](agent-task-changes.md#card): `2 sent · last 10:19 · read 10:21`, then what to do.
+5. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
    `host_artifacts`, immutable `report_artifact` (`report file:explicit:…` as
    inert plain text, never a link), and, on a dispatch note, `ended_at`.
    **Agent says**, the agent's `outcome` and evidence count, sits apart in a
    dashed box. The two never mix: an agent that writes "completed" in its
    summary still shows only as its own words.
-5. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
+6. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
    Ctrl+[) closes the card. Dispatch actions are off by default; set
    `agent_card.actions: true` in `~/.config/bob/config.yml` to enable them.
    **Accept & close** (`↵`) settles Review runs, and
@@ -483,7 +489,7 @@ The card reads top to bottom:
    The notice then says so: "Accepted. The email task is still open." Accepting an
    ordinary task closes the tasks embedded under it too. If one of those is an
    email task, nothing changes and the notice asks you to close that one first.
-6. **History** (`h`), collapsed: the managed region's timeline, oldest
+7. **History** (`h`), collapsed: the managed region's timeline, oldest
    first, up to the newest 30 events.
 
 The card reads the metadata cache plus one `vault.cachedRead` per open, for

@@ -91,6 +91,7 @@
   "142oa-agent-plan-model.js",
   "142p-agent-machines.js",
   "142r-agent-stops.js",
+  "142s-agent-task-changes.js",
   "142q-gmail-task-wires.js",
   "142d-block-marks-render.js",
   "142e-block-marks-runtime.js",

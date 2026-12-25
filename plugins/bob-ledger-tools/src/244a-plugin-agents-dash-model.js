@@ -367,7 +367,10 @@ function agentsDashRowFor(delegation, now) {
     } catch (_error) {
       seen = "";
     }
-    const pillText = agentsDashRowLabel(state, chip ? chip.text : "", chip && chip.machine ? chip.machine.name : "");
+    // A change to the task is news that the short labels leave out.
+    const pillText = chip && chip.changes
+      ? chip.text
+      : agentsDashRowLabel(state, chip ? chip.text : "", chip && chip.machine ? chip.machine.name : "");
     const pillTone = chip ? String(chip.tone || "neutral") : "neutral";
     const progress = state === "running" && !(chip && chip.tone === "checking")
       ? String(facts.progress || "")

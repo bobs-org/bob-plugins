@@ -11161,7 +11161,7 @@ body:not(.bob-agent-chips) .bob-task-link-agent {
    after each `[[agents/<YYYY>/<stem>|🤖 …]]` link, read from the agent note's
    frontmatter, and a monochrome stroke robot standing in for the alias's
    `🤖`. Identity is the chip's shape plus its state word; tone only tints
-   (amber marks a review without evidence). Gated by `body.bob-agent-chips`.
+   (amber marks a review without evidence, or one that missed a change). Gated by `body.bob-agent-chips`.
    Chips and the glyph never animate. */
 body.bob-agent-chips {
   --bob-agent-chip-ink: color-mix(in srgb, var(--text-muted) 70%, var(--text-normal));
@@ -11204,7 +11204,7 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="neutral"] {
 
 /* Dispatch states (only the dispatch loop writes them, so a manual bind's
    chip never changes): Queued and Held wait in an outline, Needs you asks in
-   the accent tint, and Checking (a run no host has confirmed for 3 minutes)
+   the accent tint, and Checking (a run no host has confirmed for 25 minutes)
    is dashed. Each keeps its shape and word; none of them pulses. */
 body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="pending"] {
   background: none;
@@ -11224,6 +11224,17 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-tone="checking"] {
 
 body:not(.bob-agent-chips) .bob-agent-chip {
   display: none;
+}
+
+/* The pencil of a task changed during the run, on a chip and the Agent Card's
+   pill: muted until the agent has read the change, amber when the change could
+   not go to the bead. The `not sent` words carry the difference. */
+.bob-agent-changes {
+  color: var(--text-muted);
+}
+
+.bob-agent-changes[data-bob-agent-changes="blocked"] {
+  color: var(--text-warning);
 }
 
 /* The assigned machine's name, in its `agents.machines` hue, on a chip, the
@@ -11310,7 +11321,7 @@ body.bob-agent-chips :is(.markdown-preview-view, .markdown-rendered) .bob-agent-
     color: CanvasText;
     box-shadow: inset 0 0 0 1px CanvasText;
   }
-  body.bob-agent-chips .bob-agent-chip:is([data-bob-agent-tone="pending"], [data-bob-agent-tone="asks"]) {
+  body.bob-agent-chips .bob-agent-chip:is([data-bob-agent-tone="thin"], [data-bob-agent-tone="pending"], [data-bob-agent-tone="asks"]) {
     background: Canvas;
     color: CanvasText;
     box-shadow: inset 0 0 0 1px CanvasText;
@@ -11469,6 +11480,15 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 .bob-agent-card-claims {
   border: 1px dashed var(--background-modifier-border);
   background: none;
+}
+
+.bob-agent-card-changes:is([data-bob-agent-changes="blocked"], [data-bob-agent-changes="missed"]) .bob-agent-card-changes-text {
+  color: var(--text-warning);
+}
+
+.bob-agent-card-changes-text + .bob-agent-card-changes-note,
+.bob-agent-card-changes-note + .bob-agent-card-changes-note {
+  margin-block-start: 0.25em;
 }
 
 .bob-agent-card-facts-group[data-bob-agent-card-empty="true"] .bob-agent-card-facts-text,
@@ -12217,7 +12237,10 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
     outline: 2px solid Highlight;
   }
   .bob-agent-machine,
-  .bob-agent-machine.is-unknown {
+  .bob-agent-machine.is-unknown,
+  .bob-agent-changes,
+  .bob-agent-changes[data-bob-agent-changes="blocked"],
+  .bob-agent-card-changes[data-bob-agent-changes] .bob-agent-card-changes-text {
     color: inherit;
   }
 }

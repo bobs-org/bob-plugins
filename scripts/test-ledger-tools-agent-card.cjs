@@ -361,9 +361,9 @@ test("AC-card-1: every state builds a card whose pill uses the chip's words", ()
   assert.equal(running.pill.text, "● Running · 29m");
   assert.equal(running.status, "seen 1m ago");
   assert.equal(running.contextText, "Bob CLI · athena · 29m", "a running run counts to now");
-  const checking = cardFor({ ...DISPATCH, state: "running", ended_at: null, observed_at: "2026-12-14T19:10:00-05:00" });
-  assert.equal(checking.pill.text, "◌ Checking · seen 10m ago");
-  assert.equal(checking.status, "last seen running 10m ago");
+  const checking = cardFor({ ...DISPATCH, state: "running", ended_at: null, observed_at: "2026-12-14T18:50:00-05:00" });
+  assert.equal(checking.pill.text, "◌ Checking · seen 30m ago");
+  assert.equal(checking.status, "last seen running 30m ago");
 
   const bind = cardFor(BIND, { stem: "bob-cli-k3", lineText: BIND_LINE });
   assert.equal(bind.host.text, "No host record", "a manual bind has no host-attested facts");

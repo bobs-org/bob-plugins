@@ -6242,6 +6242,7 @@ button.bob-bracket-mode-seg[data-attention-tier="pre"] { --bob-review-attention:
 button.bob-bracket-mode-seg[data-attention-tier="gmail"] { --bob-review-attention: var(--color-red, #e93147); }
 button.bob-bracket-mode-seg[data-attention-tier="new"] { --bob-review-attention: var(--color-red, #e93147); }
 button.bob-bracket-mode-seg[data-attention-tier="projects"] { --bob-review-attention: var(--color-purple, #7852ee); }
+button.bob-bracket-mode-seg[data-attention-tier="in_review"] { --bob-review-attention: var(--color-blue, #086ddd); }
 button.bob-bracket-mode-seg[data-attention-tier="pending"] { --bob-review-attention: var(--task-status-in-progress, var(--color-yellow, #e0ac00)); }
 button.bob-bracket-mode-seg[data-attention-tier="next"] { --bob-review-attention: var(--task-status-next, var(--color-green, #08b94e)); }
 button.bob-bracket-mode-seg[data-attention-tier="recurring"] { --bob-review-attention: var(--color-pink, #d53984); }

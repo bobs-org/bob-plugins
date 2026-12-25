@@ -468,7 +468,7 @@ function buildRottenKeepPromptModel(options = {}) {
   const decayCard = options.decayCard === true;
   const previewStamp = options.stampText || formatTaskLogStamp(new Date());
   const subtitle = [cleanTaskDisplayText(options.raw || entry.originalMarkdown || entry.text || ""),
-    String(entry.tierLabel || entry.tier || rung).toUpperCase(),
+    String(reviewEntryTierLabel(entry) || entry.tier || rung).toUpperCase(),
     age === null ? "" : `${age}d`].filter(Boolean).join(" · ");
   const reason = normalizeLaneWorkSummary(options.reason);
   const allowance = decayCard

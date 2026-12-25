@@ -774,10 +774,10 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   }
 
   // Thin wrapper over the shared walk landing: cursor movement lives in
-  // `landOnWalkEntry`; this only records the review landing on success so
-  // `]s` behavior stays byte-identical.
+  // `landOnWalkEntry`; this picks the column on a REVIEW row and records the
+  // review landing on success.
   async landOnReviewQueueEntry(entry, options = {}) {
-    const landed = await this.landOnWalkEntry(entry, options);
+    const landed = await this.landOnWalkEntry(entry, reviewLandingOptions(entry, options));
     if (!landed || !landed.ok) {
       return { ok: false, stale: Boolean(landed && landed.stale) };
     }

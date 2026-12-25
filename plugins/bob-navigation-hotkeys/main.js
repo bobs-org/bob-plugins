@@ -43426,7 +43426,7 @@ function buildRottenKeepPromptModel(options = {}) {
   const decayCard = options.decayCard === true;
   const previewStamp = options.stampText || formatTaskLogStamp(new Date());
   const subtitle = [cleanTaskDisplayText(options.raw || entry.originalMarkdown || entry.text || ""),
-    String(entry.tierLabel || entry.tier || rung).toUpperCase(),
+    String(reviewEntryTierLabel(entry) || entry.tier || rung).toUpperCase(),
     age === null ? "" : `${age}d`].filter(Boolean).join(" · ");
   const reason = normalizeLaneWorkSummary(options.reason);
   const allowance = decayCard
@@ -113555,8 +113555,8 @@ function reviewIsChecklistTier(tier) {
 
 // Machine walk tier for a queue entry: v4 `tier` (plus `projects`,
 // legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers,
-// the v9 `recurring` tier, and `gmail`), else the legacy v3 `state` mapping
-// (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
+// the v9 `recurring` tier, `gmail`, and `in_review`), else the legacy v3 `state`
+// mapping (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
 // `tickler` for a v7 ledger api. Returns "". This is where the row walks;
 // `reviewEntryAnswerTier` says what its keys do.
 function reviewEntryMachineTier(entry) {
@@ -113569,6 +113569,7 @@ function reviewEntryMachineTier(entry) {
     tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
+    tier === "in_review" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -113600,13 +113601,14 @@ function reviewEntryMachineTier(entry) {
   return "";
 }
 
-// Display tier for a queue entry: v4 `tierLabel`, else the machine tier.
+// Display tier for a queue entry: v4 `tierLabel`, else the machine tier, except
+// that `in_review` reads REVIEW (`review` is a group of the agent walk).
 function reviewEntryTierLabel(entry) {
   if (entry && typeof entry.tierLabel === "string" && entry.tierLabel) {
     return entry.tierLabel;
   }
   const tier = reviewEntryMachineTier(entry);
-  return tier ? tier.toUpperCase() : "";
+  return tier === "in_review" ? "REVIEW" : tier.toUpperCase();
 }
 
 // True for v4 tiered entries (they carry per-tier ranks).
@@ -113624,6 +113626,7 @@ function reviewIsCommitmentTier(tier) {
     tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
+    tier === "in_review" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -114243,7 +114246,7 @@ function matchReviewRecurringCursor(queue, cursor) {
 
 // Remaining walk counts after excluding handled keys: `{ commitments,
 // rotten, post, pre }`. Commitments are the PRE/GMAIL/NEW/PROJECTS/
-// PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
+// REVIEW/PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
 // only when marked from a freshness namespace <=10. POST is the closing tier.
 function reviewWalkRemaining(queue, excludedKeys) {
   const excluded =
@@ -114463,6 +114466,69 @@ function reviewMailDetail(entry, todayText, nowMs = Date.now()) {
     parts.push(base === "next" ? "in NEXT" : "in WIP");
   }
   return parts.filter(Boolean).join(" · ");
+}
+// ---- src/472a-review-agent-rows.js ----
+// REVIEW review rows (`docs/freshness.md` §4 in bob-cli). REVIEW moves a due
+// PENDING task whose agent waits on Bryan, and nothing else: `baseTier` stays
+// `pending`, so its keys act as they do in PENDING (`reviewEntryAnswerTier`).
+// Ledger Tools names the waiting agent on the row: `agent` is `{ note, name,
+// group, since }`, as in `bob freshness -f json`, and `linkCh` is the UTF-16
+// column where "Open agent card" opens it, as on an agent-walk entry.
+const REVIEW_AGENT_GROUP_WORDS = Object.freeze({
+  needs_you: "needs you",
+  failed: "failed",
+  review: "to review",
+});
+
+function reviewEntryAgent(entry) {
+  const agent = entry && entry.agent;
+  return agent && typeof agent === "object" ? agent : {};
+}
+
+// Time since `since` as the agent chip prints it: `<1m`, `12m`, `2h 5m`,
+// `3d 4h`; "" when it is missing, unreadable, or over five minutes ahead.
+function reviewAgentAge(since, nowMs) {
+  const minutes = Math.floor((nowMs - Date.parse(String(since || ""))) / 60000);
+  if (!(minutes >= -5)) return "";
+  if (minutes < 60) return minutes < 1 ? "<1m" : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const [whole, rest] = hours < 24
+    ? [`${hours}h`, minutes % 60 ? `${minutes % 60}m` : ""]
+    : [`${Math.floor(hours / 24)}d`, hours % 24 ? `${hours % 24}h` : ""];
+  return rest ? `${whole} ${rest}` : whole;
+}
+
+// Landing detail for a REVIEW row: `bob-cli-16i · to review · 9h`, or "" for a
+// row that names no agent. Used only when Ledger Tools' `reviewEntryView` is
+// missing or fails.
+function reviewAgentDetail(entry, nowMs = Date.now()) {
+  const agent = reviewEntryAgent(entry);
+  const name = agentWalkNoticeTrim(agent.name);
+  if (!name) return "";
+  return [name, REVIEW_AGENT_GROUP_WORDS[agent.group], reviewAgentAge(agent.since, nowMs)]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// Landing options for one review row. A REVIEW row lands where `]a` would, so
+// "Open agent card" opens the agent that put it there. Unlike `]a`, it still
+// lands when that link is gone, at column 0: the task itself is still due.
+function reviewLandingOptions(entry, options) {
+  if (reviewEntryMachineTier(entry) !== "in_review") return options;
+  const link = {
+    originalMarkdown: entry.originalMarkdown,
+    linkCh: entry.linkCh,
+    linkPath: String(reviewEntryAgent(entry).note || "").replace(/\.md$/, ""),
+  };
+  return {
+    ...options,
+    resolveLine: (content) => {
+      const at = resolveReviewQueueLine(content, entry);
+      if (!at.ok) return at;
+      const line = splitMarkdownContent(content).lines[at.line];
+      return { ok: true, line: at.line, ch: Math.max(0, agentWalkLinkColumn(line, link)) };
+    },
+  };
 }
 // ---- src/473-window-hint-view.js ----
 // Pure painter for the Ctrl+W window-prefix hint. Renders only from the view
@@ -116643,7 +116709,7 @@ function resolveReviewQueueLine(content, entry) {
 // NEW has no detail; PROJECTS names the empty-project confirmation;
 // PENDING/NEXT name the confirmation age; TICKLER names the return
 // date; ROTTEN names the overdue age and interval (or `due today`);
-// GMAIL names the reason and the sender.
+// GMAIL names the reason and the sender; REVIEW names the waiting agent.
 // Lane tiers add a second line with the keep/release/today actions.
 // Legacy v3 entries keep today's state text.
 function formatReviewJumpNoticeFromView(entry, rank, total, options = {}) {
@@ -116717,6 +116783,8 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     let detail = "";
     if (tier === "gmail") {
       detail = reviewMailDetail(entry, todayText);
+    } else if (tier === "in_review") {
+      detail = reviewAgentDetail(entry) || reviewLaneConfirmedDetail(entry, todayText);
     } else if ((tier === "projects" || tier === "references") && trackers) {
       const fresh =
         entry && typeof entry.fresh === "string" && entry.fresh
@@ -117422,6 +117490,7 @@ const REVIEW_GROUP_TIER_ORDER = Object.freeze([
   "gmail",
   "new",
   "projects",
+  "in_review",
   "pending",
   "next",
   "recurring",
@@ -125017,10 +125086,10 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   }
 
   // Thin wrapper over the shared walk landing: cursor movement lives in
-  // `landOnWalkEntry`; this only records the review landing on success so
-  // `]s` behavior stays byte-identical.
+  // `landOnWalkEntry`; this picks the column on a REVIEW row and records the
+  // review landing on success.
   async landOnReviewQueueEntry(entry, options = {}) {
-    const landed = await this.landOnWalkEntry(entry, options);
+    const landed = await this.landOnWalkEntry(entry, reviewLandingOptions(entry, options));
     if (!landed || !landed.ok) {
       return { ok: false, stale: Boolean(landed && landed.stale) };
     }
@@ -183778,10 +183847,11 @@ Object.assign(module.exports.helpers, {
   vimJumpAnswerDetour,
 });
 // ---- src/767-review-lane-exports.js ----
-// REVIEW lane helpers. Sibling fragment so `700-exports.js` stays within the
-// 1000-line ceiling.
+// REVIEW lane and REVIEW walk group helpers. Sibling fragment so
+// `700-exports.js` stays within the 1000-line ceiling.
 Object.assign(module.exports.helpers, {
   countReleasedLanes,
   countReviewLaneMoves,
   getLedgerIsInReview,
+  reviewAgentDetail,
 });

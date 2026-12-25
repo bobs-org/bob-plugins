@@ -125,8 +125,8 @@ function reviewIsChecklistTier(tier) {
 
 // Machine walk tier for a queue entry: v4 `tier` (plus `projects`,
 // legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers,
-// the v9 `recurring` tier, and `gmail`), else the legacy v3 `state` mapping
-// (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
+// the v9 `recurring` tier, `gmail`, and `in_review`), else the legacy v3 `state`
+// mapping (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
 // `tickler` for a v7 ledger api. Returns "". This is where the row walks;
 // `reviewEntryAnswerTier` says what its keys do.
 function reviewEntryMachineTier(entry) {
@@ -139,6 +139,7 @@ function reviewEntryMachineTier(entry) {
     tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
+    tier === "in_review" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -170,13 +171,14 @@ function reviewEntryMachineTier(entry) {
   return "";
 }
 
-// Display tier for a queue entry: v4 `tierLabel`, else the machine tier.
+// Display tier for a queue entry: v4 `tierLabel`, else the machine tier, except
+// that `in_review` reads REVIEW (`review` is a group of the agent walk).
 function reviewEntryTierLabel(entry) {
   if (entry && typeof entry.tierLabel === "string" && entry.tierLabel) {
     return entry.tierLabel;
   }
   const tier = reviewEntryMachineTier(entry);
-  return tier ? tier.toUpperCase() : "";
+  return tier === "in_review" ? "REVIEW" : tier.toUpperCase();
 }
 
 // True for v4 tiered entries (they carry per-tier ranks).
@@ -194,6 +196,7 @@ function reviewIsCommitmentTier(tier) {
     tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
+    tier === "in_review" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -813,7 +816,7 @@ function matchReviewRecurringCursor(queue, cursor) {
 
 // Remaining walk counts after excluding handled keys: `{ commitments,
 // rotten, post, pre }`. Commitments are the PRE/GMAIL/NEW/PROJECTS/
-// PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
+// REVIEW/PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
 // only when marked from a freshness namespace <=10. POST is the closing tier.
 function reviewWalkRemaining(queue, excludedKeys) {
   const excluded =

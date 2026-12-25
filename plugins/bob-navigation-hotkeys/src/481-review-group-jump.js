@@ -6,6 +6,7 @@ const REVIEW_GROUP_TIER_ORDER = Object.freeze([
   "gmail",
   "new",
   "projects",
+  "in_review",
   "pending",
   "next",
   "recurring",

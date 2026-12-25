@@ -271,7 +271,7 @@ function resolveReviewQueueLine(content, entry) {
 // NEW has no detail; PROJECTS names the empty-project confirmation;
 // PENDING/NEXT name the confirmation age; TICKLER names the return
 // date; ROTTEN names the overdue age and interval (or `due today`);
-// GMAIL names the reason and the sender.
+// GMAIL names the reason and the sender; REVIEW names the waiting agent.
 // Lane tiers add a second line with the keep/release/today actions.
 // Legacy v3 entries keep today's state text.
 function formatReviewJumpNoticeFromView(entry, rank, total, options = {}) {
@@ -345,6 +345,8 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     let detail = "";
     if (tier === "gmail") {
       detail = reviewMailDetail(entry, todayText);
+    } else if (tier === "in_review") {
+      detail = reviewAgentDetail(entry) || reviewLaneConfirmedDetail(entry, todayText);
     } else if ((tier === "projects" || tier === "references") && trackers) {
       const fresh =
         entry && typeof entry.fresh === "string" && entry.fresh

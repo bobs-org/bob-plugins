@@ -348,13 +348,14 @@ test("one task asks the same question as the queue, inside the snapshot or outsi
   assert.equal(plugin.freshnessEvaluatedFor(stray).tier, "next");
 });
 
-test("the public counts keep a gmail count when the memo cannot be built", () => {
+test("the public counts keep every group's count when the memo cannot be built", () => {
   const plugin = new LedgerToolsPlugin(new Vault({}).app);
   plugin.freshnessEnsureMemo = () => { throw new Error("broken"); };
   const counts = plugin.apiFreshnessCounts();
   assert.equal(counts.gmailDue, 0);
+  assert.equal(counts.inReviewDue, 0);
   assert.deepEqual(Object.keys(counts.byTier), [
-    "pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
+    "pre", "gmail", "new", "projects", "in_review", "pending", "next", "recurring", "tickler", "rotten", "post",
   ]);
 });
 
@@ -456,11 +457,12 @@ test("a sender is painted as one line of plain text", async (t) => {
 test("the envelope glyph is in flow, silent, and red like NEW in both plugins", () => {
   const read = (plugin) => fs.readFileSync(path.join(__dirname, `../plugins/${plugin}/styles.css`), "utf8");
   const ledger = read("bob-ledger-tools");
-  const rule = /\.bob-freshness-group\[data-review-tier="gmail"\]::before,\s*\.bob-freshness-context\[data-review-tier="gmail"\]::after \{([^}]*)\}/.exec(ledger);
+  assert.match(ledger, /\.bob-freshness \[data-review-tier="gmail"\] \{\s*--bob-review-glyph: url\(/);
+  const rule = /\.bob-freshness-group:is\(\[data-review-tier="gmail"\][^)]*\)::before,\s*\.bob-freshness-context:is\(\[data-review-tier="gmail"\][^)]*\)::after \{([^}]*)\}/.exec(ledger);
   assert.ok(rule);
   assert.match(rule[1], /content: "";/);
   assert.match(rule[1], /flex: none;\s*width: 1\.1em;/);
-  assert.match(rule[1], /mask: var\(--bob-gmail-group-glyph\)/);
+  assert.match(rule[1], /mask: var\(--bob-review-glyph\)/);
   assert.doesNotMatch(rule[1], /position: absolute/);
   assert.match(ledger, /\[data-review-tier="gmail"\],\s*\.bob-freshness \[data-review-tier="new"\] \{\s*--bob-review-hue: var\(--color-red/);
   assert.match(read("bob-navigation-hotkeys"), /\[data-attention-tier="gmail"\] \{ --bob-review-attention: var\(--color-red/);

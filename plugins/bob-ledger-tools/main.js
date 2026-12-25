@@ -10573,6 +10573,15 @@ const AGENT_WALK_DEFAULT_FOLDER = "agents";
 // Agent-written text is untrusted: every entry carries it as one bounded line.
 const AGENT_WALK_NAME_MAX = 60;
 const AGENT_WALK_TEXT_MAX = 160;
+// Control characters, and the marks that reorder the text around them.
+const AGENT_WALK_UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
+
+// An agent's name as one bounded, printable line. A name with nothing to print
+// falls back to the note's own. Bob's `printable_name`.
+function agentWalkName(name, stem) {
+  const oneLine = String(name || "").replace(/[\s\u0085]+/g, " ");
+  return agentChipTrim(oneLine.replace(AGENT_WALK_UNPRINTABLE_RE, ""), AGENT_WALK_NAME_MAX) || stem;
+}
 
 // `<folder>` exactly as bob-cli's `is_plain_relative_folder` accepts it.
 function agentWalkPlainFolder(folder) {
@@ -10776,7 +10785,7 @@ function agentWalkQueueFromTasks(tasks, factsFor, options = {}) {
         linkPath: link.linkPath,
         linkCh: link.linkCh,
         stem: link.stem,
-        agent: agentChipTrim(facts.agent, AGENT_WALK_NAME_MAX),
+        agent: agentWalkName(facts.agent, link.stem),
         machine: facts.machine ? agentChipTrim(facts.machine.name, AGENT_WALK_NAME_MAX) : "",
         state: facts.state,
         reason: agentChipTrim(facts.reason, AGENT_WALK_TEXT_MAX),
@@ -14628,21 +14637,23 @@ function freshnessRowKey(row) {
   return path + ":" + row.line;
 }
 
-// Walk tier order: PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
+// Walk tier order: PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
 // RECURRING → TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
-// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers
-// `gmail`: that group is an overlay on the whole snapshot (`111`).
+// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers `gmail`
+// or `in_review`: those groups are overlays on the whole snapshot (`111`,
+// `112`).
 const FRESHNESS_TIER_ORDER = {
   pre: 0,
   gmail: 1,
   new: 2,
   projects: 3,
-  pending: 4,
-  next: 5,
-  recurring: 6,
-  tickler: 7,
-  rotten: 8,
-  post: 9,
+  in_review: 4,
+  pending: 5,
+  next: 6,
+  recurring: 7,
+  tickler: 8,
+  rotten: 9,
+  post: 10,
 };
 
 // A zero count for every tier, in walk order.
@@ -14677,6 +14688,9 @@ function freshnessTierLabel(tier) {
   }
   if (tier === "projects") {
     return "PROJECTS";
+  }
+  if (tier === "in_review") {
+    return "REVIEW";
   }
   if (tier === "pending") {
     return "PENDING";
@@ -14769,6 +14783,9 @@ function freshnessCompareWalkOrder(left, right) {
   if (left.tier === "gmail") {
     return freshnessCompareGmail(left, right);
   }
+  if (left.tier === "in_review") {
+    return freshnessCompareReview(left, right);
+  }
   if (left.tier === "new") {
     return freshnessComparePathLine(left, right);
   }
@@ -14810,6 +14827,7 @@ function freshnessNotePlaceFromEntry(entry) {
     tier: entry.tier,
     baseTier: entry.baseTier,
     mail: entry.mail,
+    agent: entry.agent,
     interval: entry.interval,
     dueOn: entry.dueOn,
     created: entry.created,
@@ -14850,8 +14868,8 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
   return placed.map((item) => item.entry);
 }
 
-// The tiered review queue PRE → GMAIL → NEW → PROJECTS → PENDING →
-// NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
+// The tiered review queue PRE → GMAIL → NEW → PROJECTS → REVIEW →
+// PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
 // comparator from `docs/freshness.md` §4 and each note's rows kept
 // together. `notePlaces` optionally remembers where each note walks; see
 // `freshnessGroupQueueByNote`.
@@ -14859,8 +14877,11 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
 // carry `{ key, path, line, lineNumber, text, originalMarkdown,
 // blockId, state (null for lane rows), bucket, tier (machine),
 // tierLabel, baseTier (the group the row's answers follow; differs from
-// tier only in GMAIL), mail ({ note, who, turnSince, reply } on GMAIL rows,
-// else null), lane, created, fresh, dueOn, daysOverdue, interval,
+// tier only in GMAIL and REVIEW), mail ({ note, who, turnSince, reply } on
+// GMAIL rows, else null), agent ({ note, name, group, since } on REVIEW
+// rows, else null), linkCh (that agent's UTF-16 column in
+// `originalMarkdown`, 0 for the line's first agent link, else null),
+// lane, created, fresh, dueOn, daysOverdue, interval,
 // intervalSource, keeps, decide, returnedBy, unblockedOn, rank,
 // tierRank, tierTotal, stage, stageIndex, stageRank, stageTotal }` with
 // 1-based `line` (Tasks' `lineNumber` is 0-based). `decide` means a
@@ -14910,6 +14931,8 @@ function freshnessQueue(rows, todayText, config, evaluatedRows, notePlaces) {
       tierLabel: freshnessTierLabel(evaluated.tier),
       baseTier: evaluated.baseTier || evaluated.tier,
       mail: evaluated.mail || null,
+      agent: evaluated.agent || null,
+      linkCh: evaluated.agent ? evaluated.linkCh : null,
       lane: evaluated.lane,
       created:
         row.created === undefined || row.created === null
@@ -15099,6 +15122,7 @@ function freshnessProjectAnswered(memo, refs, options = {}) {
       preDue: byTier.pre,
       gmailDue: byTier.gmail,
       postDue: byTier.post,
+      inReviewDue: byTier.in_review,
       pendingDue: byTier.pending,
       nextDue: byTier.next,
       projectsDue: byTier.projects,
@@ -15120,7 +15144,7 @@ function freshnessIsExcludedCountPath(path) {
 }
 
 // Whole-vault counts: `{ due, new, resurfaced, rotten, fresh,
-// preDue, postDue, pendingDue, nextDue, projectsDue,
+// preDue, postDue, inReviewDue, pendingDue, nextDue, projectsDue,
 // recurringDue, gmailDue, byTier, walk, decide,
 // refreshedToday, upkeepToday, budget, budgetMet }`. State totals
 // (`due = new + resurfaced + rotten`) count evaluated Ready states
@@ -15227,6 +15251,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     returnedBy,
     preDue: byTier.pre,
     postDue: byTier.post,
+    inReviewDue: byTier.in_review,
     pendingDue: byTier.pending,
     nextDue: byTier.next,
     projectsDue: byTier.projects,
@@ -15319,6 +15344,7 @@ function freshnessStatusView(counts, options = {}) {
   const tierGmail = tierCount("gmail", safe.gmailDue);
   const tierNew = tierCount("new", safe.new);
   const tierProjects = tierCount("projects", safe.projectsDue);
+  const tierInReview = tierCount("in_review", safe.inReviewDue);
   const tierPending = tierCount("pending", safe.pendingDue);
   const tierNext = tierCount("next", safe.nextDue);
   const tierRecurring = tierCount("recurring", safe.recurringDue);
@@ -15333,6 +15359,7 @@ function freshnessStatusView(counts, options = {}) {
         tierGmail +
         tierNew +
         tierProjects +
+        tierInReview +
         tierPending +
         tierNext +
         tierRecurring +
@@ -15358,6 +15385,8 @@ function freshnessStatusView(counts, options = {}) {
     " new · " +
     tierProjects +
     " projects · " +
+    tierInReview +
+    " review · " +
     tierPending +
     " pending · " +
     tierNext +
@@ -15385,6 +15414,8 @@ function freshnessStatusView(counts, options = {}) {
     tierNew +
     " · PROJECTS " +
     tierProjects +
+    " · REVIEW " +
+    tierInReview +
     " · PENDING " +
     tierPending +
     " · NEXT " +
@@ -15404,7 +15435,7 @@ function freshnessStatusView(counts, options = {}) {
     meter +
     " today";
   // Mode precedence: `new` (NEW > 0), then `due` while any
-  // commitment tier (PRE, GMAIL, NEW, PROJECTS, PENDING, NEXT,
+  // commitment tier (PRE, GMAIL, NEW, PROJECTS, REVIEW, PENDING, NEXT,
   // RECURRING, TICKLER) remains, then `budget` (met), then `clear`
   // (walk empty), else `due`. The raw `budgetMet` formula is
   // unchanged; outstanding PROJECTS commitments take precedence in
@@ -15416,6 +15447,7 @@ function freshnessStatusView(counts, options = {}) {
     tierPre > 0 ||
     tierGmail > 0 ||
     tierProjects > 0 ||
+    tierInReview > 0 ||
     tierPending > 0 ||
     tierNext > 0 ||
     tierRecurring > 0 ||
@@ -15523,12 +15555,99 @@ function freshnessGmailDetail(entry, todayText, now) {
   const lane = { pending: " · in WIP", next: " · in NEXT" }[entry.baseTier] || "";
   return phrase + lane;
 }
+// ---- src/112-freshness-in-review.js ----
+// --- Task freshness: REVIEW review group -----------------------------------
+// Owned by bob-cli `docs/freshness.md` §4; twin of `freshness/in_review.rs`.
+// A due PENDING row whose agent waits on Bryan walks in REVIEW, between
+// PROJECTS and PENDING. The group only regroups: the REVIEW lane (`180c`) says
+// which agent waits, and the row's answers stay PENDING's. The machine name is
+// `in_review`, because `review` is already a group of the agent walk. No vault,
+// no DOM.
+
+const FRESHNESS_REVIEW_WORDS = Object.freeze({
+  needs_you: "needs you",
+  failed: "failed",
+  review: "to review",
+});
+
+// The evaluation of one row with REVIEW applied. `waitingOf(row)` answers
+// `{ agent, linkCh }`, with a null agent when nobody waits. A row whose lookup
+// fails stays in PENDING and keeps its own evaluation object.
+function freshnessApplyReviewOverlay(row, evaluated, waitingOf) {
+  if (!row || !evaluated || evaluated.tier !== "pending") return evaluated;
+  try {
+    const { agent, linkCh } = waitingOf(row);
+    if (!agent) return evaluated;
+    return { ...evaluated, tier: "in_review", baseTier: "pending", agent, linkCh };
+  } catch (error) {
+    return evaluated;
+  }
+}
+
+// The overlay over a whole snapshot, after GMAIL's. Returns `evaluated` itself
+// when no row moves, and never writes to it: the per-note cache owns those
+// objects.
+function freshnessApplyReviewOverlays(rows, evaluated, waitingOf) {
+  let moved = null;
+  rows.forEach((row, index) => {
+    const base = evaluated[index];
+    const next = freshnessApplyReviewOverlay(row, base, waitingOf);
+    if (next === base) return;
+    moved = moved || evaluated.slice();
+    moved[index] = next;
+  });
+  return moved || evaluated;
+}
+
+function freshnessReviewUrgency(agent) {
+  return AGENT_WALK_GROUPS.findIndex((group) => group.key === agent.group);
+}
+
+// Order inside REVIEW, the same as `]a`: most urgent group, then the newest
+// return, with an unknown time last.
+function freshnessCompareReview(left, right) {
+  return (
+    freshnessReviewUrgency(left.agent) - freshnessReviewUrgency(right.agent) ||
+    agentsDashStateSinceMs({ stateSince: right.agent.since }) -
+      agentsDashStateSinceMs({ stateSince: left.agent.since }) ||
+    freshnessComparePathLine(left, right)
+  );
+}
+
+// Who waits, why, and for how long: `bob-cli-16i · failed · 2h`. The age is
+// left out when the time is unusable.
+function freshnessReviewDetail(entry, now) {
+  const agent = entry.agent || {};
+  return freshnessFooterJoin([
+    agent.name,
+    FRESHNESS_REVIEW_WORDS[agent.group],
+    agentChipElapsed(agent.since, now instanceof Date ? now : new Date()),
+  ]);
+}
+
+function freshnessSameReviewAgent(left, right) {
+  if (!left || !right) return !left && !right;
+  return ["note", "name", "group", "since"].every((field) => left[field] === right[field]);
+}
+
+// Whether an agent change moved, reordered or reworded a row of this memo. Only
+// PENDING and REVIEW rows can, so a return seen from any other task, or typing
+// in an unrelated note, rebuilds nothing.
+function freshnessReviewAgentsMoved(memo, waitingOf) {
+  const evaluated = memo.evaluatedFullByIndex;
+  return memo.rows.some((row, index) => {
+    const { tier, agent } = evaluated[index] || {};
+    if (tier !== "pending" && tier !== "in_review") return false;
+    return !freshnessSameReviewAgent(agent, waitingOf(row).agent);
+  });
+}
 // ---- src/120-freshness-footer.js ----
 const FRESHNESS_FOOTER_TIERS = [
   "pre",
   "gmail",
   "new",
   "projects",
+  "in_review",
   "pending",
   "next",
   "recurring",
@@ -15542,6 +15661,7 @@ const FRESHNESS_FOOTER_COMMITMENT_TIERS = [
   "gmail",
   "new",
   "projects",
+  "in_review",
   "pending",
   "next",
   "recurring",
@@ -15727,6 +15847,7 @@ function freshnessReviewMachineTier(entry) {
     tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
+    tier === "in_review" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -15915,6 +16036,9 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "gmail") {
       detail = freshnessGmailDetail(entry, todayText, options && options.now);
       compact = detail;
+    } else if (tier === "in_review") {
+      detail = freshnessReviewDetail(entry, options && options.now);
+      compact = detail;
     } else if (tier === "projects") {
       detail = freshnessReviewTrackerDetail(entry, "Empty project");
       compact = "Empty project";
@@ -15988,6 +16112,7 @@ function freshnessFooterReadTiers(counts) {
     gmail: freshnessFooterTierCount(safe, "gmail", safe.gmailDue),
     new: freshnessFooterTierCount(safe, "new", safe.new),
     projects: freshnessFooterTierCount(safe, "projects", safe.projectsDue),
+    in_review: freshnessFooterTierCount(safe, "in_review", safe.inReviewDue),
     pending: freshnessFooterTierCount(safe, "pending", safe.pendingDue),
     next: freshnessFooterTierCount(safe, "next", safe.nextDue),
     recurring: freshnessFooterTierCount(safe, "recurring", safe.recurringDue),
@@ -55661,6 +55786,8 @@ class BobLedgerToolsPlugin extends Plugin {
     this.burstRefreshActiveLane = null;
     this.freshnessFrontGen = 0;
     this.freshnessMailGen = 0;
+    this.freshnessAgentGen = 0;
+    this.freshnessReloadOwed = false;
     this.freshnessNoteCache = new Map();
     this.freshnessNoteCacheGen = 0;
     this.freshnessIdentityFacts = new Map();
@@ -56022,8 +56149,8 @@ class BobLedgerToolsPlugin extends Plugin {
       // tiers to the same read-time
       // queue without changing buckets or stamps; date-independent
       // decide/config, counting, and `keepLine` remain available from
-      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
-      // RECURRING → TICKLER → ROTTEN → POST with daily
+      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING →
+      // NEXT → RECURRING → TICKLER → ROTTEN → POST with daily
       // lane review; `state`/`bucket`/`counts`/`config` keep the rotten
       // vocabulary; the removed `stale_daily_budget` key still parses
       // for one release with a deprecation lint. Keep streaks
@@ -56039,10 +56166,13 @@ class BobLedgerToolsPlugin extends Plugin {
       // queue entries, and preStages/postStages in config(). v15 adds
       // GMAIL: due email tasks walk together before NEW, and every queue
       // entry has `baseTier` (the group its answers follow) and `mail`
-      // (null outside GMAIL). All members are synchronous and never throw;
-      // top-level api stays v3.
+      // (null outside GMAIL). v16 adds REVIEW, machine name `in_review`: due
+      // PENDING rows whose agent waits walk before the rest of PENDING, with
+      // `agent` and `linkCh` (null outside REVIEW). All members are
+      // synchronous and never throw; top-level api stays v3.
       freshness: Object.freeze({
-        version: 15,
+        version: 16,
+        inReviewTier: true,
         gmailTier: true,
         trackerReview: true,
         checklistTiers: true,
@@ -56640,6 +56770,8 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.freshnessConfigCache = null;
     this.freshnessTasksGen = 0;
     this.freshnessMailGen = 0;
+    this.freshnessAgentGen = 0;
+    this.freshnessReloadOwed = false;
     this.noteReadyMemo = null;
     this.noteReadyFrontGen = 0;
     this.noteReadyEligibilityReady = false;
@@ -64089,10 +64221,13 @@ class BobLedgerToolsAgentWalkMixin {
         if (this.agentWalkWatches(file)) this.agentWalkInvalidate();
       });
       // `resolved` follows every save, so it matters only while a linked note
-      // is still waiting for its metadata.
+      // is still waiting for its metadata. The footer that asks for the queue
+      // is desktop only; the REVIEW lane asks everywhere.
       listen(metadataCache, "resolved", () => {
         this.reviewLaneSettle();
-        if (this.agentWalkLast && this.agentWalkLast.indexing > 0) this.agentWalkInvalidate();
+        const queueWaits = this.agentWalkLast && this.agentWalkLast.indexing > 0;
+        const laneWaits = this.reviewLaneMemo && this.reviewLaneMemo.unindexed;
+        if (queueWaits || laneWaits) this.agentWalkInvalidate();
       });
       for (const event of ["create", "delete", "rename"]) {
         listen(vault, event, (file, oldPath) => {
@@ -64123,14 +64258,17 @@ class BobLedgerToolsAgentWalkMixin {
     this.scheduleReviewLaneRefresh();
   }
 
-  // Picks up a config edit within a minute, and moves the panel's elapsed
-  // time along while it is showing.
+  // Picks up a config edit within a minute, and moves the elapsed time along
+  // while the `a` panel or a REVIEW row shows one.
   agentWalkMinuteTick() {
     try {
       const before = this.agentWalkConfig;
       const after = this.agentWalkRefreshConfig();
       const route = walkerFooterWalkMode(this);
-      if (after !== before || (!route.legacy && route.mode === "a")) this.scheduleFreshnessStatusBar();
+      const review = this.freshnessFooterLastView;
+      const showsAge = (!route.legacy && route.mode === "a") ||
+        Boolean(review && review.current && review.current.tier === "in_review");
+      if (after !== before || showsAge) this.scheduleFreshnessStatusBar();
     } catch (error) {
       // The next tick retries.
     }
@@ -64264,7 +64402,13 @@ const REVIEW_LANE_REFRESH = "review-lane";
 // Sooner than the 150 ms badge debounce, so one agent event paints once.
 const REVIEW_LANE_REFRESH_MS = 100;
 const REVIEW_LANE_LOADING = "loading";
-const REVIEW_LANE_NOT_WAITING = Object.freeze({ group: null, linkPath: null, unindexed: false });
+const REVIEW_LANE_NOT_WAITING = Object.freeze({
+  group: null,
+  linkPath: null,
+  agent: null,
+  linkCh: null,
+  unindexed: false,
+});
 
 class BobLedgerToolsReviewLaneMixin {
   // Answers for the current agent config and note generation. Its identity
@@ -64279,12 +64423,15 @@ class BobLedgerToolsReviewLaneMixin {
   }
 
   // One row's answer, from its line text and path alone: `{ group, linkPath,
-  // unindexed }`. Never throws; when Bob cannot tell, the row is not waiting.
+  // agent, linkCh, unindexed }`. `agent` is the walk's `{ note, name, group,
+  // since }` for the one that waits, and `linkCh` the column that opens its
+  // card. Never throws; when Bob cannot tell, the row is not waiting.
   reviewLaneRow(task) {
     try {
       const line = task && typeof task.originalMarkdown === "string" ? task.originalMarkdown : "";
       if (!line.includes("[[") || !REVIEW_LANE_LINE_RE.test(line)) return REVIEW_LANE_NOT_WAITING;
-      const { config, rows } = this.reviewLaneAnswers();
+      const answers = this.reviewLaneAnswers();
+      const { config, rows } = answers;
       if (!config || !config.ok) return REVIEW_LANE_NOT_WAITING;
       const path = planTaskPath(task);
       const key = `${path}\n${line}`;
@@ -64302,17 +64449,40 @@ class BobLedgerToolsReviewLaneMixin {
           onUnindexed: () => { unindexed = true; },
         },
       );
+      const group = winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null;
       const row = Object.freeze({
-        group: winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null,
+        group,
         linkPath: winner ? winner.link.linkPath : null,
+        agent: winner
+          ? Object.freeze({
+            note: `${winner.link.linkPath}.md`,
+            name: agentWalkName(winner.facts.agent, winner.link.stem),
+            group,
+            since: winner.facts.stateSince || null,
+          })
+          : null,
+        linkCh: winner ? winner.link.linkCh : null,
         unindexed,
       });
-      // A note can finish indexing without an event of its own.
-      if (!unindexed) rows.set(key, row);
+      // A note can finish indexing without an event of its own, so `resolved`
+      // asks again (`180b`).
+      if (unindexed) answers.unindexed = true;
+      else rows.set(key, row);
       return row;
     } catch (error) {
       return REVIEW_LANE_NOT_WAITING;
     }
+  }
+
+  // The review walk's question, one row at a time. Nobody waits until the lane
+  // has settled: notes still loading at startup then regroup the walk together,
+  // and each note takes its place from its most urgent row.
+  reviewLaneWaitingOf() {
+    let settled = null;
+    return (row) => {
+      if (settled === null) settled = this.reviewLaneSettled();
+      return settled ? this.reviewLaneRow(row) : REVIEW_LANE_NOT_WAITING;
+    };
   }
 
   // The agent-walk group a `[/]` task waits in, or null.
@@ -64407,16 +64577,24 @@ class BobLedgerToolsReviewLaneMixin {
     return ["ready", ...[...links].sort()].join("\n");
   }
 
+  // The key only knows which agents wait. The review queue also follows why and
+  // since when, so it compares its own rows.
   refreshReviewLane() {
     this.refreshReviewRows();
+    const regrouping = this.freshnessAgentsChanged();
     const key = this.reviewLaneKey();
     if (key === this.reviewLaneLastKey) return false;
     this.reviewLaneLastKey = key;
-    try {
-      const workspace = this.app && this.app.workspace;
-      if (workspace && typeof workspace.trigger === "function") workspace.trigger(TODAY_RELOAD_EVENT);
-    } catch (error) {
-      // The badges below still repaint; the lists follow the next Tasks update.
+    if (regrouping) {
+      // The lists sort by the review queue, so they reload once, with it.
+      this.freshnessReloadOwed = true;
+    } else {
+      try {
+        const workspace = this.app && this.app.workspace;
+        if (workspace && typeof workspace.trigger === "function") workspace.trigger(TODAY_RELOAD_EVENT);
+      } catch (error) {
+        // The badges below still repaint; the lists follow the next Tasks update.
+      }
     }
     this.schedulePlanBlockRerender();
     this.scheduleFreshnessStatusBar();
@@ -68718,6 +68896,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
       mailGen: this.freshnessMailGen || 0,
+      agentGen: this.freshnessAgentGen || 0,
     };
   }
 
@@ -68855,18 +69034,28 @@ class BobLedgerToolsFreshnessMemoMixin {
     return places;
   }
 
+  // The review groups that a row joins for what waits behind its links:
+  // GMAIL, then REVIEW for the PENDING rows GMAIL left. Both read other notes,
+  // which the per-note cache does not sign, so they are laid over evaluations
+  // here and never cached.
+  freshnessRegroup(rows, evaluated, dateText) {
+    return freshnessApplyReviewOverlays(
+      rows,
+      freshnessApplyGmailOverlays(
+        rows,
+        evaluated,
+        (row) => this.gmailTasksWiresOf(row),
+        dateText,
+      ),
+      this.reviewLaneWaitingOf(),
+    );
+  }
+
   freshnessMemoAssemble(job) {
     const snapshot = job.inputs.snapshot;
     const dateText = job.inputs.dateText;
     const rows = job.rows;
-    // GMAIL reads mail notes and child bullets, which the per-note cache does
-    // not sign, so it is laid over the evaluations here and never cached.
-    const fullEvaluated = freshnessApplyGmailOverlays(
-      rows,
-      job.fullEvaluated,
-      (row) => this.gmailTasksWiresOf(row),
-      dateText,
-    );
+    const fullEvaluated = this.freshnessRegroup(rows, job.fullEvaluated, dateText);
     const list = job.list;
     this.freshnessNoteCache = job.nextCache;
     const identityFacts = new Map();
@@ -68972,6 +69161,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       dateText,
       frontGen: job.inputs.frontGen || 0,
       mailGen: job.inputs.mailGen || 0,
+      agentGen: job.inputs.agentGen || 0,
       configKey: job.inputs.configKey,
       config: snapshot.config,
       invalid: snapshot.invalid,
@@ -69170,6 +69360,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
       mailGen: this.freshnessMailGen || 0,
+      agentGen: this.freshnessAgentGen || 0,
     };
   }
 
@@ -69182,6 +69373,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         memo.dateText === inputs.dateText &&
         (memo.frontGen || 0) === (inputs.frontGen || 0) &&
         (memo.mailGen || 0) === (inputs.mailGen || 0) &&
+        (memo.agentGen || 0) === (inputs.agentGen || 0) &&
         memo.configKey === inputs.configKey &&
         (memo.todayStamp || null) === (inputs.todayStamp || null) &&
         (memo.tasksGen || 0) === inputs.tasksGen &&
@@ -69200,6 +69392,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       inputs.noteCacheGen || 0,
       inputs.frontGen || 0,
       inputs.mailGen || 0,
+      inputs.agentGen || 0,
       inputs.dateText,
       inputs.configKey,
       inputs.todayStamp || "",
@@ -69234,6 +69427,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         dateText: job.inputs.dateText,
         frontGen: job.inputs.frontGen,
         mailGen: job.inputs.mailGen,
+        agentGen: job.inputs.agentGen,
         configKey: job.inputs.configKey,
         todayStamp: job.inputs.todayStamp,
         tasksGen: job.inputs.tasksGen,
@@ -69244,8 +69438,9 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     );
   }
 
-  // The mail generation is left out: a mail change keeps every signed note
-  // and evaluation of the job, and only the GMAIL overlay runs again.
+  // The mail and agent generations are left out: such a change keeps every
+  // signed note and evaluation of the job, and only the GMAIL and REVIEW
+  // overlays run again.
   freshnessJobGlobalMatches(job, inputs) {
     return Boolean(
       job &&
@@ -69451,6 +69646,24 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     if (this.freshnessMemo) this.freshnessRequestBackgroundMemo();
   }
 
+  // The agent facts changed. Rebuilds only when that enters, leaves, reorders
+  // or rewords a REVIEW row, and says whether a rebuild is on its way. One that
+  // already is reads the newest facts when it assembles, so a burst of returns
+  // never restarts it.
+  freshnessAgentsChanged() {
+    try {
+      const memo = this.freshnessMemo;
+      if (!memo) return false;
+      if ((memo.agentGen || 0) === (this.freshnessAgentGen || 0)) {
+        if (!freshnessReviewAgentsMoved(memo, this.reviewLaneWaitingOf())) return false;
+        this.freshnessAgentGen = (this.freshnessAgentGen || 0) + 1;
+      }
+      return this.freshnessRequestBackgroundMemo();
+    } catch (error) {
+      return false;
+    }
+  }
+
   freshnessMemoRunScheduledSlice() {
     if (this.burstRefreshWasTornDown) {
       return;
@@ -69545,8 +69758,18 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       previous.dateText === next.dateText &&
       (previous.frontGen || 0) === (next.frontGen || 0) &&
       (previous.mailGen || 0) === (next.mailGen || 0) &&
+      (previous.agentGen || 0) === (next.agentGen || 0) &&
       previous.configKey === next.configKey &&
       (previous.todayStamp || null) === (next.todayStamp || null);
+    // An agent moves rows between PENDING and REVIEW and changes no count a
+    // badge shows, so only the lists and the footer follow it.
+    const agentsOnlyChange =
+      Boolean(previous) &&
+      (previous.agentGen || 0) !== (next.agentGen || 0) &&
+      this.freshnessMemoCoversInputs(
+        { ...previous, agentGen: next.agentGen, noteCacheGen: next.noteCacheGen },
+        next,
+      );
     this.freshnessMemo = next;
     this.freshnessMemoLastPublishedKey = publishKey;
     this.freshnessMemoPublishCount = (this.freshnessMemoPublishCount || 0) + 1;
@@ -69554,10 +69777,13 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     this.freshnessSliceJob = null;
     this.freshnessMemoStaleSince = null;
     this.freshnessClearSliceTimer();
+    const reloadOwed = this.freshnessReloadOwed === true;
+    this.freshnessReloadOwed = false;
     if (
-      !tasksOnlyChange &&
-      previousDueKeys !== null &&
-      freshnessMemoReviewChanged(previousDueKeys, previousEvaluated, next)
+      reloadOwed ||
+      (!tasksOnlyChange &&
+        previousDueKeys !== null &&
+        freshnessMemoReviewChanged(previousDueKeys, previousEvaluated, next))
     ) {
       try {
         const workspace = this.app && this.app.workspace;
@@ -69568,7 +69794,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         // The memo is still correct; only the live refresh is skipped.
       }
       try {
-        this.scheduleLiveWidgetRefresh();
+        if (!agentsOnlyChange) this.scheduleLiveWidgetRefresh();
       } catch (error) {
         // One missed schedule never breaks the memo.
       }
@@ -69618,6 +69844,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       (memo.noteCacheGen || 0) === (this.freshnessNoteCacheGen || 0) &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       (memo.mailGen || 0) === (this.freshnessMailGen || 0) &&
+      (memo.agentGen || 0) === (this.freshnessAgentGen || 0) &&
       this.freshnessConfigCache != null
     );
   }
@@ -69643,7 +69870,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
 }
 // ---- src/230-plugin-freshness-api.js ----
 class BobLedgerToolsFreshnessApiMixin {
-  // --- Task freshness (freshness namespace v15) --------------------------
+  // --- Task freshness (freshness namespace v16) --------------------------
   // Rows come from the Tasks cache (`planBlockTasks`); `fresh` /
   // `refresh`/`created` come from `originalMarkdown`; frontmatter comes
   // from `metadataCache.getCache(path)?.frontmatter?.task_refresh`.
@@ -69655,7 +69882,7 @@ class BobLedgerToolsFreshnessApiMixin {
   // evaluated rows and tiered queue are memoized on the identity of
   // the array `getTasks()`
   // returns, the local date, a frontmatter generation, a mail generation,
-  // and the config
+  // an agent generation, and the config
   // (including lane intervals) — so `rank(task)` stays O(1) inside
   // Tasks' `sort by function`.
 
@@ -69899,12 +70126,14 @@ class BobLedgerToolsFreshnessApiMixin {
     const tasksGen = this.freshnessTasksGen || 0;
     const noteCacheGen = this.freshnessNoteCacheGen || 0;
     const mailGen = this.freshnessMailGen || 0;
+    const agentGen = this.freshnessAgentGen || 0;
     const memo = this.freshnessMemo;
     if (
       memo &&
       memo.dateText === dateText &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       (memo.mailGen || 0) === mailGen &&
+      (memo.agentGen || 0) === agentGen &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null) &&
       (memo.tasksGen || 0) === tasksGen &&
@@ -69942,6 +70171,7 @@ class BobLedgerToolsFreshnessApiMixin {
       memo.dateText === dateText &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       (memo.mailGen || 0) === mailGen &&
+      (memo.agentGen || 0) === agentGen &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null);
     const next = this.freshnessBuildMemo(
@@ -70170,10 +70400,9 @@ class BobLedgerToolsFreshnessApiMixin {
     }
     const row = this.apiFreshnessRowFor(task, active);
     const today = (active && active.dateText) || this.freshnessTodayText();
-    const [evaluated] = freshnessApplyGmailOverlays(
+    const [evaluated] = this.freshnessRegroup(
       [row],
       [freshnessEvaluate(row, today, (active && active.config) || { interval: 7 })],
-      (candidate) => this.gmailTasksWiresOf(candidate),
       today,
     );
     return freshnessLookupFromEvaluated(evaluated);
@@ -70434,6 +70663,7 @@ class BobLedgerToolsFreshnessApiMixin {
         rotten: 0,
         fresh: 0,
         returnedBy: { scheduled: 0, unblocked: 0 },
+        inReviewDue: 0,
         pendingDue: 0,
         nextDue: 0,
         projectsDue: 0,
@@ -318276,7 +318506,7 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/398a-agent-walk-exports.js ----
-// Agent Walk and REVIEW lane test helpers (`073`, `073a`, `123b`, `180b`). Never throws.
+// Agent Walk and REVIEW lane test helpers (`073`, `073a`, `112`, `123b`, `180b`). Never throws.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
@@ -318289,6 +318519,9 @@ try {
       agentWalkWaitingAgent,
       agentWalkerFooterView,
       dashboardLaneInfo,
+      freshnessApplyReviewOverlays,
+      freshnessCompareReview,
+      freshnessReviewDetail,
       freshnessFooterPaintAgentAttributes,
       walkerFooterPushAgentAttention,
     });

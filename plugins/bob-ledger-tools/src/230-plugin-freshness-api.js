@@ -1,5 +1,5 @@
 class BobLedgerToolsFreshnessApiMixin {
-  // --- Task freshness (freshness namespace v15) --------------------------
+  // --- Task freshness (freshness namespace v16) --------------------------
   // Rows come from the Tasks cache (`planBlockTasks`); `fresh` /
   // `refresh`/`created` come from `originalMarkdown`; frontmatter comes
   // from `metadataCache.getCache(path)?.frontmatter?.task_refresh`.
@@ -11,7 +11,7 @@ class BobLedgerToolsFreshnessApiMixin {
   // evaluated rows and tiered queue are memoized on the identity of
   // the array `getTasks()`
   // returns, the local date, a frontmatter generation, a mail generation,
-  // and the config
+  // an agent generation, and the config
   // (including lane intervals) — so `rank(task)` stays O(1) inside
   // Tasks' `sort by function`.
 
@@ -255,12 +255,14 @@ class BobLedgerToolsFreshnessApiMixin {
     const tasksGen = this.freshnessTasksGen || 0;
     const noteCacheGen = this.freshnessNoteCacheGen || 0;
     const mailGen = this.freshnessMailGen || 0;
+    const agentGen = this.freshnessAgentGen || 0;
     const memo = this.freshnessMemo;
     if (
       memo &&
       memo.dateText === dateText &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       (memo.mailGen || 0) === mailGen &&
+      (memo.agentGen || 0) === agentGen &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null) &&
       (memo.tasksGen || 0) === tasksGen &&
@@ -298,6 +300,7 @@ class BobLedgerToolsFreshnessApiMixin {
       memo.dateText === dateText &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       (memo.mailGen || 0) === mailGen &&
+      (memo.agentGen || 0) === agentGen &&
       memo.configKey === configKey &&
       (memo.todayStamp || null) === (todayStamp || null);
     const next = this.freshnessBuildMemo(
@@ -526,10 +529,9 @@ class BobLedgerToolsFreshnessApiMixin {
     }
     const row = this.apiFreshnessRowFor(task, active);
     const today = (active && active.dateText) || this.freshnessTodayText();
-    const [evaluated] = freshnessApplyGmailOverlays(
+    const [evaluated] = this.freshnessRegroup(
       [row],
       [freshnessEvaluate(row, today, (active && active.config) || { interval: 7 })],
-      (candidate) => this.gmailTasksWiresOf(candidate),
       today,
     );
     return freshnessLookupFromEvaluated(evaluated);
@@ -790,6 +792,7 @@ class BobLedgerToolsFreshnessApiMixin {
         rotten: 0,
         fresh: 0,
         returnedBy: { scheduled: 0, unblocked: 0 },
+        inReviewDue: 0,
         pendingDue: 0,
         nextDue: 0,
         projectsDue: 0,

@@ -130,15 +130,15 @@
     const ledger = loadPlugin(ledgerSource);
     const nav = loadPlugin(navSource);
     const tierKeys = [
-      "pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
+      "pre", "gmail", "new", "projects", "in_review", "pending", "next", "recurring", "tickler", "rotten", "post",
     ];
     const labels = {
-      pre: "PRE", gmail: "GMAIL", new: "NEW", projects: "PROJECTS", pending: "PENDING",
+      pre: "PRE", gmail: "GMAIL", new: "NEW", projects: "PROJECTS", in_review: "REVIEW", pending: "PENDING",
       next: "NEXT", recurring: "RECURRING", tickler: "TICKLER",
       rotten: "ROTTEN", post: "POST",
     };
     const morning = {
-      pre: 1, gmail: 3, new: 2, projects: 1, pending: 1, next: 2,
+      pre: 1, gmail: 3, new: 2, projects: 1, in_review: 2, pending: 1, next: 2,
       recurring: 1, tickler: 1, rotten: 3, post: 1,
     };
     function memoFor(counts, queue) {
@@ -188,13 +188,32 @@
         current: row, navAvailable: true, todayText: "2026-12-22", now: gmailNow, queue: row ? [row] : [], ...options,
       });
     }
+    // REVIEW rows, beside GMAIL, WIP, and TICKS, which shares its blue.
+    const inReviewNow = new Date("2026-12-24T12:00:00-05:00");
+    const inReviewMorning = { gmail: 2, in_review: 41, pending: 8, next: 17, tickler: 6, rotten: 45 };
+    function inReviewRow(agent, overrides = {}) {
+      return reviewRow("in_review", {
+        baseTier: "pending", state: null, bucket: null, lane: "pending", rank: 3, tierTotal: 41,
+        agent: { note: "agents/2026/bob-cli-16i.md", name: "bob-cli-16i", group: "failed", since: "2026-12-24T10:00:00-05:00", ...agent },
+        ...overrides,
+      });
+    }
+    function inReviewFixture(row) {
+      return ledger.walkerFooterReviewView(memoFor(inReviewMorning, row ? [row] : undefined), {
+        current: row, navAvailable: true, todayText: "2026-12-24", now: inReviewNow, queue: row ? [row] : [],
+      });
+    }
     const reviewFixtures = [
-      { id: "s-all", title: "s · off-row · all ten groups", make: () => ledger.walkerFooterReviewView(memoFor({ pre: 1, gmail: 1, new: 1, projects: 1, pending: 1, next: 1, recurring: 1, tickler: 1, rotten: 1, post: 1 }), { navAvailable: true, todayText: "2026-10-30" }) },
+      { id: "s-all", title: "s · off-row · all eleven groups", make: () => ledger.walkerFooterReviewView(memoFor({ pre: 1, gmail: 1, new: 1, projects: 1, in_review: 1, pending: 1, next: 1, recurring: 1, tickler: 1, rotten: 1, post: 1 }), { navAvailable: true, todayText: "2026-10-30" }) },
       { id: "s-morning", title: "s · typical morning", make: () => ledger.walkerFooterReviewView(memoFor(morning, [reviewRow("next")]), { current: reviewRow("next"), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("next")] }) },
       { id: "s-gmail-off", title: "s · GMAIL beside NEW · off a row", make: () => gmailFixture(null) },
       { id: "s-gmail-reply", title: "s · GMAIL · a reply", make: () => gmailFixture(gmailRow("rotten")) },
       { id: "s-gmail-lane", title: "s · GMAIL · a reply on a NEXT row, long sender", make: () => gmailFixture(gmailRow("next", { who: "Ada Lovelace-Byron of the Analytical Engine" })) },
       { id: "s-gmail-nudge", title: "s · GMAIL · a due nudge keeps its TICKS chip", make: () => gmailFixture(gmailRow("tickler", { reply: false }, { originalMarkdown: "- [ ] #task #awaiting_reply Roof", returnedBy: "scheduled" }), { quickRoll: reviewTickDecay }) },
+      { id: "s-review-off", title: "s · REVIEW beside GMAIL, WIP, and TICKS · off a row", make: () => inReviewFixture(null) },
+      { id: "s-review-failed", title: "s · REVIEW · a failed run", make: () => inReviewFixture(inReviewRow({})) },
+      { id: "s-review-asks", title: "s · REVIEW · needs you, longest name", make: () => inReviewFixture(inReviewRow({ name: `${"research-".repeat(6)}lead…`, group: "needs_you", since: "2026-12-24T11:18:00-05:00" }, { rank: 4, tierRank: 2 })) },
+      { id: "s-review-beside", title: "s · on a WIP row, REVIEW in the list", make: () => inReviewFixture(reviewRow("pending", { lane: "pending", fresh: "2026-12-21", dueOn: "2026-12-22", rank: 44, tierTotal: 8 })) },
       { id: "s-rotten-first", title: "s · ROTTEN first · only ROTTEN due", make: () => ledger.walkerFooterReviewView(memoFor({ rotten: 1 }, [reviewRow("rotten", { rank: 1, tierTotal: 1 })]), { current: reviewRow("rotten", { rank: 1, tierTotal: 1 }), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("rotten", { rank: 1, tierTotal: 1 })] }) },
       { id: "s-post-first", title: "s · POST first · only POST due", make: () => ledger.walkerFooterReviewView(memoFor({ post: 1 }, [reviewRow("post", { rank: 1, tierTotal: 1 })]), { current: reviewRow("post", { rank: 1, tierTotal: 1 }), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("post", { rank: 1, tierTotal: 1 })] }) },
       { id: "s-clear", title: "s · empty queue · Review clear", make: () => ledger.walkerFooterReviewView(memoFor({}, []), { navAvailable: true, todayText: "2026-10-30", queue: [] }) },
@@ -664,8 +683,8 @@
       };
       return top(label) - top(neighbor);
     }
-    // The envelope: its box and ink from the pseudo-element, and the space it
-    // really takes, from where the label's text starts.
+    // A group's glyph: its box and ink from the pseudo-element, and the space
+    // it really takes, from where the label's text starts.
     function measureGlyph(host, pseudo, background) {
       if (!host || !visible(host)) return null;
       const style = getComputedStyle(host, pseudo);
@@ -690,12 +709,14 @@
         hostHeight: box.height,
       };
     }
+    const glyphTiers = ["gmail", "in_review"];
     function measureFooter(footer, view, background) {
       if (document.getAnimations) {
         try { document.getAnimations().forEach((anim) => { try { anim.finish(); } catch (ignored) {} }); } catch (ignored) {}
       }
       const tokens = Array.from(footer.querySelectorAll(".bob-freshness-group"));
       const visibleTokens = tokens.filter(visible);
+      const plainGroups = tokens.filter((token) => !glyphTiers.includes(token.getAttribute("data-review-tier")));
       const context = footer.querySelector(".bob-freshness-context");
       const detail = footer.querySelector(".bob-freshness-detail");
       const hint = footer.querySelector(".bob-freshness-hint");
@@ -724,17 +745,18 @@
           square: Math.abs(icon.getBoundingClientRect().width - icon.getBoundingClientRect().height) <= 0.5,
           contrast: contrast(iconStyle.color, background),
         },
-        gmailGlyphs: {
-          group: measureGlyph(footer.querySelector('.bob-freshness-group[data-review-tier="gmail"]'), "::before", background),
-          context: measureGlyph(footer.querySelector('.bob-freshness-context[data-review-tier="gmail"]'), "::after", background),
-          // Pixels each label sits off its neighbor's line.
-          groupShift: labelShift(
-            footer.querySelector('.bob-freshness-group[data-review-tier="gmail"] .bob-freshness-group-label'),
-            footer.querySelector('.bob-freshness-group:not([data-review-tier="gmail"]) .bob-freshness-group-label'),
-          ),
+        glyphs: {
+          ...Object.fromEntries(glyphTiers.map((tier) => [tier, {
+            group: measureGlyph(footer.querySelector(`.bob-freshness-group[data-review-tier="${tier}"]`), "::before", background),
+            context: measureGlyph(footer.querySelector(`.bob-freshness-context[data-review-tier="${tier}"]`), "::after", background),
+            // Pixels the label sits off its neighbor's line.
+            groupShift: labelShift(
+              footer.querySelector(`.bob-freshness-group[data-review-tier="${tier}"] .bob-freshness-group-label`),
+              plainGroups.length ? plainGroups[0].querySelector(".bob-freshness-group-label") : null,
+            ),
+          }])),
           contextShift: labelShift(context, due),
-          others: Array.from(footer.querySelectorAll('.bob-freshness-group:not([data-review-tier="gmail"])'))
-            .filter((token) => getComputedStyle(token, "::before").content !== "none").length,
+          others: plainGroups.filter((token) => getComputedStyle(token, "::before").content !== "none").length,
         },
         answerTier: (footer.querySelector(".bob-freshness-answer") || { getAttribute: () => null }).getAttribute("data-review-tier"),
         elements: footer.querySelectorAll("img, b").length,

@@ -3,6 +3,7 @@ const FRESHNESS_FOOTER_TIERS = [
   "gmail",
   "new",
   "projects",
+  "in_review",
   "pending",
   "next",
   "recurring",
@@ -16,6 +17,7 @@ const FRESHNESS_FOOTER_COMMITMENT_TIERS = [
   "gmail",
   "new",
   "projects",
+  "in_review",
   "pending",
   "next",
   "recurring",
@@ -201,6 +203,7 @@ function freshnessReviewMachineTier(entry) {
     tier === "gmail" ||
     tier === "new" ||
     tier === "projects" ||
+    tier === "in_review" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -389,6 +392,9 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "gmail") {
       detail = freshnessGmailDetail(entry, todayText, options && options.now);
       compact = detail;
+    } else if (tier === "in_review") {
+      detail = freshnessReviewDetail(entry, options && options.now);
+      compact = detail;
     } else if (tier === "projects") {
       detail = freshnessReviewTrackerDetail(entry, "Empty project");
       compact = "Empty project";
@@ -462,6 +468,7 @@ function freshnessFooterReadTiers(counts) {
     gmail: freshnessFooterTierCount(safe, "gmail", safe.gmailDue),
     new: freshnessFooterTierCount(safe, "new", safe.new),
     projects: freshnessFooterTierCount(safe, "projects", safe.projectsDue),
+    in_review: freshnessFooterTierCount(safe, "in_review", safe.inReviewDue),
     pending: freshnessFooterTierCount(safe, "pending", safe.pendingDue),
     next: freshnessFooterTierCount(safe, "next", safe.nextDue),
     recurring: freshnessFooterTierCount(safe, "recurring", safe.recurringDue),

@@ -18,6 +18,15 @@ const AGENT_WALK_DEFAULT_FOLDER = "agents";
 // Agent-written text is untrusted: every entry carries it as one bounded line.
 const AGENT_WALK_NAME_MAX = 60;
 const AGENT_WALK_TEXT_MAX = 160;
+// Control characters, and the marks that reorder the text around them.
+const AGENT_WALK_UNPRINTABLE_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
+
+// An agent's name as one bounded, printable line. A name with nothing to print
+// falls back to the note's own. Bob's `printable_name`.
+function agentWalkName(name, stem) {
+  const oneLine = String(name || "").replace(/[\s\u0085]+/g, " ");
+  return agentChipTrim(oneLine.replace(AGENT_WALK_UNPRINTABLE_RE, ""), AGENT_WALK_NAME_MAX) || stem;
+}
 
 // `<folder>` exactly as bob-cli's `is_plain_relative_folder` accepts it.
 function agentWalkPlainFolder(folder) {
@@ -221,7 +230,7 @@ function agentWalkQueueFromTasks(tasks, factsFor, options = {}) {
         linkPath: link.linkPath,
         linkCh: link.linkCh,
         stem: link.stem,
-        agent: agentChipTrim(facts.agent, AGENT_WALK_NAME_MAX),
+        agent: agentWalkName(facts.agent, link.stem),
         machine: facts.machine ? agentChipTrim(facts.machine.name, AGENT_WALK_NAME_MAX) : "",
         state: facts.state,
         reason: agentChipTrim(facts.reason, AGENT_WALK_TEXT_MAX),

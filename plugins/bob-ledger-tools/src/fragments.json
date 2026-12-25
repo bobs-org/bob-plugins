@@ -36,6 +36,7 @@
   "100-freshness-evaluate.js",
   "110-freshness-queue.js",
   "111-freshness-gmail.js",
+  "112-freshness-in-review.js",
   "120-freshness-footer.js",
   "121-freshness-footer-paint.js",
   "122-walker-footer-host.js",

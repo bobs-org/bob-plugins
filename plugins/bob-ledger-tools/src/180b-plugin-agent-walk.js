@@ -30,10 +30,13 @@ class BobLedgerToolsAgentWalkMixin {
         if (this.agentWalkWatches(file)) this.agentWalkInvalidate();
       });
       // `resolved` follows every save, so it matters only while a linked note
-      // is still waiting for its metadata.
+      // is still waiting for its metadata. The footer that asks for the queue
+      // is desktop only; the REVIEW lane asks everywhere.
       listen(metadataCache, "resolved", () => {
         this.reviewLaneSettle();
-        if (this.agentWalkLast && this.agentWalkLast.indexing > 0) this.agentWalkInvalidate();
+        const queueWaits = this.agentWalkLast && this.agentWalkLast.indexing > 0;
+        const laneWaits = this.reviewLaneMemo && this.reviewLaneMemo.unindexed;
+        if (queueWaits || laneWaits) this.agentWalkInvalidate();
       });
       for (const event of ["create", "delete", "rename"]) {
         listen(vault, event, (file, oldPath) => {
@@ -64,14 +67,17 @@ class BobLedgerToolsAgentWalkMixin {
     this.scheduleReviewLaneRefresh();
   }
 
-  // Picks up a config edit within a minute, and moves the panel's elapsed
-  // time along while it is showing.
+  // Picks up a config edit within a minute, and moves the elapsed time along
+  // while the `a` panel or a REVIEW row shows one.
   agentWalkMinuteTick() {
     try {
       const before = this.agentWalkConfig;
       const after = this.agentWalkRefreshConfig();
       const route = walkerFooterWalkMode(this);
-      if (after !== before || (!route.legacy && route.mode === "a")) this.scheduleFreshnessStatusBar();
+      const review = this.freshnessFooterLastView;
+      const showsAge = (!route.legacy && route.mode === "a") ||
+        Boolean(review && review.current && review.current.tier === "in_review");
+      if (after !== before || showsAge) this.scheduleFreshnessStatusBar();
     } catch (error) {
       // The next tick retries.
     }

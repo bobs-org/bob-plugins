@@ -120,7 +120,7 @@ now Notice, with the destination-name segment omitted.
 | `themes` | 1 | Share the Pomodoro theme catalog; `hueFor`, `componentsOf`, `historyRows`, and `similarTo` are synchronous, `fetch` and `snapshot` serve the cached `bob themes list` report, `hide`/`unhide`/`color`/`rename` spawn bob with `--via`, and `onChange` subscribes to updates. |
 | `workBadges` | 2 | Return count-to-limit badge tones through `tone` and `todayTone`. |
 | `snoozed` | 1 | Read cached Snoozed rows, planned identities, and next wake time; the desktop waker invokes Bob's CLI writer internally. |
-| `freshness` | 15 | Read or update freshness, refresh intervals, keep counts, review queue, and unblocked metadata. |
+| `freshness` | 16 | Read or update freshness, refresh intervals, keep counts, review queue, and unblocked metadata. |
 | `noteReady` | 1 | Read per-note Ready-lane counts and render the crowded-note chip. |
 | `dashboardCollections` | 1 | Snapshot or render PROJECTS and REFERENCES badges. |
 | `laneWalk` | 2 | Serve the Pending/Next/Ready-off-Today walk list behind `]w` / `[w` and `]W` / `[W`. |
@@ -549,8 +549,15 @@ entries and normalized lists in `config()`), `recurringTier`, and, from v15,
 `gmailTier`: `queue()` may hold the `gmail` group between `pre` and `new`,
 `counts()` has `gmailDue` and `byTier.gmail`, each entry's `baseTier` names the
 group its answers follow, and `mail` is `{ note, who, turnSince, reply }` in
-GMAIL, else `null`. `state` and `bucket` ignore GMAIL; `rank` follows the walk,
-so a query sorted by it lists email tasks earlier. Its methods include `config`,
+GMAIL, else `null`. From v16, `inReviewTier`: `queue()` may hold the `in_review`
+group, labeled REVIEW, between `projects` and `pending`, and `counts()` has
+`inReviewDue` and `byTier.in_review`. Its entries are due PENDING rows whose
+agent waits, so `pendingDue` no longer counts them and `baseTier` is `pending`.
+`agent` is `{ note, name, group, since }`, with `group` one of `needs_you`,
+`failed`, or `review`, and `linkCh` is that agent's column, as in `agentWalk`;
+both are `null` in other groups. `state` and `bucket` ignore both groups; `rank`
+follows the walk, so a query sorted by it lists email tasks and returned tasks
+earlier. Its methods include `config`,
 `stampLine`, `setRefreshLine`,
 `keepLine`, `markUnblockedLine`,
 `state`, `returnedBy`, `bucket`,

@@ -932,8 +932,10 @@ test("s dot hues match the review footer tier hues", () => {
   const ledgerCss = fs.readFileSync(path.join(__dirname, "..", "plugins", "bob-ledger-tools", "styles.css"), "utf8");
   const expected = {
     pre: "var(--color-cyan, #00bfbc)",
+    gmail: "var(--color-red, #e93147)",
     new: "var(--color-red, #e93147)",
     projects: "var(--color-purple, #7852ee)",
+    in_review: "var(--color-blue, #086ddd)",
     pending: "var(--task-status-in-progress, var(--color-yellow, #e0ac00))",
     next: "var(--task-status-next, var(--color-green, #08b94e))",
     recurring: "var(--color-pink, #d53984)",
@@ -945,7 +947,7 @@ test("s dot hues match the review footer tier hues", () => {
     const navRule = navCss.match(new RegExp(`data-attention-tier="${tier}"[^}]*\\{[^}]*\\}`));
     assert.ok(navRule, `missing nav s tier rule for ${tier}`);
     assert.ok(navRule[0].includes(hue), `nav ${tier} should use ${hue}`);
-    const ledgerRule = ledgerCss.match(new RegExp(`\\[data-review-tier="${tier}"\\]\\s*\\{[^}]*\\}`));
+    const ledgerRule = ledgerCss.match(new RegExp(`\\.bob-freshness \\[data-review-tier="${tier}"\\][^{}]*\\{\\s*--bob-review-hue[^}]*\\}`));
     assert.ok(ledgerRule, `missing ledger review hue for ${tier}`);
     assert.ok(ledgerRule[0].includes(hue), `ledger ${tier} should use ${hue}`);
   }

@@ -391,6 +391,81 @@ test("a burst of returns is one refresh", (t) => {
   assert.equal(vault.plugin.api.dashboardLaneBudget("pending").section, 3);
 });
 
+// The REVIEW group of the `]s` walk, through the whole live plugin. Its rules
+// are in `test-ledger-tools-freshness-in-review.cjs`.
+const walked = (vault) => vault.plugin.freshnessMemo.queue.map((entry) => `${entry.tier} ${entry.line}`);
+
+test("at startup every row waits in PENDING until the last agent note is read, then all move at once", (t) => {
+  const notes = {
+    ...THREE,
+    "work.md": [
+      `- [/] #task Back ${link("done")}`, `- [/] #task Broken ${link("bad")}`, `- [/] #task Moving ${link("busy")}`, "",
+    ].join("\n"),
+  };
+  const vault = makeVault(t, { notes, indexed: false });
+  vault.loadToday();
+  const { plugin } = vault;
+  plugin.freshnessEnsureMemo();
+  const loading = ["pending 1", "pending 2", "pending 3"];
+  assert.deepEqual(walked(vault), loading);
+  const published = plugin.freshnessMemoPublishCount;
+  for (const name of ["done", "bad"]) {
+    vault.index(`agents/2026/${name}.md`);
+    vault.flush();
+    assert.deepEqual(walked(vault), loading, `${name} is read, busy is not`);
+  }
+  vault.index("agents/2026/busy.md");
+  vault.flush();
+  assert.deepEqual(walked(vault), ["in_review 2", "in_review 1", "pending 3"]);
+  assert.equal(plugin.freshnessMemoPublishCount, published + 1);
+  assert.equal(plugin.freshnessAgentGen, 1);
+});
+
+test("a note read without an event of its own reaches the review walk, with no footer to ask", (t) => {
+  const vault = makeVault(t, { notes: THREE });
+  vault.loadToday();
+  const { plugin } = vault;
+  // As on mobile, where no `a` panel ever builds the agent queue.
+  plugin.updateFreshnessStatusBar = () => {};
+  plugin.agentWalkLast = null;
+  vault.put("agents/2026/new.md", agentNote("new", "review"));
+  vault.sources.set("work.md", `${THREE["work.md"]}- [/] #task New ${link("new")}\n`);
+  vault.reindexTasks();
+  vault.flush();
+  plugin.freshnessEnsureMemo();
+  const tierOf = (line) => plugin.freshnessMemo.queue.find((entry) => entry.line === line).tier;
+  assert.equal(tierOf(5), "pending");
+  vault.caches.set("agents/2026/new.md", vault.caches.get("agents/2026/done.md"));
+  vault.fire("metadata:resolved");
+  vault.flush();
+  assert.equal(tierOf(5), "in_review");
+  assert.equal(plugin.agentWalkLast, null);
+  // Once everything is read, `resolved` follows every save and asks nothing.
+  const { agentWalkGeneration } = plugin;
+  vault.fire("metadata:resolved");
+  assert.equal(plugin.agentWalkGeneration, agentWalkGeneration);
+});
+
+test("an agents config that Bob refuses empties the REVIEW group until it is fixed", (t) => {
+  const vault = makeVault(t, { notes: THREE });
+  vault.loadToday();
+  const { plugin } = vault;
+  plugin.freshnessEnsureMemo();
+  const on = ["in_review 2", "in_review 1", "pending 3"];
+  assert.deepEqual(walked(vault), on);
+  const configured = (config) => {
+    vault.setConfig(config);
+    vault.triggers.length = 0;
+    plugin.agentWalkMinuteTick();
+    vault.flush();
+    const reloads = vault.triggers.filter((event) => event === TODAY_RELOAD_EVENT).length;
+    return [walked(vault), plugin.api.freshness.counts().inReviewDue, reloads];
+  };
+  assert.deepEqual(configured({ agents: "everywhere" }), [["pending 1", "pending 2", "pending 3"], 0, 1]);
+  assert.deepEqual(configured({}), [on, 2, 1]);
+  assert.deepEqual(configured({ agents: { folder: "bots" } }), [["pending 1", "pending 2", "pending 3"], 0, 1]);
+});
+
 test("unload stops a pending refresh and forgets the lane", (t) => {
   const vault = makeVault(t, { notes: THREE });
   vault.loadToday();

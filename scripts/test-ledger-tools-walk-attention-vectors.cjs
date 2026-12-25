@@ -96,7 +96,7 @@ const {
 
 const DAY = new Date(2026, 9, 28);
 const REVIEW_TIERS = [
-  "pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post",
+  "pre", "gmail", "new", "projects", "in_review", "pending", "next", "recurring", "tickler", "rotten", "post",
 ];
 const [REVIEW_YEAR, REVIEW_MONTH, REVIEW_DAY_OF_MONTH] = FRESHNESS_DAY
   .split("-")
@@ -371,6 +371,24 @@ test("S9: a stale email task in GMAIL is a commitment", () => {
   assert.equal(stripClickHint(value.label), "Review: 2 due · 1 commitment — GMAIL first");
 });
 
+test("S10: tasks whose agent waits enter s through REVIEW, before WIP", () => {
+  const value = pushReview({ byTier: { in_review: 1, pending: 1, next: 1, rotten: 1 } });
+  assert.equal(value.tier, "in_review");
+  assert.equal(stripClickHint(value.label), "Review: 4 due · 3 commitments — REVIEW first");
+});
+
+test("S11: a REVIEW task is a commitment", () => {
+  const value = pushReview({ byTier: { in_review: 1, post: 1 } });
+  assert.equal(value.tier, "in_review");
+  assert.equal(stripClickHint(value.label), "Review: 2 due · 1 commitment — REVIEW first");
+});
+
+test("S12: when Bob cannot tell who waits, the same rows enter through WIP", () => {
+  const value = pushReview({ byTier: { pending: 2, next: 1, rotten: 1 } });
+  assert.equal(value.tier, "pending");
+  assert.equal(stripClickHint(value.label), "Review: 4 due · 3 commitments — WIP first");
+});
+
 test("review labels distinguish singular, plural, and completed commitments", () => {
   assert.equal(walkerFooterReviewAttentionLabel(3, 1, "NEXT"), "Review: 3 due · 1 commitment — NEXT first");
   assert.equal(walkerFooterReviewAttentionLabel(3, 3, "PRE"), "Review: 3 due · 3 commitments — PRE first");
@@ -387,6 +405,8 @@ test("s attention matches the review footer's non-clear walk across tier fixture
     { rotten: 2, post: 1 },
     { gmail: 1, new: 1, rotten: 1 },
     { gmail: 1, post: 1 },
+    { in_review: 1, pending: 1, next: 1, rotten: 1 },
+    { in_review: 1, post: 1 },
     {},
   ];
   for (const byTier of fixtures) {

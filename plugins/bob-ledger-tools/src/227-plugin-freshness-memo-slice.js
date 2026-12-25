@@ -18,6 +18,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
       mailGen: this.freshnessMailGen || 0,
+      agentGen: this.freshnessAgentGen || 0,
     };
   }
 
@@ -30,6 +31,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         memo.dateText === inputs.dateText &&
         (memo.frontGen || 0) === (inputs.frontGen || 0) &&
         (memo.mailGen || 0) === (inputs.mailGen || 0) &&
+        (memo.agentGen || 0) === (inputs.agentGen || 0) &&
         memo.configKey === inputs.configKey &&
         (memo.todayStamp || null) === (inputs.todayStamp || null) &&
         (memo.tasksGen || 0) === inputs.tasksGen &&
@@ -48,6 +50,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       inputs.noteCacheGen || 0,
       inputs.frontGen || 0,
       inputs.mailGen || 0,
+      inputs.agentGen || 0,
       inputs.dateText,
       inputs.configKey,
       inputs.todayStamp || "",
@@ -82,6 +85,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         dateText: job.inputs.dateText,
         frontGen: job.inputs.frontGen,
         mailGen: job.inputs.mailGen,
+        agentGen: job.inputs.agentGen,
         configKey: job.inputs.configKey,
         todayStamp: job.inputs.todayStamp,
         tasksGen: job.inputs.tasksGen,
@@ -92,8 +96,9 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     );
   }
 
-  // The mail generation is left out: a mail change keeps every signed note
-  // and evaluation of the job, and only the GMAIL overlay runs again.
+  // The mail and agent generations are left out: such a change keeps every
+  // signed note and evaluation of the job, and only the GMAIL and REVIEW
+  // overlays run again.
   freshnessJobGlobalMatches(job, inputs) {
     return Boolean(
       job &&
@@ -299,6 +304,24 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     if (this.freshnessMemo) this.freshnessRequestBackgroundMemo();
   }
 
+  // The agent facts changed. Rebuilds only when that enters, leaves, reorders
+  // or rewords a REVIEW row, and says whether a rebuild is on its way. One that
+  // already is reads the newest facts when it assembles, so a burst of returns
+  // never restarts it.
+  freshnessAgentsChanged() {
+    try {
+      const memo = this.freshnessMemo;
+      if (!memo) return false;
+      if ((memo.agentGen || 0) === (this.freshnessAgentGen || 0)) {
+        if (!freshnessReviewAgentsMoved(memo, this.reviewLaneWaitingOf())) return false;
+        this.freshnessAgentGen = (this.freshnessAgentGen || 0) + 1;
+      }
+      return this.freshnessRequestBackgroundMemo();
+    } catch (error) {
+      return false;
+    }
+  }
+
   freshnessMemoRunScheduledSlice() {
     if (this.burstRefreshWasTornDown) {
       return;
@@ -393,8 +416,18 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       previous.dateText === next.dateText &&
       (previous.frontGen || 0) === (next.frontGen || 0) &&
       (previous.mailGen || 0) === (next.mailGen || 0) &&
+      (previous.agentGen || 0) === (next.agentGen || 0) &&
       previous.configKey === next.configKey &&
       (previous.todayStamp || null) === (next.todayStamp || null);
+    // An agent moves rows between PENDING and REVIEW and changes no count a
+    // badge shows, so only the lists and the footer follow it.
+    const agentsOnlyChange =
+      Boolean(previous) &&
+      (previous.agentGen || 0) !== (next.agentGen || 0) &&
+      this.freshnessMemoCoversInputs(
+        { ...previous, agentGen: next.agentGen, noteCacheGen: next.noteCacheGen },
+        next,
+      );
     this.freshnessMemo = next;
     this.freshnessMemoLastPublishedKey = publishKey;
     this.freshnessMemoPublishCount = (this.freshnessMemoPublishCount || 0) + 1;
@@ -402,10 +435,13 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
     this.freshnessSliceJob = null;
     this.freshnessMemoStaleSince = null;
     this.freshnessClearSliceTimer();
+    const reloadOwed = this.freshnessReloadOwed === true;
+    this.freshnessReloadOwed = false;
     if (
-      !tasksOnlyChange &&
-      previousDueKeys !== null &&
-      freshnessMemoReviewChanged(previousDueKeys, previousEvaluated, next)
+      reloadOwed ||
+      (!tasksOnlyChange &&
+        previousDueKeys !== null &&
+        freshnessMemoReviewChanged(previousDueKeys, previousEvaluated, next))
     ) {
       try {
         const workspace = this.app && this.app.workspace;
@@ -416,7 +452,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
         // The memo is still correct; only the live refresh is skipped.
       }
       try {
-        this.scheduleLiveWidgetRefresh();
+        if (!agentsOnlyChange) this.scheduleLiveWidgetRefresh();
       } catch (error) {
         // One missed schedule never breaks the memo.
       }
@@ -466,6 +502,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
       (memo.noteCacheGen || 0) === (this.freshnessNoteCacheGen || 0) &&
       (memo.frontGen || 0) === (this.freshnessFrontGen || 0) &&
       (memo.mailGen || 0) === (this.freshnessMailGen || 0) &&
+      (memo.agentGen || 0) === (this.freshnessAgentGen || 0) &&
       this.freshnessConfigCache != null
     );
   }

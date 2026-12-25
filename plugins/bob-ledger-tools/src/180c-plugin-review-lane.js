@@ -12,7 +12,13 @@ const REVIEW_LANE_REFRESH = "review-lane";
 // Sooner than the 150 ms badge debounce, so one agent event paints once.
 const REVIEW_LANE_REFRESH_MS = 100;
 const REVIEW_LANE_LOADING = "loading";
-const REVIEW_LANE_NOT_WAITING = Object.freeze({ group: null, linkPath: null, unindexed: false });
+const REVIEW_LANE_NOT_WAITING = Object.freeze({
+  group: null,
+  linkPath: null,
+  agent: null,
+  linkCh: null,
+  unindexed: false,
+});
 
 class BobLedgerToolsReviewLaneMixin {
   // Answers for the current agent config and note generation. Its identity
@@ -27,12 +33,15 @@ class BobLedgerToolsReviewLaneMixin {
   }
 
   // One row's answer, from its line text and path alone: `{ group, linkPath,
-  // unindexed }`. Never throws; when Bob cannot tell, the row is not waiting.
+  // agent, linkCh, unindexed }`. `agent` is the walk's `{ note, name, group,
+  // since }` for the one that waits, and `linkCh` the column that opens its
+  // card. Never throws; when Bob cannot tell, the row is not waiting.
   reviewLaneRow(task) {
     try {
       const line = task && typeof task.originalMarkdown === "string" ? task.originalMarkdown : "";
       if (!line.includes("[[") || !REVIEW_LANE_LINE_RE.test(line)) return REVIEW_LANE_NOT_WAITING;
-      const { config, rows } = this.reviewLaneAnswers();
+      const answers = this.reviewLaneAnswers();
+      const { config, rows } = answers;
       if (!config || !config.ok) return REVIEW_LANE_NOT_WAITING;
       const path = planTaskPath(task);
       const key = `${path}\n${line}`;
@@ -50,17 +59,40 @@ class BobLedgerToolsReviewLaneMixin {
           onUnindexed: () => { unindexed = true; },
         },
       );
+      const group = winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null;
       const row = Object.freeze({
-        group: winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null,
+        group,
         linkPath: winner ? winner.link.linkPath : null,
+        agent: winner
+          ? Object.freeze({
+            note: `${winner.link.linkPath}.md`,
+            name: agentWalkName(winner.facts.agent, winner.link.stem),
+            group,
+            since: winner.facts.stateSince || null,
+          })
+          : null,
+        linkCh: winner ? winner.link.linkCh : null,
         unindexed,
       });
-      // A note can finish indexing without an event of its own.
-      if (!unindexed) rows.set(key, row);
+      // A note can finish indexing without an event of its own, so `resolved`
+      // asks again (`180b`).
+      if (unindexed) answers.unindexed = true;
+      else rows.set(key, row);
       return row;
     } catch (error) {
       return REVIEW_LANE_NOT_WAITING;
     }
+  }
+
+  // The review walk's question, one row at a time. Nobody waits until the lane
+  // has settled: notes still loading at startup then regroup the walk together,
+  // and each note takes its place from its most urgent row.
+  reviewLaneWaitingOf() {
+    let settled = null;
+    return (row) => {
+      if (settled === null) settled = this.reviewLaneSettled();
+      return settled ? this.reviewLaneRow(row) : REVIEW_LANE_NOT_WAITING;
+    };
   }
 
   // The agent-walk group a `[/]` task waits in, or null.
@@ -155,16 +187,24 @@ class BobLedgerToolsReviewLaneMixin {
     return ["ready", ...[...links].sort()].join("\n");
   }
 
+  // The key only knows which agents wait. The review queue also follows why and
+  // since when, so it compares its own rows.
   refreshReviewLane() {
     this.refreshReviewRows();
+    const regrouping = this.freshnessAgentsChanged();
     const key = this.reviewLaneKey();
     if (key === this.reviewLaneLastKey) return false;
     this.reviewLaneLastKey = key;
-    try {
-      const workspace = this.app && this.app.workspace;
-      if (workspace && typeof workspace.trigger === "function") workspace.trigger(TODAY_RELOAD_EVENT);
-    } catch (error) {
-      // The badges below still repaint; the lists follow the next Tasks update.
+    if (regrouping) {
+      // The lists sort by the review queue, so they reload once, with it.
+      this.freshnessReloadOwed = true;
+    } else {
+      try {
+        const workspace = this.app && this.app.workspace;
+        if (workspace && typeof workspace.trigger === "function") workspace.trigger(TODAY_RELOAD_EVENT);
+      } catch (error) {
+        // The badges below still repaint; the lists follow the next Tasks update.
+      }
     }
     this.schedulePlanBlockRerender();
     this.scheduleFreshnessStatusBar();

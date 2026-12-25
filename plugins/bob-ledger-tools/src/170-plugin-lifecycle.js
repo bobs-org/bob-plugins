@@ -24,6 +24,8 @@ class BobLedgerToolsPlugin extends Plugin {
     this.burstRefreshActiveLane = null;
     this.freshnessFrontGen = 0;
     this.freshnessMailGen = 0;
+    this.freshnessAgentGen = 0;
+    this.freshnessReloadOwed = false;
     this.freshnessNoteCache = new Map();
     this.freshnessNoteCacheGen = 0;
     this.freshnessIdentityFacts = new Map();
@@ -385,8 +387,8 @@ class BobLedgerToolsPlugin extends Plugin {
       // tiers to the same read-time
       // queue without changing buckets or stamps; date-independent
       // decide/config, counting, and `keepLine` remain available from
-      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
-      // RECURRING → TICKLER → ROTTEN → POST with daily
+      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING →
+      // NEXT → RECURRING → TICKLER → ROTTEN → POST with daily
       // lane review; `state`/`bucket`/`counts`/`config` keep the rotten
       // vocabulary; the removed `stale_daily_budget` key still parses
       // for one release with a deprecation lint. Keep streaks
@@ -402,10 +404,13 @@ class BobLedgerToolsPlugin extends Plugin {
       // queue entries, and preStages/postStages in config(). v15 adds
       // GMAIL: due email tasks walk together before NEW, and every queue
       // entry has `baseTier` (the group its answers follow) and `mail`
-      // (null outside GMAIL). All members are synchronous and never throw;
-      // top-level api stays v3.
+      // (null outside GMAIL). v16 adds REVIEW, machine name `in_review`: due
+      // PENDING rows whose agent waits walk before the rest of PENDING, with
+      // `agent` and `linkCh` (null outside REVIEW). All members are
+      // synchronous and never throw; top-level api stays v3.
       freshness: Object.freeze({
-        version: 15,
+        version: 16,
+        inReviewTier: true,
         gmailTier: true,
         trackerReview: true,
         checklistTiers: true,

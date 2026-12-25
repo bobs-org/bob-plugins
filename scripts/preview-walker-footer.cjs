@@ -274,12 +274,14 @@ function gmailShrinkFailures(matrix) {
   return failures;
 }
 
-// The GMAIL envelope: painted before the label in the group list and in the
-// current group, in the group's own ink, taking real space, and nowhere else.
-function gmailGroupFailures(byId, width) {
+// The glyphs of the two groups that share a hue, GMAIL's envelope and REVIEW's
+// eye: painted before the label in the group list and in the current group, and
+// on no other group.
+function groupGlyphFailures(byId, width) {
   const failures = [];
-  const check = (id, part, glyph) => {
-    const at = `${id} ${part} envelope`;
+  const check = (id, tier, part) => {
+    const at = `${id} ${part} ${tier} glyph`;
+    const glyph = byId[id].glyphs[tier][part];
     if (!glyph) return failures.push(`${at} is not shown`);
     const { content, masked, inFlow, sameInk, lead } = glyph;
     if (content !== '""' || !masked || !inFlow || !sameInk) failures.push(`${at} is painted wrong: ${JSON.stringify(glyph)}`);
@@ -287,27 +289,40 @@ function gmailGroupFailures(byId, width) {
     if (!(lead >= glyph.width + 2 && lead <= glyph.width + 8)) failures.push(`${at} label starts ${lead}px in`);
     if (!(glyph.contrast >= 4.5)) failures.push(`${at} contrast is ${glyph.contrast}:1`);
   };
-  for (const [id, context, detail] of [
-    ["s-gmail-reply", "GMAIL 1/3", "↩ Ada · 9d"],
-    ["s-gmail-lane", "GMAIL 1/3", "↩ Ada Lovelace-Byron of the Analytical Engine · 9d · in NEXT"],
-    ["s-gmail-nudge", "GMAIL 1/3", "Follow-up due · Ada"],
+  for (const [id, tier, context, detail] of [
+    ["s-gmail-reply", "gmail", "GMAIL 1/3", "↩ Ada · 9d"],
+    ["s-gmail-lane", "gmail", "GMAIL 1/3", "↩ Ada Lovelace-Byron of the Analytical Engine · 9d · in NEXT"],
+    ["s-gmail-nudge", "gmail", "GMAIL 1/3", "Follow-up due · Ada"],
+    ["s-review-failed", "in_review", "REVIEW 1/41", "bob-cli-16i · failed · 2h"],
+    ["s-review-asks", "in_review", "REVIEW 2/41", `${"research-".repeat(6)}lead… · needs you · 42m`],
   ]) {
     const item = byId[id];
     if (!item || item.contextText !== context || item.detailText !== detail) failures.push(`${id} mismatch: ${JSON.stringify(item)}`);
-    else check(id, "current group", item.gmailGlyphs.context);
+    else check(id, tier, "context");
   }
-  const off = byId["s-gmail-off"];
-  if (!off || off.contextText !== "12 commitments" || off.dueText !== "Review 17 due") failures.push(`s-gmail-off mismatch: ${JSON.stringify(off)}`);
   // The narrowest bar has no room for the group list.
-  else if (width >= 700) check("s-gmail-off", "group list", off.gmailGlyphs.group);
-  for (const { id, gmailGlyphs } of Object.values(byId)) {
-    const { groupShift, contextShift, context } = gmailGlyphs;
-    if (Math.abs(groupShift) > 0.5) failures.push(`${id}: the envelope moves GMAIL ${groupShift}px off its group line`);
-    if (context && Math.abs(contextShift) > 0.5) failures.push(`${id}: the envelope moves the current group ${contextShift}px off the line`);
+  for (const [id, due, context, tiers, groups] of [
+    ["s-gmail-off", "Review 17 due", "12 commitments", ["gmail"], "gmail new tickler rotten"],
+    ["s-review-off", "Review 119 due", "74 commitments", ["gmail", "in_review"], "gmail in_review pending next tickler rotten"],
+    ["s-review-beside", "Review 44/119", "WIP 1/8", ["gmail", "in_review"], "gmail in_review next tickler rotten"],
+  ]) {
+    const item = byId[id];
+    if (!item || item.dueText !== due || item.contextText !== context) {
+      failures.push(`${id} mismatch: ${JSON.stringify(item)}`);
+      continue;
+    }
+    if (item.glyphs.others) failures.push(`${id} has a glyph on another group`);
+    const shown = item.groups.map((group) => group.key);
+    for (const tier of tiers) if (shown.includes(tier)) check(id, tier, "group");
+    if (width >= (id === "s-gmail-off" ? 700 : 1100) && shown.join(" ") !== groups) failures.push(`${id} shows ${shown}`);
+    if (!groups.startsWith(shown.join(" "))) failures.push(`${id} drops a group before a later one: ${shown}`);
   }
-  if (off && off.gmailGlyphs.others) failures.push("a group other than GMAIL has a glyph");
-  if (off && width >= 700 && off.groups.map((group) => group.key).join(" ") !== "gmail new tickler rotten") {
-    failures.push(`s-gmail-off shows ${off.groups.map((group) => group.key)}`);
+  for (const { id, glyphs } of Object.values(byId)) {
+    for (const tier of ["gmail", "in_review"]) {
+      const { groupShift, context } = glyphs[tier];
+      if (Math.abs(groupShift) > 0.5) failures.push(`${id}: the glyph moves ${tier} ${groupShift}px off its group line`);
+      if (context && Math.abs(glyphs.contextShift) > 0.5) failures.push(`${id}: the glyph moves the current group ${glyphs.contextShift}px off the line`);
+    }
   }
   if (width >= 1100 && byId["s-gmail-nudge"]?.answerTier !== "tickler") {
     failures.push(`s-gmail-nudge chip is ${byId["s-gmail-nudge"]?.answerTier}, not tickler`);
@@ -338,14 +353,15 @@ function validateMatrix(entry) {
   if (states.narrow?.leadVisible !== true || states.narrow?.verb !== "open") {
     failures.push(`narrow overlay dropped its lead: ${JSON.stringify(states.narrow)}`);
   }
-  const tiers = ["pre", "gmail", "new", "projects", "pending", "next", "recurring", "tickler", "rotten", "post"];
+  const tiers = ["pre", "gmail", "new", "projects", "in_review", "pending", "next", "recurring", "tickler", "rotten", "post"];
   const colors = tiers.map((tier) => entry.allTierColors[tier]);
   if (colors.some((color) => !color)) failures.push("the all-tier fixture is missing an ink");
-  if (new Set(colors).size !== tiers.length - 2) failures.push("the eight walk hues are not distinct with PRE/POST bookends and GMAIL in NEW's red");
+  if (new Set(colors).size !== tiers.length - 3) failures.push("the eight walk hues are not distinct with PRE/POST bookends, GMAIL in NEW's red, and REVIEW in TICKS' blue");
   if (entry.allTierColors.gmail !== entry.allTierColors.new) failures.push("GMAIL does not share NEW's red ink");
+  if (entry.allTierColors.in_review !== entry.allTierColors.tickler) failures.push("REVIEW does not share TICKS' blue ink");
   if (entry.allTierColors.pre !== entry.allTierColors.post) failures.push("POST does not share PRE's cyan ink");
   const byId = Object.fromEntries(entry.fixtures.map((item) => [item.id, item]));
-  failures.push(...gmailGroupFailures(byId, entry.width));
+  failures.push(...groupGlyphFailures(byId, entry.width));
   for (const fixture of entry.fixtures) {
     const wantPanel = fixture.id.startsWith("s-")
       ? "s"
@@ -568,6 +584,7 @@ async function main() {
         await capturePage(client, screenshot);
         await captureCloseUp(client, "#gmail-states", path.join(args.out, `gmail-${theme}-${width}.png`));
         await captureCloseUp(client, '[data-fixture^="s-gmail"]', path.join(args.out, `gmail-review-${theme}-${width}.png`));
+        await captureCloseUp(client, '[data-fixture^="s-review"]', path.join(args.out, `in-review-${theme}-${width}.png`));
         entry.screenshot = path.basename(screenshot);
         entry.failures = validateMatrix(entry);
         failures.push(...entry.failures.map((failure) => `${theme} ${width}px: ${failure}`));
@@ -587,9 +604,9 @@ async function main() {
       "",
       `- Browser: ${summary.browser}.`,
       `- Renderer checkout revision: ${summary.rendererRevision}.`,
-      "- Fixtures: every walker panel state (including GMAIL beside NEW, ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/a/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data, and the Gmail task pill beside the footer and Keep for news only, due only, both, and zero (`gmail-<theme>-<width>.png`, 3x; the GMAIL review rows are `gmail-review-<theme>-<width>.png`).",
+      "- Fixtures: every walker panel state (including GMAIL beside NEW, REVIEW beside GMAIL, WIP and TICKS, ROTTEN-first and POST-first s review + clear, t Today walk across all 8 hues + clear/snoozed/over-cap, w lane states + stress, n compass states + Unicode/dupe, b bank WAITING/ALL/empty/wrap, a agent groups + off-task/clear/indexing/config/hostile text), plus an integrated s/t/w/a/n/b bar with a POST-first s ink and off-s dot, repainted with calm, red, and calm Today data, and the Gmail task pill beside the footer and Keep for news only, due only, both, and zero (`gmail-<theme>-<width>.png`, 3x; the GMAIL and REVIEW rows are `gmail-review-…` and `in-review-<theme>-<width>.png`).",
       "- Matrix: 1100, 700, and 460 px in light and dark default-theme colors.",
-      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/a/n/b immediately and after frames while footer widths change; GMAIL envelope painted in flow in its group's ink at 4.5:1 or better, and on no other group; b attention dot off-b; a count in place of its dot; t dot/ink, title, and aria-label only while Today is red; fixed host height; Gmail pill height, type and chevron gap equal to Keep's, ink at 4.5:1 or better on its own wash, no shift at zero, and only the footer shrinking.",
+      "- Checks: AA contrast for every panel ink; no host overflow; panel attribute per fixture id; links arms match the view; dashed create target; selector rect identical across s/t/w/a/n/b immediately and after frames while footer widths change; GMAIL envelope and REVIEW eye painted in flow in their group's ink at 4.5:1 or better, and no glyph on any other group; b attention dot off-b; a count in place of its dot; t dot/ink, title, and aria-label only while Today is red; fixed host height; Gmail pill height, type and chevron gap equal to Keep's, ink at 4.5:1 or better on its own wash, no shift at zero, and only the footer shrinking.",
       "",
       "| Width | Theme | Fixtures | Worst contrast | Overflow | Selector stable | Result | Screenshot |",
       "| ---: | --- | --- | ---: | ---: | --- | --- | --- |",

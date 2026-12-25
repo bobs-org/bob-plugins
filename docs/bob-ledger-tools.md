@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.212.1 |
+| Version | 1.213.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -537,28 +537,27 @@ The shared `toggle-dependency-chips` command covers both rows. See
 ## Freshness, review, and readiness
 
 The plugin tracks freshness from `[fresh:: YYYY-MM-DD]` / `[refresh:: N]` /
-`[keeps:: N]` stamps: PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT → RECURRING
-→ TICKLER → ROTTEN → POST, reference freshness, daily lane review, checklist
-tiers, project reminders, freshness-gated READY, NEW/ROTTEN review models and
-chips, plus queue, counts, lints, and status bar. `freshness.decay` carries
-per-rung allowances (`pending_keeps` for WIP, `next_keeps` for Next,
-`ready_keeps` for Ready and every P-level, each 0–999 or `false`, resolved
-against the `keeps` fallback), and `decide` is true on due PENDING and NEXT rows
-at their rung limit and due Ready rows, so they join
-`counts().decide`. Folded keep pips always render; the
-leaf plus `Alt+F to decide` needs the navigation decay-card capability with
-decay on. Due lane rows show the leaf only with navigation's rung-aware card
-(capability 3+). READY counts gate on the read-time bucket, keeping NEW
-and ROTTEN review out.
+`[keeps:: N]` stamps: a review walk (PRE, GMAIL, NEW, PROJECTS, REVIEW, PENDING,
+NEXT, RECURRING, TICKLER, ROTTEN, POST), reference freshness, daily lane review,
+checklist tiers, project reminders, freshness-gated READY, NEW/ROTTEN review
+models and chips, queue, counts, lints, and status bar. `freshness.decay`
+carries per-rung allowances (`pending_keeps` for WIP, `next_keeps` for Next,
+`ready_keeps` for Ready and every P-level, each 0–999 or `false`, else `keeps`).
+`decide` is true on due Ready rows and on due PENDING and NEXT rows at their rung
+limit. Folded keep pips always render; the leaf and `Alt+F to decide` need decay
+on and navigation's decay card, and due lane rows its rung-aware version (3+).
+READY counts gate on the read-time bucket, keeping NEW and ROTTEN review out.
 
 PRE/POST sort by stage; other groups keep a note's rows together, in place for
-the day. Staged POST says `Ctrl+Enter done · ]s skip`; unstaged says
+the day. Staged POST says `Ctrl+Enter done · ]s skip`; unstaged,
 `Ctrl+Enter done · closes the review`.
 
-GMAIL regroups due email tasks, never adding a row; WIP and Next rows join only
-for a newer reply. Keys, marks and `decide` follow each row's own group, where
-it stays while its mail cannot be read. New mail regroups mid-walk, on mobile
-too.
+GMAIL and REVIEW regroup due rows, never adding one. GMAIL takes email tasks, WIP
+and Next ones only for a newer reply. REVIEW takes WIP tasks whose
+[agent](agent-walk.md) waits on you; the footer says who:
+`bob-cli-16i · failed · 2h`. Keys, marks and `decide` follow each row's own
+group, where it stays while its mail or agent cannot be read. News regroups
+mid-walk, also on mobile.
 
 Other plugins never place `fresh` stamps; they call the [shared
 stampers](../../develop/plugins/plugin-apis.md), which also own `keeps`.

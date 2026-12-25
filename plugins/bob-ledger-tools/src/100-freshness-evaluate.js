@@ -750,21 +750,23 @@ function freshnessRowKey(row) {
   return path + ":" + row.line;
 }
 
-// Walk tier order: PRE → GMAIL → NEW → PROJECTS → PENDING → NEXT →
+// Walk tier order: PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
 // RECURRING → TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
-// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers
-// `gmail`: that group is an overlay on the whole snapshot (`111`).
+// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers `gmail`
+// or `in_review`: those groups are overlays on the whole snapshot (`111`,
+// `112`).
 const FRESHNESS_TIER_ORDER = {
   pre: 0,
   gmail: 1,
   new: 2,
   projects: 3,
-  pending: 4,
-  next: 5,
-  recurring: 6,
-  tickler: 7,
-  rotten: 8,
-  post: 9,
+  in_review: 4,
+  pending: 5,
+  next: 6,
+  recurring: 7,
+  tickler: 8,
+  rotten: 9,
+  post: 10,
 };
 
 // A zero count for every tier, in walk order.
@@ -799,6 +801,9 @@ function freshnessTierLabel(tier) {
   }
   if (tier === "projects") {
     return "PROJECTS";
+  }
+  if (tier === "in_review") {
+    return "REVIEW";
   }
   if (tier === "pending") {
     return "PENDING";

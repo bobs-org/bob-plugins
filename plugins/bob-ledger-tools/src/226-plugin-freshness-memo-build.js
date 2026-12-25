@@ -112,6 +112,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       noteCacheGen: this.freshnessNoteCacheGen || 0,
       frontGen: this.freshnessFrontGen || 0,
       mailGen: this.freshnessMailGen || 0,
+      agentGen: this.freshnessAgentGen || 0,
     };
   }
 
@@ -249,18 +250,28 @@ class BobLedgerToolsFreshnessMemoMixin {
     return places;
   }
 
+  // The review groups that a row joins for what waits behind its links:
+  // GMAIL, then REVIEW for the PENDING rows GMAIL left. Both read other notes,
+  // which the per-note cache does not sign, so they are laid over evaluations
+  // here and never cached.
+  freshnessRegroup(rows, evaluated, dateText) {
+    return freshnessApplyReviewOverlays(
+      rows,
+      freshnessApplyGmailOverlays(
+        rows,
+        evaluated,
+        (row) => this.gmailTasksWiresOf(row),
+        dateText,
+      ),
+      this.reviewLaneWaitingOf(),
+    );
+  }
+
   freshnessMemoAssemble(job) {
     const snapshot = job.inputs.snapshot;
     const dateText = job.inputs.dateText;
     const rows = job.rows;
-    // GMAIL reads mail notes and child bullets, which the per-note cache does
-    // not sign, so it is laid over the evaluations here and never cached.
-    const fullEvaluated = freshnessApplyGmailOverlays(
-      rows,
-      job.fullEvaluated,
-      (row) => this.gmailTasksWiresOf(row),
-      dateText,
-    );
+    const fullEvaluated = this.freshnessRegroup(rows, job.fullEvaluated, dateText);
     const list = job.list;
     this.freshnessNoteCache = job.nextCache;
     const identityFacts = new Map();
@@ -366,6 +377,7 @@ class BobLedgerToolsFreshnessMemoMixin {
       dateText,
       frontGen: job.inputs.frontGen || 0,
       mailGen: job.inputs.mailGen || 0,
+      agentGen: job.inputs.agentGen || 0,
       configKey: job.inputs.configKey,
       config: snapshot.config,
       invalid: snapshot.invalid,

@@ -16,6 +16,9 @@ function freshnessCompareWalkOrder(left, right) {
   if (left.tier === "gmail") {
     return freshnessCompareGmail(left, right);
   }
+  if (left.tier === "in_review") {
+    return freshnessCompareReview(left, right);
+  }
   if (left.tier === "new") {
     return freshnessComparePathLine(left, right);
   }
@@ -57,6 +60,7 @@ function freshnessNotePlaceFromEntry(entry) {
     tier: entry.tier,
     baseTier: entry.baseTier,
     mail: entry.mail,
+    agent: entry.agent,
     interval: entry.interval,
     dueOn: entry.dueOn,
     created: entry.created,
@@ -97,8 +101,8 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
   return placed.map((item) => item.entry);
 }
 
-// The tiered review queue PRE → GMAIL → NEW → PROJECTS → PENDING →
-// NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
+// The tiered review queue PRE → GMAIL → NEW → PROJECTS → REVIEW →
+// PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
 // comparator from `docs/freshness.md` §4 and each note's rows kept
 // together. `notePlaces` optionally remembers where each note walks; see
 // `freshnessGroupQueueByNote`.
@@ -106,8 +110,11 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
 // carry `{ key, path, line, lineNumber, text, originalMarkdown,
 // blockId, state (null for lane rows), bucket, tier (machine),
 // tierLabel, baseTier (the group the row's answers follow; differs from
-// tier only in GMAIL), mail ({ note, who, turnSince, reply } on GMAIL rows,
-// else null), lane, created, fresh, dueOn, daysOverdue, interval,
+// tier only in GMAIL and REVIEW), mail ({ note, who, turnSince, reply } on
+// GMAIL rows, else null), agent ({ note, name, group, since } on REVIEW
+// rows, else null), linkCh (that agent's UTF-16 column in
+// `originalMarkdown`, 0 for the line's first agent link, else null),
+// lane, created, fresh, dueOn, daysOverdue, interval,
 // intervalSource, keeps, decide, returnedBy, unblockedOn, rank,
 // tierRank, tierTotal, stage, stageIndex, stageRank, stageTotal }` with
 // 1-based `line` (Tasks' `lineNumber` is 0-based). `decide` means a
@@ -157,6 +164,8 @@ function freshnessQueue(rows, todayText, config, evaluatedRows, notePlaces) {
       tierLabel: freshnessTierLabel(evaluated.tier),
       baseTier: evaluated.baseTier || evaluated.tier,
       mail: evaluated.mail || null,
+      agent: evaluated.agent || null,
+      linkCh: evaluated.agent ? evaluated.linkCh : null,
       lane: evaluated.lane,
       created:
         row.created === undefined || row.created === null
@@ -346,6 +355,7 @@ function freshnessProjectAnswered(memo, refs, options = {}) {
       preDue: byTier.pre,
       gmailDue: byTier.gmail,
       postDue: byTier.post,
+      inReviewDue: byTier.in_review,
       pendingDue: byTier.pending,
       nextDue: byTier.next,
       projectsDue: byTier.projects,
@@ -367,7 +377,7 @@ function freshnessIsExcludedCountPath(path) {
 }
 
 // Whole-vault counts: `{ due, new, resurfaced, rotten, fresh,
-// preDue, postDue, pendingDue, nextDue, projectsDue,
+// preDue, postDue, inReviewDue, pendingDue, nextDue, projectsDue,
 // recurringDue, gmailDue, byTier, walk, decide,
 // refreshedToday, upkeepToday, budget, budgetMet }`. State totals
 // (`due = new + resurfaced + rotten`) count evaluated Ready states
@@ -474,6 +484,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     returnedBy,
     preDue: byTier.pre,
     postDue: byTier.post,
+    inReviewDue: byTier.in_review,
     pendingDue: byTier.pending,
     nextDue: byTier.next,
     projectsDue: byTier.projects,
@@ -566,6 +577,7 @@ function freshnessStatusView(counts, options = {}) {
   const tierGmail = tierCount("gmail", safe.gmailDue);
   const tierNew = tierCount("new", safe.new);
   const tierProjects = tierCount("projects", safe.projectsDue);
+  const tierInReview = tierCount("in_review", safe.inReviewDue);
   const tierPending = tierCount("pending", safe.pendingDue);
   const tierNext = tierCount("next", safe.nextDue);
   const tierRecurring = tierCount("recurring", safe.recurringDue);
@@ -580,6 +592,7 @@ function freshnessStatusView(counts, options = {}) {
         tierGmail +
         tierNew +
         tierProjects +
+        tierInReview +
         tierPending +
         tierNext +
         tierRecurring +
@@ -605,6 +618,8 @@ function freshnessStatusView(counts, options = {}) {
     " new · " +
     tierProjects +
     " projects · " +
+    tierInReview +
+    " review · " +
     tierPending +
     " pending · " +
     tierNext +
@@ -632,6 +647,8 @@ function freshnessStatusView(counts, options = {}) {
     tierNew +
     " · PROJECTS " +
     tierProjects +
+    " · REVIEW " +
+    tierInReview +
     " · PENDING " +
     tierPending +
     " · NEXT " +
@@ -651,7 +668,7 @@ function freshnessStatusView(counts, options = {}) {
     meter +
     " today";
   // Mode precedence: `new` (NEW > 0), then `due` while any
-  // commitment tier (PRE, GMAIL, NEW, PROJECTS, PENDING, NEXT,
+  // commitment tier (PRE, GMAIL, NEW, PROJECTS, REVIEW, PENDING, NEXT,
   // RECURRING, TICKLER) remains, then `budget` (met), then `clear`
   // (walk empty), else `due`. The raw `budgetMet` formula is
   // unchanged; outstanding PROJECTS commitments take precedence in
@@ -663,6 +680,7 @@ function freshnessStatusView(counts, options = {}) {
     tierPre > 0 ||
     tierGmail > 0 ||
     tierProjects > 0 ||
+    tierInReview > 0 ||
     tierPending > 0 ||
     tierNext > 0 ||
     tierRecurring > 0 ||

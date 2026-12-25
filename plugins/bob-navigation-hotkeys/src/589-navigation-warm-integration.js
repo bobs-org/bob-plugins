@@ -15,7 +15,7 @@ function navigationWarmListEligiblePaths(plugin) {
     const out = [];
     for (const file of vault.getMarkdownFiles() || []) {
       const normalized = normalizeVaultRelativePath(file && file.path);
-      if (normalized && /\.md$/i.test(normalized)) {
+      if (normalized && /\.md$/i.test(normalized) && !isConflictsNotePath(normalized)) {
         out.push(normalized);
       }
     }
@@ -340,7 +340,7 @@ class BobNavigationHotkeysWarmCandidatesMixin {
           // The live editor may have moved again after the pass: prefer
           // the freshest buffer content when one is available.
           try {
-            const live = this.collectStageBufferNotes().get(owner);
+            const live = this.collectStageBufferNotes(owner).get(owner);
             if (typeof live === "string") {
               snapshots.set(owner, createDependencyNoteSnapshot(live));
             }

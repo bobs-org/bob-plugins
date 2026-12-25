@@ -244,6 +244,100 @@ test("relationIndex scans done sources, resolves both directions, and orders lab
   assert.equal(api.generation > 0, true);
 });
 
+test("conflict copies never enter relation or mention indexing", async () => {
+  const relationTarget = makeFile("notes/relation-target.md", "- [ ] #task Relation target ^relation", { blocks: { relation: {} } });
+  const mentionTarget = makeFile("notes/mention-target.md", "- [ ] #task Mention target ^mention", { blocks: { mention: {} } });
+  const copy = makeFile("_conflicts/copy.md", [
+    "- [ ] #task Copy source ^source",
+    "  - 🪢 **LINKS:** [[notes/relation-target#^relation]]",
+    "A separate mention [[notes/mention-target#^mention]].",
+  ].join("\n"), {
+    links: [{ link: "notes/relation-target#^relation" }, { link: "notes/mention-target#^mention" }],
+    blocks: { source: {} },
+  });
+  const app = makeApp([relationTarget, mentionTarget, copy]);
+  app._aliases.set("notes/relation-target", relationTarget.path);
+  app._aliases.set("notes/mention-target", mentionTarget.path);
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  plugin.startRelationIndexScan();
+  const api = plugin.relationIndexApi();
+  await waitUntil(() => api.ready(), "initial relation scan should finish");
+  const hasCopySource = () =>
+    api.linkedFrom("notes/relation-target.md", "relation").some((row) => row.source.path === copy.path) ||
+    api.linkedFrom("notes/mention-target.md", "mention").some((row) => row.source.path === copy.path);
+  assert.equal(hasCopySource(), false, "startup scan skips both the relation and the distinct text mention");
+  assert.deepEqual(plugin.relationIndexScanMentions(copy.content, copy.path), []);
+  assert.equal(plugin.relationIndexResolvePath("notes/relation-target", "notes/live.md"), relationTarget.path);
+
+  app._events.metadataEvents.emit("changed", copy, copy.content);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(hasCopySource(), false, "metadata changed cannot add a copy");
+  app._events.vaultEvents.emit("create", copy);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(hasCopySource(), false, "create cannot add a copy");
+
+  app.activeView = {
+    file: copy,
+    editor: { getValue: () => copy.content },
+  };
+  assert.equal(plugin.relationIndexActiveEditor(), null, "an open copy is not overlaid");
+  plugin.refreshRelationIndexOverlay();
+  assert.equal(hasCopySource(), false, "the active editor cannot add a copy");
+
+  app._files.delete(copy.path);
+  copy.path = "notes/live-copy.md";
+  app._files.set(copy.path, copy);
+  app._events.vaultEvents.emit("rename", copy, "_conflicts/copy.md");
+  await waitUntil(
+    () => api.linkedFrom("notes/relation-target.md", "relation").some((row) => row.source.path === copy.path),
+    "renaming a copy out makes the live note indexable",
+  );
+  app._files.delete(copy.path);
+  const liveCopyPath = copy.path;
+  copy.path = "_conflicts/copy.md";
+  app._files.set(copy.path, copy);
+  app._events.vaultEvents.emit("rename", copy, liveCopyPath);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(api.linkedFrom("notes/relation-target.md", "relation").some((row) => row.source.path === copy.path), false, "renaming a live note into _conflicts removes its links");
+
+  const copiedTarget = makeFile("_conflicts/target.md", "- [ ] #task Stamped target ^target", { blocks: { target: {} } });
+  app._files.set(copiedTarget.path, copiedTarget);
+  app._aliases.set("target", copiedTarget.path);
+  assert.equal(plugin.relationIndexResolvePath("target", "notes/live.md"), null, "cached metadata cannot resolve a live target into a copy");
+});
+
+test("relation scan rechecks a queued file after its path changes into _conflicts", async () => {
+  const source = makeFile("notes/source.md", "- [ ] #task Source ^source\n  - 🪢 **LINKS:** [[notes/target#^target]]", {
+    links: [{ link: "notes/target#^target" }], blocks: { source: {} },
+  });
+  const target = makeFile("notes/target.md", "- [ ] #task Target ^target", { blocks: { target: {} } });
+  const app = makeApp([source, target]);
+  const reads = [];
+  app.vault.cachedRead = async (file) => {
+    reads.push(file && file.path);
+    return file.content;
+  };
+  const originalGetFileCache = app.metadataCache.getFileCache;
+  app.metadataCache.getFileCache = (file) => {
+    const cache = originalGetFileCache(file);
+    if (file === source && source.path === "notes/source.md") source.path = "_conflicts/source.md";
+    return cache;
+  };
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.notebookSeedFrontmatterFingerprints = null;
+  plugin.albumSeedFrontmatterFingerprints = null;
+  plugin.projectsSeedFingerprints = null;
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  plugin.startRelationIndexScan();
+  const api = plugin.relationIndexApi();
+  await waitUntil(() => api.ready(), "renamed relation scan should finish");
+  assert.equal(reads.includes("_conflicts/source.md"), false, "the changed path is rejected before cachedRead");
+  assert.equal(api.incoming("notes/target.md", "target").some((row) => row.source.path === "_conflicts/source.md"), false);
+});
+
 test("relationIndex applies changed, delete, rename, and unsaved editor overlays", async () => {
   const source = makeFile("notes/source.md", "- [ ] #task Source ^source\n  - 🪢 **LINKS:** [[notes/target#^target]]", { links: [{ link: "notes/target#^target" }], blocks: { source: {} } });
   const target = makeFile("notes/target.md", "- [ ] #task Target ^target", { blocks: { target: {} } });

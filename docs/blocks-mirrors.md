@@ -23,6 +23,9 @@ directory when the environment variable is unset.
 The mirror is managed output. Edit dependencies through the Depends-On
 controls; the reverse line is rebuilt from those links.
 
+Tasks in saved `_conflicts/` copies do not appear in BLOCKS chips or
+`frees N` counts.
+
 ## Related
 
 - [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) — dependency stages and gestures.

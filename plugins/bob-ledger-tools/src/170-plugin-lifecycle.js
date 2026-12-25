@@ -687,6 +687,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // badges even if its checkbox has not yet reconciled.
       this.registerEvent(
         planWorkspace.on("obsidian-tasks-plugin:cache-update", () => {
+          // Tasks can refill the same array object at the same length.
+          // Discard path-filter results before any memo observes that array.
+          invalidatePlanBlockTasksConflictCache();
           // Bump the observed Tasks generation first: a cache update
           // may reuse the same array object, and the freshness memo
           // must still rebuild on the next read.

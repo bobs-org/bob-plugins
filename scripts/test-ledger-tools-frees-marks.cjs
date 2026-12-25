@@ -607,6 +607,32 @@ test("FC1-FC17: counts follow the BLOCKS last-blocker set", () => {
   }
 });
 
+test("🔑 frees counts use the filtered Tasks feed from the freshness memo", () => {
+  const owner = ownerTask();
+  const liveDependent = dependent();
+  const tasks = [
+    owner,
+    liveDependent,
+    { ...liveDependent, path: "_conflicts/sase-copy-a.md" },
+    { ...liveDependent, path: "_conflicts/sase-copy-b.md" },
+  ];
+  const plugin = new LedgerToolsPlugin(makeApp(tasks), {});
+  plugin.freesMarksEnabled = true;
+  plugin.currentTodayDailyPath = () => TODAY_PATH;
+  plugin.freshnessTodayText = () => TODAY;
+  plugin.freshnessConfigSnapshot = () => ({ config: {}, invalid: null });
+  plugin.freshnessTodayStamp = () => null;
+  plugin.freshnessMemoDrainToCurrent = null;
+  plugin.freshnessBuildMemo = (filtered, dateText) => ({ tasks: filtered, dateText });
+  const memo = plugin.freshnessEnsureMemo();
+  assert.deepEqual(memo.tasks, [owner, liveDependent], "the real memo builder sees only live tasks");
+
+  const view = makeView(daily(linkRow()));
+  const decorations = decorationRows(plugin.buildFreesMarkDecorations(view));
+  assert.equal(decorations[0].value.widget.model.count, 1, "two stamped dependents do not inflate the ledger's 🔑 count");
+  assert.equal(plugin.freesMarkEditorCounts(view).get("sase.md\u0000a"), 1);
+});
+
 function tooltipModel(tasks, owner = ownerTask(), dailyPath = TODAY_PATH) {
   const result = freesMarkCount(owner, memoOf([owner, ...tasks]), TODAY);
   return { ...result, blockId: owner.blockLink.trim().slice(1), dailyPath };

@@ -504,6 +504,142 @@ test("Reading BLOCKS chips map when the post-processor root is the nested list",
   assert.ok(anchor.classList.contains("bob-blocks-chip"));
 });
 
+test("conflict-copy rows stay plain and Tasks feed preserves cache identity", async () => {
+  const live = task({ blockId: "live", id: "live", path: "sase.md" });
+  const twin = task({ blockId: "live", id: "live", path: "_conflicts/sase-copy.md" });
+  const local = task({ blockId: "local", id: "local", path: "notes/my_conflicts.md" });
+  let rows = [live, twin, local];
+  const app = makeApp(rows);
+  app.plugins.plugins["obsidian-tasks-plugin"].getTasks = () => rows;
+  const cacheListeners = [];
+  app.workspace.on = (name, callback) => {
+    if (name === "obsidian-tasks-plugin:cache-update") cacheListeners.push(callback);
+    return { name, callback };
+  };
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.freshnessTodayText = () => "2026-12-25";
+  plugin.freshnessConfigSnapshot = () => ({ config: {}, invalid: null });
+  plugin.freshnessTodayStamp = () => null;
+
+  const first = plugin.freshnessMemoCaptureInputs().tasks;
+  assert.deepEqual(first, [live, local]);
+  assert.equal(plugin.freshnessMemoCaptureInputs().tasks, first, "same source array reuses its filtered result");
+
+  const clean = [live, local];
+  rows = clean;
+  assert.equal(plugin.freshnessMemoCaptureInputs().tasks, clean, "a clean source array keeps its identity");
+
+  rows = [live, twin, local];
+  const reused = rows;
+  plugin.freshnessMemoCaptureInputs();
+  reused.splice(0, reused.length, twin, local, twin);
+  plugin.onload();
+  assert.ok(cacheListeners.length > 0, "plugin registered the Tasks cache update");
+  for (const cacheUpdate of cacheListeners) cacheUpdate();
+  assert.deepEqual(plugin.freshnessMemoCaptureInputs().tasks, [local], "same-length refill is rechecked after cache update");
+
+  rows = null;
+  assert.equal(plugin.freshnessMemoCaptureInputs().tasks, null, "missing Tasks stays unavailable");
+  if (typeof plugin.onunload === "function") plugin.onunload();
+});
+
+test("live owner and dependent repeated in two conflict copies render one chip and frees 1", async () => {
+  const owner = task({ blockId: "owner", id: "root", description: "Owner", path: "sase.md", lineNumber: 0 });
+  const dependent = task({ blockId: "dep", id: "dependent", dependsOn: ["root"], description: "Dependent", path: "sase.md", status: "ON_HOLD", symbol: "?", lineNumber: 2 });
+  const tasks = [
+    owner,
+    dependent,
+    { ...owner, path: "_conflicts/sase-copy-one.md" },
+    { ...dependent, path: "_conflicts/sase-copy-one.md" },
+    { ...owner, path: "_conflicts/sase-copy-two.md" },
+    { ...dependent, path: "_conflicts/sase-copy-two.md" },
+  ];
+  const lines = [
+    "- [ ] #task Owner ^owner",
+    "  - 🧱 **BLOCKS:** [[#^dep]]",
+    "- [?] #task Dependent [dependsOn:: root] ^dep",
+  ];
+  const plugin = new LedgerToolsPlugin(makeApp(tasks, lines.join("\n")), {});
+  plugin.dependencyChipsEnabled = true;
+  const liveModel = plugin.blocksChipModelForLine({ path: "sase.md", text: lines[1], owner });
+  assert.equal(liveModel.chips.length, 1);
+  assert.equal(liveModel.summary, "frees 1");
+  const doc = makeDoc(lines);
+  const view = {
+    visibleRanges: [{ from: 0, to: doc.length }],
+    state: {
+      doc,
+      selection: { ranges: [] },
+      field: (field) => field === editorLivePreviewField ? true : field === editorInfoField ? { file: { path: "sase.md" } } : null,
+    },
+  };
+  const decorations = plugin.buildBlocksChipDecorations(view);
+  assert.equal(decorations.adds.length, 1);
+  assert.equal(decorations.adds[0].value.widget.model.chips.length, 1);
+  assert.equal(decorations.adds[0].value.widget.model.summary, "frees 1");
+
+  const readingDoc = new MiniDoc();
+  const root = readingDoc.createElement("div");
+  const ownerLi = readingDoc.createElement("li");
+  ownerLi.appendChild(readingDoc.createTextNode("#task Owner"));
+  const list = readingDoc.createElement("ul");
+  ownerLi.appendChild(list);
+  const row = readingDoc.createElement("li");
+  row.appendChild(readingDoc.createTextNode("🧱 "));
+  const label = readingDoc.createElement("strong");
+  label.appendChild(readingDoc.createTextNode("BLOCKS:"));
+  row.appendChild(label);
+  row.appendChild(readingDoc.createTextNode(" "));
+  const anchor = readingDoc.createElement("a");
+  anchor.classList.add("internal-link");
+  anchor.setAttribute("data-href", "#^dep");
+  anchor.setAttribute("href", "#^dep");
+  anchor.appendChild(readingDoc.createTextNode("Dependent"));
+  row.appendChild(anchor);
+  list.appendChild(row);
+  root.appendChild(ownerLi);
+  await plugin.renderBlocksChipsIn(root, { sourcePath: "sase.md", getSectionInfo: () => ({ lineStart: 0, lineEnd: 2 }) });
+  assert.equal(row.classList.contains("bob-blocks-row"), true);
+  assert.equal(anchor.classList.contains("bob-blocks-chip"), true);
+});
+
+test("dependency, BLOCKS, and relation rows inside conflict copies stay ordinary Markdown", async () => {
+  const dep = task({ blockId: "dep", id: "dependent", path: "a.md", dependsOn: ["owner"] });
+  const plugin = new LedgerToolsPlugin(makeApp([dep]), {});
+  plugin.dependencyChipsEnabled = true;
+  plugin.freshnessEnsureMemo = () => ({ tasks: [dep], dateText: "2026-12-25" });
+  plugin.relationIndexApi = () => ({ version: 2, outgoing: () => [], linkedFrom: () => [] });
+
+  assert.equal(plugin.dependencyChipModelForLine({ path: "_conflicts/copy.md", text: "  - ⛓️ **DEPENDS ON:** [[#^dep]]" }), null);
+  assert.equal(plugin.blocksChipModelForLine({ path: "_conflicts/copy.md", text: "  - 🧱 **BLOCKS:** [[#^dep]]", owner: dep }), null);
+  assert.equal(plugin.relationChipModelForLine({ path: "_conflicts/copy.md", text: "  - 🪢 **LINKS:** [[#^dep]]", owner: { blockId: "dep", text: "Task" } }), null);
+
+  const doc = new MiniDoc();
+  const root = doc.createElement("div");
+  const owner = doc.createElement("li");
+  owner.appendChild(doc.createTextNode("#task Owner"));
+  const list = doc.createElement("ul");
+  owner.appendChild(list);
+  const row = doc.createElement("li");
+  row.appendChild(doc.createTextNode("⛓️ "));
+  const label = doc.createElement("strong");
+  label.appendChild(doc.createTextNode("DEPENDS ON:"));
+  row.appendChild(label);
+  row.appendChild(doc.createTextNode(" "));
+  const anchor = doc.createElement("a");
+  anchor.classList.add("internal-link");
+  anchor.setAttribute("data-href", "#^dep");
+  anchor.setAttribute("href", "#^dep");
+  anchor.appendChild(doc.createTextNode("Dependent"));
+  row.appendChild(anchor);
+  list.appendChild(row);
+  root.appendChild(owner);
+  await plugin.renderDependencyChipsIn(root, { sourcePath: "_conflicts/copy.md" });
+  assert.equal(row.classList.contains("bob-dep-row"), false);
+  assert.equal(anchor.classList.contains("bob-dep-chip"), false);
+  assert.notEqual(label.style.display, "none", "Reading view keeps the original Depends-On label visible");
+});
+
 test("budget link counter ignores Depends-On and BLOCKS rows (MC1/MC2)", () => {
   const content = "## Pomodoros\n\n- [ ] () — WORK\n" +
     "    - 🧱 **BLOCKS:** [[#^owner]]\n" +

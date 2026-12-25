@@ -297,6 +297,11 @@ class BobLedgerToolsRelationIndexMixin {
     return typeof path === "string" && /\.md$/iu.test(path);
   }
 
+  relationIndexIsLiveMarkdownFile(fileOrPath) {
+    const path = typeof fileOrPath === "string" ? fileOrPath : fileOrPath && fileOrPath.path;
+    return this.relationIndexIsMarkdownFile(fileOrPath) && !isConflictsNotePath(path);
+  }
+
   relationIndexOnChange(listener) {
     if (typeof listener !== "function") return () => {};
     this.relationIndexListeners.add(listener);
@@ -365,8 +370,8 @@ class BobLedgerToolsRelationIndexMixin {
   // Returns [] when the kill switch is off.
   relationIndexScanMentions(content, path) {
     try {
-      if (!loadRelationIndexMentionsEnabled()) return [];
       const normalized = this.relationIndexNormalizePath(path);
+      if (isConflictsNotePath(normalized) || !loadRelationIndexMentionsEnabled()) return [];
       const parsed = parseTaskRelationFile(String(content || ""), normalized);
       const records = new Map(this.relationIndexFiles);
       records.set(normalized, parsed);
@@ -469,7 +474,9 @@ class BobLedgerToolsRelationIndexMixin {
       const dest = metadata && typeof metadata.getFirstLinkpathDest === "function"
         ? metadata.getFirstLinkpathDest(raw, sourcePath)
         : null;
-      return dest && typeof dest.path === "string" ? this.relationIndexNormalizePath(dest.path) : null;
+      if (!dest || typeof dest.path !== "string") return null;
+      const resolved = this.relationIndexNormalizePath(dest.path);
+      return resolved && !isConflictsNotePath(resolved) ? resolved : null;
     } catch (error) {
       return null;
     }
@@ -508,7 +515,7 @@ class BobLedgerToolsRelationIndexMixin {
 
   relationIndexScheduleTargetRead(file) {
     if (!file || typeof file.path !== "string") return;
-    if (!this.relationIndexIsMarkdownFile(file)) return;
+    if (!this.relationIndexIsLiveMarkdownFile(file)) return;
     const path = this.relationIndexNormalizePath(file.path);
     if (!path || this.relationIndexFiles.has(path) || this.relationIndexPendingTargetReads.has(path)) return;
     const vault = this.app && this.app.vault;
@@ -528,7 +535,7 @@ class BobLedgerToolsRelationIndexMixin {
 
   relationIndexScheduleFileRead(file) {
     if (!file || typeof file.path !== "string") return;
-    if (!this.relationIndexIsMarkdownFile(file)) return;
+    if (!this.relationIndexIsLiveMarkdownFile(file)) return;
     const path = this.relationIndexNormalizePath(file.path);
     const version = (this.relationIndexVersions.get(path) || 0) + 1;
     this.relationIndexVersions.set(path, version);
@@ -574,6 +581,7 @@ class BobLedgerToolsRelationIndexMixin {
       const file = view && view.file;
       const editor = view && view.editor;
       if (!file || typeof file.path !== "string" || !editor || typeof editor.getValue !== "function") return null;
+      if (isConflictsNotePath(file.path)) return null;
       return { path: this.relationIndexNormalizePath(file.path), content: String(editor.getValue()) };
     } catch (error) {
       return null;
@@ -599,7 +607,7 @@ class BobLedgerToolsRelationIndexMixin {
   }
 
   relationIndexPrefilter(file) {
-    if (!this.relationIndexIsMarkdownFile(file)) return false;
+    if (!this.relationIndexIsLiveMarkdownFile(file)) return false;
     return this.relationIndexHasBlockLinks(file);
   }
 
@@ -658,14 +666,16 @@ class BobLedgerToolsRelationIndexMixin {
       const chunk = files.slice(offset, offset + 24);
       offset += chunk.length;
       await Promise.all(chunk.map(async (file) => {
+        if (!this.relationIndexIsLiveMarkdownFile(file)) return;
         const path = this.relationIndexNormalizePath(file && file.path);
         if (!path) return;
         const version = this.relationIndexVersions.get(path) || 0;
         try {
           const read = vault.cachedRead || vault.read;
           if (typeof read !== "function") return;
+          if (!this.relationIndexIsLiveMarkdownFile(file)) return;
           const content = await read.call(vault, file);
-          if (token !== this.relationIndexScanToken || (this.relationIndexVersions.get(path) || 0) !== version || this.relationIndexNormalizePath(file.path) !== path) return;
+          if (!this.relationIndexIsLiveMarkdownFile(file) || token !== this.relationIndexScanToken || (this.relationIndexVersions.get(path) || 0) !== version || this.relationIndexNormalizePath(file.path) !== path) return;
           if (this.relationIndexLiveWins && this.relationIndexLiveWins.get(path) === token) return;
           this.relationIndexFiles.set(path, parseTaskRelationFile(content, path));
         } catch (error) {
@@ -907,7 +917,7 @@ class BobLedgerToolsRelationIndexMixin {
     const metadata = this.app && this.app.metadataCache;
     if (metadata && typeof metadata.on === "function") {
       this.registerEvent(metadata.on("changed", (file, data) => {
-        if (!this.relationIndexIsMarkdownFile(file)) return;
+        if (!this.relationIndexIsLiveMarkdownFile(file)) return;
         const path = this.relationIndexNormalizePath(file && file.path);
         if (!path) return;
         const version = (this.relationIndexVersions.get(path) || 0) + 1;

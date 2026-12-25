@@ -279,6 +279,7 @@ class BobNavigationHotkeysRelationStageMixin {
         if (!file || !file.path || !/\.md$/i.test(file.path)) {
           continue;
         }
+        if (isConflictsNotePath(file.path)) continue;
         if (!isLive()) {
           return;
         }
@@ -558,6 +559,7 @@ class BobNavigationHotkeysRelationStageMixin {
       for (let index = 0; index < files.length; index += 1) {
         const file = files[index];
         if (!file || !file.path || !/\.md$/i.test(file.path)) continue;
+        if (isConflictsNotePath(file.path)) continue;
         if (!isLive()) return;
         let content = null;
         try { content = String((await vault.cachedRead(file)) || ""); } catch (_error) { content = null; }

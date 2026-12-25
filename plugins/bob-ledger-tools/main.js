@@ -56324,6 +56324,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // badges even if its checkbox has not yet reconciled.
       this.registerEvent(
         planWorkspace.on("obsidian-tasks-plugin:cache-update", () => {
+          // Tasks can refill the same array object at the same length.
+          // Discard path-filter results before any memo observes that array.
+          invalidatePlanBlockTasksConflictCache();
           // Bump the observed Tasks generation first: a cache update
           // may reuse the same array object, and the freshness memo
           // must still rebuild on the next read.
@@ -57221,6 +57224,11 @@ class BobLedgerToolsRelationIndexMixin {
     return typeof path === "string" && /\.md$/iu.test(path);
   }
 
+  relationIndexIsLiveMarkdownFile(fileOrPath) {
+    const path = typeof fileOrPath === "string" ? fileOrPath : fileOrPath && fileOrPath.path;
+    return this.relationIndexIsMarkdownFile(fileOrPath) && !isConflictsNotePath(path);
+  }
+
   relationIndexOnChange(listener) {
     if (typeof listener !== "function") return () => {};
     this.relationIndexListeners.add(listener);
@@ -57289,8 +57297,8 @@ class BobLedgerToolsRelationIndexMixin {
   // Returns [] when the kill switch is off.
   relationIndexScanMentions(content, path) {
     try {
-      if (!loadRelationIndexMentionsEnabled()) return [];
       const normalized = this.relationIndexNormalizePath(path);
+      if (isConflictsNotePath(normalized) || !loadRelationIndexMentionsEnabled()) return [];
       const parsed = parseTaskRelationFile(String(content || ""), normalized);
       const records = new Map(this.relationIndexFiles);
       records.set(normalized, parsed);
@@ -57393,7 +57401,9 @@ class BobLedgerToolsRelationIndexMixin {
       const dest = metadata && typeof metadata.getFirstLinkpathDest === "function"
         ? metadata.getFirstLinkpathDest(raw, sourcePath)
         : null;
-      return dest && typeof dest.path === "string" ? this.relationIndexNormalizePath(dest.path) : null;
+      if (!dest || typeof dest.path !== "string") return null;
+      const resolved = this.relationIndexNormalizePath(dest.path);
+      return resolved && !isConflictsNotePath(resolved) ? resolved : null;
     } catch (error) {
       return null;
     }
@@ -57432,7 +57442,7 @@ class BobLedgerToolsRelationIndexMixin {
 
   relationIndexScheduleTargetRead(file) {
     if (!file || typeof file.path !== "string") return;
-    if (!this.relationIndexIsMarkdownFile(file)) return;
+    if (!this.relationIndexIsLiveMarkdownFile(file)) return;
     const path = this.relationIndexNormalizePath(file.path);
     if (!path || this.relationIndexFiles.has(path) || this.relationIndexPendingTargetReads.has(path)) return;
     const vault = this.app && this.app.vault;
@@ -57452,7 +57462,7 @@ class BobLedgerToolsRelationIndexMixin {
 
   relationIndexScheduleFileRead(file) {
     if (!file || typeof file.path !== "string") return;
-    if (!this.relationIndexIsMarkdownFile(file)) return;
+    if (!this.relationIndexIsLiveMarkdownFile(file)) return;
     const path = this.relationIndexNormalizePath(file.path);
     const version = (this.relationIndexVersions.get(path) || 0) + 1;
     this.relationIndexVersions.set(path, version);
@@ -57498,6 +57508,7 @@ class BobLedgerToolsRelationIndexMixin {
       const file = view && view.file;
       const editor = view && view.editor;
       if (!file || typeof file.path !== "string" || !editor || typeof editor.getValue !== "function") return null;
+      if (isConflictsNotePath(file.path)) return null;
       return { path: this.relationIndexNormalizePath(file.path), content: String(editor.getValue()) };
     } catch (error) {
       return null;
@@ -57523,7 +57534,7 @@ class BobLedgerToolsRelationIndexMixin {
   }
 
   relationIndexPrefilter(file) {
-    if (!this.relationIndexIsMarkdownFile(file)) return false;
+    if (!this.relationIndexIsLiveMarkdownFile(file)) return false;
     return this.relationIndexHasBlockLinks(file);
   }
 
@@ -57582,14 +57593,16 @@ class BobLedgerToolsRelationIndexMixin {
       const chunk = files.slice(offset, offset + 24);
       offset += chunk.length;
       await Promise.all(chunk.map(async (file) => {
+        if (!this.relationIndexIsLiveMarkdownFile(file)) return;
         const path = this.relationIndexNormalizePath(file && file.path);
         if (!path) return;
         const version = this.relationIndexVersions.get(path) || 0;
         try {
           const read = vault.cachedRead || vault.read;
           if (typeof read !== "function") return;
+          if (!this.relationIndexIsLiveMarkdownFile(file)) return;
           const content = await read.call(vault, file);
-          if (token !== this.relationIndexScanToken || (this.relationIndexVersions.get(path) || 0) !== version || this.relationIndexNormalizePath(file.path) !== path) return;
+          if (!this.relationIndexIsLiveMarkdownFile(file) || token !== this.relationIndexScanToken || (this.relationIndexVersions.get(path) || 0) !== version || this.relationIndexNormalizePath(file.path) !== path) return;
           if (this.relationIndexLiveWins && this.relationIndexLiveWins.get(path) === token) return;
           this.relationIndexFiles.set(path, parseTaskRelationFile(content, path));
         } catch (error) {
@@ -57831,7 +57844,7 @@ class BobLedgerToolsRelationIndexMixin {
     const metadata = this.app && this.app.metadataCache;
     if (metadata && typeof metadata.on === "function") {
       this.registerEvent(metadata.on("changed", (file, data) => {
-        if (!this.relationIndexIsMarkdownFile(file)) return;
+        if (!this.relationIndexIsLiveMarkdownFile(file)) return;
         const path = this.relationIndexNormalizePath(file && file.path);
         if (!path) return;
         const version = (this.relationIndexVersions.get(path) || 0) + 1;
@@ -234537,11 +234550,12 @@ class BobLedgerToolsDependencyModelMixin {
 
   dependencyChipModelForLine({ path, text }) {
     try {
+      const sourcePath = String(path || "");
+      if (isConflictsNotePath(sourcePath)) return null;
       const parsed = parseDependencyLine(String(text || ""));
       if (!parsed || parsed.verdict === "not-a-line" || parsed.verdict === "malformed") {
         return null;
       }
-      const sourcePath = String(path || "");
       const index = this.dependencyTasksIndex();
       const self = this;
       const lookup = (linkpath, blockId) => {
@@ -234949,8 +234963,9 @@ class BobLedgerToolsBlocksModelMixin {
 
   blocksChipModelForLine({ path, text, owner }) {
     try {
-      const memo = this.freshnessEnsureMemo();
       const sourcePath = String(path || "");
+      if (isConflictsNotePath(sourcePath)) return null;
+      const memo = this.freshnessEnsureMemo();
       let ownerTask = owner || null;
       if (!ownerTask) {
         const parsedOwner = /(?:^|\s)\^([A-Za-z0-9_-]+)\s*$/.exec(String(text || ""));
@@ -266183,6 +266198,7 @@ class BobLedgerToolsRelationModelMixin {
   relationChipModelForLine({ path, text, owner }) {
     try {
       const sourcePath = String(path || "");
+      if (isConflictsNotePath(sourcePath)) return null;
       if (!sourcePath || typeof text !== "string") return null;
       const parsed = parseTaskRelationLine(text);
       if (!parsed || (parsed.verdict !== "accepted" && parsed.verdict !== "empty")) return null;
@@ -266572,6 +266588,7 @@ class BobLedgerToolsDependencyRenderMixin {
         return;
       }
       const path = typeof ctx.sourcePath === "string" ? ctx.sourcePath : "";
+      if (isConflictsNotePath(path)) return;
       const items = [];
       try {
         if (typeof el.querySelectorAll === "function") {
@@ -266975,6 +266992,7 @@ class BobLedgerToolsDependencyRenderMixin {
   dependencyChipModelForDomLinks(anchors, sourcePath) {
     try {
       const source = String(sourcePath || "");
+      if (isConflictsNotePath(source)) return null;
       const index = this.dependencyTasksIndex();
       const self = this;
       const chips = [];
@@ -311547,6 +311565,45 @@ function noteReadyCrowdedKey(notes, capsKey) {
   }
 }
 
+// ---- src/339a-conflict-copies.js ----
+// Saved sync copies carry task IDs but are not live tasks. Keep the shared
+// Tasks feed stable so downstream memo consumers retain their array identity.
+let planBlockTasksConflictCache = new WeakMap();
+
+function isConflictsNotePath(path) {
+  return String(path || "")
+    .split("/")
+    .some((part) => part === "_conflicts");
+}
+
+function tasksOutsideConflicts(tasks) {
+  if (!Array.isArray(tasks)) return tasks;
+  const cached = planBlockTasksConflictCache.get(tasks);
+  if (cached && cached.length === tasks.length) return cached.result;
+
+  let filtered = null;
+  for (let index = 0; index < tasks.length; index += 1) {
+    let isCopy = false;
+    try {
+      isCopy = isConflictsNotePath(planTaskPath(tasks[index]));
+    } catch (_error) {
+      // A malformed row remains available to existing tolerant consumers.
+    }
+    if (isCopy) {
+      if (!filtered) filtered = tasks.slice(0, index);
+    } else if (filtered) {
+      filtered.push(tasks[index]);
+    }
+  }
+
+  const result = filtered || tasks;
+  planBlockTasksConflictCache.set(tasks, { length: tasks.length, result });
+  return result;
+}
+
+function invalidatePlanBlockTasksConflictCache() {
+  planBlockTasksConflictCache = new WeakMap();
+}
 // ---- src/340-dashboard-views-and-plan-block.js ----
 // --- Dashboard collections (dashboardCollections namespace v1) ------------
 // Live PROJECTS / REFERENCES badges for the Dashboard Browse row. Counts
@@ -312279,7 +312336,7 @@ function planBlockTasks(app) {
     const tasks = plugins && plugins[PLAN_TASKS_PLUGIN_ID];
     if (tasks && typeof tasks.getTasks === "function") {
       const all = tasks.getTasks();
-      return Array.isArray(all) ? all : null;
+      return Array.isArray(all) ? tasksOutsideConflicts(all) : null;
     }
   } catch (error) {
     // The Tasks plugin is optional; the block shows `–` without it.

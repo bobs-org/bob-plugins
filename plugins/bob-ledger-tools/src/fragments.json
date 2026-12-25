@@ -693,6 +693,7 @@
   "310-install-methods.js",
   "320-plan-lane-and-config.js",
   "330-note-ready-model.js",
+  "339a-conflict-copies.js",
   "340-dashboard-views-and-plan-block.js",
   "340a-plan-dashboard-section.js",
   "350-exports.js",

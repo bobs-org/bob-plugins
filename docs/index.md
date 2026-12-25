@@ -24,9 +24,9 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 | [Bob Command Mode](bob-command-mode.md) | 0.7.3 | 1.8.7 | Yes |
 | [Bob Conflicts](bob-conflicts.md) | 0.1.0 | 1.8.7 | Yes |
 | [Bob Emoji](bob-emoji.md) | 0.2.0 | 1.8.7 | No |
-| [Bob Ledger Tools](bob-ledger-tools.md) | 1.212.0 | 1.8.7 | No |
+| [Bob Ledger Tools](bob-ledger-tools.md) | 1.212.1 | 1.8.7 | No |
 | [Bob Mail](bob-mail.md) | 0.3.1 | 1.8.7 | Yes |
-| [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.130.0 | 1.8.7 | No |
+| [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.130.1 | 1.8.7 | No |
 | [Bob Project Tasks](bob-project-tasks.md) | 1.2.2 | 1.8.7 | No |
 | [Bob Prose](bob-articles.md) | 0.6.6 | 1.8.7 | No |
 | [Bob SASE](bob-sase.md) | 0.4.0 | 1.8.7 | No |

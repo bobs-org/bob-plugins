@@ -697,3 +697,55 @@ test("stage builder composes pool, current, guards, and pill title", () => {
   );
 });
 
+test("stage cache and buffers skip conflict copies while an explicit copy owner stays readable", () => {
+  const { plugin } = require("./navigation-dependencies-stage-harness.cjs").stubPlugin({
+    "_conflicts/copy.md": "- [ ] #task Copy ^same\n",
+    "N.md": "- [ ] #task Live ^same\n",
+  });
+  const copyTask = {
+    path: "_conflicts/copy.md", lineNumber: 0, blockId: "same", id: "shared-id",
+    description: "Stamped copy wins first", status: { symbol: " " }, originalMarkdown: "- [ ] #task Copy ^same",
+  };
+  const liveTask = {
+    path: "N.md", lineNumber: 0, blockId: "same", id: "shared-id",
+    description: "Live task", status: { symbol: " " }, originalMarkdown: "- [ ] #task Live ^same",
+  };
+  plugin.app.plugins = {
+    plugins: {
+      "obsidian-tasks-plugin": { getState: () => "Warm", getTasks: () => [copyTask, liveTask] },
+    },
+  };
+  assert.deepEqual(plugin.readStageTasksCache().tasks.map((row) => row.path), ["N.md"], "the first cached ID comes from the live note");
+
+  const otherCopy = {
+    view: { file: { path: "_conflicts/other.md" }, editor: { getValue: () => "copy buffer" } },
+  };
+  const liveBuffer = {
+    view: { file: { path: "notes/open.md" }, editor: { getValue: () => "live buffer" } },
+  };
+  const ownerCopy = {
+    view: { file: { path: "_conflicts/copy.md" }, editor: { getValue: () => "latest owner" } },
+  };
+  plugin.app.workspace.getLeavesOfType = () => [otherCopy, liveBuffer, ownerCopy];
+  assert.deepEqual([...plugin.collectStageBufferNotes()], [["notes/open.md", "live buffer"]]);
+  assert.deepEqual([...plugin.collectStageBufferNotes("_conflicts/copy.md")], [
+    ["notes/open.md", "live buffer"],
+    ["_conflicts/copy.md", "latest owner"],
+  ]);
+  plugin.app.plugins.plugins["obsidian-tasks-plugin"].getTasks = () => [copyTask];
+  const onlyCopies = plugin.readStageTasksCache();
+  assert.equal(onlyCopies.ready, true);
+  assert.deepEqual(onlyCopies.tasks, [], "a Warm cache containing only copies remains a ready empty pool");
+
+  const copyOwner = [
+    "- [?] #task Copy owner ^owner",
+    "  - ⛓️ **DEPENDS ON:** [[#^same]]",
+    "- [ ] #task Same-note live target ^same",
+  ].join("\n");
+  const stage = plugin.buildVaultDependencyStageFromNotes([], {
+    filePath: "_conflicts/copy.md", content: copyOwner, parentLines: [0], dependencyValueSets: null,
+  });
+  assert.deepEqual(stage.current.map((row) => row.blockId), ["same"], "explicit copy owner text still supplies same-note CURRENT links");
+  assert.equal(stage.candidates.some((row) => row.path.startsWith("_conflicts/")), false, "copy tasks stay out of RESULTS");
+});
+

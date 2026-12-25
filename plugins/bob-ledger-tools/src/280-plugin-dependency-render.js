@@ -8,6 +8,7 @@ class BobLedgerToolsDependencyRenderMixin {
         return;
       }
       const path = typeof ctx.sourcePath === "string" ? ctx.sourcePath : "";
+      if (isConflictsNotePath(path)) return;
       const items = [];
       try {
         if (typeof el.querySelectorAll === "function") {
@@ -411,6 +412,7 @@ class BobLedgerToolsDependencyRenderMixin {
   dependencyChipModelForDomLinks(anchors, sourcePath) {
     try {
       const source = String(sourcePath || "");
+      if (isConflictsNotePath(source)) return null;
       const index = this.dependencyTasksIndex();
       const self = this;
       const chips = [];

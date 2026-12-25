@@ -31,6 +31,8 @@ relation index (`api.relationIndex`), never the stored mirror:
   `No longer links here · refreshes on the next reconcile`. A live edge
   missing from the text is appended in canonical order. A target that cannot
   be resolved is a dashed `⚠ ^id not found`.
+- A saved copy under an exact `_conflicts` path segment is not indexed as a
+  live relation or mention source or target.
 - Three or more closed chips collapse to `✓×N`, which expands on click.
 - Closed and archived targets are dimmed and never struck; `#hide` tasks are
   muted. Colour carries status, never direction.

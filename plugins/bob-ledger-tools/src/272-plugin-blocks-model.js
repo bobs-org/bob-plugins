@@ -59,8 +59,9 @@ class BobLedgerToolsBlocksModelMixin {
 
   blocksChipModelForLine({ path, text, owner }) {
     try {
-      const memo = this.freshnessEnsureMemo();
       const sourcePath = String(path || "");
+      if (isConflictsNotePath(sourcePath)) return null;
+      const memo = this.freshnessEnsureMemo();
       let ownerTask = owner || null;
       if (!ownerTask) {
         const parsedOwner = /(?:^|\s)\^([A-Za-z0-9_-]+)\s*$/.exec(String(text || ""));

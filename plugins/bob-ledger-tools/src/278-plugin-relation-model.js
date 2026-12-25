@@ -48,6 +48,7 @@ class BobLedgerToolsRelationModelMixin {
   relationChipModelForLine({ path, text, owner }) {
     try {
       const sourcePath = String(path || "");
+      if (isConflictsNotePath(sourcePath)) return null;
       if (!sourcePath || typeof text !== "string") return null;
       const parsed = parseTaskRelationLine(text);
       if (!parsed || (parsed.verdict !== "accepted" && parsed.verdict !== "empty")) return null;

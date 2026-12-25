@@ -334,6 +334,85 @@ test("warm relation stage and incoming match the legacy build", async () => {
   }
 });
 
+test("warm and standalone stage inventories omit conflict copies before reads", async () => {
+  const files = {
+    ...warmVault(),
+    "_conflicts/Copy.md": "- [ ] #task Stamped copy ^copy\n",
+  };
+  const { plugin } = stubPlugin(files);
+  const reads = [];
+  const cachedRead = plugin.app.vault.cachedRead.bind(plugin.app.vault);
+  plugin.app.vault.cachedRead = async (file) => {
+    reads.push(file.path);
+    return cachedRead(file);
+  };
+
+  const warm = await plugin.readDependencyRecoveryVaultContents("Tasks.md", files["Tasks.md"]);
+  assert.ok(warm instanceof Map);
+  assert.equal(warm.has("_conflicts/Copy.md"), false);
+  plugin.readDependencyRecoveryVaultContentsFromWarm = null;
+  const standalone = await plugin.readDependencyRecoveryVaultContents("Tasks.md", files["Tasks.md"]);
+  assert.deepEqual([...warm].sort(), [...standalone].sort(), "warm and forced full recovery scans match");
+  assert.equal(standalone.has("_conflicts/Copy.md"), false);
+  assert.equal(reads.includes("_conflicts/Copy.md"), false, "recovery never reads a conflict copy");
+
+  const ownerContent = files["Tasks.md"];
+  plugin.readWarmDependencySnapshotsForStage = async () => null;
+  plugin.collectStageBufferNotes = () => new Map();
+  plugin.readStageTasksCache = () => ({ ready: false, tasks: [] });
+  const scanKinds = [
+    ["depends-on", (modal, stage) => plugin.refreshVaultDependencyStage(modal, stage), "to"],
+    ["links-to", (modal, stage) => plugin.refreshVaultRelationStage(modal, stage), "to"],
+    ["linked-from", (modal, stage) => plugin.refreshVaultRelationStage(modal, stage), "from"],
+  ];
+  for (const [name, refresh, direction] of scanKinds) {
+    reads.length = 0;
+    const stage = {
+      dependent: { path: "Tasks.md", line: 0, blockId: "owner", displayText: "Owner" },
+      parentLines: [0],
+      sourceValueSets: null,
+      direction,
+    };
+    const modal = {
+      vaultStage: stage,
+      editor: { getValue: () => ownerContent },
+      isLocalTaskStage: () => true,
+      applyVaultStageItems() {},
+    };
+    await refresh(modal, stage);
+    assert.equal(reads.includes("_conflicts/Copy.md"), false, `${name} fallback does not read a conflict copy`);
+  }
+});
+
+test("warm stage keeps the latest live buffer for a conflict-copy owner", async () => {
+  const ownerPath = "_conflicts/Owner.md";
+  const initial = "- [ ] #task Owner ^owner\n";
+  const latest = [
+    "- [ ] #task Owner ^owner",
+    "  - ⛓️ **DEPENDS ON:** [[#^latest]]",
+    "- [ ] #task Same-note latest target ^latest",
+  ].join("\n");
+  const { plugin } = stubPlugin({
+    "Tasks.md": warmVault()["Tasks.md"],
+    [ownerPath]: initial,
+  });
+  const ownerLeaf = {
+    view: {
+      file: { path: ownerPath, extension: "md" },
+      editor: { getValue: () => latest },
+    },
+  };
+  plugin.app.workspace.getLeavesOfType = (type) => type === "markdown" ? [ownerLeaf] : [];
+  plugin.readStageTasksCache = () => ({ ready: false, tasks: [] });
+  const snapshots = await plugin.readWarmDependencySnapshotsForStage(ownerPath, initial);
+  assert.ok(snapshots instanceof Map);
+  assert.equal(snapshots.get(ownerPath).text, latest, "the latest owner buffer overrides the initial text even inside a copy");
+  const stage = plugin.buildVaultDependencyStageFromSnapshots(snapshots, {
+    filePath: ownerPath, content: latest, parentLines: [0], dependencyValueSets: null,
+  }, { ready: false, tasks: [] });
+  assert.deepEqual(stage.current.map((row) => row.blockId), ["latest"]);
+});
+
 test("warm stages preserve write guards: stale refusal and clean dismissal", async () => {
   const content = [
     "- [ ] #task Parent ^parent",

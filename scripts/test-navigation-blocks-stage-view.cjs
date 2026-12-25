@@ -133,6 +133,22 @@ test("showBlocksStage opens on a Task Link target note", () => {
   assert.ok(modal.items.some((row) => row.blockId === "ready"));
 });
 
+test("Blocks CURRENT ignores an open conflict copy in another tab", () => {
+  const notes = {
+    "N.md": nContent(),
+    "_conflicts/copy.md": [
+      "- [?] #task Copy dependent [dependsOn:: N__n] ^copy-dependent",
+      "  - ⛓️ **DEPENDS ON:** [[N#^n]]",
+    ].join("\n"),
+  };
+  const { plugin } = pluginWithNotes(notes);
+  const stage = plugin.buildVaultDependencyStage({
+    filePath: "N.md", content: notes["N.md"], parentLines: [0],
+  });
+  assert.equal(stage.current.some((row) => row.path === "_conflicts/copy.md"), false);
+  assert.equal(stage.candidates.some((row) => row.path === "_conflicts/copy.md"), false);
+});
+
 test("RBU1 empty query uses today-first then In Progress, Next, same-note, rest", () => {
   const notes = {
     "N.md": [

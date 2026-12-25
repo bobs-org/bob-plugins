@@ -113,11 +113,12 @@ class BobLedgerToolsDependencyModelMixin {
 
   dependencyChipModelForLine({ path, text }) {
     try {
+      const sourcePath = String(path || "");
+      if (isConflictsNotePath(sourcePath)) return null;
       const parsed = parseDependencyLine(String(text || ""));
       if (!parsed || parsed.verdict === "not-a-line" || parsed.verdict === "malformed") {
         return null;
       }
-      const sourcePath = String(path || "");
       const index = this.dependencyTasksIndex();
       const self = this;
       const lookup = (linkpath, blockId) => {

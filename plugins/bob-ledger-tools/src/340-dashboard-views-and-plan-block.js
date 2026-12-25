@@ -729,7 +729,7 @@ function planBlockTasks(app) {
     const tasks = plugins && plugins[PLAN_TASKS_PLUGIN_ID];
     if (tasks && typeof tasks.getTasks === "function") {
       const all = tasks.getTasks();
-      return Array.isArray(all) ? all : null;
+      return Array.isArray(all) ? tasksOutsideConflicts(all) : null;
     }
   } catch (error) {
     // The Tasks plugin is optional; the block shows `–` without it.

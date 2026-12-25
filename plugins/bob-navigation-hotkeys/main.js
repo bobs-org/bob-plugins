@@ -103730,6 +103730,7 @@ class BobNavigationHotkeysRelationStageMixin {
         if (!file || !file.path || !/\.md$/i.test(file.path)) {
           continue;
         }
+        if (isConflictsNotePath(file.path)) continue;
         if (!isLive()) {
           return;
         }
@@ -104009,6 +104010,7 @@ class BobNavigationHotkeysRelationStageMixin {
       for (let index = 0; index < files.length; index += 1) {
         const file = files[index];
         if (!file || !file.path || !/\.md$/i.test(file.path)) continue;
+        if (isConflictsNotePath(file.path)) continue;
         if (!isLive()) return;
         let content = null;
         try { content = String((await vault.cachedRead(file)) || ""); } catch (_error) { content = null; }
@@ -138776,7 +138778,7 @@ function navigationWarmListEligiblePaths(plugin) {
     const out = [];
     for (const file of vault.getMarkdownFiles() || []) {
       const normalized = normalizeVaultRelativePath(file && file.path);
-      if (normalized && /\.md$/i.test(normalized)) {
+      if (normalized && /\.md$/i.test(normalized) && !isConflictsNotePath(normalized)) {
         out.push(normalized);
       }
     }
@@ -139101,7 +139103,7 @@ class BobNavigationHotkeysWarmCandidatesMixin {
           // The live editor may have moved again after the pass: prefer
           // the freshest buffer content when one is available.
           try {
-            const live = this.collectStageBufferNotes().get(owner);
+            const live = this.collectStageBufferNotes(owner).get(owner);
             if (typeof live === "string") {
               snapshots.set(owner, createDependencyNoteSnapshot(live));
             }
@@ -139282,7 +139284,7 @@ class BobNavigationHotkeysDependencyStageMixin {
       const contents = new Map();
       for (const file of vault.getMarkdownFiles() || []) {
         const normalized = normalizeVaultRelativePath(file && file.path);
-        if (!normalized || contents.has(normalized)) {
+        if (!normalized || isConflictsNotePath(normalized) || contents.has(normalized)) {
           continue;
         }
         if (buffers.has(normalized)) {
@@ -139404,8 +139406,9 @@ class BobNavigationHotkeysDependencyStageMixin {
   // overrides, falling back to a one-time vault scan when the stage opens.
   // Never reads from disk on a keystroke: the scan runs once per open and
   // refreshes the already-open stage.
-  collectStageBufferNotes() {
+  collectStageBufferNotes(allowConflictsPath = "") {
     const notes = new Map();
+    const allowedOwner = normalizeVaultRelativePath(allowConflictsPath || "");
     try {
       const workspace = this.app && this.app.workspace;
       if (!workspace || typeof workspace.getLeavesOfType !== "function") {
@@ -139422,6 +139425,7 @@ class BobNavigationHotkeysDependencyStageMixin {
           continue;
         }
         const path = normalizeVaultRelativePath(view.file.path || "");
+        if (isConflictsNotePath(path) && path !== allowedOwner) continue;
         if (path && !notes.has(path)) {
           notes.set(path, String(view.editor.getValue() || ""));
         }
@@ -139462,7 +139466,7 @@ class BobNavigationHotkeysDependencyStageMixin {
         }
         const tasks = raw
           .map((entry) => normalizeStageCacheTask(entry))
-          .filter(Boolean);
+          .filter((entry) => Boolean(entry) && !isConflictsNotePath(entry.path));
         return { ready: true, tasks };
       }
     } catch (_error) {
@@ -139907,6 +139911,7 @@ class BobNavigationHotkeysDependencyStageMixin {
         if (!file || !file.path || !/\.md$/i.test(file.path)) {
           continue;
         }
+        if (isConflictsNotePath(file.path)) continue;
         if (!isLive()) {
           return;
         }

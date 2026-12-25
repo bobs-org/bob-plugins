@@ -129,6 +129,19 @@ class BobLedgerToolsAgentWalkMixin {
     return agentFactsWithMachine(facts, machines);
   }
 
+  // The same note's facts for a decision Bob writes down: null unless the note
+  // is there, indexed right now, undamaged, and in a state this version knows.
+  // It neither uses nor changes the remembered facts.
+  agentWalkFactsNow(linkPath) {
+    const path = `${linkPath}.md`;
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file || file.path !== path || Array.isArray(file.children)) return null;
+    const cache = this.app.metadataCache.getFileCache(file);
+    const facts = cache ? agentNoteFactsFromFrontmatter(cache.frontmatter) : null;
+    if (!facts || facts.damaged) return null;
+    return Object.prototype.hasOwnProperty.call(AGENT_CHIP_STATES, facts.state) ? facts : null;
+  }
+
   // The queue: `{ available: true, entries, counts, tier, label, indexing }`,
   // or `{ available: false, reason }` with reason `tasks` (still loading),
   // `config` (plus Bob's `message`), or `error`. Always frozen; never throws.

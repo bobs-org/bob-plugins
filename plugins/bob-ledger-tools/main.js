@@ -30662,16 +30662,44 @@ function taskReqInfoAtLine(contents, lineIndex) {
 // bob-cli. Byte-identical fixture copies live under
 // `scripts/fixtures/task_settle/`.
 
-const TS_BADGE_CHIPS = [
-  ["\u26AA", "open"],
-  ["\uD83D\uDD35", "next/wip"],
-  ["\uD83D\uDD34", "blocked"],
-  ["\uD83D\uDFE2", "done/canceled"],
-];
+// Each layout's generated count row, in order: emoji, label, and the group the
+// chip links to (null for the container itself). The emitter and the recognizer
+// both read these tables, and the groups are written in the order of their
+// chips. Joined files every started task under one heading; split gives
+// Review, In Progress and Next a heading each. Both are always read.
+const TS_LAYOUT_CHIPS = Object.freeze({
+  joined: Object.freeze([
+    ["\u26AA", "open", null],
+    ["\uD83D\uDD35", "next/wip", "active"],
+    ["\uD83D\uDD34", "blocked", "blocked"],
+    ["\uD83D\uDFE2", "done/canceled", "closed"],
+  ]),
+  split: Object.freeze([
+    ["\u26AA", "open", null],
+    ["\uD83D\uDD35", "review", "review"],
+    ["\uD83D\uDFE1", "wip", "in_progress"],
+    ["\uD83D\uDFE2", "next", "next"],
+    ["\uD83D\uDD34", "blocked", "blocked"],
+    ["\u2705", "done/canceled", "closed"],
+  ]),
+});
 
-const TS_TITLE_ACTIVE = "Next & In Progress";
-const TS_TITLE_BLOCKED = "Blocked";
-const TS_TITLE_CLOSED = "Done & Canceled";
+// Every generated group: its heading, and its name in a moved-block report.
+const TS_GROUPS = Object.freeze({
+  review: Object.freeze({ title: "Review", label: "review" }),
+  in_progress: Object.freeze({ title: "In Progress", label: "in_progress" }),
+  next: Object.freeze({ title: "Next", label: "next" }),
+  active: Object.freeze({ title: "Next & In Progress", label: "next_and_in_progress" }),
+  blocked: Object.freeze({ title: "Blocked", label: "blocked" }),
+  closed: Object.freeze({ title: "Done & Canceled", label: "done_and_canceled" }),
+});
+const TS_SPLIT_GROUPS = Object.freeze(["review", "in_progress", "next"]);
+
+// What the transform needs to know besides the note. `layout` is "split",
+// "joined", or "keep" (each container keeps the one it has). `agents(line)`
+// answers "waiting", "not_waiting" or "unknown" for the agents linked on a
+// `[/]` task's own line; it is asked only about roots going to a split layout.
+const TASK_SETTLE_KEEP = Object.freeze({ layout: "keep", agents: () => "unknown" });
 
 const TS_LEGACY_GROUP_MARKER_PREFIX = "bob:task-status-group:v1:";
 
@@ -30691,49 +30719,33 @@ const TS_TASKS_KEYS = new Set([
 
 // --- Status buckets ---------------------------------------------------------
 
-function tsBucketDestination(bucket) {
-  if (bucket === "active") return "active";
-  if (bucket === "blocked") return "blocked";
-  if (bucket === "closed") return "closed";
-  return "intake";
-}
-
 function tsBucketIsGroupable(bucket) {
   return bucket !== "ready" && bucket !== "other_open" && bucket !== "unknown";
 }
 
-function tsDestinationGroup(destination) {
-  if (destination === "active") return "active";
-  if (destination === "blocked") return "blocked";
-  if (destination === "closed") return "closed";
-  return null;
-}
-
-function tsDestinationLabel(destination) {
-  if (destination === "active") return "next_and_in_progress";
-  if (destination === "blocked") return "blocked";
-  if (destination === "closed") return "done_and_canceled";
-  return "intake";
+function tsDestinationLabel(kind) {
+  return kind ? TS_GROUPS[kind].label : "intake";
 }
 
 function tsGroupKindTitle(kind) {
-  if (kind === "active") return TS_TITLE_ACTIVE;
-  if (kind === "blocked") return TS_TITLE_BLOCKED;
-  return TS_TITLE_CLOSED;
+  return TS_GROUPS[kind].title;
 }
 
 function tsGroupKindFromTitle(title) {
-  if (title === TS_TITLE_ACTIVE) return "active";
-  if (title === TS_TITLE_BLOCKED) return "blocked";
-  if (title === TS_TITLE_CLOSED) return "closed";
-  return null;
+  return Object.keys(TS_GROUPS).find((kind) => TS_GROUPS[kind].title === title) || null;
+}
+
+// Whether only the split layout has this group.
+function tsGroupKindIsSplit(kind) {
+  return TS_SPLIT_GROUPS.includes(kind);
 }
 
 function tsGroupKindFromMarkerId(id) {
-  if (id === "active") return "active";
-  if (id === "blocked") return "blocked";
-  if (id === "closed") return "closed";
-  return null;
+  return id === "active" || id === "blocked" || id === "closed" ? id : null;
+}
+
+function tsLayoutGroups(layout) {
+  return TS_LAYOUT_CHIPS[layout].map(([, , group]) => group).filter(Boolean);
 }
 
 const TS_SKIP_CODES = [
@@ -30796,8 +30808,10 @@ function taskSettleFromStatusTypes(globalFilter, statusTypes, symbols) {
       open.add(symbol);
     }
     let bucket;
-    if (symbol === next || symbol === wip) {
-      bucket = "active";
+    if (symbol === next) {
+      bucket = "next";
+    } else if (symbol === wip) {
+      bucket = "in_progress";
     } else if (symbol === blocked) {
       bucket = "blocked";
     } else if (symbol === ready) {
@@ -30814,8 +30828,8 @@ function taskSettleFromStatusTypes(globalFilter, statusTypes, symbols) {
   if (!buckets.has("x")) buckets.set("x", "closed");
   if (!buckets.has("X")) buckets.set("X", "closed");
   for (const [symbol, bucket] of [
-    [next, "active"],
-    [wip, "active"],
+    [next, "next"],
+    [wip, "in_progress"],
     [blocked, "blocked"],
     [ready, "ready"],
   ]) {
@@ -31000,16 +31014,24 @@ function tsIsBadgeChip(chip, emoji, label) {
   return tsIsBadgeSpan(chip.slice(1, -1), emoji, label);
 }
 
-function taskSettleIsBadgeRow(line) {
+// The layout whose generated count row `line` is, or null.
+function tsBadgeRowLayout(line) {
   const trimmed = String(line).replace(/[\s\uFEFF\xA0]+$/, "");
-  const chips = trimmed.split(" \u00B7 ");
-  if (chips.length !== 4) return false;
-  for (let index = 0; index < 4; index += 1) {
-    if (!tsIsBadgeChip(chips[index], TS_BADGE_CHIPS[index][0], TS_BADGE_CHIPS[index][1])) {
-      return false;
+  const found = trimmed.split(" \u00B7 ");
+  for (const layout of ["joined", "split"]) {
+    const chips = TS_LAYOUT_CHIPS[layout];
+    if (
+      found.length === chips.length &&
+      chips.every(([emoji, label], index) => tsIsBadgeChip(found[index], emoji, label))
+    ) {
+      return layout;
     }
   }
-  return true;
+  return null;
+}
+
+function taskSettleIsBadgeRow(line) {
+  return tsBadgeRowLayout(line) !== null;
 }
 
 function taskSettleIsLegacyBadgeMarker(line) {
@@ -31806,14 +31828,21 @@ function tsBadgeRowInSpan(lines, start, end) {
   return false;
 }
 
-function tsGroupBodyStart(node, lines) {
+// The bytes directly under a group heading, after the one generated line that
+// may come first: a legacy ownership comment, or the count row a joined engine
+// gives a split heading it took for a topic.
+function tsGroupBody(node, lines) {
+  const end = node.children.length > 0 ? node.children[0].sectionStart : node.bodyEnd;
   const body = tsLineRangeForBytes(lines, node.bodyStart, node.bodyEnd);
   for (let index = body.start; index < body.end; index += 1) {
-    if (lines[index].content.trim() === "") continue;
-    if (tsParseGroupMarker(lines[index].content)) return lines[index].byteEnd;
-    return node.bodyStart;
+    const { content, byteEnd } = lines[index];
+    if (content.trim() === "") continue;
+    const generated =
+      tsParseGroupMarker(content) ||
+      (tsGroupKindIsSplit(tsGroupKindFromTitle(node.title)) && tsBadgeRowLayout(content) === "joined");
+    return { start: generated ? byteEnd : node.bodyStart, end };
   }
-  return node.bodyStart;
+  return { start: node.bodyStart, end };
 }
 
 function tsFlushOther(contents, pieces, cursor, next) {
@@ -31857,14 +31886,13 @@ function tsParseDirectPieces(ctx, spanStart, spanEnd, container, warnings, failO
       continue;
     }
     if (line.byteStart >= spanEnd) break;
-    if (
-      taskSettleIsLegacyBadgeMarker(line.content) ||
-      (!mask.has(index) && taskSettleIsBadgeRow(line.content))
-    ) {
+    const row = mask.has(index) ? null : tsBadgeRowLayout(line.content);
+    if (row || taskSettleIsLegacyBadgeMarker(line.content)) {
       if (!allowBadges) return { ok: false, code: "misplaced_badge_row" };
       tsFlushOther(contents, pieces, cursor, line.byteStart);
       const end = Math.min(line.byteEnd, spanEnd);
-      pieces.push({ kind: "badges" });
+      // A legacy comment is a generated row too, but says no layout.
+      pieces.push({ kind: "badges", layout: row });
       cursor.value = end;
       index += 1;
       continue;
@@ -31929,10 +31957,8 @@ function tsParseDirectPieces(ctx, spanStart, spanEnd, container, warnings, failO
   return { ok: true, pieces };
 }
 
-function tsAdoptableGroupBody(node, ctx) {
-  if (node.children.length > 0) return false;
-  const bodyStart = tsGroupBodyStart(node, ctx.lines);
-  const parsed = tsParseDirectPieces(ctx, bodyStart, node.bodyEnd, node, [], false, false);
+function tsHoldsOnlyMovableTasks(node, body, ctx) {
+  const parsed = tsParseDirectPieces(ctx, body.start, body.end, node, [], false, false);
   if (!parsed.ok) return false;
   return parsed.pieces.every((piece) => {
     if (piece.kind === "task") return piece.movable;
@@ -31941,13 +31967,37 @@ function tsAdoptableGroupBody(node, ctx) {
   });
 }
 
+// Read the group under a heading with a group's title: `{ group }` when it
+// holds only what Bob files there, else `{ code }` for why Bob may not rewrite
+// it. An engine that knows only the joined layout reads `### Review` as a topic
+// and groups inside it; exactly that one level is accepted, as `nested`, and
+// the next rewrite puts its tasks back.
+function tsOwnedGroup(node, kind, ctx) {
+  const nested = [];
+  for (const child of node.children) {
+    const inner = tsGroupKindFromTitle(child.title);
+    if (!inner || !tsGroupKindIsSplit(kind) || tsGroupKindIsSplit(inner)) {
+      return { code: "authored_heading_in_group" };
+    }
+    if (nested.some((group) => group.kind === inner)) return { code: "duplicate_group_heading" };
+    const owned = tsOwnedGroup(child, inner, ctx);
+    if (owned.code) return owned;
+    nested.push(owned.group);
+  }
+  const marker = tsGroupMarkerState(node, ctx.lines);
+  if (marker.state === "mismatch") return { code: "renamed_marked_heading" };
+  if (marker.state === "malformed") return { code: "malformed_ownership" };
+  const body = tsGroupBody(node, ctx.lines);
+  if (tsBadgeRowInSpan(ctx.lines, body.start, body.end)) return { code: "misplaced_badge_row" };
+  if (!tsHoldsOnlyMovableTasks(node, body, ctx)) return { code: "ownership_collision" };
+  return { group: { kind, node, nested } };
+}
+
 function tsClassifyChildren(node, ctx) {
   const items = [];
-  let fail = null;
   const warnings = [];
-  const seenGroups = new Map();
-  const stray = tsStrayMarkerInExclusive(node, ctx.lines);
-  if (stray) fail = stray;
+  const seenGroups = new Set();
+  let fail = tsStrayMarkerInExclusive(node, ctx.lines);
   for (const child of node.children) {
     if (tsIsTasksTitle(child.title)) {
       items.push({ kind: "nested", node: child });
@@ -31955,39 +32005,17 @@ function tsClassifyChildren(node, ctx) {
     }
     const groupKind = tsGroupKindFromTitle(child.title);
     if (groupKind) {
-      if (tsBadgeRowInSpan(ctx.lines, child.bodyStart, child.bodyEnd)) {
-        fail = "misplaced_badge_row";
-      }
-      if (child.children.length > 0) {
-        fail = "authored_heading_in_group";
+      const owned = tsOwnedGroup(child, groupKind, ctx);
+      if (owned.code) {
+        fail = owned.code;
         continue;
       }
-      const marker = tsGroupMarkerState(child, ctx.lines);
-      if (marker.state === "valid" && marker.kind !== groupKind) {
-        fail = "renamed_marked_heading";
-        continue;
-      }
-      if (marker.state === "mismatch") {
-        fail = "renamed_marked_heading";
-        continue;
-      }
-      if (marker.state === "malformed") {
-        fail = "malformed_ownership";
-        continue;
-      }
-      if (marker.state === "valid" || marker.state === "missing") {
-        if (tsAdoptableGroupBody(child, ctx)) {
-          if (seenGroups.has(groupKind)) fail = "duplicate_group_heading";
-          else seenGroups.set(groupKind, child.headingLine);
-          items.push({ kind: "group", group: groupKind, node: child });
-        } else if (!tsBadgeRowInSpan(ctx.lines, child.bodyStart, child.bodyEnd)) {
-          fail = "ownership_collision";
-        }
-      }
+      if (seenGroups.has(groupKind)) fail = "duplicate_group_heading";
+      seenGroups.add(groupKind);
+      items.push({ kind: "group", group: owned.group, node: child });
       continue;
     }
-    const marker = tsGroupMarkerState(child, ctx.lines);
-    if (marker.state !== "missing") {
+    if (tsGroupMarkerState(child, ctx.lines).state !== "missing") {
       fail = "renamed_marked_heading";
     } else {
       items.push({ kind: "authored", node: child });
@@ -31996,6 +32024,8 @@ function tsClassifyChildren(node, ctx) {
   return { fail, warnings, items };
 }
 
+// `groups` lists the tasks under each group heading in document order. `kind`
+// is the container's own group they are in, also when `nested` deeper.
 function tsParseContainerRegions(node, ctx, classified) {
   const itemWarnings = [];
   let intake = [];
@@ -32005,15 +32035,30 @@ function tsParseContainerRegions(node, ctx, classified) {
     intake = intake.concat(parsed.pieces);
   }
   const hasBadges = intake.some((piece) => piece.kind === "badges");
-  const groups = new Map();
+  const groups = [];
   for (const item of classified.items) {
     if (item.kind !== "group") continue;
-    const bodyStart = tsGroupBodyStart(item.node, ctx.lines);
-    const parsed = tsParseDirectPieces(ctx, bodyStart, item.node.bodyEnd, node, itemWarnings, true, false);
-    if (!parsed.ok) return { ok: false, code: parsed.code };
-    groups.set(item.group, { pieces: parsed.pieces });
+    const { kind, nested } = item.group;
+    const headings = [{ node: item.node, nested: false }]
+      .concat(nested.map((inner) => ({ node: inner.node, nested: true })));
+    for (const heading of headings) {
+      const body = tsGroupBody(heading.node, ctx.lines);
+      const parsed = tsParseDirectPieces(ctx, body.start, body.end, node, itemWarnings, true, false);
+      if (!parsed.ok) return { ok: false, code: parsed.code };
+      groups.push({ kind, nested: heading.nested, pieces: parsed.pieces });
+    }
   }
   return { ok: true, intake, groups, itemWarnings, hasBadges };
+}
+
+// The layout a container has. Its own headings and count row decide, never a
+// topic's below it, and one sign of the split layout outweighs what a joined
+// engine left beside it.
+function tsContainerLayout(parsed) {
+  const split =
+    parsed.groups.some((group) => tsGroupKindIsSplit(group.kind)) ||
+    parsed.intake.some((piece) => piece.kind === "badges" && piece.layout === "split");
+  return split ? "split" : "joined";
 }
 // ---- src/139c-task-settle-groups-emit.js ----
 // Pure task-settle grouping emission twin (bob-cli-q4.8.1.1 pure-twin).
@@ -32021,55 +32066,51 @@ function tsParseContainerRegions(node, ctx, classified) {
 // Ports `task_status_groups::emit` grouping plans, badge rendering, body
 // emission, and section-end rules plus the `transform` container rewrite.
 
-function tsGroupingPlan(parsed) {
+// The group a task belongs in, or null for the intake. `from` is the group it
+// is in now. An unknown agent answer leaves a task under Review if it is there,
+// and files any other started task In Progress.
+function tsTaskDestination(task, from, layout, agents) {
+  if (!tsBucketIsGroupable(task.bucket)) return null;
+  if (task.bucket !== "next" && task.bucket !== "in_progress") return task.bucket;
+  if (layout === "joined") return "active";
+  if (task.bucket === "next") return "next";
+  const answer = agents(task.raw.split("\n", 1)[0].replace(/\r$/, ""));
+  const review = answer === "waiting" || (answer !== "not_waiting" && from === "review");
+  return review ? "review" : "in_progress";
+}
+
+function tsGroupingPlan(parsed, layout, agents) {
   const recovered = [];
-  const groups = new Map([
-    ["active", []],
-    ["blocked", []],
-    ["closed", []],
-  ]);
+  const groups = new Map(Object.keys(TS_GROUPS).map((kind) => [kind, []]));
   const movedBlocks = [];
-  const documentTasks = [];
-  for (const piece of parsed.intake) {
-    if (piece.kind === "task") documentTasks.push(["intake", piece]);
-  }
-  for (const kind of ["active", "blocked", "closed"]) {
-    const group = parsed.groups.get(kind);
-    if (!group) continue;
-    for (const piece of group.pieces) {
-      if (piece.kind === "task") documentTasks.push([kind, piece]);
-    }
-  }
-  for (const [source, task] of documentTasks) {
-    const sourceDestination =
-      source === "intake" ? "intake" : source === "active" ? "active" : source === "blocked" ? "blocked" : "closed";
-    const dest = task.movable ? tsBucketDestination(task.bucket) : sourceDestination;
-    if (dest !== sourceDestination) {
-      movedBlocks.push({ originalLine: task.startLine, destination: tsDestinationLabel(dest) });
-    }
-    const group = tsDestinationGroup(dest);
-    if (group) {
-      groups.get(group).push(task);
-    } else if (sourceDestination !== "intake" && task.movable) {
-      recovered.push(task);
-    }
-  }
   const intakeStaying = [];
+  const moved = (task, kind) => {
+    movedBlocks.push({ originalLine: task.startLine, destination: tsDestinationLabel(kind) });
+  };
   for (const piece of parsed.intake) {
-    if (piece.kind === "task" && piece.movable) {
-      if (tsBucketDestination(piece.bucket) === "intake") intakeStaying.push(piece);
-    } else if (piece.kind === "task" || piece.kind === "other") {
+    if (piece.kind === "badges") continue;
+    const kind = piece.kind === "task" && piece.movable
+      ? tsTaskDestination(piece, null, layout, agents)
+      : null;
+    if (kind) {
+      moved(piece, kind);
+      groups.get(kind).push(piece);
+    } else {
       intakeStaying.push(piece);
     }
   }
-  const counts = [
-    groups.get("active").length,
-    groups.get("blocked").length,
-    groups.get("closed").length,
-  ];
+  for (const source of parsed.groups) {
+    for (const task of source.pieces) {
+      if (task.kind !== "task") continue;
+      const kind = tsTaskDestination(task, source.kind, layout, agents);
+      if (source.nested || kind !== source.kind) moved(task, kind);
+      if (kind) groups.get(kind).push(task);
+      else recovered.push(task);
+    }
+  }
   const openCount =
     intakeStaying.filter((piece) => piece.kind === "task").length + recovered.length;
-  return { intakeStaying, recovered, groups, openCount, counts, movedBlocks };
+  return { layout, intakeStaying, recovered, groups, openCount, movedBlocks };
 }
 
 function tsEncodeAnchorSegment(segment) {
@@ -32106,23 +32147,14 @@ function tsRenderAnchor(segments) {
 }
 
 function tsRenderBadges(node, plan, newline) {
-  const counts = [
-    [plan.openCount, null],
-    [plan.counts[0], "active"],
-    [plan.counts[1], "blocked"],
-    [plan.counts[2], "closed"],
-  ];
   const linked = !node.ancestry.some((segment) => segment.includes("#"));
-  const row = TS_BADGE_CHIPS.map(([emoji, label], index) => {
-    const [count, group] = counts[index];
+  const row = TS_LAYOUT_CHIPS[plan.layout].map(([emoji, label, group]) => {
+    const count = group ? plan.groups.get(group).length : plan.openCount;
     const text = `\`${emoji} ${count} ${label}\``;
     if (!linked || (group != null && count === 0)) return text;
-    let anchor;
-    if (group) {
-      anchor = tsRenderAnchor([...node.ancestry, tsGroupKindTitle(group)]);
-    } else {
-      anchor = tsRenderAnchor(node.ancestry);
-    }
+    const anchor = tsRenderAnchor(
+      group ? [...node.ancestry, tsGroupKindTitle(group)] : node.ancestry,
+    );
     return `[${text}](${anchor})`;
   }).join(" \u00B7 ");
   return `${row}${newline}${newline}`;
@@ -32335,9 +32367,8 @@ function tsEmitGroupedBody(node, contents, classified, plan, childRewrites, newl
     body = current.value;
   }
   if (emitDecorations) {
-    for (const kind of ["active", "blocked", "closed"]) {
-      const tasks = plan.groups.get(kind) || [];
-      if (tasks.length === 0) continue;
+    for (const kind of tsLayoutGroups(plan.layout)) {
+      if (plan.groups.get(kind).length === 0) continue;
       const part = tsEmitGroup(node.level + 1, kind, plan, newline);
       const current = { value: body };
       tsPushBlock(current, part, newline);
@@ -32385,7 +32416,7 @@ function tsRewriteContainer(node, ctx) {
   }
   warnings = warnings.concat(parsed.itemWarnings);
   const newline = tsSectionNewline(node, ctx.lines);
-  const shouldDecorate = [...parsed.intake, ...[...parsed.groups.values()].flatMap((group) => group.pieces)]
+  const shouldDecorate = [...parsed.intake, ...parsed.groups.flatMap((group) => group.pieces)]
     .filter((piece) => piece.kind === "task")
     .some((task) => tsBucketIsGroupable(task.bucket) && task.movable);
   const hasBadges = parsed.hasBadges;
@@ -32394,7 +32425,10 @@ function tsRewriteContainer(node, ctx) {
     const section = tsApplyChildRewrites(original, node, childRewrites);
     return { section, groupedSections, warnings };
   }
-  const plan = tsGroupingPlan(parsed);
+  const { layout: wanted, agents } = ctx.grouping;
+  const layout = wanted === "split" || wanted === "joined" ? wanted : tsContainerLayout(parsed);
+  const plan = tsGroupingPlan(parsed, layout, agents);
+  const count = (kind) => plan.groups.get(kind).length;
   const body = tsEmitGroupedBody(
     node,
     ctx.contents,
@@ -32413,9 +32447,14 @@ function tsRewriteContainer(node, ctx) {
         originalHeadingLine: node.headingLine,
         headingAncestry: [...node.ancestry],
         open: plan.openCount,
-        nextAndInProgress: plan.counts[0],
-        blocked: plan.counts[1],
-        doneAndCanceled: plan.counts[2],
+        // All started tasks, whichever groups hold them.
+        nextAndInProgress: count("review") + count("in_progress") + count("next") + count("active"),
+        // The same tasks by lane; null in the joined layout.
+        lanes: layout === "split"
+          ? { review: count("review"), inProgress: count("in_progress"), next: count("next") }
+          : null,
+        blocked: count("blocked"),
+        doneAndCanceled: count("closed"),
         movedBlockCount: plan.movedBlocks.length,
         movedBlocks: plan.movedBlocks.map((block) => ({ ...block })),
       },
@@ -32440,7 +32479,7 @@ function tsVisitTasksRoots(nodes, ctx, groupedSections, warnings, replacements) 
   }
 }
 
-function taskSettleTransform(contents, classification) {
+function taskSettleTransform(contents, classification, grouping = TASK_SETTLE_KEEP) {
   const text = String(contents);
   const lines = tsSourceLines(text);
   if (lines.length === 0) {
@@ -32452,7 +32491,7 @@ function taskSettleTransform(contents, classification) {
   const groupedSections = [];
   const warnings = [];
   const replacements = [];
-  const ctx = { contents: text, lines, mask, classification };
+  const ctx = { contents: text, lines, mask, classification, grouping };
   tsVisitTasksRoots(tree, ctx, groupedSections, warnings, replacements);
   replacements.sort((a, b) => a[0] - b[0]);
   let output = text;
@@ -32545,9 +32584,9 @@ function tsMyersCommonSuffix(before, ob, oe, after, nb, ne) {
 }
 
 // Faithful port of similar 2.7.0's Myers divide-and-conquer (`conquer` +
-// `find_middle_snake`), which is what Rust's `capture_diff_slices` uses for
-// the surviving-line map. Only Equal runs are collected.
-function tsMyersFindMiddleSnake(before, ob, n, after, nb, m, vf, voff, vb, voff) {
+// `find_middle_snake`) and the `Compact` cleanup after it, which is what
+// Rust's `capture_diff_slices` uses for the surviving-line map.
+function tsMyersFindMiddleSnake(before, ob, n, after, nb, m, vf, vb, voff) {
   const delta = n - m;
   const odd = (delta & 1) === 1;
   vf[1 + voff] = 0;
@@ -32605,33 +32644,96 @@ function tsMyersFindMiddleSnake(before, ob, n, after, nb, m, vf, voff, vb, voff)
   return null;
 }
 
-function tsMyersConquer(before, ob, oe, after, nb, ne, vf, voff, vb, voff, runs) {
+// One diff operation. An insert has no old lines, and a delete no new ones.
+function tsDiffOp(tag, oldIndex, oldLen, newIndex, newLen) {
+  return { tag, oldIndex, oldLen, newIndex, newLen };
+}
+
+function tsMyersConquer(before, ob, oe, after, nb, ne, vf, vb, voff, ops) {
   const prefix = tsMyersCommonPrefix(before, ob, oe, after, nb, ne);
-  if (prefix > 0) runs.push({ oldIndex: ob, newIndex: nb, length: prefix });
+  if (prefix > 0) ops.push(tsDiffOp("equal", ob, prefix, nb, prefix));
   ob += prefix;
   nb += prefix;
   const suffix = tsMyersCommonSuffix(before, ob, oe, after, nb, ne);
-  const suffixOld = oe - suffix;
-  const suffixNew = ne - suffix;
   oe -= suffix;
   ne -= suffix;
-  const oldEmpty = ob >= oe;
-  const newEmpty = nb >= ne;
-  if (!oldEmpty || !newEmpty) {
-    if (newEmpty) {
-      // deletion: no equal run
-    } else if (oldEmpty) {
-      // insertion: no equal run
-    } else {
-      const middle = tsMyersFindMiddleSnake(before, ob, oe - ob, after, nb, ne - nb, vf, voff, vb, voff);
-      if (middle) {
-        const [xStart, yStart] = middle;
-        tsMyersConquer(before, ob, xStart, after, nb, yStart, vf, voff, vb, voff, runs);
-        tsMyersConquer(before, xStart, oe, after, yStart, ne, vf, voff, vb, voff, runs);
+  const middle = ob < oe && nb < ne
+    ? tsMyersFindMiddleSnake(before, ob, oe - ob, after, nb, ne - nb, vf, vb, voff)
+    : null;
+  if (middle) {
+    const [xStart, yStart] = middle;
+    tsMyersConquer(before, ob, xStart, after, nb, yStart, vf, vb, voff, ops);
+    tsMyersConquer(before, xStart, oe, after, yStart, ne, vf, vb, voff, ops);
+  } else {
+    if (ob < oe) ops.push(tsDiffOp("delete", ob, oe - ob, nb, 0));
+    if (nb < ne) ops.push(tsDiffOp("insert", ob, 0, nb, ne - nb));
+  }
+  if (suffix > 0) ops.push(tsDiffOp("equal", oe, suffix, ne, suffix));
+}
+
+// Move `at`'s insert or delete towards `step` (-1 is up) past equal lines that
+// read the same on its other side, joining edits it runs into. Returns where
+// the operation ends up. A delete has no new lines to compare, so it only ever
+// swaps or joins, as in similar.
+function tsShiftDiffOp(before, after, ops, at, step) {
+  const up = step < 0;
+  while (ops[at + step]) {
+    const op = ops[at];
+    const other = ops[at + step];
+    if (other.tag === op.tag) {
+      // Two edits of one kind are one edit, kept at the upper place.
+      const upper = up ? other : op;
+      upper.oldLen += (up ? op : other).oldLen;
+      upper.newLen += (up ? op : other).newLen;
+      ops.splice(up ? at : at + 1, 1);
+      if (up) at -= 1;
+      continue;
+    }
+    if (other.tag !== "equal") {
+      ops[at] = other;
+      ops[at + step] = op;
+      at += step;
+      continue;
+    }
+    const oldEnd = other.oldIndex + other.oldLen;
+    const newEnd = op.newIndex + op.newLen;
+    const length = up
+      ? tsMyersCommonSuffix(before, other.oldIndex, oldEnd, after, op.newIndex, newEnd)
+      : tsMyersCommonPrefix(before, other.oldIndex, oldEnd, after, op.newIndex, newEnd);
+    if (length > 0) {
+      // The equal lines `op` passes join the equal run on its far side.
+      const passed = up
+        ? tsDiffOp("equal", oldEnd - length, length, newEnd - length, length)
+        : tsDiffOp("equal", other.oldIndex, length, op.newIndex, length);
+      const far = ops[at - step];
+      if (far && far.tag === "equal") {
+        if (up) {
+          far.oldIndex -= length;
+          far.newIndex -= length;
+        }
+        far.oldLen += length;
+        far.newLen += length;
+      } else {
+        ops.splice(up ? at + 1 : at, 0, passed);
+        if (!up) at += 1;
       }
+      op.oldIndex += step * length;
+      op.newIndex += step * length;
+      if (!up) {
+        other.oldIndex += length;
+        other.newIndex += length;
+      }
+      other.oldLen -= length;
+      other.newLen -= length;
+    }
+    if (other.oldLen === 0) {
+      ops.splice(at + step, 1);
+      if (up) at -= 1;
+    } else if (length === 0) {
+      break;
     }
   }
-  if (suffix > 0) runs.push({ oldIndex: suffixOld, newIndex: suffixNew, length: suffix });
+  return at;
 }
 
 function tsMyersEqualRuns(before, after) {
@@ -32641,19 +32743,18 @@ function tsMyersEqualRuns(before, after) {
   const maxD = tsMyersMaxD(n, m);
   const vf = new Array(2 * maxD).fill(0);
   const vb = new Array(2 * maxD).fill(0);
-  const runs = [];
-  tsMyersConquer(before, 0, n, after, 0, m, vf, maxD, vb, maxD, runs);
-  runs.sort((a, b) => a.oldIndex - b.oldIndex || a.newIndex - b.newIndex);
-  const merged = [];
-  for (const run of runs) {
-    const last = merged[merged.length - 1];
-    if (last && last.oldIndex + last.length === run.oldIndex && last.newIndex + last.length === run.newIndex) {
-      last.length += run.length;
-    } else {
-      merged.push({ ...run });
+  const ops = [];
+  tsMyersConquer(before, 0, n, after, 0, m, vf, vb, maxD, ops);
+  for (const tag of ["delete", "insert"]) {
+    for (let at = 0; at < ops.length; at += 1) {
+      if (ops[at].tag !== tag) continue;
+      at = tsShiftDiffOp(before, after, ops, at, -1);
+      at = tsShiftDiffOp(before, after, ops, at, 1);
     }
   }
-  return merged;
+  return ops
+    .filter((op) => op.tag === "equal")
+    .map((op) => ({ oldIndex: op.oldIndex, newIndex: op.newIndex, length: op.oldLen }));
 }
 
 function tsMapSurvivingLines(beforeText, afterText, classification) {
@@ -32770,12 +32871,12 @@ function taskSettleLocalSchedules(contents, today, classification) {
   return segments.join("");
 }
 
-function taskSettleNote(relativePath, contents, today, classification, dailyPath) {
+function taskSettleNote(relativePath, contents, today, classification, dailyPath, grouping = TASK_SETTLE_KEEP) {
   const text = String(contents);
   const scheduled = taskSettleLocalSchedules(text, today, classification);
   let transformed;
   if (taskSettleGroupingEligible(relativePath, scheduled, dailyPath)) {
-    transformed = taskSettleTransform(scheduled, classification);
+    transformed = taskSettleTransform(scheduled, classification, grouping);
   } else {
     transformed = { contents: scheduled, changed: false, groupedSections: [], warnings: [] };
   }
@@ -32917,6 +33018,28 @@ function taskSettleCaptureContext(app, options = {}) {
     dailyPath,
     classification: taskSettleClassificationFromTasksSettings(settings),
     settings,
+  };
+}
+
+// `plan.split_lane_sections` as the layout a settle writes: true is "split",
+// false is "joined", and a missing or invalid value is "keep". `layout` is
+// null when the config cannot be read now, so the caller keeps every task
+// where it is. `warning` names an invalid value. Only this key is read here;
+// a bad one never resets the other `plan` settings.
+function taskSettleLayoutFromConfig(options) {
+  const snapshot = sharedConfigSnapshotSafe(options || {});
+  const status = snapshot ? snapshot.status : "unavailable";
+  if (!snapshot || status === "missing" || status === "unavailable") {
+    return { layout: "keep", warning: null };
+  }
+  if (status !== "ok") return { layout: null, warning: null };
+  const value = planCapsBlock(snapshot.parsed).split_lane_sections;
+  if (value === true) return { layout: "split", warning: null };
+  if (value === false) return { layout: "joined", warning: null };
+  if (value === undefined || value === null) return { layout: "keep", warning: null };
+  return {
+    layout: "keep",
+    warning: `plan.split_lane_sections in ${snapshot.configPath} must be true or false; notes keep the sections they have`,
   };
 }
 
@@ -33624,6 +33747,9 @@ function taskSettleApplyToEditor(editor, path, options = {}, host = null) {
     context.today,
     context.classification,
     context.dailyPath,
+    host && typeof host.taskSettleGrouping === "function"
+      ? host.taskSettleGrouping(path)
+      : TASK_SETTLE_KEEP,
   );
 
   const inputSplit = taskSettleSplitEditorText(settleInput);
@@ -33846,6 +33972,8 @@ function taskSettleCreatePendingScheduler(options = {}) {
     ? options.clearTimeout
     : (timer) => clearTimeout(timer);
   const apply = typeof options.apply === "function" ? options.apply : () => null;
+  // Runs before a timer applies its work, and not for a flush.
+  const beforeTimer = typeof options.beforeTimer === "function" ? options.beforeTimer : () => {};
   let generation = 0;
   let disposed = false;
 
@@ -33924,7 +34052,15 @@ function taskSettleCreatePendingScheduler(options = {}) {
     const token = entry.generation;
     try {
       entry.timer = setTimer(() => {
-        if (!disposed) drain(entry.editor, token);
+        if (disposed) return;
+        if (entry.generation === token && pending.get(entry.editor) === entry) {
+          try {
+            beforeTimer();
+          } catch (_error) {
+            // The work still applies with what the host knew before.
+          }
+        }
+        drain(entry.editor, token);
       }, delay);
       return true;
     } catch (_error) {
@@ -34051,6 +34187,7 @@ class BobLedgerToolsTaskSettlePendingMixin {
     if (this.taskSettlePendingScheduler) return this.taskSettlePendingScheduler;
     this.taskSettlePendingScheduler = taskSettleCreatePendingScheduler({
       apply: (entry) => this.taskSettleApplyPending(entry),
+      beforeTimer: () => this.taskSettleRefreshConfig(),
     });
     return this.taskSettlePendingScheduler;
   }
@@ -56756,6 +56893,7 @@ class BobLedgerToolsPlugin extends Plugin {
       // Note-cache listeners are best-effort; Tasks generation still rebuilds.
     }
     this.setupAgentWalk();
+    this.setupTaskSettleConfig();
     this.setupReviewRows();
 
     this.setupStatusBarItems();
@@ -63338,6 +63476,7 @@ class BobLedgerToolsProjectLifecycleMixin {
 // The complete frozen taskSettle v1 namespace is published by the root API.
 
 const TASK_SETTLE_API_VERSION = 1;
+const TASK_SETTLE_CONFIG_TICK = "task-settle-config";
 
 class BobLedgerToolsTaskSettleMixin {
   taskSettleCaptureContext(options = {}) {
@@ -63346,6 +63485,45 @@ class BobLedgerToolsTaskSettleMixin {
 
   taskSettleApplyToEditor(editor, path, options = {}) {
     return taskSettleApplyToEditor(editor, path, options, this);
+  }
+
+  setupTaskSettleConfig() {
+    this.taskSettleRefreshConfig();
+    const unsubscribe = this.subscribeMinuteTick(
+      TASK_SETTLE_CONFIG_TICK,
+      () => this.taskSettleRefreshConfig(),
+    );
+    if (typeof this.register === "function") this.register(unsubscribe);
+  }
+
+  // Re-reads the config a settle follows: at load, every minute, and before a
+  // delayed settle's timer applies. The settle calls only use what this left,
+  // so none of them touches the disk.
+  taskSettleRefreshConfig() {
+    let next = { layout: null, warning: null };
+    try {
+      this.agentWalkRefreshConfig();
+      next = taskSettleLayoutFromConfig();
+    } catch (_error) {
+      // Unreadable: every task keeps its section until the next refresh.
+    }
+    if (next.warning && next.warning !== this.taskSettleConfigWarning) {
+      console.warn(`[bob-ledger-tools] ${next.warning}`);
+    }
+    // An unreadable moment does not make the same bad value news again.
+    if (next.layout) this.taskSettleConfigWarning = next.warning;
+    this.taskSettleLayout = next.layout;
+  }
+
+  // The layout and agent answers for one note's settle. Until the config has
+  // been read, and whenever it cannot be, tasks keep the sections they have.
+  taskSettleGrouping(path) {
+    if (!this.taskSettleLayout) return TASK_SETTLE_KEEP;
+    const notePath = normalizeVaultPath(path);
+    return {
+      layout: this.taskSettleLayout,
+      agents: (line) => this.reviewLanePlacement(line, notePath),
+    };
   }
 
   taskSettleApi() {
@@ -63377,6 +63555,7 @@ class BobLedgerToolsTaskSettleMixin {
       context.today,
       context.classification,
       context.dailyPath,
+      this.taskSettleGrouping(req.path),
     );
   }
 }
@@ -64741,6 +64920,19 @@ class BobLedgerToolsAgentWalkMixin {
     return agentFactsWithMachine(facts, machines);
   }
 
+  // The same note's facts for a decision Bob writes down: null unless the note
+  // is there, indexed right now, undamaged, and in a state this version knows.
+  // It neither uses nor changes the remembered facts.
+  agentWalkFactsNow(linkPath) {
+    const path = `${linkPath}.md`;
+    const file = this.app.vault.getAbstractFileByPath(path);
+    if (!file || file.path !== path || Array.isArray(file.children)) return null;
+    const cache = this.app.metadataCache.getFileCache(file);
+    const facts = cache ? agentNoteFactsFromFrontmatter(cache.frontmatter) : null;
+    if (!facts || facts.damaged) return null;
+    return Object.prototype.hasOwnProperty.call(AGENT_CHIP_STATES, facts.state) ? facts : null;
+  }
+
   // The queue: `{ available: true, entries, counts, tier, label, indexing }`,
   // or `{ available: false, reason }` with reason `tasks` (still loading),
   // `config` (plus Bob's `message`), or `error`. Always frozen; never throws.
@@ -64843,6 +65035,16 @@ class BobLedgerToolsReviewLaneMixin {
     return this.reviewLaneMemo;
   }
 
+  // The agent that makes a line wait, by the `a` walk's rule, or null.
+  reviewLaneWinner(line, path, config, factsFor, onUnindexed) {
+    const vault = this.app.vault;
+    return agentWalkWaitingAgent(line, path, factsFor, {
+      folder: config.folder,
+      hasRootNote: (stem) => Boolean(vault.getAbstractFileByPath(`${stem}.md`)),
+      onUnindexed,
+    });
+  }
+
   // One row's answer, from its line text and path alone: `{ group, linkPath,
   // agent, linkCh, unindexed }`. `agent` is the walk's `{ note, name, group,
   // since }` for the one that waits, and `linkCh` the column that opens its
@@ -64859,16 +65061,12 @@ class BobLedgerToolsReviewLaneMixin {
       const known = rows.get(key);
       if (known) return known;
       let unindexed = false;
-      const vault = this.app.vault;
-      const winner = agentWalkWaitingAgent(
+      const winner = this.reviewLaneWinner(
         line,
         path,
+        config,
         (linkPath) => this.agentWalkFacts(linkPath, config.machines),
-        {
-          folder: config.folder,
-          hasRootNote: (stem) => Boolean(vault.getAbstractFileByPath(`${stem}.md`)),
-          onUnindexed: () => { unindexed = true; },
-        },
+        () => { unindexed = true; },
       );
       const group = winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null;
       const row = Object.freeze({
@@ -64892,6 +65090,30 @@ class BobLedgerToolsReviewLaneMixin {
       return row;
     } catch (error) {
       return REVIEW_LANE_NOT_WAITING;
+    }
+  }
+
+  // Where a task settle files a `[/]` line: "waiting", "not_waiting", or
+  // "unknown". The lane may show a task as PENDING while Bob cannot read its
+  // agent, because the next paint corrects it. A settle writes the answer into
+  // the note, so here "cannot read" is never "not waiting". A known waiting
+  // agent still wins over one that cannot be read. Nothing is remembered, and
+  // nothing here touches the disk.
+  reviewLanePlacement(line, path) {
+    try {
+      const config = this.agentWalkConfig;
+      if (!config || !config.ok) return "unknown";
+      if (!REVIEW_LANE_LINE_RE.test(line)) return "not_waiting";
+      let unknown = false;
+      const winner = this.reviewLaneWinner(line, path, config, (linkPath) => {
+        const facts = this.agentWalkFactsNow(linkPath);
+        if (!facts) unknown = true;
+        return facts;
+      });
+      if (winner) return "waiting";
+      return unknown ? "unknown" : "not_waiting";
+    } catch (error) {
+      return "unknown";
     }
   }
 
@@ -314765,6 +314987,7 @@ try {
       taskSettleReadTasksSettings,
       taskSettleClassificationFromTasksSettings,
       taskSettleCaptureContext,
+      taskSettleLayoutFromConfig,
       taskSettleIsMarkdownView,
       taskSettleFindMarkdownViewForEditor,
       taskSettleGuardEditorPath,

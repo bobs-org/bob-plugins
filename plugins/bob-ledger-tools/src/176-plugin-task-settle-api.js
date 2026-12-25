@@ -3,6 +3,7 @@
 // The complete frozen taskSettle v1 namespace is published by the root API.
 
 const TASK_SETTLE_API_VERSION = 1;
+const TASK_SETTLE_CONFIG_TICK = "task-settle-config";
 
 class BobLedgerToolsTaskSettleMixin {
   taskSettleCaptureContext(options = {}) {
@@ -11,6 +12,45 @@ class BobLedgerToolsTaskSettleMixin {
 
   taskSettleApplyToEditor(editor, path, options = {}) {
     return taskSettleApplyToEditor(editor, path, options, this);
+  }
+
+  setupTaskSettleConfig() {
+    this.taskSettleRefreshConfig();
+    const unsubscribe = this.subscribeMinuteTick(
+      TASK_SETTLE_CONFIG_TICK,
+      () => this.taskSettleRefreshConfig(),
+    );
+    if (typeof this.register === "function") this.register(unsubscribe);
+  }
+
+  // Re-reads the config a settle follows: at load, every minute, and before a
+  // delayed settle's timer applies. The settle calls only use what this left,
+  // so none of them touches the disk.
+  taskSettleRefreshConfig() {
+    let next = { layout: null, warning: null };
+    try {
+      this.agentWalkRefreshConfig();
+      next = taskSettleLayoutFromConfig();
+    } catch (_error) {
+      // Unreadable: every task keeps its section until the next refresh.
+    }
+    if (next.warning && next.warning !== this.taskSettleConfigWarning) {
+      console.warn(`[bob-ledger-tools] ${next.warning}`);
+    }
+    // An unreadable moment does not make the same bad value news again.
+    if (next.layout) this.taskSettleConfigWarning = next.warning;
+    this.taskSettleLayout = next.layout;
+  }
+
+  // The layout and agent answers for one note's settle. Until the config has
+  // been read, and whenever it cannot be, tasks keep the sections they have.
+  taskSettleGrouping(path) {
+    if (!this.taskSettleLayout) return TASK_SETTLE_KEEP;
+    const notePath = normalizeVaultPath(path);
+    return {
+      layout: this.taskSettleLayout,
+      agents: (line) => this.reviewLanePlacement(line, notePath),
+    };
   }
 
   taskSettleApi() {
@@ -42,6 +82,7 @@ class BobLedgerToolsTaskSettleMixin {
       context.today,
       context.classification,
       context.dailyPath,
+      this.taskSettleGrouping(req.path),
     );
   }
 }

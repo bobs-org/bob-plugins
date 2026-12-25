@@ -11,6 +11,9 @@ const OPEN_LINE_GROUP_TITLES = Object.freeze([
   "Blocked",
   "Done & Canceled",
 ]);
+// Generated too, but people title their own sections with these words, so they
+// count only somewhere below a Tasks heading, as in Bob.
+const OPEN_LINE_LANE_TITLES = Object.freeze(["Review", "In Progress", "Next"]);
 const OPEN_LINE_MANAGED_NOTICE = "Managed line · not a task";
 const OPEN_LINE_PRJ_NO_TASKS_NOTICE = "No ## Tasks section — cannot open a task on ^prj";
 const OPEN_LINE_TASKS_TITLE = "Tasks";
@@ -43,13 +46,25 @@ function openLineBulletLine(indent) {
   return `${indent}- `;
 }
 
-function openLineIsStatusGroupHeading(line) {
-  const heading = taskBlockAtxHeading(line);
-  return Boolean(
-    heading &&
-      heading.level >= 3 &&
-      OPEN_LINE_GROUP_TITLES.includes(taskReqTrim(heading.title)),
-  );
+function openLineIsStatusGroupHeading(doc, lineIndex, fenced) {
+  const heading = taskBlockAtxHeading(doc.texts[lineIndex]);
+  if (!heading || heading.level < 3) return false;
+  const title = taskReqTrim(heading.title);
+  if (OPEN_LINE_GROUP_TITLES.includes(title)) return true;
+  return OPEN_LINE_LANE_TITLES.includes(title) && openLineIsBelowTasks(doc, lineIndex, fenced);
+}
+
+// Whether a heading that contains the heading at `lineIndex` is titled Tasks.
+function openLineIsBelowTasks(doc, lineIndex, fenced) {
+  let { level } = taskBlockAtxHeading(doc.texts[lineIndex]);
+  for (let index = lineIndex - 1; index >= 0 && level > 1; index -= 1) {
+    if (fenced.has(index)) continue;
+    const heading = taskBlockAtxHeading(doc.texts[index]);
+    if (!heading || heading.level >= level) continue;
+    if (taskReqTrim(heading.title).toLowerCase() === OPEN_LINE_TASKS_TITLE.toLowerCase()) return true;
+    level = heading.level;
+  }
+  return false;
 }
 
 function openLineIsTasksHeading(line) {
@@ -151,7 +166,7 @@ function openLineTasksSection(doc) {
   let firstGroupLine = null;
   for (let index = headingLine + 1; index < endLine; index += 1) {
     if (fenced.has(index)) continue;
-    if (openLineIsStatusGroupHeading(doc.texts[index])) {
+    if (openLineIsStatusGroupHeading(doc, index, fenced)) {
       firstGroupLine = index;
       break;
     }
@@ -171,7 +186,7 @@ function openLineEnclosingGroup(doc, lineIndex) {
     if (fenced.has(index)) continue;
     const heading = taskBlockAtxHeading(doc.texts[index]);
     if (!heading) continue;
-    if (openLineIsStatusGroupHeading(doc.texts[index])) {
+    if (openLineIsStatusGroupHeading(doc, index, fenced)) {
       groupLine = index;
       break;
     }

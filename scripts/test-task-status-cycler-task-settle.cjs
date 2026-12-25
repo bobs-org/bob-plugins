@@ -272,6 +272,96 @@ test("a cycle whose delayed settle sees a different note keeps the new note unto
   assert.equal(jumps.length, 0);
 });
 
+// One section per lane, as Bob writes them. `back` waits on Bryan.
+const LANES_INPUT = [
+  "---",
+  "type: [[area]]",
+  "---",
+  "## Tasks",
+  "",
+  "- [ ] #task Idea ^idea",
+  "",
+  "### Review",
+  "- [/] #task Returned [[agents/2026/back]] ^returned",
+  "- [/] #task Also returned [[agents/2026/back]] ^again",
+  "",
+  "### In Progress",
+  "- [/] #task Doing ^doing",
+  "- [/] #task Running [[agents/2026/runs]] ^running",
+  "",
+  "### Next",
+  "- [*] #task Chosen ^chosen",
+  "- [*] #task Chosen back [[agents/2026/back]] ^chosenback",
+  "",
+  "### Blocked",
+  "- [?] #task Waiting ^waiting",
+  "",
+].join("\n");
+
+function makeLanePair(text, id) {
+  const line = text.split("\n").findIndex((row) => row.endsWith(`^${id}`));
+  const pair = makeLivePair({ text, cursor: { line, ch: 6 } });
+  const agents = {
+    "agents/2026/back.md": { agent: "back", run: "run-back", state: "review", evidence: 1 },
+    "agents/2026/runs.md": { agent: "runs", run: "run-runs", state: "running", evidence: 1 },
+  };
+  pair.app.vault.getAbstractFileByPath = (path) => (agents[path] ? { path } : null);
+  pair.app.metadataCache.getFileCache = (file) => ({ frontmatter: agents[file.path] });
+  pair.ledger.agentWalkConfig = Object.freeze({ ok: true, folder: "agents" });
+  pair.ledger.taskSettleLayout = "split";
+  return { ...pair, line };
+}
+
+function sectionOf(text, id) {
+  const lines = text.split("\n");
+  const at = lines.findIndex((row) => row.endsWith(`^${id}`));
+  return lines.slice(0, at).reverse().find((row) => row.startsWith("#")).replace(/^#+ /, "");
+}
+
+test("the status keys move a task between Review, In Progress, and Next", () => {
+  const { editor: settled, ledger } = makeLanePair(LANES_INPUT, "idea");
+  const start = ledger.taskSettleApi().settleNote({ path: AREA, contents: settled.getValue() }).contents;
+  assert.equal(ledger.taskSettleApi().settleNote({ path: AREA, contents: start }).changed, false);
+
+  // Task, the keys pressed, its status then, and the section it lands in.
+  const cases = [
+    ["idea", [1], "/", "In Progress"],
+    ["idea", [1, 1], "*", "Next"],
+    ["returned", [1], "*", "Next"],
+    ["returned", [-1], " ", "Tasks"],
+    ["doing", [1], "*", "Next"],
+    ["running", [1], "*", "Next"],
+    ["chosen", [-1], "/", "In Progress"],
+    ["chosenback", [-1], "/", "Review"],
+    ["returned", [1, -1], "/", "Review"],
+  ];
+  for (const [id, keys, symbol, section] of cases) {
+    const { editor, cycler, timers, app, jumps, line } = makeLanePair(start, id);
+    for (const key of keys) assert.equal(cycler.handleCycleCommand(false, editor, viewFor(app), key), true);
+    const what = `${id} ${keys.join(" ")}`;
+    assert.ok(editor.getLine(line).startsWith(`- [${symbol}] #task`), what);
+    timers.fire(timers.last());
+    const after = editor.getValue();
+    assert.equal(sectionOf(after, id), section, what);
+    const landed = after.split("\n").findIndex((row) => row.endsWith(`^${id}`));
+    if (landed === line) continue;
+    assert.equal(editor.getCursor().line, line, `${what}: the caret stays on its physical line`);
+    assert.equal(jumps.length, 1, what);
+    assert.equal(jumps[0].from.line, landed, `${what}: Ctrl+O reaches the moved task`);
+    assert.equal(jumps[0].to.line, line, what);
+  }
+});
+
+test("a lane's heading goes with its last task", () => {
+  const text = LANES_INPUT.replace("- [/] #task Running [[agents/2026/runs]] ^running\n", "");
+  const { editor, cycler, timers, app } = makeLanePair(text, "doing");
+  assert.equal(cycler.handleCycleCommand(false, editor, viewFor(app), 1), true);
+  timers.fire(timers.last());
+  assert.equal(sectionOf(editor.getValue(), "doing"), "Next");
+  assert.doesNotMatch(editor.getValue(), /^### In Progress$/m);
+  assert.match(editor.getValue(), /^### Review$/m);
+});
+
 test("cycle writes survive when the pending-settle provider is missing or too old", () => {
   const editor = new TestEditor(AREA_INPUT, { line: 7, ch: 6 });
   const app = makeApp([{ editor, path: AREA }]);

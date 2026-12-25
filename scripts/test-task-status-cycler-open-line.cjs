@@ -720,6 +720,67 @@ test("grouped headlines: o opens a req in the block; O opens at ## Tasks intake"
   });
 });
 
+test("each lane section is a group: o opens a req in the block; O opens at the intake", () => {
+  const text = [
+    "## Tasks",
+    "",
+    "- [ ] #task Intake",
+    "",
+    "### Review",
+    "- [/] #task Returned",
+    "",
+    "### In Progress",
+    "- [/] #task Doing",
+    "",
+    "### Next",
+    "- [*] #task Chosen",
+    "",
+    "### Blocked",
+    "- [?] #task Waiting",
+  ].join("\n");
+  for (const name of ["Returned", "Doing", "Chosen", "Waiting"]) {
+    const line = lineIndex(text, `#task ${name}`);
+    assert.equal(openLineClassify(text, line).kind, "grouped-task", name);
+    assertInsert(planOpenLine(text, line, "below", TODAY), {
+      insertBeforeLine: line + 1,
+      lines: ["\t- [ ] "],
+      recordJump: false,
+      scaffoldKind: "req",
+    });
+    assertInsert(planOpenLine(text, line, "above", TODAY), {
+      insertBeforeLine: lineIndex(text, "### Review"),
+      lines: [NEW_TASK],
+      recordJump: true,
+      originLine: line + 1,
+    });
+  }
+});
+
+test("a lane title is a group only below a Tasks heading", () => {
+  const kindIn = (...headings) =>
+    openLineClassify([...headings, "- [/] #task Row"].join("\n"), headings.length).kind;
+  for (const title of ["Review", "In Progress", "Next"]) {
+    assert.equal(kindIn("## Tasks", `### ${title}`), "grouped-task", title);
+    assert.equal(kindIn("## tasks", `### ${title}`), "grouped-task", title);
+    assert.equal(kindIn("## Tasks", "### Topic", `#### ${title}`), "grouped-task", title);
+    // The author's own headings with the same words.
+    assert.equal(kindIn(`### ${title}`), "root-task", title);
+    assert.equal(kindIn(`## ${title}`), "root-task", title);
+    assert.equal(kindIn("## Plan", `### ${title}`), "root-task", title);
+    assert.equal(kindIn("## Tasks", "## Plan", `### ${title}`), "root-task", title);
+    assert.equal(kindIn("```", "## Tasks", "```", `### ${title}`), "root-task", title);
+  }
+  // The old titles are Bob's own words, so they stay groups anywhere.
+  assert.equal(kindIn("## Plan", "### Next & In Progress"), "grouped-task");
+
+  const authored = ["## Plan", "### Review", "- [ ] #task Read it"].join("\n");
+  assertInsert(planOpenLine(authored, 2, "above", TODAY), {
+    insertBeforeLine: 2,
+    lines: [NEW_TASK],
+    recordJump: false,
+  });
+});
+
 test("grouped headline without ## Tasks: o opens a req; O still opens above the group", () => {
   const text = [
     "# Area",

@@ -365,6 +365,9 @@ function taskSettleApplyToEditor(editor, path, options = {}, host = null) {
     context.today,
     context.classification,
     context.dailyPath,
+    host && typeof host.taskSettleGrouping === "function"
+      ? host.taskSettleGrouping(path)
+      : TASK_SETTLE_KEEP,
   );
 
   const inputSplit = taskSettleSplitEditorText(settleInput);

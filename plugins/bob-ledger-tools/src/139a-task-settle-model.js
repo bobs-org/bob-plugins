@@ -11,16 +11,44 @@
 // bob-cli. Byte-identical fixture copies live under
 // `scripts/fixtures/task_settle/`.
 
-const TS_BADGE_CHIPS = [
-  ["\u26AA", "open"],
-  ["\uD83D\uDD35", "next/wip"],
-  ["\uD83D\uDD34", "blocked"],
-  ["\uD83D\uDFE2", "done/canceled"],
-];
+// Each layout's generated count row, in order: emoji, label, and the group the
+// chip links to (null for the container itself). The emitter and the recognizer
+// both read these tables, and the groups are written in the order of their
+// chips. Joined files every started task under one heading; split gives
+// Review, In Progress and Next a heading each. Both are always read.
+const TS_LAYOUT_CHIPS = Object.freeze({
+  joined: Object.freeze([
+    ["\u26AA", "open", null],
+    ["\uD83D\uDD35", "next/wip", "active"],
+    ["\uD83D\uDD34", "blocked", "blocked"],
+    ["\uD83D\uDFE2", "done/canceled", "closed"],
+  ]),
+  split: Object.freeze([
+    ["\u26AA", "open", null],
+    ["\uD83D\uDD35", "review", "review"],
+    ["\uD83D\uDFE1", "wip", "in_progress"],
+    ["\uD83D\uDFE2", "next", "next"],
+    ["\uD83D\uDD34", "blocked", "blocked"],
+    ["\u2705", "done/canceled", "closed"],
+  ]),
+});
 
-const TS_TITLE_ACTIVE = "Next & In Progress";
-const TS_TITLE_BLOCKED = "Blocked";
-const TS_TITLE_CLOSED = "Done & Canceled";
+// Every generated group: its heading, and its name in a moved-block report.
+const TS_GROUPS = Object.freeze({
+  review: Object.freeze({ title: "Review", label: "review" }),
+  in_progress: Object.freeze({ title: "In Progress", label: "in_progress" }),
+  next: Object.freeze({ title: "Next", label: "next" }),
+  active: Object.freeze({ title: "Next & In Progress", label: "next_and_in_progress" }),
+  blocked: Object.freeze({ title: "Blocked", label: "blocked" }),
+  closed: Object.freeze({ title: "Done & Canceled", label: "done_and_canceled" }),
+});
+const TS_SPLIT_GROUPS = Object.freeze(["review", "in_progress", "next"]);
+
+// What the transform needs to know besides the note. `layout` is "split",
+// "joined", or "keep" (each container keeps the one it has). `agents(line)`
+// answers "waiting", "not_waiting" or "unknown" for the agents linked on a
+// `[/]` task's own line; it is asked only about roots going to a split layout.
+const TASK_SETTLE_KEEP = Object.freeze({ layout: "keep", agents: () => "unknown" });
 
 const TS_LEGACY_GROUP_MARKER_PREFIX = "bob:task-status-group:v1:";
 
@@ -40,49 +68,33 @@ const TS_TASKS_KEYS = new Set([
 
 // --- Status buckets ---------------------------------------------------------
 
-function tsBucketDestination(bucket) {
-  if (bucket === "active") return "active";
-  if (bucket === "blocked") return "blocked";
-  if (bucket === "closed") return "closed";
-  return "intake";
-}
-
 function tsBucketIsGroupable(bucket) {
   return bucket !== "ready" && bucket !== "other_open" && bucket !== "unknown";
 }
 
-function tsDestinationGroup(destination) {
-  if (destination === "active") return "active";
-  if (destination === "blocked") return "blocked";
-  if (destination === "closed") return "closed";
-  return null;
-}
-
-function tsDestinationLabel(destination) {
-  if (destination === "active") return "next_and_in_progress";
-  if (destination === "blocked") return "blocked";
-  if (destination === "closed") return "done_and_canceled";
-  return "intake";
+function tsDestinationLabel(kind) {
+  return kind ? TS_GROUPS[kind].label : "intake";
 }
 
 function tsGroupKindTitle(kind) {
-  if (kind === "active") return TS_TITLE_ACTIVE;
-  if (kind === "blocked") return TS_TITLE_BLOCKED;
-  return TS_TITLE_CLOSED;
+  return TS_GROUPS[kind].title;
 }
 
 function tsGroupKindFromTitle(title) {
-  if (title === TS_TITLE_ACTIVE) return "active";
-  if (title === TS_TITLE_BLOCKED) return "blocked";
-  if (title === TS_TITLE_CLOSED) return "closed";
-  return null;
+  return Object.keys(TS_GROUPS).find((kind) => TS_GROUPS[kind].title === title) || null;
+}
+
+// Whether only the split layout has this group.
+function tsGroupKindIsSplit(kind) {
+  return TS_SPLIT_GROUPS.includes(kind);
 }
 
 function tsGroupKindFromMarkerId(id) {
-  if (id === "active") return "active";
-  if (id === "blocked") return "blocked";
-  if (id === "closed") return "closed";
-  return null;
+  return id === "active" || id === "blocked" || id === "closed" ? id : null;
+}
+
+function tsLayoutGroups(layout) {
+  return TS_LAYOUT_CHIPS[layout].map(([, , group]) => group).filter(Boolean);
 }
 
 const TS_SKIP_CODES = [
@@ -145,8 +157,10 @@ function taskSettleFromStatusTypes(globalFilter, statusTypes, symbols) {
       open.add(symbol);
     }
     let bucket;
-    if (symbol === next || symbol === wip) {
-      bucket = "active";
+    if (symbol === next) {
+      bucket = "next";
+    } else if (symbol === wip) {
+      bucket = "in_progress";
     } else if (symbol === blocked) {
       bucket = "blocked";
     } else if (symbol === ready) {
@@ -163,8 +177,8 @@ function taskSettleFromStatusTypes(globalFilter, statusTypes, symbols) {
   if (!buckets.has("x")) buckets.set("x", "closed");
   if (!buckets.has("X")) buckets.set("X", "closed");
   for (const [symbol, bucket] of [
-    [next, "active"],
-    [wip, "active"],
+    [next, "next"],
+    [wip, "in_progress"],
     [blocked, "blocked"],
     [ready, "ready"],
   ]) {
@@ -349,16 +363,24 @@ function tsIsBadgeChip(chip, emoji, label) {
   return tsIsBadgeSpan(chip.slice(1, -1), emoji, label);
 }
 
-function taskSettleIsBadgeRow(line) {
+// The layout whose generated count row `line` is, or null.
+function tsBadgeRowLayout(line) {
   const trimmed = String(line).replace(/[\s\uFEFF\xA0]+$/, "");
-  const chips = trimmed.split(" \u00B7 ");
-  if (chips.length !== 4) return false;
-  for (let index = 0; index < 4; index += 1) {
-    if (!tsIsBadgeChip(chips[index], TS_BADGE_CHIPS[index][0], TS_BADGE_CHIPS[index][1])) {
-      return false;
+  const found = trimmed.split(" \u00B7 ");
+  for (const layout of ["joined", "split"]) {
+    const chips = TS_LAYOUT_CHIPS[layout];
+    if (
+      found.length === chips.length &&
+      chips.every(([emoji, label], index) => tsIsBadgeChip(found[index], emoji, label))
+    ) {
+      return layout;
     }
   }
-  return true;
+  return null;
+}
+
+function taskSettleIsBadgeRow(line) {
+  return tsBadgeRowLayout(line) !== null;
 }
 
 function taskSettleIsLegacyBadgeMarker(line) {

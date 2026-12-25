@@ -336,14 +336,21 @@ function tsBadgeRowInSpan(lines, start, end) {
   return false;
 }
 
-function tsGroupBodyStart(node, lines) {
+// The bytes directly under a group heading, after the one generated line that
+// may come first: a legacy ownership comment, or the count row a joined engine
+// gives a split heading it took for a topic.
+function tsGroupBody(node, lines) {
+  const end = node.children.length > 0 ? node.children[0].sectionStart : node.bodyEnd;
   const body = tsLineRangeForBytes(lines, node.bodyStart, node.bodyEnd);
   for (let index = body.start; index < body.end; index += 1) {
-    if (lines[index].content.trim() === "") continue;
-    if (tsParseGroupMarker(lines[index].content)) return lines[index].byteEnd;
-    return node.bodyStart;
+    const { content, byteEnd } = lines[index];
+    if (content.trim() === "") continue;
+    const generated =
+      tsParseGroupMarker(content) ||
+      (tsGroupKindIsSplit(tsGroupKindFromTitle(node.title)) && tsBadgeRowLayout(content) === "joined");
+    return { start: generated ? byteEnd : node.bodyStart, end };
   }
-  return node.bodyStart;
+  return { start: node.bodyStart, end };
 }
 
 function tsFlushOther(contents, pieces, cursor, next) {
@@ -387,14 +394,13 @@ function tsParseDirectPieces(ctx, spanStart, spanEnd, container, warnings, failO
       continue;
     }
     if (line.byteStart >= spanEnd) break;
-    if (
-      taskSettleIsLegacyBadgeMarker(line.content) ||
-      (!mask.has(index) && taskSettleIsBadgeRow(line.content))
-    ) {
+    const row = mask.has(index) ? null : tsBadgeRowLayout(line.content);
+    if (row || taskSettleIsLegacyBadgeMarker(line.content)) {
       if (!allowBadges) return { ok: false, code: "misplaced_badge_row" };
       tsFlushOther(contents, pieces, cursor, line.byteStart);
       const end = Math.min(line.byteEnd, spanEnd);
-      pieces.push({ kind: "badges" });
+      // A legacy comment is a generated row too, but says no layout.
+      pieces.push({ kind: "badges", layout: row });
       cursor.value = end;
       index += 1;
       continue;
@@ -459,10 +465,8 @@ function tsParseDirectPieces(ctx, spanStart, spanEnd, container, warnings, failO
   return { ok: true, pieces };
 }
 
-function tsAdoptableGroupBody(node, ctx) {
-  if (node.children.length > 0) return false;
-  const bodyStart = tsGroupBodyStart(node, ctx.lines);
-  const parsed = tsParseDirectPieces(ctx, bodyStart, node.bodyEnd, node, [], false, false);
+function tsHoldsOnlyMovableTasks(node, body, ctx) {
+  const parsed = tsParseDirectPieces(ctx, body.start, body.end, node, [], false, false);
   if (!parsed.ok) return false;
   return parsed.pieces.every((piece) => {
     if (piece.kind === "task") return piece.movable;
@@ -471,13 +475,37 @@ function tsAdoptableGroupBody(node, ctx) {
   });
 }
 
+// Read the group under a heading with a group's title: `{ group }` when it
+// holds only what Bob files there, else `{ code }` for why Bob may not rewrite
+// it. An engine that knows only the joined layout reads `### Review` as a topic
+// and groups inside it; exactly that one level is accepted, as `nested`, and
+// the next rewrite puts its tasks back.
+function tsOwnedGroup(node, kind, ctx) {
+  const nested = [];
+  for (const child of node.children) {
+    const inner = tsGroupKindFromTitle(child.title);
+    if (!inner || !tsGroupKindIsSplit(kind) || tsGroupKindIsSplit(inner)) {
+      return { code: "authored_heading_in_group" };
+    }
+    if (nested.some((group) => group.kind === inner)) return { code: "duplicate_group_heading" };
+    const owned = tsOwnedGroup(child, inner, ctx);
+    if (owned.code) return owned;
+    nested.push(owned.group);
+  }
+  const marker = tsGroupMarkerState(node, ctx.lines);
+  if (marker.state === "mismatch") return { code: "renamed_marked_heading" };
+  if (marker.state === "malformed") return { code: "malformed_ownership" };
+  const body = tsGroupBody(node, ctx.lines);
+  if (tsBadgeRowInSpan(ctx.lines, body.start, body.end)) return { code: "misplaced_badge_row" };
+  if (!tsHoldsOnlyMovableTasks(node, body, ctx)) return { code: "ownership_collision" };
+  return { group: { kind, node, nested } };
+}
+
 function tsClassifyChildren(node, ctx) {
   const items = [];
-  let fail = null;
   const warnings = [];
-  const seenGroups = new Map();
-  const stray = tsStrayMarkerInExclusive(node, ctx.lines);
-  if (stray) fail = stray;
+  const seenGroups = new Set();
+  let fail = tsStrayMarkerInExclusive(node, ctx.lines);
   for (const child of node.children) {
     if (tsIsTasksTitle(child.title)) {
       items.push({ kind: "nested", node: child });
@@ -485,39 +513,17 @@ function tsClassifyChildren(node, ctx) {
     }
     const groupKind = tsGroupKindFromTitle(child.title);
     if (groupKind) {
-      if (tsBadgeRowInSpan(ctx.lines, child.bodyStart, child.bodyEnd)) {
-        fail = "misplaced_badge_row";
-      }
-      if (child.children.length > 0) {
-        fail = "authored_heading_in_group";
+      const owned = tsOwnedGroup(child, groupKind, ctx);
+      if (owned.code) {
+        fail = owned.code;
         continue;
       }
-      const marker = tsGroupMarkerState(child, ctx.lines);
-      if (marker.state === "valid" && marker.kind !== groupKind) {
-        fail = "renamed_marked_heading";
-        continue;
-      }
-      if (marker.state === "mismatch") {
-        fail = "renamed_marked_heading";
-        continue;
-      }
-      if (marker.state === "malformed") {
-        fail = "malformed_ownership";
-        continue;
-      }
-      if (marker.state === "valid" || marker.state === "missing") {
-        if (tsAdoptableGroupBody(child, ctx)) {
-          if (seenGroups.has(groupKind)) fail = "duplicate_group_heading";
-          else seenGroups.set(groupKind, child.headingLine);
-          items.push({ kind: "group", group: groupKind, node: child });
-        } else if (!tsBadgeRowInSpan(ctx.lines, child.bodyStart, child.bodyEnd)) {
-          fail = "ownership_collision";
-        }
-      }
+      if (seenGroups.has(groupKind)) fail = "duplicate_group_heading";
+      seenGroups.add(groupKind);
+      items.push({ kind: "group", group: owned.group, node: child });
       continue;
     }
-    const marker = tsGroupMarkerState(child, ctx.lines);
-    if (marker.state !== "missing") {
+    if (tsGroupMarkerState(child, ctx.lines).state !== "missing") {
       fail = "renamed_marked_heading";
     } else {
       items.push({ kind: "authored", node: child });
@@ -526,6 +532,8 @@ function tsClassifyChildren(node, ctx) {
   return { fail, warnings, items };
 }
 
+// `groups` lists the tasks under each group heading in document order. `kind`
+// is the container's own group they are in, also when `nested` deeper.
 function tsParseContainerRegions(node, ctx, classified) {
   const itemWarnings = [];
   let intake = [];
@@ -535,13 +543,28 @@ function tsParseContainerRegions(node, ctx, classified) {
     intake = intake.concat(parsed.pieces);
   }
   const hasBadges = intake.some((piece) => piece.kind === "badges");
-  const groups = new Map();
+  const groups = [];
   for (const item of classified.items) {
     if (item.kind !== "group") continue;
-    const bodyStart = tsGroupBodyStart(item.node, ctx.lines);
-    const parsed = tsParseDirectPieces(ctx, bodyStart, item.node.bodyEnd, node, itemWarnings, true, false);
-    if (!parsed.ok) return { ok: false, code: parsed.code };
-    groups.set(item.group, { pieces: parsed.pieces });
+    const { kind, nested } = item.group;
+    const headings = [{ node: item.node, nested: false }]
+      .concat(nested.map((inner) => ({ node: inner.node, nested: true })));
+    for (const heading of headings) {
+      const body = tsGroupBody(heading.node, ctx.lines);
+      const parsed = tsParseDirectPieces(ctx, body.start, body.end, node, itemWarnings, true, false);
+      if (!parsed.ok) return { ok: false, code: parsed.code };
+      groups.push({ kind, nested: heading.nested, pieces: parsed.pieces });
+    }
   }
   return { ok: true, intake, groups, itemWarnings, hasBadges };
+}
+
+// The layout a container has. Its own headings and count row decide, never a
+// topic's below it, and one sign of the split layout outweighs what a joined
+// engine left beside it.
+function tsContainerLayout(parsed) {
+  const split =
+    parsed.groups.some((group) => tsGroupKindIsSplit(group.kind)) ||
+    parsed.intake.some((piece) => piece.kind === "badges" && piece.layout === "split");
+  return split ? "split" : "joined";
 }

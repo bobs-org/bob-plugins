@@ -11,6 +11,7 @@ const test = require("node:test");
 const {
   readFixture,
   assertSettleCase,
+  assertKeepHoldsConversions,
 } = require("./task-settle-vectors.cjs");
 
 const originalLoad = Module._load;
@@ -45,10 +46,16 @@ Module._load = originalLoad;
 const vectors = readFixture("bob-ledger-tools", "vectors.json");
 
 test("settle vectors pin bytes, maps, and skip codes", () => {
-  assert.equal(vectors.version, 1, "settle vectors version");
+  assert.equal(vectors.version, 2, "settle vectors version");
   for (const testCase of vectors.cases) {
     assertSettleCase(helpers, testCase, vectors);
   }
+});
+
+test("keep changes nothing after a conversion, either way", () => {
+  const converted = vectors.cases.filter((testCase) =>
+    assertKeepHoldsConversions(helpers, testCase, vectors));
+  assert.ok(converted.length > 10, `only ${converted.length} cases convert`);
 });
 
 test("settle helpers are exported for tests", () => {

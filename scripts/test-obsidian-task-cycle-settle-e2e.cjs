@@ -27,6 +27,27 @@ const NOTE_CONTENT = [
   "",
 ].join("\n");
 const OTHER_CONTENT = "---\ntype: [[area]]\n---\n## Tasks\n\n- [ ] #task Other note stays put ^other\n";
+// An old-layout note that converts once the scratch config turns the switch on.
+const LANES_PATH = "Areas/lanes.md";
+const AGENT_PATH = "agents/2026/back.md";
+const agentContent = (state) => `---\nagent: back\nrun: run-back\nstate: ${state}\nevidence: 1\n---\n`;
+const LANES_CONTENT = [
+  "---",
+  "type: [[area]]",
+  "---",
+  "## Tasks",
+  "",
+  "- [ ] #task Idea ^idea",
+  "  - Its note",
+  "- [ ] #task Later ^later",
+  "",
+  "### Next & In Progress",
+  "",
+  "- [/] #task Doing ^doing",
+  "- [/] #task Returned [[agents/2026/back|back]] ^returned",
+  "- [*] #task Chosen ^chosen",
+  "",
+].join("\n");
 const PLUGINS = ["bob-ledger-tools", "task-status-cycler"];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -68,6 +89,124 @@ async function waitForOwnedTarget(port, vaultPath, child) {
   throw new Error(`No DevTools target reported the scratch vault within 30 seconds (${lastError})`);
 }
 
+// The first Ctrl+O after a settle must land on the moved task: it is the jump's
+// `from`, and the stay cursor on its physical line is the `to`.
+function firstCtrlO(jump) {
+  const history = navJumpHelpers.createVimJumpHistory();
+  const recorded = navJumpHelpers.recordVimJumpTransition(history, jump.from, jump.to);
+  const refreshed = navJumpHelpers.refreshVimJumpCurrentLocation(history, jump.to);
+  const tip = navJumpHelpers.getVimJumpCurrentIndex(history);
+  const location = tip > 0 ? history.entries[tip - 1] : null;
+  if (!recorded || refreshed || !location || location.path !== jump.from.path ||
+      location.line !== jump.from.line || location.ch !== jump.from.ch) {
+    throw new Error(`cycle settle jump does not return to moved task on first Ctrl+O: ${JSON.stringify({ jump, entries: history.entries })}`);
+  }
+  return location;
+}
+
+// The three lane sections: a cycle converts an old note, an agent that comes
+// back during the delay counts, and each move keeps the caret and one undo.
+async function runLaneSections(client) {
+  return client.evaluate(`(() => (async () => {
+    const app = window.app;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const open = async (path) => {
+      const leaf = app.workspace.getLeaf(false);
+      await leaf.openFile(app.vault.getAbstractFileByPath(path), { state: { mode: "source" } });
+      await frames();
+      return leaf.view.editor;
+    };
+    const editor = await open(${JSON.stringify(LANES_PATH)});
+    const agentFile = app.vault.getAbstractFileByPath(${JSON.stringify(AGENT_PATH)});
+    const agentState = () => app.metadataCache.getFileCache(agentFile)?.frontmatter?.state || null;
+    const lines = () => editor.getValue().split("\\n");
+    const lineFor = (id) => lines().findIndex((line) => line.endsWith("^" + id));
+    const sections = () => Object.fromEntries(["idea", "later", "doing", "returned", "chosen"].map((id) => {
+      const heading = lines().slice(0, lineFor(id)).reverse().find((line) => line.startsWith("#"));
+      return [id, heading.replace(/^#+ /, "")];
+    }));
+    const expectSections = (what, expected) => {
+      const actual = sections();
+      for (const [id, section] of Object.entries(expected)) {
+        if (actual[id] !== section) throw new Error(what + ": " + JSON.stringify(actual) + "\\n" + editor.getValue());
+      }
+    };
+    const cycle = async (id, direction) => {
+      const line = lineFor(id);
+      editor.setCursor({ line, ch: 5 });
+      await app.commands.executeCommandById("task-status-cycler:cycle-task-status-" + direction);
+      return line;
+    };
+    const moves = [];
+    const checkMove = async (what, id, line, before) => {
+      const settled = editor.getValue();
+      const caret = editor.getCursor().line;
+      const jumps = window.__cycleSettleJumps.splice(0);
+      if (caret !== line) throw new Error(what + ": the caret left its physical line: " + caret + " from " + line);
+      if (jumps.length !== 1 || jumps[0].from.line !== lineFor(id)) {
+        throw new Error(what + ": no jump to the moved task: " + JSON.stringify(jumps));
+      }
+      editor.undo();
+      await frames();
+      const undone = editor.getValue() === before;
+      editor.redo();
+      await frames();
+      const redone = editor.getValue() === settled;
+      if (!undone || !redone) throw new Error(what + ": not one undo step: " + JSON.stringify({ undone, redone }));
+      moves.push({ what, line, movedTo: lineFor(id), jump: jumps[0] });
+    };
+    window.__cycleSettleJumps.length = 0;
+
+    if (agentState() !== "running") throw new Error("agent fixture is not indexed: " + agentState());
+    let before = editor.getValue();
+    let line = await cycle("idea", "forward");
+    if (sections().doing !== "Next & In Progress") throw new Error("the note converted before the delay");
+    await wait(650);
+    expectSections("conversion", {
+      idea: "In Progress", later: "Tasks", doing: "In Progress", returned: "In Progress", chosen: "Next",
+    });
+    await checkMove("intake to In Progress", "idea", line, before);
+
+    // The agent comes back while a settle is waiting.
+    before = editor.getValue();
+    const pressed = performance.now();
+    line = await cycle("doing", "forward");
+    await app.vault.modify(agentFile, ${JSON.stringify(agentContent("review"))});
+    while (agentState() !== "review" && performance.now() - pressed < 450) await wait(10);
+    const indexedMs = Math.round(performance.now() - pressed);
+    if (agentState() !== "review" || editor.getValue().includes("### Review")) {
+      throw new Error("the agent change did not land inside the delay (" + indexedMs + " ms)");
+    }
+    await wait(650);
+    expectSections("agent came back", {
+      idea: "In Progress", later: "Tasks", doing: "Next", returned: "Review", chosen: "Next",
+    });
+    await checkMove("In Progress to Next", "doing", line, before);
+
+    before = editor.getValue();
+    line = await cycle("returned", "forward");
+    await wait(650);
+    expectSections("Review to Next", { returned: "Next", doing: "Next", idea: "In Progress" });
+    if (editor.getValue().includes("### Review")) throw new Error("an empty Review section was left behind");
+    await checkMove("Review to Next", "returned", line, before);
+
+    before = editor.getValue();
+    line = await cycle("returned", "backward");
+    await wait(650);
+    expectSections("Next to Review", { returned: "Review", doing: "Next", idea: "In Progress" });
+    await checkMove("Next to Review", "returned", line, before);
+
+    const settled = editor.getValue();
+    const again = app.plugins.plugins["bob-ledger-tools"].api.taskSettle.settleNote({
+      path: ${JSON.stringify(LANES_PATH)}, contents: settled,
+    });
+    if (again.changed) throw new Error("settling the split note again changed it");
+    if (lines()[lineFor("idea") + 1] !== "  - Its note") throw new Error("the task lost its note:\\n" + settled);
+    return { moves, indexedMs, sections: sections() };
+  })())()`, 30_000);
+}
+
 async function main() {
   if (!fs.existsSync(OBSIDIAN)) throw new Error(`Obsidian Electron app is missing: ${OBSIDIAN}`);
   const scratch = fs.mkdtempSync(path.join("/tmp", "bob-cycle-settle-"));
@@ -77,6 +216,12 @@ async function main() {
   fs.mkdirSync(path.dirname(path.join(vault, OTHER_PATH)), { recursive: true });
   fs.writeFileSync(path.join(vault, NOTE_PATH), NOTE_CONTENT);
   fs.writeFileSync(path.join(vault, OTHER_PATH), OTHER_CONTENT);
+  fs.writeFileSync(path.join(vault, LANES_PATH), LANES_CONTENT);
+  fs.mkdirSync(path.dirname(path.join(vault, AGENT_PATH)), { recursive: true });
+  fs.writeFileSync(path.join(vault, AGENT_PATH), agentContent("running"));
+  // Its own config home, so the machine's `plan` settings never decide a layout.
+  const configHome = path.join(scratch, "config");
+  fs.mkdirSync(path.join(configHome, "bob"), { recursive: true });
   for (const id of PLUGINS) {
     const source = path.join(repoRoot, "plugins", id);
     const target = path.join(vault, ".obsidian", "plugins", id);
@@ -95,7 +240,7 @@ async function main() {
   const vaultRealPath = fs.realpathSync(vault);
   seedProfileVault(profile, vaultRealPath);
   const port = await freePort();
-  const childEnv = { ...process.env, BOB_DIR: vaultRealPath, TMPDIR: "/tmp" };
+  const childEnv = { ...process.env, BOB_DIR: vaultRealPath, TMPDIR: "/tmp", XDG_CONFIG_HOME: configHome };
   delete childEnv.ELECTRON_RUN_AS_NODE;
   const child = spawn(OBSIDIAN, [
     "--no-sandbox",
@@ -264,33 +409,16 @@ async function main() {
       };
     })())()`, 20_000);
 
-    // Apply nav's exported history helpers to the recorded pair. The task is
-    // `from`, the physical-line stay cursor is `to`, so the first Ctrl+O must
-    // land on the moved task.
-    const jumpHistory = navJumpHelpers.createVimJumpHistory();
-    const jumpRecorded = navJumpHelpers.recordVimJumpTransition(
-      jumpHistory,
-      result.singleJump.from,
-      result.singleJump.to,
-    );
-    const tipRefreshed = navJumpHelpers.refreshVimJumpCurrentLocation(
-      jumpHistory,
-      result.singleJump.to,
-    );
-    const historyTip = navJumpHelpers.getVimJumpCurrentIndex(jumpHistory);
-    const firstCtrlOLocation = historyTip > 0 ? jumpHistory.entries[historyTip - 1] : null;
-    const ctrlOOrderVerified = jumpRecorded && !tipRefreshed && firstCtrlOLocation &&
-      firstCtrlOLocation.path === result.singleJump.from.path &&
-      firstCtrlOLocation.line === result.singleJump.from.line &&
-      firstCtrlOLocation.ch === result.singleJump.from.ch;
-    if (!ctrlOOrderVerified) {
-      throw new Error(`cycle settle jump does not return to moved task on first Ctrl+O: ${JSON.stringify({ result: result.singleJump, entries: jumpHistory.entries })}`);
-    }
+    result.firstCtrlOLocation = firstCtrlO(result.singleJump);
     result.ctrlOOrderVerified = true;
-    result.firstCtrlOLocation = firstCtrlOLocation;
+
+    // No refresh is asked for: the delayed settle reads the switch when it fires.
+    fs.writeFileSync(path.join(configHome, "bob", "config.yml"), "plan:\n  split_lane_sections: true\n");
+    const lanes = await runLaneSections(client);
+    for (const move of lanes.moves) firstCtrlO(move.jump);
 
     passed = true;
-    console.log(JSON.stringify({ pass: true, result }));
+    console.log(JSON.stringify({ pass: true, result, lanes }));
   } finally {
     if (client) client.close();
     if (child.exitCode == null && child.signalCode == null) child.kill("SIGTERM");

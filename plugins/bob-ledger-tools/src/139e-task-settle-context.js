@@ -121,6 +121,28 @@ function taskSettleCaptureContext(app, options = {}) {
   };
 }
 
+// `plan.split_lane_sections` as the layout a settle writes: true is "split",
+// false is "joined", and a missing or invalid value is "keep". `layout` is
+// null when the config cannot be read now, so the caller keeps every task
+// where it is. `warning` names an invalid value. Only this key is read here;
+// a bad one never resets the other `plan` settings.
+function taskSettleLayoutFromConfig(options) {
+  const snapshot = sharedConfigSnapshotSafe(options || {});
+  const status = snapshot ? snapshot.status : "unavailable";
+  if (!snapshot || status === "missing" || status === "unavailable") {
+    return { layout: "keep", warning: null };
+  }
+  if (status !== "ok") return { layout: null, warning: null };
+  const value = planCapsBlock(snapshot.parsed).split_lane_sections;
+  if (value === true) return { layout: "split", warning: null };
+  if (value === false) return { layout: "joined", warning: null };
+  if (value === undefined || value === null) return { layout: "keep", warning: null };
+  return {
+    layout: "keep",
+    warning: `plan.split_lane_sections in ${snapshot.configPath} must be true or false; notes keep the sections they have`,
+  };
+}
+
 function taskSettleIsMarkdownView(view) {
   if (!view) return false;
   try {

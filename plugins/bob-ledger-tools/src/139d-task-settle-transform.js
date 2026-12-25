@@ -59,9 +59,9 @@ function tsMyersCommonSuffix(before, ob, oe, after, nb, ne) {
 }
 
 // Faithful port of similar 2.7.0's Myers divide-and-conquer (`conquer` +
-// `find_middle_snake`), which is what Rust's `capture_diff_slices` uses for
-// the surviving-line map. Only Equal runs are collected.
-function tsMyersFindMiddleSnake(before, ob, n, after, nb, m, vf, voff, vb, voff) {
+// `find_middle_snake`) and the `Compact` cleanup after it, which is what
+// Rust's `capture_diff_slices` uses for the surviving-line map.
+function tsMyersFindMiddleSnake(before, ob, n, after, nb, m, vf, vb, voff) {
   const delta = n - m;
   const odd = (delta & 1) === 1;
   vf[1 + voff] = 0;
@@ -119,33 +119,96 @@ function tsMyersFindMiddleSnake(before, ob, n, after, nb, m, vf, voff, vb, voff)
   return null;
 }
 
-function tsMyersConquer(before, ob, oe, after, nb, ne, vf, voff, vb, voff, runs) {
+// One diff operation. An insert has no old lines, and a delete no new ones.
+function tsDiffOp(tag, oldIndex, oldLen, newIndex, newLen) {
+  return { tag, oldIndex, oldLen, newIndex, newLen };
+}
+
+function tsMyersConquer(before, ob, oe, after, nb, ne, vf, vb, voff, ops) {
   const prefix = tsMyersCommonPrefix(before, ob, oe, after, nb, ne);
-  if (prefix > 0) runs.push({ oldIndex: ob, newIndex: nb, length: prefix });
+  if (prefix > 0) ops.push(tsDiffOp("equal", ob, prefix, nb, prefix));
   ob += prefix;
   nb += prefix;
   const suffix = tsMyersCommonSuffix(before, ob, oe, after, nb, ne);
-  const suffixOld = oe - suffix;
-  const suffixNew = ne - suffix;
   oe -= suffix;
   ne -= suffix;
-  const oldEmpty = ob >= oe;
-  const newEmpty = nb >= ne;
-  if (!oldEmpty || !newEmpty) {
-    if (newEmpty) {
-      // deletion: no equal run
-    } else if (oldEmpty) {
-      // insertion: no equal run
-    } else {
-      const middle = tsMyersFindMiddleSnake(before, ob, oe - ob, after, nb, ne - nb, vf, voff, vb, voff);
-      if (middle) {
-        const [xStart, yStart] = middle;
-        tsMyersConquer(before, ob, xStart, after, nb, yStart, vf, voff, vb, voff, runs);
-        tsMyersConquer(before, xStart, oe, after, yStart, ne, vf, voff, vb, voff, runs);
+  const middle = ob < oe && nb < ne
+    ? tsMyersFindMiddleSnake(before, ob, oe - ob, after, nb, ne - nb, vf, vb, voff)
+    : null;
+  if (middle) {
+    const [xStart, yStart] = middle;
+    tsMyersConquer(before, ob, xStart, after, nb, yStart, vf, vb, voff, ops);
+    tsMyersConquer(before, xStart, oe, after, yStart, ne, vf, vb, voff, ops);
+  } else {
+    if (ob < oe) ops.push(tsDiffOp("delete", ob, oe - ob, nb, 0));
+    if (nb < ne) ops.push(tsDiffOp("insert", ob, 0, nb, ne - nb));
+  }
+  if (suffix > 0) ops.push(tsDiffOp("equal", oe, suffix, ne, suffix));
+}
+
+// Move `at`'s insert or delete towards `step` (-1 is up) past equal lines that
+// read the same on its other side, joining edits it runs into. Returns where
+// the operation ends up. A delete has no new lines to compare, so it only ever
+// swaps or joins, as in similar.
+function tsShiftDiffOp(before, after, ops, at, step) {
+  const up = step < 0;
+  while (ops[at + step]) {
+    const op = ops[at];
+    const other = ops[at + step];
+    if (other.tag === op.tag) {
+      // Two edits of one kind are one edit, kept at the upper place.
+      const upper = up ? other : op;
+      upper.oldLen += (up ? op : other).oldLen;
+      upper.newLen += (up ? op : other).newLen;
+      ops.splice(up ? at : at + 1, 1);
+      if (up) at -= 1;
+      continue;
+    }
+    if (other.tag !== "equal") {
+      ops[at] = other;
+      ops[at + step] = op;
+      at += step;
+      continue;
+    }
+    const oldEnd = other.oldIndex + other.oldLen;
+    const newEnd = op.newIndex + op.newLen;
+    const length = up
+      ? tsMyersCommonSuffix(before, other.oldIndex, oldEnd, after, op.newIndex, newEnd)
+      : tsMyersCommonPrefix(before, other.oldIndex, oldEnd, after, op.newIndex, newEnd);
+    if (length > 0) {
+      // The equal lines `op` passes join the equal run on its far side.
+      const passed = up
+        ? tsDiffOp("equal", oldEnd - length, length, newEnd - length, length)
+        : tsDiffOp("equal", other.oldIndex, length, op.newIndex, length);
+      const far = ops[at - step];
+      if (far && far.tag === "equal") {
+        if (up) {
+          far.oldIndex -= length;
+          far.newIndex -= length;
+        }
+        far.oldLen += length;
+        far.newLen += length;
+      } else {
+        ops.splice(up ? at + 1 : at, 0, passed);
+        if (!up) at += 1;
       }
+      op.oldIndex += step * length;
+      op.newIndex += step * length;
+      if (!up) {
+        other.oldIndex += length;
+        other.newIndex += length;
+      }
+      other.oldLen -= length;
+      other.newLen -= length;
+    }
+    if (other.oldLen === 0) {
+      ops.splice(at + step, 1);
+      if (up) at -= 1;
+    } else if (length === 0) {
+      break;
     }
   }
-  if (suffix > 0) runs.push({ oldIndex: suffixOld, newIndex: suffixNew, length: suffix });
+  return at;
 }
 
 function tsMyersEqualRuns(before, after) {
@@ -155,19 +218,18 @@ function tsMyersEqualRuns(before, after) {
   const maxD = tsMyersMaxD(n, m);
   const vf = new Array(2 * maxD).fill(0);
   const vb = new Array(2 * maxD).fill(0);
-  const runs = [];
-  tsMyersConquer(before, 0, n, after, 0, m, vf, maxD, vb, maxD, runs);
-  runs.sort((a, b) => a.oldIndex - b.oldIndex || a.newIndex - b.newIndex);
-  const merged = [];
-  for (const run of runs) {
-    const last = merged[merged.length - 1];
-    if (last && last.oldIndex + last.length === run.oldIndex && last.newIndex + last.length === run.newIndex) {
-      last.length += run.length;
-    } else {
-      merged.push({ ...run });
+  const ops = [];
+  tsMyersConquer(before, 0, n, after, 0, m, vf, vb, maxD, ops);
+  for (const tag of ["delete", "insert"]) {
+    for (let at = 0; at < ops.length; at += 1) {
+      if (ops[at].tag !== tag) continue;
+      at = tsShiftDiffOp(before, after, ops, at, -1);
+      at = tsShiftDiffOp(before, after, ops, at, 1);
     }
   }
-  return merged;
+  return ops
+    .filter((op) => op.tag === "equal")
+    .map((op) => ({ oldIndex: op.oldIndex, newIndex: op.newIndex, length: op.oldLen }));
 }
 
 function tsMapSurvivingLines(beforeText, afterText, classification) {
@@ -284,12 +346,12 @@ function taskSettleLocalSchedules(contents, today, classification) {
   return segments.join("");
 }
 
-function taskSettleNote(relativePath, contents, today, classification, dailyPath) {
+function taskSettleNote(relativePath, contents, today, classification, dailyPath, grouping = TASK_SETTLE_KEEP) {
   const text = String(contents);
   const scheduled = taskSettleLocalSchedules(text, today, classification);
   let transformed;
   if (taskSettleGroupingEligible(relativePath, scheduled, dailyPath)) {
-    transformed = taskSettleTransform(scheduled, classification);
+    transformed = taskSettleTransform(scheduled, classification, grouping);
   } else {
     transformed = { contents: scheduled, changed: false, groupedSections: [], warnings: [] };
   }

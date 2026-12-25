@@ -17,6 +17,26 @@ const CLOSE_PATH = "Areas/close.md";
 const NAV_PATH = "Areas/nav-lane.md";
 const MIRROR_PATH = "Areas/nav-mirror.md";
 const NAV_CONTENT = "---\ntype: [[area]]\n---\n## Tasks\n\n- [ ] #task Act on this ^act\n  - [ ] Untouched requirement\n  - **NOTES**\n    - Keep this context\n- [ ] #task Prerequisite ^prereq\n- [*] #task Existing lane ^lane\n";
+// One section per lane, as Bob writes them. `^returned` waits on Bryan.
+const LANES_PATH = "Areas/lanes.md";
+const AGENT_PATH = "agents/2026/back.md";
+const AGENT_CONTENT = "---\nagent: back\nrun: run-back\nstate: review\nevidence: 1\n---\n";
+const LANES_CONTENT = [
+  "---",
+  "type: [[area]]",
+  "---",
+  "## Tasks",
+  "",
+  "- [ ] #task Idea ^idea",
+  "",
+  "### In Progress",
+  "- [/] #task Doing ^doing",
+  "",
+  "### Next",
+  "- [*] #task Chosen ^chosen",
+  "- [*] #task Returned [[agents/2026/back|back]] ^returned",
+  "",
+].join("\n");
 const today = (() => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -243,6 +263,86 @@ async function runNoteStampCase(client, { open, leave, typed, stampPath, escapeK
   return { open, leave, typed: Boolean(typed), pass: true };
 }
 
+// Moves between the lane sections: a staged or joined gesture is one undo, and
+// a settle that cannot join the gesture's history is a step of its own.
+async function runLaneUndoCases(client) {
+  return client.evaluate(`(() => (async () => {
+    const app = window.app;
+    const path = ${JSON.stringify(LANES_PATH)};
+    const settle = app.plugins.plugins["bob-ledger-tools"].api.taskSettle;
+    const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const leaf = app.workspace.getLeaf(false);
+    await leaf.openFile(app.vault.getAbstractFileByPath(path), { state: { mode: "source" } });
+    await frames();
+    const editor = leaf.view.editor;
+    const original = editor.getValue();
+    const lineFor = (id) => editor.getValue().split("\\n").findIndex((line) => line.endsWith("^" + id));
+    const sectionOf = (id) => editor.getValue().split("\\n").slice(0, lineFor(id)).reverse()
+      .find((line) => line.startsWith("#")).replace(/^#+ /, "");
+    const identity = (id) => ({ blockId: id, line: lineFor(id), text: editor.getLine(lineFor(id)) });
+    const press = (id, symbol) => {
+      const from = editor.posToOffset({ line: lineFor(id), ch: 3 });
+      editor.cm.dispatch({ changes: { from, to: from + 1, insert: symbol }, userEvent: "input" });
+    };
+    const steps = async (count) => {
+      const seen = [];
+      for (let step = 0; step < count; step += 1) {
+        editor.undo();
+        await frames();
+        seen.push(editor.getValue());
+      }
+      return seen;
+    };
+    const fail = (what, detail) => { throw new Error(what + ": " + JSON.stringify(detail)); };
+    // Groups of typing 500 ms apart never share an undo step.
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 700));
+
+    const joined = [];
+    for (const [id, symbol, section] of [["returned", "/", "Review"], ["chosen", "/", "In Progress"], ["doing", "*", "Next"]]) {
+      await pause();
+      press(id, symbol);
+      const result = settle.applyToEditor(editor, path, { identity: identity(id), joinHistory: true });
+      const settled = editor.getValue();
+      if (!result.applied || result.historyJoined !== true || sectionOf(id) !== section) fail("joined " + id, { result, settled });
+      const [undone] = await steps(1);
+      editor.redo();
+      await frames();
+      const redone = editor.getValue();
+      if (undone !== original || redone !== settled) fail("joined " + id + " is not one undo step", { undone, redone });
+      editor.undo();
+      await frames();
+      joined.push({ id, section });
+    }
+
+    await pause();
+    const stagedResult = settle.applyToEditor(editor, path, {
+      expected: original,
+      contents: original.replace("- [*] #task Returned", "- [/] #task Returned"),
+      identity: { blockId: "returned", line: lineFor("returned") },
+    });
+    const staged = editor.getValue();
+    if (!stagedResult.applied || sectionOf("returned") !== "Review") fail("staged", { stagedResult, staged });
+    const [stagedUndone] = await steps(1);
+    if (stagedUndone !== original) fail("a staged gesture is not one undo step", { stagedUndone });
+
+    // Typing after the gesture: the settle may not swallow it.
+    await pause();
+    let delivery = null;
+    press("returned", "/");
+    settle.schedulePending({ editor, path, identity: identity("returned"), onSettled: (value) => { delivery = value; } });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const end = { line: lineFor("idea"), ch: 12 };
+    editor.replaceRange("Good ", end, end);
+    const typed = editor.getValue();
+    await pause();
+    if (!delivery || sectionOf("returned") !== "Review") fail("the delayed settle did not apply", { delivery, now: editor.getValue() });
+    if (delivery.result.historyJoined === true) fail("the settle joined history it should not", delivery.result);
+    const [separate] = await steps(1);
+    if (separate !== typed) fail("the settle is not its own undo step", { separate, typed });
+    return { joined, stagedUndoSteps: 1, separateSettle: { historyJoined: delivery.result.historyJoined, firstUndoKeptTyping: true } };
+  })())()`, 30_000);
+}
+
 async function main() {
   if (!fs.existsSync(OBSIDIAN)) throw new Error(`Obsidian Electron app is missing: ${OBSIDIAN}`);
   // Chromium's singleton socket must fit in UNIX's short socket-path limit.
@@ -260,6 +360,8 @@ async function main() {
     [CLOSE_PATH, CLOSE_CONTENT],
     [NAV_PATH, NAV_CONTENT],
     [MIRROR_PATH, NAV_CONTENT],
+    [LANES_PATH, LANES_CONTENT],
+    [AGENT_PATH, AGENT_CONTENT],
     ...STAMP_CASES.map((entry) => [entry.path, STAMP_CONTENT]),
   ]) {
     fs.mkdirSync(path.dirname(path.join(vault, notePath)), { recursive: true });
@@ -301,7 +403,10 @@ async function main() {
   const vaultRealPath = fs.realpathSync(vault);
   seedProfileVault(profile, vaultRealPath);
   const port = await freePort();
-  const childEnv = { ...process.env, BOB_DIR: vaultRealPath, TMPDIR: "/tmp" };
+  // Its own empty config home, so the machine's `plan` settings never decide a layout.
+  const configHome = path.join(scratch, "config");
+  fs.mkdirSync(configHome);
+  const childEnv = { ...process.env, BOB_DIR: vaultRealPath, TMPDIR: "/tmp", XDG_CONFIG_HOME: configHome };
   delete childEnv.ELECTRON_RUN_AS_NODE;
   const child = spawn(OBSIDIAN, [
     "--no-sandbox",
@@ -737,8 +842,10 @@ async function main() {
       throw new Error(`navigation staged undo assertion failed: ${JSON.stringify(navigation)}`);
     }
 
+    const lanes = await runLaneUndoCases(client);
+
     passed = true;
-    console.log(JSON.stringify({ pass: true, result, refusal, promotion, scaffold, stamps, close, navigation }));
+    console.log(JSON.stringify({ pass: true, result, refusal, promotion, scaffold, stamps, close, navigation, lanes }));
   } finally {
     if (client) client.close();
     if (child.exitCode == null && child.signalCode == null) child.kill("SIGTERM");

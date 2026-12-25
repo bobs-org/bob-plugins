@@ -118,6 +118,50 @@ test("completeTaskAtCursor settles the closed note before finalizing", async () 
   assert.ok(jumps[0].from.line > jumps[0].to.line);
 });
 
+test("completeTaskAtCursor files a task closed in any lane section under Done & Canceled", async () => {
+  const path = "Areas/home.md";
+  const source = [
+    "---",
+    "type: [[area]]",
+    "---",
+    "## Tasks",
+    "",
+    "### Review",
+    "- [/] #task Returned [[agents/2026/gone]] ^returned",
+    "- [/] #task Also returned [[agents/2026/gone]] ^again",
+    "",
+    "### In Progress",
+    "- [/] #task Doing ^doing",
+    "",
+    "### Next",
+    "- [*] #task Chosen ^chosen",
+    "",
+  ].join("\n");
+  for (const id of ["returned", "doing", "chosen"]) {
+    const line = source.split("\n").findIndex((row) => row.endsWith(`^${id}`));
+    const harness = createInMemoryObsidianApp({ [path]: source });
+    const editor = createTextEditor(source, { line, ch: 6 });
+    const plugin = new TaskStatusCyclerPlugin();
+    const attached = attachActiveMarkdownView(plugin, harness, editor, path);
+    attachViewLeaves(harness, attached.view);
+    attachRealTaskSettle(harness);
+    installTasksCloseCommand(plugin, editor);
+
+    assert.equal((await plugin.completeTaskAtCursor(editor)).ok, true, id);
+    const lines = editor.getValue().split("\n");
+    const sectionOf = (task) => {
+      const at = lines.findIndex((row) => row.endsWith(`^${task}`));
+      return lines.slice(0, at).reverse().find((row) => row.startsWith("#"));
+    };
+    assert.equal(sectionOf(id), "### Done & Canceled", id);
+    // The rest stay in their own lanes, the unreadable agent's task included.
+    const rest = { returned: "### Review", again: "### Review", doing: "### In Progress", chosen: "### Next" };
+    delete rest[id];
+    for (const [task, section] of Object.entries(rest)) assert.equal(sectionOf(task), section, `${id}: ${task}`);
+    assert.equal(plugin.settleTargetContents(path, editor.getValue()).changed, false, id);
+  }
+});
+
 test("completeTaskAtCursor without a provider keeps the Tasks close", async () => {
   const source = dailySource(["- [ ] #task Ship it"]);
   const harness = createInMemoryObsidianApp({ [DAILY]: source });

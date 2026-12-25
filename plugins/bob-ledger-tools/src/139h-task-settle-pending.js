@@ -91,6 +91,8 @@ function taskSettleCreatePendingScheduler(options = {}) {
     ? options.clearTimeout
     : (timer) => clearTimeout(timer);
   const apply = typeof options.apply === "function" ? options.apply : () => null;
+  // Runs before a timer applies its work, and not for a flush.
+  const beforeTimer = typeof options.beforeTimer === "function" ? options.beforeTimer : () => {};
   let generation = 0;
   let disposed = false;
 
@@ -169,7 +171,15 @@ function taskSettleCreatePendingScheduler(options = {}) {
     const token = entry.generation;
     try {
       entry.timer = setTimer(() => {
-        if (!disposed) drain(entry.editor, token);
+        if (disposed) return;
+        if (entry.generation === token && pending.get(entry.editor) === entry) {
+          try {
+            beforeTimer();
+          } catch (_error) {
+            // The work still applies with what the host knew before.
+          }
+        }
+        drain(entry.editor, token);
       }, delay);
       return true;
     } catch (_error) {
@@ -296,6 +306,7 @@ class BobLedgerToolsTaskSettlePendingMixin {
     if (this.taskSettlePendingScheduler) return this.taskSettlePendingScheduler;
     this.taskSettlePendingScheduler = taskSettleCreatePendingScheduler({
       apply: (entry) => this.taskSettleApplyPending(entry),
+      beforeTimer: () => this.taskSettleRefreshConfig(),
     });
     return this.taskSettlePendingScheduler;
   }

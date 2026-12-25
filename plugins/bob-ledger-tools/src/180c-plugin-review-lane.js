@@ -32,6 +32,16 @@ class BobLedgerToolsReviewLaneMixin {
     return this.reviewLaneMemo;
   }
 
+  // The agent that makes a line wait, by the `a` walk's rule, or null.
+  reviewLaneWinner(line, path, config, factsFor, onUnindexed) {
+    const vault = this.app.vault;
+    return agentWalkWaitingAgent(line, path, factsFor, {
+      folder: config.folder,
+      hasRootNote: (stem) => Boolean(vault.getAbstractFileByPath(`${stem}.md`)),
+      onUnindexed,
+    });
+  }
+
   // One row's answer, from its line text and path alone: `{ group, linkPath,
   // agent, linkCh, unindexed }`. `agent` is the walk's `{ note, name, group,
   // since }` for the one that waits, and `linkCh` the column that opens its
@@ -48,16 +58,12 @@ class BobLedgerToolsReviewLaneMixin {
       const known = rows.get(key);
       if (known) return known;
       let unindexed = false;
-      const vault = this.app.vault;
-      const winner = agentWalkWaitingAgent(
+      const winner = this.reviewLaneWinner(
         line,
         path,
+        config,
         (linkPath) => this.agentWalkFacts(linkPath, config.machines),
-        {
-          folder: config.folder,
-          hasRootNote: (stem) => Boolean(vault.getAbstractFileByPath(`${stem}.md`)),
-          onUnindexed: () => { unindexed = true; },
-        },
+        () => { unindexed = true; },
       );
       const group = winner ? AGENT_WALK_GROUPS[winner.groupIndex].key : null;
       const row = Object.freeze({
@@ -81,6 +87,30 @@ class BobLedgerToolsReviewLaneMixin {
       return row;
     } catch (error) {
       return REVIEW_LANE_NOT_WAITING;
+    }
+  }
+
+  // Where a task settle files a `[/]` line: "waiting", "not_waiting", or
+  // "unknown". The lane may show a task as PENDING while Bob cannot read its
+  // agent, because the next paint corrects it. A settle writes the answer into
+  // the note, so here "cannot read" is never "not waiting". A known waiting
+  // agent still wins over one that cannot be read. Nothing is remembered, and
+  // nothing here touches the disk.
+  reviewLanePlacement(line, path) {
+    try {
+      const config = this.agentWalkConfig;
+      if (!config || !config.ok) return "unknown";
+      if (!REVIEW_LANE_LINE_RE.test(line)) return "not_waiting";
+      let unknown = false;
+      const winner = this.reviewLaneWinner(line, path, config, (linkPath) => {
+        const facts = this.agentWalkFactsNow(linkPath);
+        if (!facts) unknown = true;
+        return facts;
+      });
+      if (winner) return "waiting";
+      return unknown ? "unknown" : "not_waiting";
+    } catch (error) {
+      return "unknown";
     }
   }
 

@@ -61,18 +61,33 @@ function classificationOf(helpers, classification) {
   );
 }
 
-// One settle case through the helper, in the fixture's `expect` shape.
-function runSettle(helpers, testCase, vectors) {
-  const classification = classificationOf(helpers, vectors.classification);
-  const input = textOf(testCase.input);
-  const result = helpers.taskSettleNote(
+// What a case tells the engine besides the note, by the fixture's README. A
+// task the case does not list has an unknown answer.
+function groupingOf(testCase, layout = testCase.layout || "keep") {
+  assert.ok(["keep", "split", "joined"].includes(layout), `${testCase.id} layout ${layout}`);
+  const answers = testCase.agents || {};
+  return {
+    layout,
+    agents(line) {
+      const id = (/\^([A-Za-z0-9-]+)\s*$/.exec(line) || [])[1];
+      const answer = Object.hasOwn(answers, id) ? answers[id] : "unknown";
+      assert.ok(["waiting", "not_waiting", "unknown"].includes(answer), `${testCase.id} answer ${answer}`);
+      return answer;
+    },
+  };
+}
+
+// One settle of `contents` as the note of `testCase`, by default the case's own
+// input and layout.
+function runSettle(helpers, testCase, vectors, contents = textOf(testCase.input), layout) {
+  return helpers.taskSettleNote(
     testCase.path,
-    input,
+    contents,
     vectors.today,
-    classification,
+    classificationOf(helpers, vectors.classification),
     vectors.daily_path,
+    groupingOf(testCase, layout),
   );
-  return { input, classification, result };
 }
 
 function expectedMap(helpers, testCase, input) {
@@ -87,7 +102,8 @@ function expectedMap(helpers, testCase, input) {
 }
 
 function assertSettleCase(helpers, testCase, vectors) {
-  const { input, classification, result } = runSettle(helpers, testCase, vectors);
+  const input = textOf(testCase.input);
+  const result = runSettle(helpers, testCase, vectors);
   const expected = testCase.expect;
   assert.equal(result.contents, textOf(expected.text), `${testCase.id} bytes`);
   assert.equal(result.changed, expected.changed, `${testCase.id} changed`);
@@ -98,15 +114,23 @@ function assertSettleCase(helpers, testCase, vectors) {
     `${testCase.id} warning_codes`,
   );
   // A settled note settles to a fixed point.
-  const second = helpers.taskSettleNote(
-    testCase.path,
-    result.contents,
-    vectors.today,
-    classification,
-    vectors.daily_path,
-  );
+  const second = runSettle(helpers, testCase, vectors, result.contents);
   assert.equal(second.contents, result.contents, `${testCase.id} second pass bytes`);
   assert.equal(second.changed, false, `${testCase.id} second pass is a no-op`);
+}
+
+// With unchanged facts, `keep` leaves every conversion alone, whichever way the
+// note was converted before. Returns whether the two conversions differ.
+function assertKeepHoldsConversions(helpers, testCase, vectors) {
+  let contents = textOf(testCase.input);
+  const converted = ["split", "joined"].map((layout) => {
+    contents = runSettle(helpers, testCase, vectors, contents, layout).contents;
+    const kept = runSettle(helpers, testCase, vectors, contents, "keep");
+    assert.equal(kept.contents, contents, `${testCase.id} keep after ${layout}`);
+    assert.equal(kept.changed, false, `${testCase.id} keep after ${layout} is a no-op`);
+    return contents;
+  });
+  return converted[0] !== converted[1];
 }
 
 module.exports = {
@@ -118,7 +142,9 @@ module.exports = {
   readFixture,
   textOf,
   classificationOf,
+  groupingOf,
   runSettle,
   expectedMap,
   assertSettleCase,
+  assertKeepHoldsConversions,
 };

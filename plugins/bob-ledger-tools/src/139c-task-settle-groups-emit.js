@@ -3,55 +3,51 @@
 // Ports `task_status_groups::emit` grouping plans, badge rendering, body
 // emission, and section-end rules plus the `transform` container rewrite.
 
-function tsGroupingPlan(parsed) {
+// The group a task belongs in, or null for the intake. `from` is the group it
+// is in now. An unknown agent answer leaves a task under Review if it is there,
+// and files any other started task In Progress.
+function tsTaskDestination(task, from, layout, agents) {
+  if (!tsBucketIsGroupable(task.bucket)) return null;
+  if (task.bucket !== "next" && task.bucket !== "in_progress") return task.bucket;
+  if (layout === "joined") return "active";
+  if (task.bucket === "next") return "next";
+  const answer = agents(task.raw.split("\n", 1)[0].replace(/\r$/, ""));
+  const review = answer === "waiting" || (answer !== "not_waiting" && from === "review");
+  return review ? "review" : "in_progress";
+}
+
+function tsGroupingPlan(parsed, layout, agents) {
   const recovered = [];
-  const groups = new Map([
-    ["active", []],
-    ["blocked", []],
-    ["closed", []],
-  ]);
+  const groups = new Map(Object.keys(TS_GROUPS).map((kind) => [kind, []]));
   const movedBlocks = [];
-  const documentTasks = [];
-  for (const piece of parsed.intake) {
-    if (piece.kind === "task") documentTasks.push(["intake", piece]);
-  }
-  for (const kind of ["active", "blocked", "closed"]) {
-    const group = parsed.groups.get(kind);
-    if (!group) continue;
-    for (const piece of group.pieces) {
-      if (piece.kind === "task") documentTasks.push([kind, piece]);
-    }
-  }
-  for (const [source, task] of documentTasks) {
-    const sourceDestination =
-      source === "intake" ? "intake" : source === "active" ? "active" : source === "blocked" ? "blocked" : "closed";
-    const dest = task.movable ? tsBucketDestination(task.bucket) : sourceDestination;
-    if (dest !== sourceDestination) {
-      movedBlocks.push({ originalLine: task.startLine, destination: tsDestinationLabel(dest) });
-    }
-    const group = tsDestinationGroup(dest);
-    if (group) {
-      groups.get(group).push(task);
-    } else if (sourceDestination !== "intake" && task.movable) {
-      recovered.push(task);
-    }
-  }
   const intakeStaying = [];
+  const moved = (task, kind) => {
+    movedBlocks.push({ originalLine: task.startLine, destination: tsDestinationLabel(kind) });
+  };
   for (const piece of parsed.intake) {
-    if (piece.kind === "task" && piece.movable) {
-      if (tsBucketDestination(piece.bucket) === "intake") intakeStaying.push(piece);
-    } else if (piece.kind === "task" || piece.kind === "other") {
+    if (piece.kind === "badges") continue;
+    const kind = piece.kind === "task" && piece.movable
+      ? tsTaskDestination(piece, null, layout, agents)
+      : null;
+    if (kind) {
+      moved(piece, kind);
+      groups.get(kind).push(piece);
+    } else {
       intakeStaying.push(piece);
     }
   }
-  const counts = [
-    groups.get("active").length,
-    groups.get("blocked").length,
-    groups.get("closed").length,
-  ];
+  for (const source of parsed.groups) {
+    for (const task of source.pieces) {
+      if (task.kind !== "task") continue;
+      const kind = tsTaskDestination(task, source.kind, layout, agents);
+      if (source.nested || kind !== source.kind) moved(task, kind);
+      if (kind) groups.get(kind).push(task);
+      else recovered.push(task);
+    }
+  }
   const openCount =
     intakeStaying.filter((piece) => piece.kind === "task").length + recovered.length;
-  return { intakeStaying, recovered, groups, openCount, counts, movedBlocks };
+  return { layout, intakeStaying, recovered, groups, openCount, movedBlocks };
 }
 
 function tsEncodeAnchorSegment(segment) {
@@ -88,23 +84,14 @@ function tsRenderAnchor(segments) {
 }
 
 function tsRenderBadges(node, plan, newline) {
-  const counts = [
-    [plan.openCount, null],
-    [plan.counts[0], "active"],
-    [plan.counts[1], "blocked"],
-    [plan.counts[2], "closed"],
-  ];
   const linked = !node.ancestry.some((segment) => segment.includes("#"));
-  const row = TS_BADGE_CHIPS.map(([emoji, label], index) => {
-    const [count, group] = counts[index];
+  const row = TS_LAYOUT_CHIPS[plan.layout].map(([emoji, label, group]) => {
+    const count = group ? plan.groups.get(group).length : plan.openCount;
     const text = `\`${emoji} ${count} ${label}\``;
     if (!linked || (group != null && count === 0)) return text;
-    let anchor;
-    if (group) {
-      anchor = tsRenderAnchor([...node.ancestry, tsGroupKindTitle(group)]);
-    } else {
-      anchor = tsRenderAnchor(node.ancestry);
-    }
+    const anchor = tsRenderAnchor(
+      group ? [...node.ancestry, tsGroupKindTitle(group)] : node.ancestry,
+    );
     return `[${text}](${anchor})`;
   }).join(" \u00B7 ");
   return `${row}${newline}${newline}`;
@@ -317,9 +304,8 @@ function tsEmitGroupedBody(node, contents, classified, plan, childRewrites, newl
     body = current.value;
   }
   if (emitDecorations) {
-    for (const kind of ["active", "blocked", "closed"]) {
-      const tasks = plan.groups.get(kind) || [];
-      if (tasks.length === 0) continue;
+    for (const kind of tsLayoutGroups(plan.layout)) {
+      if (plan.groups.get(kind).length === 0) continue;
       const part = tsEmitGroup(node.level + 1, kind, plan, newline);
       const current = { value: body };
       tsPushBlock(current, part, newline);
@@ -367,7 +353,7 @@ function tsRewriteContainer(node, ctx) {
   }
   warnings = warnings.concat(parsed.itemWarnings);
   const newline = tsSectionNewline(node, ctx.lines);
-  const shouldDecorate = [...parsed.intake, ...[...parsed.groups.values()].flatMap((group) => group.pieces)]
+  const shouldDecorate = [...parsed.intake, ...parsed.groups.flatMap((group) => group.pieces)]
     .filter((piece) => piece.kind === "task")
     .some((task) => tsBucketIsGroupable(task.bucket) && task.movable);
   const hasBadges = parsed.hasBadges;
@@ -376,7 +362,10 @@ function tsRewriteContainer(node, ctx) {
     const section = tsApplyChildRewrites(original, node, childRewrites);
     return { section, groupedSections, warnings };
   }
-  const plan = tsGroupingPlan(parsed);
+  const { layout: wanted, agents } = ctx.grouping;
+  const layout = wanted === "split" || wanted === "joined" ? wanted : tsContainerLayout(parsed);
+  const plan = tsGroupingPlan(parsed, layout, agents);
+  const count = (kind) => plan.groups.get(kind).length;
   const body = tsEmitGroupedBody(
     node,
     ctx.contents,
@@ -395,9 +384,14 @@ function tsRewriteContainer(node, ctx) {
         originalHeadingLine: node.headingLine,
         headingAncestry: [...node.ancestry],
         open: plan.openCount,
-        nextAndInProgress: plan.counts[0],
-        blocked: plan.counts[1],
-        doneAndCanceled: plan.counts[2],
+        // All started tasks, whichever groups hold them.
+        nextAndInProgress: count("review") + count("in_progress") + count("next") + count("active"),
+        // The same tasks by lane; null in the joined layout.
+        lanes: layout === "split"
+          ? { review: count("review"), inProgress: count("in_progress"), next: count("next") }
+          : null,
+        blocked: count("blocked"),
+        doneAndCanceled: count("closed"),
         movedBlockCount: plan.movedBlocks.length,
         movedBlocks: plan.movedBlocks.map((block) => ({ ...block })),
       },
@@ -422,7 +416,7 @@ function tsVisitTasksRoots(nodes, ctx, groupedSections, warnings, replacements) 
   }
 }
 
-function taskSettleTransform(contents, classification) {
+function taskSettleTransform(contents, classification, grouping = TASK_SETTLE_KEEP) {
   const text = String(contents);
   const lines = tsSourceLines(text);
   if (lines.length === 0) {
@@ -434,7 +428,7 @@ function taskSettleTransform(contents, classification) {
   const groupedSections = [];
   const warnings = [];
   const replacements = [];
-  const ctx = { contents: text, lines, mask, classification };
+  const ctx = { contents: text, lines, mask, classification, grouping };
   tsVisitTasksRoots(tree, ctx, groupedSections, warnings, replacements);
   replacements.sort((a, b) => a[0] - b[0]);
   let output = text;

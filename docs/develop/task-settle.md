@@ -69,6 +69,48 @@ eligible status groups, and badges. It does not tidy children, unblock tasks,
 resolve dependencies, complete requirements, or perform vault-wide or
 clock-driven reconciliation.
 
+## Lane sections
+
+Started tasks go to one of two layouts, by the same rules as Bob's own writers:
+
+| Layout | Sections before `Blocked` and `Done & Canceled` |
+| --- | --- |
+| joined | `Next & In Progress` |
+| split | `Review`, `In Progress`, `Next` |
+
+`plan.split_lane_sections` in Bob's `config.yml` picks one. `true` writes the
+split layout, converting a note the next time it settles, and `false` converts
+it back. Without the key, each Tasks section keeps the layout it has, and a
+section with neither is joined. A value that is not `true` or `false` also keeps the
+layout, with one console warning, and does not affect the other `plan`
+settings. A config that cannot be read, or that changes during the read,
+converts nothing.
+
+In the split layout `[*]` goes to `Next`. A `[/]` task goes to `Review` when an
+agent linked on its own line waits on Bryan, by the agent walk's rule. That
+includes tasks the dashboard hides. The lookup answers `waiting`,
+`not_waiting`, or `unknown`:
+
+- One waiting agent is enough, even when another cannot be read.
+- `unknown` leaves a task that is under `Review` there and files any other
+  `[/]` task under `In Progress`. It covers a missing, damaged or unindexed
+  agent note, a state this version does not know, and an `agents:` config Bob
+  refuses.
+
+This is stricter than the REVIEW lane in the dashboard. While Obsidian
+reindexes an agent note, the lane may use the note's last readable facts, or
+count its task as PENDING. The next paint corrects that, but a settle writes
+its answer into the note.
+
+No `taskSettle` call reads a file. Ledger Tools rereads the config at load,
+every minute, and just before a scheduled settle's timer applies. Agent notes
+come from Obsidian's metadata cache at the moment of the settle, and a staged
+apply uses the task line it is about to write. `settleNote`, `applyToEditor`,
+and both ways a scheduled settle can run share this.
+
+`plugins/bob-ledger-tools/scripts/fixtures/task_settle/vectors.json` is a copy
+of bob-cli's file and pins both engines to the same bytes.
+
 ## Coordinates
 
 All line indexes are zero-based. `ch` is a zero-based UTF-16 column, matching
@@ -118,7 +160,8 @@ consumer owns its focus contract and records the returned target once.
 
 `schedulePending` resets the 500 ms timer when the same task is scheduled
 again, using the newest identity snapshot. It retains no document text and
-settles the live buffer at fire time. It keeps a short content fingerprint to
+settles the live buffer at fire time, with the config and agent notes as they
+are then. A flush uses the config from the last refresh. The scheduler keeps a short content fingerprint to
 decide whether the buffer changed after the last scheduled tap; a changed
 buffer disables history joining so later typing is not swallowed into the
 gesture's undo event. Work flushes when the cursor leaves the pending task
@@ -157,9 +200,10 @@ first, then undo the original gesture. Consumers must not assume a join when
 the result reports `false` or `null`.
 
 `scripts/test-obsidian-task-settle-undo.cjs` measures the joined provider, staged
-promotion, nonempty `O` task scaffold, and Tasks-backed recurring close in disposable
-real Obsidian vaults. The joined provider, promotion, and close each restore the
+promotion, nonempty `O` task scaffold, Tasks-backed recurring close, and moves between
+the lane sections in disposable real Obsidian vaults. The joined provider, promotion, and close each restore the
 original buffer with the first undo and the settled buffer with the first redo.
 The scaffold check verifies that settle is not a separate history event. The
-delayed-cycle count and Ctrl+O ordering are measured by
+delayed-cycle count, Ctrl+O ordering, conversion to the split layout, and an
+agent change during the delay are measured by
 `scripts/test-obsidian-task-cycle-settle-e2e.cjs`.

@@ -20,6 +20,7 @@ try {
       taskSettleReadTasksSettings,
       taskSettleClassificationFromTasksSettings,
       taskSettleCaptureContext,
+      taskSettleLayoutFromConfig,
       taskSettleIsMarkdownView,
       taskSettleFindMarkdownViewForEditor,
       taskSettleGuardEditorPath,

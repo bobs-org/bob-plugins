@@ -774,6 +774,7 @@ class BobLedgerToolsPlugin extends Plugin {
       // Note-cache listeners are best-effort; Tasks generation still rebuilds.
     }
     this.setupAgentWalk();
+    this.setupTaskSettleConfig();
     this.setupReviewRows();
 
     this.setupStatusBarItems();

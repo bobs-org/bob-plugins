@@ -575,7 +575,7 @@ function calmSnapshot() {
 }
 
 // The daily block container: a stub host whose `aria-label` reads back.
-function stubPlanContainer(label = "TODAY 3/8, PENDING 2/10, NEXT 1/5, READY 12/34") {
+function stubPlanContainer(label = "TODAY 3/8, WIP 2/10, NEXT 1/5, READY 12/34") {
   const host = stubHost();
   host.attrs["aria-label"] = label;
   host.setAttribute = (name, value) => {
@@ -629,7 +629,7 @@ test("daily crowded chip: red snapshot paints the shared dash anchor", () => {
   assert.equal(anchor.attrs["aria-label"], dash.attrs["aria-label"]);
   assert.equal(
     container.attrs["aria-label"],
-    "TODAY 3/8, PENDING 2/10, NEXT 1/5, READY 12/34, CROWDED 1",
+    "TODAY 3/8, WIP 2/10, NEXT 1/5, READY 12/34, CROWDED 1",
   );
   // Repaint-driven: never a live crowded widget.
   assert.equal(plugin.crowdedWidgets.size, 0);

@@ -392,7 +392,7 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!host || typeof host.createEl !== "function") {
         return null;
       }
-      const { lane: normalized, label, kind } =
+      const { lane: normalized, label, section: heading, kind } =
         dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
       const sourcePath =
         typeof options.sourcePath === "string" ? options.sourcePath : "";
@@ -404,7 +404,7 @@ class BobLedgerToolsPlanAndReadyMixin {
       const anchor = host.createEl("a", {
         cls: toneCls ? `${baseCls} ${toneCls}` : baseCls,
         title: tooltip,
-        href: `dash#${label} Tasks`,
+        href: `dash#${heading}`,
       });
       setReadyAnchorContent(
         anchor,
@@ -430,7 +430,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           const workspace = this.app && this.app.workspace;
           if (workspace && typeof workspace.openLinkText === "function") {
             const newLeaf = Boolean(event && (event.ctrlKey || event.metaKey));
-            workspace.openLinkText(`dash#${label} Tasks`, sourcePath, newLeaf);
+            workspace.openLinkText(`dash#${heading}`, sourcePath, newLeaf);
           }
         } catch (error) {
           // The badge still shows the count without the navigation.
@@ -452,7 +452,7 @@ class BobLedgerToolsPlanAndReadyMixin {
                 source: "bob-plan",
                 hoverParent: host,
                 targetEl: anchor,
-                linktext: `dash#${label} Tasks`,
+                linktext: `dash#${heading}`,
                 sourcePath,
               });
             }

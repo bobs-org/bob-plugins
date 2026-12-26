@@ -504,7 +504,7 @@ test("planBlockModel degrades to placeholders, never an error", () => {
   const model = planBlockModel({ content: null, tasks: null, today: new Date() });
   assert.equal(model.planText, "TODAY –");
   assert.equal(model.nextText, "NEXT –");
-  assert.equal(model.pendingText, "PENDING –");
+  assert.equal(model.pendingText, "WIP –");
   assert.equal(model.themesText, "");
   assert.deepEqual(model.lints, []);
   assert.equal(model.over, false);
@@ -539,7 +539,7 @@ test("planBlockModel renders chips, themes, and lints", () => {
   assert.equal(model.nextText, "NEXT 0/15");
   assert.equal(model.next.count, 1);
   assert.equal(model.nextModel.section, 0);
-  assert.equal(model.pendingText, "PENDING 1/10");
+  assert.equal(model.pendingText, "WIP 1/10");
   assert.equal(model.themesText, "★ GOALS");
   assert.equal(model.over, false);
 });
@@ -737,7 +737,7 @@ test("planBlockModel daily badges follow dashboard section counts", () => {
     const n = Number(String(task.blockLink).replace(" ^p", ""));
     return n >= 4;
   });
-  assert.equal(screenshotPending.pendingText, "PENDING 4/10");
+  assert.equal(screenshotPending.pendingText, "WIP 4/10");
   assert.equal(screenshotPending.pending.count, 8);
   assert.equal(screenshotPending.pendingModel.over, false);
   assert.deepEqual(screenshotPending.lints, []);
@@ -745,7 +745,7 @@ test("planBlockModel daily badges follow dashboard section counts", () => {
     const n = Number(String(task.blockLink).replace(" ^p", ""));
     return n >= 4;
   });
-  assert.equal(pendingLaneOver.pendingText, "PENDING 4/10");
+  assert.equal(pendingLaneOver.pendingText, "WIP 4/10");
   assert.equal(pendingLaneOver.pending.count, 11);
   assert.equal(pendingLaneOver.pending.over, true);
   assert.equal(pendingLaneOver.pendingModel.over, false);
@@ -772,7 +772,7 @@ test("planBlockModel daily badges follow dashboard section counts", () => {
     (task) => Number(String(task.blockLink).replace(" ^p", "")) >= 5,
     { maxPending: 8, maxNext: 16 },
   );
-  assert.equal(screenshotPendingWholeLane.pendingText, "PENDING 5/8");
+  assert.equal(screenshotPendingWholeLane.pendingText, "WIP 5/8");
   assert.equal(screenshotPendingWholeLane.pending.count, 9);
   assert.equal(screenshotPendingWholeLane.pending.over, true);
   assert.equal(
@@ -781,7 +781,7 @@ test("planBlockModel daily badges follow dashboard section counts", () => {
   );
   const empty = modelOf([], () => false, { maxNext: 20, maxPending: 8 });
   assert.equal(empty.nextText, "NEXT 0/20");
-  assert.equal(empty.pendingText, "PENDING 0/8");
+  assert.equal(empty.pendingText, "WIP 0/8");
 });
 
 test("planBlockModel keeps a supplied unavailable dashboard budget", () => {
@@ -809,7 +809,7 @@ test("planBlockModel keeps a supplied unavailable dashboard budget", () => {
     pendingDashboard: unavailable,
   });
   assert.equal(model.nextText, "NEXT –");
-  assert.equal(model.pendingText, "PENDING –");
+  assert.equal(model.pendingText, "WIP –");
   assert.equal(model.nextModel.placeholder, true);
   assert.equal(model.nextModel.over, false);
   assert.equal(model.next.count, 16);

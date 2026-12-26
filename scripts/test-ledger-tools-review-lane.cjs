@@ -208,7 +208,7 @@ test("the REVIEW badge: tones, tooltip, and accessible label", () => {
   assert.match(dashboardLaneBadgeModel({ section: 1, lane: 2, today: 1, cap: 10 }, "pending").tooltip, /^1 in this section;/);
 });
 
-test("the daily block paints REVIEW between TODAY and PENDING", async (t) => {
+test("the daily block paints REVIEW between TODAY and WIP", async (t) => {
   const vault = makeVault(t, { notes: THREE, config: { plan: { max_review: 1 } } });
   vault.loadToday();
   const { plugin } = vault;
@@ -219,7 +219,7 @@ test("the daily block paints REVIEW between TODAY and PENDING", async (t) => {
   const chips = block.children.filter((child) => child.classes.has("bob-plan-chip"));
   assert.deepEqual(chips.map((chip) => [...chip.classes].find((name) => /^bob-plan-(?!chip|over)/.test(name))),
     ["bob-plan-plan", "bob-plan-in-review", "bob-plan-pending", "bob-plan-next", "bob-plan-ready"]);
-  assert.match(block.attrs["aria-label"], /^TODAY 1\/10, REVIEW 2\/1, PENDING 1\/10, NEXT 0\/15, READY 0\/100$/);
+  assert.match(block.attrs["aria-label"], /^TODAY 1\/10, REVIEW 2\/1, WIP 1\/10, NEXT 0\/15, READY 0\/100$/);
   const chip = chips[1];
   assert.ok(!chip.classes.has("bob-plan-review"), "that class is the NEW/ROTTEN chips'");
   assert.ok(chip.classes.has("bob-work-tone-red"));
@@ -231,6 +231,14 @@ test("the daily block paints REVIEW between TODAY and PENDING", async (t) => {
   chip.listeners.click({ preventDefault() {} });
   chip.listeners.keydown({ key: "Enter", preventDefault() {}, ctrlKey: true });
   assert.deepEqual(opened, [["dash#REVIEW Tasks", DAILY, false], ["dash#REVIEW Tasks", DAILY, true]]);
+  // PENDING's badge says WIP and still opens the heading in Bryan's dash.
+  const wip = chips[2];
+  assert.deepEqual(wip.children.map((child) => child.text), ["WIP", "1/10"]);
+  assert.match(wip.attrs["aria-label"], /^WIP: 1 of 10 in this section.* Open PENDING Tasks in dash\.$/);
+  assert.match(wip.attrs.title, /Open PENDING Tasks in dash\.$/);
+  assert.equal(wip.attrs.href, "dash#PENDING Tasks");
+  wip.listeners.click({ preventDefault() {} });
+  assert.deepEqual(opened.at(-1), ["dash#PENDING Tasks", DAILY, false]);
   const lints = block.children.filter((child) => child.classes.has("bob-plan-lint")).map((child) => child.text);
   assert.ok(lints.includes("REVIEW has 2/1 tasks; walk them with ]a  review_cap_exceeded"), lints.join("\n"));
 
@@ -260,7 +268,7 @@ test("the dashboard badge accepts REVIEW and follows its agents", (t) => {
   vault.plugin.agentWalkMinuteTick();
   vault.flush();
   assert.equal(value(), "REVIEW –", "never 0");
-  assert.match(badge.attrs.title, /^REVIEW unavailable: agents\.folder in .* must be a string\. Its tasks count as PENDING\.$/);
+  assert.match(badge.attrs.title, /^REVIEW unavailable: agents\.folder in .* must be a string\. Its tasks count as WIP\.$/);
   assert.equal(api.dashboardLaneBudget("pending").section, 3);
   assert.equal(api.renderDashboardLaneBadge(row, { lane: "reviews" }), null);
 });
@@ -274,7 +282,7 @@ test("startup shows – until every linked agent note is indexed", (t) => {
   assert.deepEqual(sections(), [null, null, 0]);
   assert.deepEqual(api.reviewBudget(), { count: null, cap: 8, over: false });
   assert.deepEqual({ ...api.laneWalk.queue() }, { available: false, reason: "agents" });
-  assert.equal(dashboardLaneBadgeModel(api.dashboardLaneBudget("pending"), "pending").text, "PENDING –");
+  assert.equal(dashboardLaneBadgeModel(api.dashboardLaneBudget("pending"), "pending").text, "WIP –");
   vault.triggers.length = 0;
   vault.index("agents/2026/done.md");
   vault.index("agents/2026/bad.md");
@@ -340,18 +348,18 @@ test("a return, a redo, and a second return each repaint once and write nothing"
     change();
     vault.flush();
     await new Promise(setImmediate);
-    const text = host.children.length ? host.children[0].attrs["aria-label"].match(/REVIEW \S+, PENDING \S+(?=,)/)[0] : "";
+    const text = host.children.length ? host.children[0].attrs["aria-label"].match(/REVIEW \S+, WIP \S+(?=,)/)[0] : "";
     return { paints, reloads: vault.triggers.filter((event) => event === TODAY_RELOAD_EVENT).length, text };
   };
   const agent = (name, text) => () => { vault.sources.set(`agents/2026/${name}.md`, text); vault.index(`agents/2026/${name}.md`); };
   await after(() => plugin.schedulePlanBlockRerender());
   const taskNote = vault.sources.get("work.md");
   assert.deepEqual(await after(agent("busy", agentNote("busy", "review"))),
-    { paints: 1, reloads: 1, text: "REVIEW 3/8, PENDING 0/10" }, "returned");
+    { paints: 1, reloads: 1, text: "REVIEW 3/8, WIP 0/10" }, "returned");
   assert.deepEqual(await after(agent("busy", agentNote("busy", "review", "change_request: 5a0c\n"))),
-    { paints: 1, reloads: 1, text: "REVIEW 2/8, PENDING 1/10" }, "sent back");
+    { paints: 1, reloads: 1, text: "REVIEW 2/8, WIP 1/10" }, "sent back");
   assert.deepEqual(await after(agent("busy", agentNote("busy", "review_thin"))),
-    { paints: 1, reloads: 1, text: "REVIEW 3/8, PENDING 0/10" }, "returned again");
+    { paints: 1, reloads: 1, text: "REVIEW 3/8, WIP 0/10" }, "returned again");
   assert.equal(vault.sources.get("work.md"), taskNote);
 
   // Saves that move no task never reload the lists: a heartbeat, another
@@ -368,7 +376,7 @@ test("a return, a redo, and a second return each repaint once and write nothing"
   assert.equal((await after(() => plugin.updateFreshnessStatusBar())).reloads, 1);
   vault.setConfig({});
   assert.deepEqual(await after(() => plugin.agentWalkMinuteTick()),
-    { paints: 1, reloads: 1, text: "REVIEW 3/8, PENDING 0/10" });
+    { paints: 1, reloads: 1, text: "REVIEW 3/8, WIP 0/10" });
 });
 
 test("a burst of returns is one refresh", (t) => {
@@ -494,7 +502,7 @@ test("pure callers without an agent reader keep every [/] row in PENDING", () =>
   assert.throws(() => dashboardLaneBudgetFromTasks(tasks, NOW, null, "review", () => false));
   assert.throws(() => dashboardLaneBudgetFromTasks(tasks, NOW, null, "reviews", () => false));
   const block = (extra) => planBlockModel({ content: "", tasks, today: NOW, caps: null, sourcePath: DAILY, ...extra });
-  assert.deepEqual([block().reviewText, block().pendingText], ["REVIEW –", "PENDING 1/10"]);
+  assert.deepEqual([block().reviewText, block().pendingText], ["REVIEW –", "WIP 1/10"]);
   const split = block({ reviewGroupOf: (row) => (row.status.symbol === "/" ? "failed" : null) });
-  assert.deepEqual([split.reviewText, split.pendingText, split.pending.count], ["REVIEW 1/8", "PENDING 0/10", 0]);
+  assert.deepEqual([split.reviewText, split.pendingText, split.pending.count], ["REVIEW 1/8", "WIP 0/10", 0]);
 });

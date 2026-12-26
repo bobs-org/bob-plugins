@@ -373,7 +373,7 @@ test("throwing Today degrades to unavailable, never zero", () => {
       assert.equal(plugin.dashboardLaneBudget("next").section, null);
       const pendingModel = dashboardLaneBadgeModel(plugin.dashboardLaneBudget("pending"), "pending");
       assert.equal(pendingModel.placeholder, true);
-      assert.equal(pendingModel.text, "PENDING –");
+      assert.equal(pendingModel.text, "WIP –");
       plugin.onunload();
     }
     // Warm cache before the initial Today build stays unavailable.
@@ -398,7 +398,7 @@ test("dashboard badges color the displayed section count and label whole-lane pr
     { section: 1, lane: 2, count: 1, laneCount: 2, today: 1, cap: 10, over: false },
     "pending",
   );
-  assert.equal(model.text, "PENDING 1/10");
+  assert.equal(model.text, "WIP 1/10");
   assert.match(model.tooltip, /1 in this section/);
   assert.match(model.tooltip, /whole lane 2\/10/);
   assert.match(model.tooltip, /1 in TODAY/);
@@ -408,7 +408,7 @@ test("dashboard badges color the displayed section count and label whole-lane pr
     { section: 11, lane: 12, count: 11, laneCount: 12, today: 1, cap: 10, over: true },
     "pending",
   );
-  assert.equal(sectionOver.text, "PENDING 11/10");
+  assert.equal(sectionOver.text, "WIP 11/10");
   assert.equal(sectionOver.over, true);
   assert.match(sectionOver.tooltip, /11 in this section/);
   assert.match(sectionOver.tooltip, /whole lane 12\/10/);
@@ -442,7 +442,7 @@ test("dashboard section warning boundaries ignore TODAY-only whole-lane excess",
       { section, lane: whole, today, cap, over: whole > cap },
       lane,
     );
-    assert.equal(model.text, `${lane.toUpperCase()} ${section}/${cap}`);
+    assert.equal(model.text, `${lane === "pending" ? "WIP" : "NEXT"} ${section}/${cap}`);
     assert.equal(model.over, over, `${lane} ${section}/${whole} (${today} today)`);
     assert.equal(model.laneOver, whole > cap);
     assert.equal(model.sectionOver, section > cap);
@@ -471,7 +471,7 @@ test("dashboard lane badge keeps unavailable data neutral", () => {
     { section: null, lane: 17, count: null, laneCount: 17, today: 7, cap: 15, over: true },
     "pending",
   );
-  assert.equal(missing.text, "PENDING –");
+  assert.equal(missing.text, "WIP –");
   assert.equal(missing.placeholder, true);
   assert.equal(missing.over, false);
   assert.ok(!missing.text.includes("/"));

@@ -6,12 +6,15 @@
 // and the L vectors at
 // plugins/bob-ledger-tools/scripts/fixtures/walks/review-lane.json pin it.
 
-// The dashboard lanes. The NEW/ROTTEN chips own the class `bob-plan-review`,
-// so this lane's chips use `bob-plan-in-review`.
+// The dashboard lanes. `label` is the badge's name and `section` the `dash.md`
+// heading it opens: the PENDING lane's badge says WIP to keep the daily badges
+// on one line, and Bryan's heading stays `PENDING Tasks`. The NEW/ROTTEN chips
+// own the class `bob-plan-review`, so the REVIEW lane's chips use
+// `bob-plan-in-review`.
 const DASHBOARD_LANES = Object.freeze({
-  review: Object.freeze({ lane: "review", label: "REVIEW", kind: "in-review", capKey: "maxReview", fallbackCap: 8 }),
-  pending: Object.freeze({ lane: "pending", label: "PENDING", kind: "pending", capKey: "maxPending", fallbackCap: 10 }),
-  next: Object.freeze({ lane: "next", label: "NEXT", kind: "next", capKey: "maxNext", fallbackCap: 15 }),
+  review: Object.freeze({ lane: "review", label: "REVIEW", section: "REVIEW Tasks", kind: "in-review", capKey: "maxReview", fallbackCap: 8 }),
+  pending: Object.freeze({ lane: "pending", label: "WIP", section: "PENDING Tasks", kind: "pending", capKey: "maxPending", fallbackCap: 10 }),
+  next: Object.freeze({ lane: "next", label: "NEXT", section: "NEXT Tasks", kind: "next", capKey: "maxNext", fallbackCap: 15 }),
 });
 // Tasks' own checkbox shape, for `[/]` alone.
 const REVIEW_LANE_LINE_RE = /^[\s>]*(?:[-*+]|\d+[.)]) +\[\/\]/;
@@ -62,7 +65,7 @@ function reviewLaneBadgeText(budget, section, cap, todayCount) {
 function reviewLaneUnavailableText(budget) {
   const reason = budget && typeof budget.reason === "string" ? budget.reason : "";
   const text = reason
-    ? `REVIEW unavailable: ${reason}. Its tasks count as PENDING.`
+    ? `REVIEW unavailable: ${reason}. Its tasks count as WIP.`
     : "REVIEW unavailable while Tasks, today's plan, or agent notes load.";
   return { tooltip: text, aria: `${text} Open REVIEW Tasks in dash.` };
 }

@@ -259,7 +259,7 @@ async function scenarios(client, vault) {
   const used = badges.chips.reduce((sum, chip) => sum + chip.width, 0);
   console.log(`badges: ${badges.chips.map((chip) => `${chip.text} ${chip.width.toFixed(1)}`).join(" | ")} | ${used.toFixed(1)} of ${badges.width.toFixed(1)}`);
   await shoot("badges", 'document.querySelector(".workspace-leaf.mod-active .bob-plan")');
-  const line = badges.chips.filter((chip) => /^(TODAY|REVIEW|PENDING|NEXT|READY)/.test(chip.text));
+  const line = badges.chips.filter((chip) => /^(TODAY|REVIEW|WIP|NEXT|READY)/.test(chip.text));
   assert.equal(line.length, 5);
   assert.equal(new Set(line.map((chip) => chip.top)).size, 1, "the five badges share one line");
   pass("the five badges share one line");

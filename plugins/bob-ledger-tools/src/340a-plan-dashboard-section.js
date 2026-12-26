@@ -52,12 +52,13 @@ function resolvePlanDashboardBudget(
   }
 }
 
-// One lint per lane whose badge is over its cap, in `bob plan`'s order and
-// words. They only warn: nothing is refused.
+// One lint per lane whose badge is over its cap, in `bob plan`'s order. Each
+// names its badge, so PENDING's says WIP here and PENDING in `bob plan`. They
+// only warn: nothing is refused.
 function planLaneCapWarnings(nextModel, pendingModel, reviewModel) {
   return [
     [nextModel, "NEXT", PLAN_LINT_NEXT_CAP, "release some with Alt+N"],
-    [pendingModel, "PENDING", PLAN_LINT_PENDING_CAP, "release some with Alt+N"],
+    [pendingModel, DASHBOARD_LANES.pending.label, PLAN_LINT_PENDING_CAP, "release some with Alt+N"],
     [reviewModel, "REVIEW", PLAN_LINT_REVIEW_CAP, "walk them with ]a"],
   ]
     .filter(([model]) => model.placeholder === false && model.sectionOver)

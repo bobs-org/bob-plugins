@@ -70,8 +70,8 @@ the lane from the agent note and writes nothing: the task stays `[/]`, and a
 return, a redo, or an accept moves it by itself. Every `[/]` task a lane shows is
 in exactly one of the two.
 
-- The `REVIEW n/8` badge sits between TODAY and PENDING. Its tooltip counts each
-  kind: `39 waiting on you: 38 to review · 1 failed. 2 more in TODAY.`
+- The `REVIEW n/8` badge sits between TODAY and WIP, the PENDING lane's badge.
+  Its tooltip counts each kind: `39 waiting on you: 38 to review · 1 failed. 2 more in TODAY.`
 - It leaves out tasks in TODAY, snoozed tasks, and waiting tasks that are not
   `[/]`, so it can be lower than the count on `a`.
 - A waiting `[/]` row is blue with an eye in its checkbox, where other `[/]` rows
@@ -79,7 +79,7 @@ in exactly one of the two.
   lists, and with agent chips off. Waiting rows in TODAY get the look too.
   Subtasks keep their own color.
 - `]w` skips REVIEW tasks, so no two walks stop at the same one.
-- At startup, REVIEW and PENDING show `–` until every agent note linked from a
+- At startup, the REVIEW and WIP badges show `–` until every agent note linked from a
   `[/]` task is indexed. After that, a note still being indexed leaves its task
   in PENDING for the moment.
 - When Bob refuses the `agents:` config, the badge shows `REVIEW –`, its tooltip

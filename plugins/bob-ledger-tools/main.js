@@ -9084,7 +9084,7 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
 // The badge shows and colors the section count against its cap; whole-lane
 // pressure remains separately labeled in the tooltip and accessible label.
 function dashboardLaneBadgeModel(budget, lane) {
-  const { label, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
+  const { label, section: heading, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
   const cap =
     budget && Number.isInteger(budget.cap) && budget.cap >= 1
       ? budget.cap
@@ -9117,8 +9117,8 @@ function dashboardLaneBadgeModel(budget, lane) {
   ) {
     return {
       text: `${label} –`,
-      tooltip: `${label} section unavailable; section cap ${cap} cannot be assessed. Live section excluding Today. Open ${label} Tasks in dash.`,
-      aria: `${label}: section unavailable; section cap ${cap} cannot be assessed. Open ${label} Tasks in dash.`,
+      tooltip: `${label} section unavailable; section cap ${cap} cannot be assessed. Live section excluding Today. Open ${heading} in dash.`,
+      aria: `${label}: section unavailable; section cap ${cap} cannot be assessed. Open ${heading} in dash.`,
       over: false,
       sectionOver: false,
       laneOver: false,
@@ -9142,8 +9142,8 @@ function dashboardLaneBadgeModel(budget, lane) {
     pressure.push(`${laneCount - cap} over the whole-lane cap`);
   }
   const pressureText = pressure.length > 0 ? ` · ${pressure.join("; ")}` : "";
-  const tooltip = `${section} in this section; whole lane ${laneCount}/${cap}; ${todayText} in TODAY${pressureText}. Live section excluding Today. Open ${label} Tasks in dash.`;
-  const aria = `${label}: ${section} of ${cap} in this section${sectionOver ? `, ${section - cap} over the section cap` : ""}, whole lane ${laneCount} of ${cap}${laneOver ? `, ${laneCount - cap} over the whole-lane cap` : ""}, ${todayText} in TODAY. Open ${label} Tasks in dash.`;
+  const tooltip = `${section} in this section; whole lane ${laneCount}/${cap}; ${todayText} in TODAY${pressureText}. Live section excluding Today. Open ${heading} in dash.`;
+  const aria = `${label}: ${section} of ${cap} in this section${sectionOver ? `, ${section - cap} over the section cap` : ""}, whole lane ${laneCount} of ${cap}${laneOver ? `, ${laneCount - cap} over the whole-lane cap` : ""}, ${todayText} in TODAY. Open ${heading} in dash.`;
   return {
     text: `${label} ${section}/${cap}`,
     tooltip,
@@ -10829,12 +10829,15 @@ function agentWalkQueueFromTasks(tasks, factsFor, options = {}) {
 // and the L vectors at
 // plugins/bob-ledger-tools/scripts/fixtures/walks/review-lane.json pin it.
 
-// The dashboard lanes. The NEW/ROTTEN chips own the class `bob-plan-review`,
-// so this lane's chips use `bob-plan-in-review`.
+// The dashboard lanes. `label` is the badge's name and `section` the `dash.md`
+// heading it opens: the PENDING lane's badge says WIP to keep the daily badges
+// on one line, and Bryan's heading stays `PENDING Tasks`. The NEW/ROTTEN chips
+// own the class `bob-plan-review`, so the REVIEW lane's chips use
+// `bob-plan-in-review`.
 const DASHBOARD_LANES = Object.freeze({
-  review: Object.freeze({ lane: "review", label: "REVIEW", kind: "in-review", capKey: "maxReview", fallbackCap: 8 }),
-  pending: Object.freeze({ lane: "pending", label: "PENDING", kind: "pending", capKey: "maxPending", fallbackCap: 10 }),
-  next: Object.freeze({ lane: "next", label: "NEXT", kind: "next", capKey: "maxNext", fallbackCap: 15 }),
+  review: Object.freeze({ lane: "review", label: "REVIEW", section: "REVIEW Tasks", kind: "in-review", capKey: "maxReview", fallbackCap: 8 }),
+  pending: Object.freeze({ lane: "pending", label: "WIP", section: "PENDING Tasks", kind: "pending", capKey: "maxPending", fallbackCap: 10 }),
+  next: Object.freeze({ lane: "next", label: "NEXT", section: "NEXT Tasks", kind: "next", capKey: "maxNext", fallbackCap: 15 }),
 });
 // Tasks' own checkbox shape, for `[/]` alone.
 const REVIEW_LANE_LINE_RE = /^[\s>]*(?:[-*+]|\d+[.)]) +\[\/\]/;
@@ -10885,7 +10888,7 @@ function reviewLaneBadgeText(budget, section, cap, todayCount) {
 function reviewLaneUnavailableText(budget) {
   const reason = budget && typeof budget.reason === "string" ? budget.reason : "";
   const text = reason
-    ? `REVIEW unavailable: ${reason}. Its tasks count as PENDING.`
+    ? `REVIEW unavailable: ${reason}. Its tasks count as WIP.`
     : "REVIEW unavailable while Tasks, today's plan, or agent notes load.";
   return { tooltip: text, aria: `${text} Open REVIEW Tasks in dash.` };
 }
@@ -64061,7 +64064,7 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!host || typeof host.createEl !== "function") {
         return null;
       }
-      const { lane: normalized, label, kind } =
+      const { lane: normalized, label, section: heading, kind } =
         dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
       const sourcePath =
         typeof options.sourcePath === "string" ? options.sourcePath : "";
@@ -64073,7 +64076,7 @@ class BobLedgerToolsPlanAndReadyMixin {
       const anchor = host.createEl("a", {
         cls: toneCls ? `${baseCls} ${toneCls}` : baseCls,
         title: tooltip,
-        href: `dash#${label} Tasks`,
+        href: `dash#${heading}`,
       });
       setReadyAnchorContent(
         anchor,
@@ -64099,7 +64102,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           const workspace = this.app && this.app.workspace;
           if (workspace && typeof workspace.openLinkText === "function") {
             const newLeaf = Boolean(event && (event.ctrlKey || event.metaKey));
-            workspace.openLinkText(`dash#${label} Tasks`, sourcePath, newLeaf);
+            workspace.openLinkText(`dash#${heading}`, sourcePath, newLeaf);
           }
         } catch (error) {
           // The badge still shows the count without the navigation.
@@ -64121,7 +64124,7 @@ class BobLedgerToolsPlanAndReadyMixin {
                 source: "bob-plan",
                 hoverParent: host,
                 targetEl: anchor,
-                linktext: `dash#${label} Tasks`,
+                linktext: `dash#${heading}`,
                 sourcePath,
               });
             }
@@ -313955,12 +313958,13 @@ function resolvePlanDashboardBudget(
   }
 }
 
-// One lint per lane whose badge is over its cap, in `bob plan`'s order and
-// words. They only warn: nothing is refused.
+// One lint per lane whose badge is over its cap, in `bob plan`'s order. Each
+// names its badge, so PENDING's says WIP here and PENDING in `bob plan`. They
+// only warn: nothing is refused.
 function planLaneCapWarnings(nextModel, pendingModel, reviewModel) {
   return [
     [nextModel, "NEXT", PLAN_LINT_NEXT_CAP, "release some with Alt+N"],
-    [pendingModel, "PENDING", PLAN_LINT_PENDING_CAP, "release some with Alt+N"],
+    [pendingModel, DASHBOARD_LANES.pending.label, PLAN_LINT_PENDING_CAP, "release some with Alt+N"],
     [reviewModel, "REVIEW", PLAN_LINT_REVIEW_CAP, "walk them with ]a"],
   ]
     .filter(([model]) => model.placeholder === false && model.sectionOver)

@@ -413,7 +413,7 @@ xvfb-run -a node --experimental-websocket scripts/obsidian-task-todos-e2e.cjs \
 [REVIEW row look](https://bobs-org.github.io/reference/plugins/agent-walk/#the-review-lane)
 in an isolated vault, in light and dark. It covers Live Preview, Reading view, and a
 Tasks list in each: nested rows, the caret's line, an unsaved edit, a return and a
-redo, agent chips off, and unload. It also checks that TODAY, REVIEW, PENDING, NEXT,
+redo, agent chips off, and unload. It also checks that TODAY, REVIEW, WIP, NEXT,
 and READY share one line at the width of Bryan's Mac window.
 
 It copies the Tasks plugin and `task-statuses.css` out of `--vault` (default `~/bob`)

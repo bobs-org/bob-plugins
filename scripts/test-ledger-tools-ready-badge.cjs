@@ -1260,7 +1260,7 @@ test("READY lint uses a custom cap", () => {
   assert.equal(model.over, true);
 });
 
-test("lane lints appear in NEXT, PENDING, READY order", () => {
+test("lane lints appear in NEXT, WIP, READY order", () => {
   const day = new Date(2026, 8, 30);
   const tasks = [
     ...Array.from({ length: 16 }, (_, index) =>
@@ -1290,7 +1290,7 @@ test("lane lints appear in NEXT, PENDING, READY order", () => {
   });
   assert.deepEqual(model.lints, [
     "NEXT has 16/15 tasks; release some with Alt+N  next_cap_exceeded",
-    "PENDING has 11/10 tasks; release some with Alt+N  pending_cap_exceeded",
+    "WIP has 11/10 tasks; release some with Alt+N  pending_cap_exceeded",
     "READY has 101/100 tasks; prune at the weekly review  ready_cap_exceeded",
   ]);
 });
@@ -1371,7 +1371,7 @@ test("READY speaks each host's chip language (daily single-tone, dash two-tone)"
   const styles = fs.readFileSync(stylesPath, "utf8");
   const flat = styles.replace(/\s+/g, " ");
   // The two-tone default stays for the dashboard and other hosts
-  // (PENDING/NEXT dashboard badges share the same label/value spans).
+  // (WIP/NEXT dashboard badges share the same label/value spans).
   assert.match(
     flat,
     /\.bob-plan-ready \.bob-plan-ready-label[^{]*\{[^}]*color: var\(--text-muted\)/,

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.218.1 |
+| Version | 1.218.2 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -283,9 +283,9 @@ its MEET session even if the `+15` buffer continues.
 
 The live `bob-plan` block shows on-clock `TODAY 7/10` links (off-clock links
 uncapped; tooltip lists per-type counts and omitted off-clock count),
-[`REVIEW n/8`](agent-walk.md#the-review-lane), `PENDING n/10`, `NEXT n/15`, and
+[`REVIEW n/8`](agent-walk.md#the-review-lane), `WIP n/10` (PENDING), `NEXT n/15`, and
 `READY n/100` badges opening their sections, the dash's `CROWDED n` chip only
-while red, a starred `★ GOALS · DECKS · BOB` type line, a hue-ringed root-parent
+while red, a `★ GOALS · DECKS · BOB` type line, a hue-ringed root-parent
 line, and muted lint lines. Root links open their notes; faint counts are open Today tasks per root; `unfiled` is dashed
 and inert. The root line, never a budget, is omitted without Tasks or Today.
 READY is the live backlog excluding Today, never changes PLAN status, and adds
@@ -469,7 +469,7 @@ Marks are display-only; session toggles restore source rendering:
   buffer wings, display-only. Contract:
   [Event link times](https://bobs-org.github.io/event-link-times/).
 
-The plugin renders live TODAY/REVIEW/PENDING/NEXT/READY badges, CROWDED, the
+The plugin renders live TODAY/REVIEW/WIP/NEXT/READY badges, CROWDED, the
 `bob-ready-notes` ranked-bar block, and `## Tasks` heading chips.
 Pomodoro home chips name linked tasks' root parents with area hues and
 tooltips, and show recorded minutes for off-clock sessions. The display-only

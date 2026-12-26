@@ -193,7 +193,7 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
 // The badge shows and colors the section count against its cap; whole-lane
 // pressure remains separately labeled in the tooltip and accessible label.
 function dashboardLaneBadgeModel(budget, lane) {
-  const { label, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
+  const { label, section: heading, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
   const cap =
     budget && Number.isInteger(budget.cap) && budget.cap >= 1
       ? budget.cap
@@ -226,8 +226,8 @@ function dashboardLaneBadgeModel(budget, lane) {
   ) {
     return {
       text: `${label} –`,
-      tooltip: `${label} section unavailable; section cap ${cap} cannot be assessed. Live section excluding Today. Open ${label} Tasks in dash.`,
-      aria: `${label}: section unavailable; section cap ${cap} cannot be assessed. Open ${label} Tasks in dash.`,
+      tooltip: `${label} section unavailable; section cap ${cap} cannot be assessed. Live section excluding Today. Open ${heading} in dash.`,
+      aria: `${label}: section unavailable; section cap ${cap} cannot be assessed. Open ${heading} in dash.`,
       over: false,
       sectionOver: false,
       laneOver: false,
@@ -251,8 +251,8 @@ function dashboardLaneBadgeModel(budget, lane) {
     pressure.push(`${laneCount - cap} over the whole-lane cap`);
   }
   const pressureText = pressure.length > 0 ? ` · ${pressure.join("; ")}` : "";
-  const tooltip = `${section} in this section; whole lane ${laneCount}/${cap}; ${todayText} in TODAY${pressureText}. Live section excluding Today. Open ${label} Tasks in dash.`;
-  const aria = `${label}: ${section} of ${cap} in this section${sectionOver ? `, ${section - cap} over the section cap` : ""}, whole lane ${laneCount} of ${cap}${laneOver ? `, ${laneCount - cap} over the whole-lane cap` : ""}, ${todayText} in TODAY. Open ${label} Tasks in dash.`;
+  const tooltip = `${section} in this section; whole lane ${laneCount}/${cap}; ${todayText} in TODAY${pressureText}. Live section excluding Today. Open ${heading} in dash.`;
+  const aria = `${label}: ${section} of ${cap} in this section${sectionOver ? `, ${section - cap} over the section cap` : ""}, whole lane ${laneCount} of ${cap}${laneOver ? `, ${laneCount - cap} over the whole-lane cap` : ""}, ${todayText} in TODAY. Open ${heading} in dash.`;
   return {
     text: `${label} ${section}/${cap}`,
     tooltip,

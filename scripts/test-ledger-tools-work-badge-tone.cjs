@@ -536,15 +536,15 @@ test("dashboard integration uses Work tones, the TODAY link meter, and keeps Wor
     const container = await runDashBlock({ ledgerApi, tasks: [] });
     const chips = workChips(container);
     const labels = chips.map((chip) => { const labelChild = (chip.children || []).find((child) => String(child.cls || "").includes("-label")); return labelChild ? labelChild.text : String(chip.cls || ""); });
-    const workLabels = labels.filter((label) => ["TODAY", "PENDING", "NEXT", "READY"].includes(label));
-    assert.deepEqual(workLabels, ["TODAY", "PENDING", "NEXT", "READY"]);
+    const workLabels = labels.filter((label) => ["TODAY", "WIP", "NEXT", "READY"].includes(label));
+    assert.deepEqual(workLabels, ["TODAY", "WIP", "NEXT", "READY"]);
     assert.equal(new Set(workLabels).size, 4, "exactly one badge per Work item");
     const byLabel = {};
     for (const chip of chips) { const labelChild = (chip.children || []).find((child) => String(child.cls || "").includes("-label")); if (labelChild) byLabel[labelChild.text] = chip; }
     const clsOf = (label) => String(byLabel[label]?.cls || byLabel[label]?.attrs?.class || "");
     assert.match(clsOf("TODAY"), /bob-work-tone-red/);
     assert.match(clsOf("NEXT"), /bob-work-tone-yellow/);
-    assert.match(clsOf("PENDING"), /bob-work-tone-green/);
+    assert.match(clsOf("WIP"), /bob-work-tone-green/);
     assert.match(clsOf("READY"), /bob-work-tone-blue/);
     plugin.planBudgetForCallers = () => Promise.resolve(ledgerBudget(10, 10));
     plugin.dashboardLaneBudget = (lane) => (lane === "next"
@@ -559,7 +559,7 @@ test("dashboard integration uses Work tones, the TODAY link meter, and keeps Wor
     }
     const exactCls = (label) => String(exactByLabel[label]?.cls || exactByLabel[label]?.attrs?.class || "");
     assert.match(exactCls("TODAY"), /bob-work-tone-magenta/);
-    assert.match(exactCls("PENDING"), /bob-work-tone-magenta/);
+    assert.match(exactCls("WIP"), /bob-work-tone-magenta/);
     assert.match(exactCls("NEXT"), /bob-work-tone-orange/);
     assert.match(exactCls("READY"), /bob-work-tone-magenta/);
     assert.ok(labels.includes("NEW"), "Review NEW remains");

@@ -178,6 +178,10 @@
   "319-task-card-delegate-model.js",
   "319a-task-card-delegate-recipes.js",
   "319b-task-sase-machine-pill.js",
+  "319c-task-card-agent-recipe-scan.js",
+  "319d-task-card-agent-catalog.js",
+  "319e-task-card-agent-compose.js",
+  "319f-task-card-agent-block.js",
   "320-task-card-header.js",
   "321-task-card-block-marks.js",
   "330-task-card-view.js",
@@ -447,5 +451,6 @@
   "765-relation-label-exports.js",
   "766-review-answer-jump-exports.js",
   "767-review-lane-exports.js",
-  "768-send-task-exports.js"
+  "768-send-task-exports.js",
+  "769-task-card-agent-recipe-exports.js"
 ]

@@ -127,6 +127,7 @@ now Notice, with the destination-name segment omitted.
 | `todayWalk` | 1 | Serve the read-only, memoized Today Walk queue (entries, occupied Pomodoro groups, `ledgerMap`, and counts) behind `]t` / `[t`, `]T` / `[T`, and the `t` walker footer. |
 | `agentWalk` | 1 | Serve the read-only, memoized queue of open tasks whose agent needs Bryan, behind `]a` / `[a`, `]A` / `[A`, the `a` count, and the `a` walker footer. |
 | `agentStops` | 1 | Name the agents that stop when the given tasks are canceled, for the previews that ask first. |
+| `taskAgents` | 1 | List the agents one task line links, most urgent first, say which allow a new run, and open the Agent Card: [`taskAgents` v1](#taskagents-v1). |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -387,6 +388,46 @@ report? }` without rejecting. Writes spawn bob with `--via` and refresh the
 read-only journal fold; rename previews return the dry-run report without
 writing. Bob checks the sentence, so show its `message` on a refusal. A bob
 without the command resolves as `unsupported`, and mobile as `desktop_only`.
+
+### `taskAgents` v1
+
+`taskAgents` tells a task's own surface about its agents. It is read-only and
+synchronous, and it never throws.
+
+| Member | Result |
+| --- | --- |
+| `forTask({ path, text })` | A frozen list with one entry per agent the task line `text` links, or an empty one. `path` is the note that holds the task |
+| `open(entry, { path, text, onClose })` | Opens the [Agent Card](https://bobs-org.github.io/reference/plugins/agent-chips/#agent-card) for an entry and returns the modal, or `null` when nothing opened. `onClose()` runs once when that card closes, even if no note changed |
+| `subscribe(listener)` | Calls `listener()` after an agent note changes, and returns an unsubscribe function. Read `forTask` again inside it |
+
+Only links into the configured `agents.folder` count, and links in inline code do
+not. A note linked twice is listed once. Closed tasks are read too: the caller
+decides what to offer on them.
+
+The most urgent agent comes first: needs you, failed, review, held, then running or
+queued, then settled or unreadable, and last the runs that a newer one replaced. The
+later link wins a tie, so the first waiting entry is the one `]a` lands on.
+
+| Field | Meaning |
+| --- | --- |
+| `stem`, `pathPart` | The agent note's name, and its path as linked. `pathPart` identifies the entry |
+| `name` | The bead, or else the agent's name |
+| `origin` | `dispatch`, `bind`, or empty |
+| `readable` | False when the note is missing, not indexed yet, or damaged. The entry is still listed |
+| `state` | The note's `state`, or empty when it cannot be read or this version does not know it |
+| `text`, `tone`, `mark`, `tooltip` | The [agent chip](https://bobs-org.github.io/reference/plugins/agent-chips/) as text. `mark` is the pencil that already ends `text`, or `null` |
+| `machine` | `{ name, kind, color }`, or `null`. `kind` is `named`, `default`, or `unknown` |
+| `modeLabel`, `size`, `duration`, `status` | As on the Agent Card; empty when there is nothing to say |
+| `progress` | `{ text, done, total }`, or `null`. `done` and `total` are `null` unless `text` ends in `n/m` with `n` at most `m` and `m` above 0 |
+| `canRunAgain` | Whether this run is over and allows a new one: in `review`, `review_thin`, `failed`, `declined`, `dropped`, or `accepted`, and neither `superseded` nor `redoPending` |
+| `superseded` | A newer run took over (`next`) |
+| `redoPending` | Bryan requested changes and the next run has not started. `state` keeps the old word, and `text` says `Changes requested` |
+| `actions` | IDs of what the Agent Card offers for this run with the current settings: `accept`, `request-changes`, `drop`, `open-note` |
+| `gateReady` | Whether the Agent Card can offer the answers to this run's question on this device |
+
+A new run is safe only when the list is not empty and every entry has `canRunAgain`.
+Dispatch still has the last word. Every string comes from a note that an agent can
+write, so render it as text, never as HTML or Markdown.
 
 ### `taskMerge` v1
 

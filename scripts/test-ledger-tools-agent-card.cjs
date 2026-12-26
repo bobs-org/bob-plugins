@@ -811,6 +811,50 @@ test("AC-card-11: keyboard: o opens the note, h toggles History, and q, Ctrl+[, 
   assert.equal(app.calls.filter((call) => call[0] === "openLinkText").length, 1);
 });
 
+test("AC-card-20: taskAgents.open opens the card for an entry and reports its close once", async () => {
+  const doc = makeDom();
+  const app = fakeApp({ "agents/2026/sase-1yx.9.md": { frontmatter: DISPATCH, text: NOTE_TEXT } }, doc);
+  const plugin = cardPlugin(app);
+  plugin.agentWalkFolder = () => "agents";
+  const api = plugin.taskAgentsApi();
+  const [entry] = api.forTask({ path: "work.md", text: LINE });
+  const closes = [];
+  const open = (name, target) => api.open(target, {
+    path: "work.md", text: LINE, onClose: () => closes.push([name, plugin.agentCardModal === null]),
+  });
+
+  const first = open("first", entry);
+  assert.ok(first instanceof h.AgentCardModal);
+  assert.deepEqual([first.stem, first.sourcePath, first.lineText], ["sase-1yx.9", "work.md", LINE]);
+  assert.equal(first.model.task, "Fix images from Google Keep!");
+  assert.deepEqual(closes, []);
+  first.close();
+  first.close();
+  assert.deepEqual(closes, [["first", true]], "once, with the card already gone, though no note changed");
+
+  // Another card replaces the open one, which closes it.
+  const second = open("second", entry);
+  const third = open("third", entry);
+  assert.deepEqual(closes.map(([name]) => name), ["first", "second"]);
+  assert.equal(second.closed, true);
+  await third.historyRead;
+  assert.equal(third.history.state, "ok");
+  plugin.teardownAgentCard();
+  assert.deepEqual(closes.map(([name]) => name), ["first", "second", "third"]);
+
+  const missing = open("missing", { stem: "gone", pathPart: "agents/2026/gone" });
+  assert.equal(missing.model.pill.text, "⋯ no status", "a missing note still opens, as its chip's card does");
+  missing.close();
+  const throwing = api.open(entry, { path: "work.md", text: LINE, onClose() { throw new Error("x"); } });
+  assert.doesNotThrow(() => throwing.close());
+  api.open(entry).close();
+
+  for (const bad of [null, undefined, {}, { pathPart: "" }, { pathPart: 7 }]) assert.ok(open("bad", bad) === null);
+  plugin.openAgentCard = () => { throw new Error("x"); };
+  assert.ok(open("broken", entry) === null);
+  assert.deepEqual(closes.map(([name]) => name), ["first", "second", "third", "missing"]);
+});
+
 test("AC-card-11a: Accept coalesces key repeats and repaints only after metadata changes", async () => {
   noticeCalls.length = 0;
   const notePath = "agents/2026/sase-1yx.9.md";

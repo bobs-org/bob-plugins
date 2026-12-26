@@ -42698,6 +42698,156 @@ function agentTaskChangesSection(doc, row) {
   for (const note of row.notes) body.appendChild(agentCardEl(doc, "div", "bob-agent-card-changes-note", note));
   return section;
 }
+// ---- src/142t-task-agents.js ----
+// --- Task agents: every run one task line links (api.taskAgents v1) ---------
+// What a task's own surface says about its agents: each linked run as plain
+// text and facts, the one that needs Bryan first, and whether a new run may
+// start after it. The words, the tone, and the actions are the chip's and the
+// Agent Card's own, so all three always agree. Pure and synchronous.
+
+// The states sase-bob's ledger calls terminal: the run is over, so a new
+// request may start the next one.
+const TASK_AGENT_OVER_STATES = Object.freeze([
+  "review", "review_thin", "failed", "declined", "dropped", "accepted",
+]);
+// Attention order after the agent walk's three groups. The first two match
+// `taskLinkAgentMarkRank`.
+const TASK_AGENT_RANKS = Object.freeze({ held: 3, live: 4, settled: 5, superseded: 6 });
+const TASK_AGENT_REDO_WORD = "Changes requested";
+
+// Note text as one printable line. Nothing is cut: the reader decides.
+function taskAgentText(value) {
+  return agentChipTrim(
+    String(value || "").replace(/[\s\u0085]+/g, " ").replace(AGENT_WALK_UNPRINTABLE_RE, ""),
+    Infinity,
+  );
+}
+
+function taskAgentReadable(facts) {
+  return Boolean(facts && !facts.damaged && !facts.unindexed);
+}
+
+// A `next` pointer means a newer run took over.
+function taskAgentSuperseded(facts) {
+  return taskAgentReadable(facts) && Array.isArray(facts.next) && facts.next.length > 0;
+}
+
+// Redo leaves the old state on the note while it asks for another run. Dispatch
+// answers it only in the states redo is allowed from, so the key that a dropped
+// or accepted note keeps is spent.
+function taskAgentRedoPending(facts) {
+  return taskAgentReadable(facts) && Boolean(facts.changeRequest) && !taskAgentSuperseded(facts) &&
+    AGENT_CARD_ACTION_STATES["request-changes"].includes(facts.state);
+}
+
+// `{ text, done, total }`, or null without progress. The counts are null unless
+// the text ends in a usable `n/m`.
+function taskAgentProgress(facts) {
+  const text = taskAgentReadable(facts) ? taskAgentText(facts.progress) : "";
+  if (!text) return null;
+  const match = /(?:^|\s)(\d{1,6})\/(\d{1,6})$/.exec(text);
+  const done = match ? Number(match[1]) : null;
+  const total = match ? Number(match[2]) : null;
+  const counted = total !== null && total > 0 && done <= total;
+  return Object.freeze({ text, done: counted ? done : null, total: counted ? total : null });
+}
+
+function taskAgentRank(facts) {
+  if (taskAgentSuperseded(facts)) return TASK_AGENT_RANKS.superseded;
+  const waiting = agentWalkGroupIndex(facts);
+  if (waiting >= 0) return waiting;
+  if (!taskAgentReadable(facts)) return TASK_AGENT_RANKS.settled;
+  // A requested redo is the next run waiting to start.
+  if (taskAgentRedoPending(facts)) return TASK_AGENT_RANKS.live;
+  const rank = taskLinkAgentMarkRank(facts.state);
+  return rank === TASK_AGENT_RANKS.held || rank === TASK_AGENT_RANKS.live ? rank : TASK_AGENT_RANKS.settled;
+}
+
+// The chip of a returned run that Bryan sent back; its own chip still says
+// Review or Failed.
+function taskAgentRedoPill(facts) {
+  const machine = facts.machine || null;
+  return {
+    text: [AGENT_CHIP_STATES.queued.shape + " " + TASK_AGENT_REDO_WORD, machine && machine.name]
+      .filter(Boolean).join(" · "),
+    tone: AGENT_CHIP_STATES.queued.tone,
+    label: facts.agent + " · " + TASK_AGENT_REDO_WORD.toLowerCase() + ", waiting for the next run",
+    machine,
+    mark: null,
+  };
+}
+
+// One frozen entry. `note` is `{ file, facts }` as the Agent Card reads it.
+function taskAgentEntry(token, note, context) {
+  const { file, facts } = note;
+  const card = agentCardModel(facts, {
+    stem: token.stem,
+    lineText: context.lineText,
+    now: context.now,
+    hasNote: Boolean(file),
+    cardActionsEnabled: context.cardActionsEnabled,
+  });
+  const readable = taskAgentReadable(facts);
+  const known = readable && Object.prototype.hasOwnProperty.call(AGENT_CHIP_STATES, facts.state);
+  const superseded = taskAgentSuperseded(facts);
+  const redoPending = taskAgentRedoPending(facts);
+  const pill = redoPending ? taskAgentRedoPill(facts) : card.pill;
+  return Object.freeze({
+    stem: token.stem,
+    pathPart: token.pathPart,
+    name: agentWalkName(card.name, token.stem),
+    origin: readable ? taskAgentText(facts.origin) : "",
+    readable,
+    state: known ? facts.state : "",
+    text: taskAgentText(pill.text),
+    tone: pill.tone,
+    mark: pill.mark || null,
+    tooltip: taskAgentText(pill.label),
+    machine: pill.machine || null,
+    modeLabel: card.modeLabel,
+    size: card.size,
+    duration: agentCardDuration(facts, context.now),
+    status: taskAgentText(card.status),
+    progress: taskAgentProgress(facts),
+    superseded,
+    redoPending,
+    canRunAgain: known && TASK_AGENT_OVER_STATES.includes(facts.state) && !superseded && !redoPending,
+    actions: Object.freeze(card.actions
+      .filter((action) => action.enabled && action.id !== "close")
+      .map((action) => action.id)),
+    gateReady: card.gateReady && context.gateAnswers(),
+  });
+}
+
+// The runs one task line links, most urgent first; within a group the later
+// link wins, as on the agent walk. A note linked twice counts once, at its
+// later link. `context` is `{ folder, noteFor, now, cardActionsEnabled,
+// gateAnswers }`, where `noteFor(token)` answers `{ file, facts }`.
+function taskAgentsFromLine(lineText, context) {
+  const text = String(lineText || "");
+  const links = new Map();
+  for (const token of agentLinkTokens(text, context.folder)) {
+    const key = token.pathPart.toLowerCase();
+    links.delete(key);
+    links.set(key, token);
+  }
+  const options = { ...context, lineText: text };
+  const rows = Array.from(links.values()).map((token, index) => {
+    try {
+      const note = context.noteFor(token);
+      return { index, rank: taskAgentRank(note.facts), entry: taskAgentEntry(token, note, options) };
+    } catch (_error) {
+      // A run that cannot be read is still a run this task links.
+      return {
+        index,
+        rank: TASK_AGENT_RANKS.settled,
+        entry: taskAgentEntry(token, { file: null, facts: null }, options),
+      };
+    }
+  });
+  rows.sort((left, right) => left.rank - right.rank || right.index - left.index);
+  return Object.freeze(rows.map((row) => row.entry));
+}
 // ---- src/142q-gmail-task-wires.js ----
 // --- Gmail task wires: which mail notes a task row belongs to --------------
 // Owned by bob-cli `docs/mail-link-marks.md`. Pure: the caller injects the
@@ -56383,6 +56533,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.laneWalkMemo = null;
     this.todayWalkMemo = null;
     this.resetAgentWalk();
+    this.resetTaskAgents();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     this.statsAppendQueue = Promise.resolve();
@@ -56439,6 +56590,7 @@ class BobLedgerToolsPlugin extends Plugin {
       todayWalk: this.todayWalkApi(),
       agentWalk: this.agentWalkApi(),
       agentStops: this.agentStopsApi(),
+      taskAgents: this.taskAgentsApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),
@@ -57195,6 +57347,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.laneWalkMemo = null;
     this.todayWalkMemo = null;
     this.resetAgentWalk();
+    this.resetTaskAgents();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     if (
@@ -64844,7 +64997,9 @@ class BobLedgerToolsAgentWalkMixin {
       };
       listen(workspace, "obsidian-tasks-plugin:cache-update", () => this.agentWalkInvalidate());
       listen(metadataCache, "changed", (file) => {
-        if (this.agentWalkWatches(file)) this.agentWalkInvalidate();
+        if (!this.agentWalkWatches(file)) return;
+        this.agentWalkInvalidate();
+        this.taskAgentsNotify();
       });
       // `resolved` follows every save, so it matters only while a linked note
       // is still waiting for its metadata. The footer that asks for the queue
@@ -64854,12 +65009,15 @@ class BobLedgerToolsAgentWalkMixin {
         const queueWaits = this.agentWalkLast && this.agentWalkLast.indexing > 0;
         const laneWaits = this.reviewLaneMemo && this.reviewLaneMemo.unindexed;
         if (queueWaits || laneWaits) this.agentWalkInvalidate();
+        if (this.taskAgentsUnindexed) this.taskAgentsNotify();
       });
       for (const event of ["create", "delete", "rename"]) {
         listen(vault, event, (file, oldPath) => {
           const paths = [file && file.path, oldPath].filter((path) => typeof path === "string" && path);
           for (const path of paths) this.agentWalkFactsByPath.delete(path);
-          if (paths.some((path) => this.agentWalkWatches(path) || !path.includes("/"))) this.agentWalkInvalidate();
+          const watched = paths.some((path) => this.agentWalkWatches(path));
+          if (watched || paths.some((path) => !path.includes("/"))) this.agentWalkInvalidate();
+          if (watched) this.taskAgentsNotify();
         });
       }
       const unsubscribe = this.subscribeMinuteTick(AGENT_WALK_TICK_NAME, () => this.agentWalkMinuteTick());
@@ -241994,6 +242152,7 @@ class AgentCardModal extends AgentCardModalBase {
     this.lineText = String(options.lineText || "");
     this.canceled = options.canceled === true;
     this.cardActionsEnabled = Boolean(options.cardActionsEnabled);
+    this.onCloseCallback = options.onClose;
     this.history = null;
     this.cardEl = null;
     this.closed = false;
@@ -242356,6 +242515,10 @@ class AgentCardModal extends AgentCardModalBase {
     this.planReader = null;
     const plugin = this.agentCardPlugin;
     if (plugin && plugin.agentCardModal === this) plugin.agentCardModal = null;
+    // Last, and once, so the opener finds the card already gone.
+    const closed = this.onCloseCallback;
+    this.onCloseCallback = null;
+    try { if (typeof closed === "function") closed(); } catch (_error) {}
   }
 
   agentCardRemoveMetadataListener() {
@@ -242535,25 +242698,33 @@ class BobLedgerToolsAgentCardMixin {
     }
   }
 
+  // One agent link's note as the card reads it: `{ file, facts }`, from the
+  // metadata cache only. Without a file both are null.
+  agentCardNote(pathPart, sourcePath, machines) {
+    const metadataCache = this.app && this.app.metadataCache;
+    let file = null;
+    let facts = null;
+    if (pathPart && metadataCache && typeof metadataCache.getFirstLinkpathDest === "function") {
+      file = metadataCache.getFirstLinkpathDest(pathPart, sourcePath) || null;
+    }
+    if (file && typeof metadataCache.getFileCache === "function") {
+      const cache = metadataCache.getFileCache(file);
+      facts = cache
+        ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), machines) ||
+          Object.freeze({ damaged: true })
+        : Object.freeze({ unindexed: true });
+    }
+    return { file, facts };
+  }
+
   // Open the card for one agent link. Reads the metadata cache now and the
-  // note text once (History); writes nothing. Returns the modal.
+  // note text once (History); writes nothing. `request.onClose` runs once, when
+  // the card closes. Returns the modal.
   openAgentCard(request) {
     try {
       const pathPart = String(request && request.pathPart || "");
       const sourcePath = String(request && request.sourcePath || "");
-      const metadataCache = this.app && this.app.metadataCache;
-      let file = null;
-      let facts = null;
-      if (pathPart && metadataCache && typeof metadataCache.getFirstLinkpathDest === "function") {
-        file = metadataCache.getFirstLinkpathDest(pathPart, sourcePath) || null;
-      }
-      if (file && typeof metadataCache.getFileCache === "function") {
-        const cache = metadataCache.getFileCache(file);
-        facts = cache
-          ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), this.agentMachines()) ||
-            Object.freeze({ damaged: true })
-          : Object.freeze({ unindexed: true });
-      }
+      const { file, facts } = this.agentCardNote(pathPart, sourcePath, this.agentMachines());
       const now = typeof this.agentChipsNow === "function" ? this.agentChipsNow() : new Date();
       const cardActionsEnabled = typeof this.agentCardActionsEnabled === "function"
         ? this.agentCardActionsEnabled()
@@ -242579,6 +242750,7 @@ class BobLedgerToolsAgentCardMixin {
         lineText: request && request.lineText,
         canceled: request && request.canceled,
         cardActionsEnabled,
+        onClose: request && request.onClose,
       });
       this.agentCardModal = modal;
       modal.open();
@@ -244989,6 +245161,95 @@ class BobLedgerToolsAgentEditSyncMixin {
     if (!result.ok) console.debug(`${result.message} The regular sync sends the edited task.`, result.detail);
     state.running = false;
     if (this.agentEditSync === state) this.scheduleAgentEditSync();
+  }
+}
+// ---- src/271p-plugin-task-agents.js ----
+// --- Task agents: the runtime behind `api.taskAgents` v1 ---------------------
+// `BobLedgerToolsTaskAgentsMixin`, installed in `310-install-methods.js`. It
+// reads the metadata cache and shared config, writes nothing, and runs no
+// subprocess. The agent walk's listeners (`180b`) report note changes, since
+// both watch the same configured folder. The pure core is `142t`.
+
+class BobLedgerToolsTaskAgentsMixin {
+  resetTaskAgents() {
+    this.taskAgentsListeners = new Set();
+    this.taskAgentsUnindexed = false;
+  }
+
+  taskAgentsApi() {
+    return Object.freeze({
+      version: 1,
+      forTask: (task) => this.taskAgentsForTask(task),
+      open: (entry, options) => this.taskAgentsOpen(entry, options),
+      subscribe: (listener) => this.taskAgentsSubscribe(listener),
+    });
+  }
+
+  // Closed task lines are read too: the caller decides what to offer.
+  taskAgentsForTask(task) {
+    try {
+      const text = String(task && task.text || "");
+      if (!text.includes("[[")) return Object.freeze([]);
+      const sourcePath = String(task.path || "");
+      const machines = this.agentMachines();
+      return taskAgentsFromLine(text, {
+        folder: this.agentWalkFolder(),
+        now: this.agentChipsNow(),
+        cardActionsEnabled: this.agentCardActionsEnabled(),
+        gateAnswers: () => this.taskAgentsGateAnswers(),
+        noteFor: (token) => {
+          const note = this.agentCardNote(token.pathPart, sourcePath, machines);
+          if (note.facts && note.facts.unindexed) this.taskAgentsUnindexed = true;
+          return note;
+        },
+      });
+    } catch (_error) {
+      return Object.freeze([]);
+    }
+  }
+
+  // Whether the Agent Card offers a gate's answers on this device, by the same
+  // rule as its gateway section (`271m`).
+  taskAgentsGateAnswers() {
+    return !agentGatewayIsMobile() && this.agentGatewayConfig().answers === true;
+  }
+
+  // Opens the Agent Card over whatever is on screen. Returns the modal, or null
+  // when nothing opened.
+  taskAgentsOpen(entry, options) {
+    try {
+      if (!entry || typeof entry.pathPart !== "string" || !entry.pathPart) return null;
+      const { path, text, onClose } = options || {};
+      return this.openAgentCard({
+        pathPart: entry.pathPart,
+        stem: entry.stem,
+        sourcePath: path,
+        lineText: text,
+        onClose,
+      });
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  taskAgentsSubscribe(listener) {
+    if (typeof listener !== "function") return () => {};
+    const subscription = { listener };
+    this.taskAgentsListeners.add(subscription);
+    return () => { this.taskAgentsListeners.delete(subscription); };
+  }
+
+  taskAgentsNotify() {
+    this.taskAgentsUnindexed = false;
+    for (const subscription of Array.from(this.taskAgentsListeners)) {
+      // An earlier listener may have unsubscribed this one.
+      if (!this.taskAgentsListeners.has(subscription)) continue;
+      try {
+        subscription.listener();
+      } catch (_error) {
+        // One bad listener never silences the others.
+      }
+    }
   }
 }
 // ---- src/271g-plugin-keep-moving-marks.js ----
@@ -312189,6 +312450,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAgentChipsReadingMixin,
   BobLedgerToolsAgentCardMixin,
   BobLedgerToolsAgentEditSyncMixin,
+  BobLedgerToolsTaskAgentsMixin,
   BobLedgerToolsAgentGatewayMixin,
   BobLedgerToolsAgentPlanLoadMixin,
   BobLedgerToolsKeepMovingMarksMixin,
@@ -316740,6 +317002,9 @@ try {
       AgentCardModal,
       AgentCardFeedbackModal,
       BobLedgerToolsAgentCardMixin,
+      BobLedgerToolsTaskAgentsMixin,
+      taskAgentProgress,
+      taskAgentsFromLine,
     });
   }
 } catch (error) {

@@ -234,6 +234,7 @@ class AgentCardModal extends AgentCardModalBase {
     this.lineText = String(options.lineText || "");
     this.canceled = options.canceled === true;
     this.cardActionsEnabled = Boolean(options.cardActionsEnabled);
+    this.onCloseCallback = options.onClose;
     this.history = null;
     this.cardEl = null;
     this.closed = false;
@@ -596,6 +597,10 @@ class AgentCardModal extends AgentCardModalBase {
     this.planReader = null;
     const plugin = this.agentCardPlugin;
     if (plugin && plugin.agentCardModal === this) plugin.agentCardModal = null;
+    // Last, and once, so the opener finds the card already gone.
+    const closed = this.onCloseCallback;
+    this.onCloseCallback = null;
+    try { if (typeof closed === "function") closed(); } catch (_error) {}
   }
 
   agentCardRemoveMetadataListener() {
@@ -775,25 +780,33 @@ class BobLedgerToolsAgentCardMixin {
     }
   }
 
+  // One agent link's note as the card reads it: `{ file, facts }`, from the
+  // metadata cache only. Without a file both are null.
+  agentCardNote(pathPart, sourcePath, machines) {
+    const metadataCache = this.app && this.app.metadataCache;
+    let file = null;
+    let facts = null;
+    if (pathPart && metadataCache && typeof metadataCache.getFirstLinkpathDest === "function") {
+      file = metadataCache.getFirstLinkpathDest(pathPart, sourcePath) || null;
+    }
+    if (file && typeof metadataCache.getFileCache === "function") {
+      const cache = metadataCache.getFileCache(file);
+      facts = cache
+        ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), machines) ||
+          Object.freeze({ damaged: true })
+        : Object.freeze({ unindexed: true });
+    }
+    return { file, facts };
+  }
+
   // Open the card for one agent link. Reads the metadata cache now and the
-  // note text once (History); writes nothing. Returns the modal.
+  // note text once (History); writes nothing. `request.onClose` runs once, when
+  // the card closes. Returns the modal.
   openAgentCard(request) {
     try {
       const pathPart = String(request && request.pathPart || "");
       const sourcePath = String(request && request.sourcePath || "");
-      const metadataCache = this.app && this.app.metadataCache;
-      let file = null;
-      let facts = null;
-      if (pathPart && metadataCache && typeof metadataCache.getFirstLinkpathDest === "function") {
-        file = metadataCache.getFirstLinkpathDest(pathPart, sourcePath) || null;
-      }
-      if (file && typeof metadataCache.getFileCache === "function") {
-        const cache = metadataCache.getFileCache(file);
-        facts = cache
-          ? agentFactsWithMachine(agentCardFactsFromFrontmatter(cache.frontmatter), this.agentMachines()) ||
-            Object.freeze({ damaged: true })
-          : Object.freeze({ unindexed: true });
-      }
+      const { file, facts } = this.agentCardNote(pathPart, sourcePath, this.agentMachines());
       const now = typeof this.agentChipsNow === "function" ? this.agentChipsNow() : new Date();
       const cardActionsEnabled = typeof this.agentCardActionsEnabled === "function"
         ? this.agentCardActionsEnabled()
@@ -819,6 +832,7 @@ class BobLedgerToolsAgentCardMixin {
         lineText: request && request.lineText,
         canceled: request && request.canceled,
         cardActionsEnabled,
+        onClose: request && request.onClose,
       });
       this.agentCardModal = modal;
       modal.open();

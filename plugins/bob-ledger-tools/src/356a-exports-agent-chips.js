@@ -115,6 +115,9 @@ try {
       AgentCardModal,
       AgentCardFeedbackModal,
       BobLedgerToolsAgentCardMixin,
+      BobLedgerToolsTaskAgentsMixin,
+      taskAgentProgress,
+      taskAgentsFromLine,
     });
   }
 } catch (error) {

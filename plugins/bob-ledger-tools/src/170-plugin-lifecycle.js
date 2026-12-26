@@ -261,6 +261,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.laneWalkMemo = null;
     this.todayWalkMemo = null;
     this.resetAgentWalk();
+    this.resetTaskAgents();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     this.statsAppendQueue = Promise.resolve();
@@ -317,6 +318,7 @@ class BobLedgerToolsPlugin extends Plugin {
       todayWalk: this.todayWalkApi(),
       agentWalk: this.agentWalkApi(),
       agentStops: this.agentStopsApi(),
+      taskAgents: this.taskAgentsApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),

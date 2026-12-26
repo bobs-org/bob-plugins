@@ -27,7 +27,9 @@ class BobLedgerToolsAgentWalkMixin {
       };
       listen(workspace, "obsidian-tasks-plugin:cache-update", () => this.agentWalkInvalidate());
       listen(metadataCache, "changed", (file) => {
-        if (this.agentWalkWatches(file)) this.agentWalkInvalidate();
+        if (!this.agentWalkWatches(file)) return;
+        this.agentWalkInvalidate();
+        this.taskAgentsNotify();
       });
       // `resolved` follows every save, so it matters only while a linked note
       // is still waiting for its metadata. The footer that asks for the queue
@@ -37,12 +39,15 @@ class BobLedgerToolsAgentWalkMixin {
         const queueWaits = this.agentWalkLast && this.agentWalkLast.indexing > 0;
         const laneWaits = this.reviewLaneMemo && this.reviewLaneMemo.unindexed;
         if (queueWaits || laneWaits) this.agentWalkInvalidate();
+        if (this.taskAgentsUnindexed) this.taskAgentsNotify();
       });
       for (const event of ["create", "delete", "rename"]) {
         listen(vault, event, (file, oldPath) => {
           const paths = [file && file.path, oldPath].filter((path) => typeof path === "string" && path);
           for (const path of paths) this.agentWalkFactsByPath.delete(path);
-          if (paths.some((path) => this.agentWalkWatches(path) || !path.includes("/"))) this.agentWalkInvalidate();
+          const watched = paths.some((path) => this.agentWalkWatches(path));
+          if (watched || paths.some((path) => !path.includes("/"))) this.agentWalkInvalidate();
+          if (watched) this.taskAgentsNotify();
         });
       }
       const unsubscribe = this.subscribeMinuteTick(AGENT_WALK_TICK_NAME, () => this.agentWalkMinuteTick());

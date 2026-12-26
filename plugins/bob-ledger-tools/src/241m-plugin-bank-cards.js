@@ -115,6 +115,7 @@ class BobLedgerToolsBankCardsMixin {
       monthState: null,
       monthPaths: [],
       monthSignature: "",
+      noteFacts: "",
       paintGeneration: 0,
       unloaded: false,
     };
@@ -220,20 +221,39 @@ class BobLedgerToolsBankCardsMixin {
     }
   }
 
+  async bankCardHeadingDates(path) {
+    const source = await this.bankCardReadSource(path);
+    return new Set(source === null ? [] : bankScanSource(path, source).days.map((day) => day.date));
+  }
+
+  // The painted facts that come from notes instead of a report.
+  bankCardNoteFacts(view, headingDates) {
+    return JSON.stringify([
+      this.bankCardRootHue(view.sourcePath),
+      this.bankCardHasHub(),
+      view.kind === "month" ? this.bankCardMonthPaths().map((entry) => entry.path) : view.monthSignature,
+      [...headingDates],
+    ]);
+  }
+
+  // A write to a bank note repaints only the cards whose note facts changed.
+  // The report has its own news.
+  bankCardsRefreshNoteFacts() {
+    return Promise.all([...this.bankCardViewsStore()].map(async (view) => {
+      this.bankCardSyncQueueMonths(view);
+      const headingDates = view.kind === "month" ? await this.bankCardHeadingDates(view.sourcePath) : new Set();
+      if (view.unloaded || view.paintGeneration === 0) return;
+      if (view.noteFacts !== this.bankCardNoteFacts(view, headingDates)) await this.bankCardPaint(view);
+    }));
+  }
+
   async bankCardPaint(view) {
     if (!view || view.unloaded) return;
     const generation = (view.paintGeneration || 0) + 1;
     view.paintGeneration = generation;
-    let source = null;
-    let headingDates = new Set();
-    if (view.kind === "month") {
-      source = await this.bankCardReadSource(view.sourcePath);
-      if (source !== null) {
-        const scan = bankScanSource(view.sourcePath, source);
-        headingDates = new Set(scan.days.map((day) => day.date));
-      }
-    }
+    const headingDates = view.kind === "month" ? await this.bankCardHeadingDates(view.sourcePath) : new Set();
     if (view.unloaded || view.paintGeneration !== generation) return;
+    view.noteFacts = this.bankCardNoteFacts(view, headingDates);
     bankCardClear(view.el);
     const root = bankCardAppend(view.el, "section", {
       class: `bob-bank-card bob-bank-card-${view.kind}`,
@@ -358,8 +378,9 @@ class BobLedgerToolsBankCardsMixin {
   }
 
   bankCardPaintRefreshState(root, result, view, options) {
-    if (result && result.stale) {
-      bankCardAppend(root, "div", { class: "bob-bank-card-status", role: "status" }, "Updating · last good values shown");
+    if (result && result.outdated) {
+      bankCardAppend(root, "div", { class: "bob-bank-card-status", role: "status" },
+        `${result.checking ? "Updating" : "Refresh failed"} · last good values shown`);
     }
     if (options && options.command === "list") {
       const problems = this.bankCardConfigProblems(result);
@@ -660,7 +681,7 @@ class BobLedgerToolsBankCardsMixin {
     for (const entry of model.recentMonths) {
       const out = entry.outCents === null
         ? entry.error ? "Out unavailable" : "Out loading"
-        : `Out ${bankCardDisplayCents(entry.outCents) || "—"}${entry.stale ? " · updating" : ""}`;
+        : `Out ${bankCardDisplayCents(entry.outCents) || "—"}${entry.outdated ? " · out of date" : ""}`;
       const link = this.bankCardOpenNoteLink(months, `${entry.month} · ${out}`, entry.path, view.sourcePath);
       if (link && entry.error) link.setAttribute("title", bankErrorModel(entry.error).hint);
     }

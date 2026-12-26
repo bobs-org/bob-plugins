@@ -939,6 +939,26 @@ test("setup registers surfaces on desktop and skips the fetch on mobile", () => 
   mobile.teardownBankSetup();
 });
 
+test("the Setup header stays plain during a recheck and says when a refresh failed", () => {
+  const plugin = makeSetupPlugin(null, {});
+  plugin.setupBankSetup();
+  const report = decodedReport();
+  const fetchedAt = new Date(2026, 10, 14, 15, 41).getTime();
+  const status = (entry) => {
+    const state = { results: { [plugin.bankSetupConfigKey()]: { report, fetchedAt, error: null, ...entry } } };
+    plugin.bankSetupLastState = state;
+    plugin.bankSetupNoteReport(state);
+    const { preview, el } = hubSurface();
+    plugin.paintBankSetupReading(el, "bank.md");
+    return preview.querySelector(".bob-bank-setup-status")?.textContent || "";
+  };
+  assert.equal(status({ stale: true, refreshing: true, outdated: false, checking: false }), "");
+  const error = { code: "timeout", message: "timed out" };
+  assert.match(status({ stale: true, outdated: true, checking: false, error }), /^Refresh failed · last good values from 3:41 PM/);
+  assert.match(status({ stale: true, outdated: true, checking: true, error }), /^Updating · last good values from 3:41 PM/);
+  plugin.teardownBankSetup();
+});
+
 test("hub mounts once per surface, survives repaint, and leaves other notes alone", () => {
   const plugin = makeSetupPlugin(null, {});
   plugin.setupBankSetup();

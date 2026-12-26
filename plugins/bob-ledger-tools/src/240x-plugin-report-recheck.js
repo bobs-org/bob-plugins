@@ -1,7 +1,8 @@
 // One set of rules for when the shared vault reports (areas, projects,
 // notebooks, albums) are read again and when their views are told. Each
 // service keeps its own command, decoder, and state; these helpers decide the
-// timing and the notifications for all of them.
+// timing and the notifications for all of them. The bank service (241j) reads
+// several commands, so it only borrows the plan, the age test, and the lanes.
 //
 // - Note switch: read again only when a write made the report out of date,
 //   the last try failed, or the report is too old.
@@ -117,7 +118,11 @@ function reportRecheckNow(plugin, service) {
 function reportRecheckTooOld(plugin, service) {
   const checkedAt = plugin[service.checkedAt];
   if (!plugin[service.report] || !Number.isFinite(checkedAt)) return false;
-  const age = reportRecheckNow(plugin, service) - checkedAt;
+  return reportAgeTooOld(checkedAt, reportRecheckNow(plugin, service));
+}
+
+function reportAgeTooOld(checkedAt, now) {
+  const age = now - checkedAt;
   return age > REPORT_MAX_AGE_MS || age < 0;
 }
 
@@ -205,51 +210,56 @@ function reportRecheckArm(plugin, service, plan, now) {
   );
 }
 
+// What to wait for next, or null when the read that already waits is enough.
 // `cause` is "write", "switch", "focus", or "prompt" (Bob changed the note
 // itself and waits for the result).
-function reportRecheckSchedule(plugin, service, cause) {
-  if (!reportRecheckHasReaders(plugin, service)) return;
-  const now = reportRecheckNow(plugin, service);
-  const waiting = plugin[service.timer] !== null && plugin[service.timer] !== undefined;
-  const plan = waiting ? plugin[service.plan] : null;
+function reportRecheckNextPlan(plan, cause, now, promptDelayMs = REPORT_PROMPT_DELAY_MS) {
+  const soon = now + promptDelayMs;
   if (cause === "switch") {
-    // A read that is running or waiting already covers this switch.
-    if (waiting || plugin[service.laneFetch] || plugin[service.flight]) return;
-    const force = reportRecheckTooOld(plugin, service);
-    const current = plugin[service.report] && !plugin[service.stale] && !plugin[service.error] &&
-      (plugin[service.reportGeneration] || 0) >= (plugin[service.generation] || 0);
-    if (current && !force) return;
-    reportRecheckArm(plugin, service, { prompt: false, force, dueAt: now + REPORT_PROMPT_DELAY_MS, firstWriteAt: null }, now);
-    return;
+    return plan ? null : { prompt: false, force: false, dueAt: soon, firstWriteAt: null };
   }
   if (cause === "write") {
     // A write never moves a read that somebody waits for.
-    if (plan?.prompt) return;
+    if (plan?.prompt) return null;
     const firstWriteAt = plan?.firstWriteAt ?? now;
-    reportRecheckArm(plugin, service, {
+    return {
       prompt: false,
       force: plan?.force === true,
       dueAt: Math.min(now + REPORT_WRITE_QUIET_MS, firstWriteAt + REPORT_WRITE_MAX_WAIT_MS),
       firstWriteAt,
-    }, now);
-    return;
+    };
   }
-  const soon = now + REPORT_PROMPT_DELAY_MS;
   if (cause === "focus") {
-    reportRecheckArm(plugin, service, {
+    return {
       prompt: plan?.prompt === true,
       force: true,
       dueAt: plan ? Math.min(plan.dueAt, soon) : soon,
       firstWriteAt: plan?.firstWriteAt ?? null,
-    }, now);
-    return;
+    };
   }
-  reportRecheckArm(plugin, service, {
+  return {
     prompt: true,
     force: plan?.force === true,
     dueAt: plan && !plan.prompt ? Math.min(plan.dueAt, soon) : soon,
     firstWriteAt: null,
-  }, now);
+  };
+}
+
+function reportRecheckSchedule(plugin, service, cause) {
+  if (!reportRecheckHasReaders(plugin, service)) return;
+  const now = reportRecheckNow(plugin, service);
+  const waiting = plugin[service.timer] !== null && plugin[service.timer] !== undefined;
+  let force = false;
+  if (cause === "switch") {
+    // A read that is running or waiting already covers this switch.
+    if (waiting || plugin[service.laneFetch] || plugin[service.flight]) return;
+    force = reportRecheckTooOld(plugin, service);
+    const current = plugin[service.report] && !plugin[service.stale] && !plugin[service.error] &&
+      (plugin[service.reportGeneration] || 0) >= (plugin[service.generation] || 0);
+    if (current && !force) return;
+  }
+  const plan = reportRecheckNextPlan(waiting ? plugin[service.plan] : null, cause, now);
+  if (plan) reportRecheckArm(plugin, service, { ...plan, force: plan.force || force }, now);
 }
 
 function reportRecheckFire(plugin, service) {

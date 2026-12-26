@@ -163,7 +163,7 @@ class BobLedgerToolsBankBadgeHostsMixin {
       day: record.kind === "day" ? record.id : undefined,
       periodId: record.id,
       today: record.state && record.state.today || bankLocalDate(),
-      stale: result.stale === true,
+      stale: result.outdated === true,
       refreshFailed: Boolean(result.error),
     });
     bankBadgePaint(record.host, model, {

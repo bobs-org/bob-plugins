@@ -1,6 +1,12 @@
-// Shared bank data service: cached `bob bank list|report` reads, filtered
-// invalidation, subscribe/teardown. Bob owns every total; this fragment
-// only moves JSON. A late response never overwrites a newer generation.
+// Shared bank data service: cached `bob bank list|report|config|subscriptions`
+// reads, filtered invalidation, subscribe/teardown. Bob owns every total; this
+// fragment only moves JSON. A late response never overwrites a newer
+// generation.
+//
+// Each mount shows one or more commands. A command is read again, and its
+// mounts are told, by the shared recheck rules in 240x.
+
+const BANK_RECHECK_CLOCK = Object.freeze({ timerApi: "bankTimerApi" });
 
 class BobLedgerToolsBankDataMixin {
   bankTimerApi() {
@@ -80,7 +86,7 @@ class BobLedgerToolsBankDataMixin {
     return entry;
   }
 
-  bankCacheSet(key, report, generation) {
+  bankCacheSet(key, report, generation, read = {}) {
     const store = this.bankCacheStore();
     const existing = store.get(key);
     if (existing && Number(existing.generation) > Number(generation)) {
@@ -89,16 +95,50 @@ class BobLedgerToolsBankDataMixin {
     if (store.has(key)) {
       store.delete(key);
     }
-    const entry = { report, fetchedAt: Date.now(), generation: Number(generation) || 0 };
+    const raw = typeof read.raw === "string" ? read.raw : null;
+    const entry = {
+      // Identical output keeps the report object, so nothing repaints.
+      report: reportOutputUnchanged(existing?.report, existing?.raw, raw) ? existing.report : report,
+      raw,
+      fetchedAt: Date.now(),
+      checkedAt: Number.isFinite(read.startedAt) ? read.startedAt : this.bankNow(),
+      generation: Number(generation) || 0,
+    };
     store.set(key, entry);
-    while (store.size > BANK_CACHE_SIZE) {
-      const oldest = store.keys().next();
-      if (oldest.done) {
-        break;
+    if (store.size > BANK_CACHE_SIZE) {
+      // A report that a view shows stays, or the view would go blank.
+      const shown = this.bankMountedEntries();
+      for (const oldest of [...store.keys()]) {
+        if (store.size <= BANK_CACHE_SIZE) break;
+        if (oldest !== key && !shown.has(oldest)) store.delete(oldest);
       }
-      store.delete(oldest.value);
     }
     return entry;
+  }
+
+  bankNow() {
+    return reportRecheckNow(this, BANK_RECHECK_CLOCK);
+  }
+
+  // Each command some view shows, once, by cache key.
+  bankMountedEntries() {
+    const entries = new Map();
+    for (const mount of this.bankMountsStore()) {
+      if (!mount || mount.unloaded === true) continue;
+      for (const entry of mount.keys || []) entries.set(entry.key, entry);
+    }
+    return entries;
+  }
+
+  // Behind a write, failed, too old, or never read, unless a read that started
+  // after the last write is already running.
+  bankKeyNeedsRead(key) {
+    const generation = this.bankVaultGeneration || 0;
+    const flight = this.bankFlightsStore().get(key);
+    if (flight && flight.generation >= generation) return false;
+    const cached = this.bankCacheStore().get(key);
+    if (!cached || this.bankFetchErrorsStore().has(key)) return true;
+    return (cached.generation || 0) < generation || reportAgeTooOld(cached.checkedAt, this.bankNow());
   }
 
   bankLastGoodReport(key) {
@@ -130,7 +170,12 @@ class BobLedgerToolsBankDataMixin {
         : command === "subscriptions"
           ? bankDecodeSubscriptions
           : bankDecodeList;
-    return bobSpawnJson(args, decoder, {
+    // The raw text lets the cache keep the report object for equal output.
+    const decode = (stdout, ...rest) => {
+      const decoded = decoder(stdout, ...rest);
+      return decoded && decoded.ok ? { ...decoded, raw: String(stdout) } : decoded;
+    };
+    return bobSpawnJson(args, decode, {
       ...options,
       commandLabel: command === "report"
         ? "bob bank report"
@@ -200,6 +245,8 @@ class BobLedgerToolsBankDataMixin {
     return fetches;
   }
 
+  // `passive`: nobody asked for this read. `quiet`: the caller already shows an
+  // answer. News from either may wait for a burst of writes or a walk landing.
   apiBankFetch(options = {}) {
     const opts = bankJsonObject(options) ? options : {};
     const force = opts.force === true;
@@ -216,6 +263,7 @@ class BobLedgerToolsBankDataMixin {
     const cached = this.bankCacheGet(key);
     const flight = this.bankFlightsStore().get(key);
     if (flight) {
+      if (opts.passive !== true && opts.quiet !== true) flight.urgent = true;
       if (!force && generation <= flight.generation && cached) {
         return Promise.resolve({
           report: cached.report,
@@ -231,7 +279,7 @@ class BobLedgerToolsBankDataMixin {
       return this.bankQueueFetch(key, args, opts, generation, true);
     }
     if (cached && !force && generation <= (cached.generation || 0)) {
-      this.bankStartFetch(args, key, { ...opts, force: true }, generation);
+      this.bankStartFetch(args, key, { ...opts, force: true, quiet: true }, generation);
       return Promise.resolve({
         report: cached.report,
         stale: true,
@@ -254,12 +302,14 @@ class BobLedgerToolsBankDataMixin {
       ? new Promise((done) => { resolve = done; })
       : null;
     let pending = pendingStore.get(key);
+    const urgent = opts.passive !== true && opts.quiet !== true;
     if (!pending) {
-      pending = { key, args, opts: { ...opts, force: true }, generation, waiters: [] };
+      pending = { key, args, opts: { ...opts, force: true }, generation, urgent, waiters: [] };
       pendingStore.set(key, pending);
     } else {
       pending.opts = { ...pending.opts, ...opts, force: true };
       pending.generation = Math.max(pending.generation, generation);
+      pending.urgent = pending.urgent || urgent;
       pending.args = args;
     }
     this.bankLatestStore().set(key, Math.max(this.bankLatestStore().get(key) || 0, generation));
@@ -276,7 +326,12 @@ class BobLedgerToolsBankDataMixin {
       Number.isInteger(requiredGeneration) ? requiredGeneration : 0,
     );
     this.bankLatestStore().set(key, Math.max(this.bankLatestStore().get(key) || 0, generation));
-    const flight = { key, args, opts: { ...opts }, generation, epoch, promise: null };
+    const flight = {
+      key, args, opts: { ...opts }, generation, epoch,
+      urgent: opts.passive !== true && opts.quiet !== true,
+      startedAt: this.bankNow(),
+      promise: null,
+    };
     const run = async () => {
       if (this.bankDataActive === false || this.bankDataEpoch !== epoch) {
         return this.bankUnloadedResult(key);
@@ -289,10 +344,13 @@ class BobLedgerToolsBankDataMixin {
         const latest = this.bankLatestStore().get(key) || 0;
         const superseded = generation < latest;
         if (result && result.ok) {
-          this.bankCacheSet(key, result.report, generation);
+          const entry = this.bankCacheSet(key, result.report, generation, {
+            raw: result.raw,
+            startedAt: flight.startedAt,
+          });
           this.bankFetchErrorsStore().delete(key);
           return {
-            report: result.report,
+            report: reportOutputUnchanged(entry.report, entry.raw, result.raw) ? entry.report : result.report,
             stale: superseded,
             error: null,
             key,
@@ -330,19 +388,31 @@ class BobLedgerToolsBankDataMixin {
     flight.promise = Promise.resolve()
       .then(run)
       .then((outcome) => {
-        if (this.bankDataActive !== false && this.bankDataEpoch === epoch) {
-          this.bankDeliverFetchResult(flight, outcome);
-        }
-        return outcome;
-      })
-      .finally(() => {
         if (this.bankFlightsStore().get(key) === flight) {
           this.bankFlightsStore().delete(key);
           this.bankStartNextFetch(key, epoch);
+          this.bankFollowUp(flight);
+          this.bankNotify({ bypass: flight.urgent });
         }
+        return outcome;
       });
     this.bankFlightsStore().set(key, flight);
+    this.bankNotify({ bypass: flight.urgent });
     return flight;
+  }
+
+  // A write that landed during a read needs one more read after it. A timer
+  // that is still waiting will do that itself.
+  bankFollowUp(flight) {
+    if (
+      this.bankDataActive === false ||
+      flight.generation >= (this.bankVaultGeneration || 0) ||
+      this.bankRevalidateWaiting() ||
+      this.bankFlightsStore().has(flight.key)
+    ) {
+      return;
+    }
+    this.bankRecheckInLane([flight.key]);
   }
 
   bankStartNextFetch(key, epoch = this.bankDataEpoch || 0) {
@@ -354,41 +424,72 @@ class BobLedgerToolsBankDataMixin {
       return;
     }
     this.bankPendingStore().delete(key);
-    const next = this.bankStartFetch(pending.args, key, pending.opts, pending.generation);
+    const next = this.bankStartFetch(pending.args, key, {
+      ...pending.opts,
+      passive: false,
+      quiet: !pending.urgent,
+    }, pending.generation);
     for (const waiter of pending.waiters) {
       next.promise.then(waiter, () => waiter(this.bankUnloadedResult(key)));
     }
   }
 
-  bankDeliverFetchResult(flight, result) {
-    if (!flight || !result || this.bankDataActive === false) {
+  bankTellMount(mount) {
+    if (!mount || mount.unloaded === true) {
       return;
     }
-    for (const mount of this.bankMountsStore()) {
-      if (!mount || mount.unloaded === true) {
-        continue;
-      }
-      const keys = (mount.keys || []).map((entry) => entry.key);
-      if (!keys.includes(flight.key)) {
-        continue;
-      }
-      try {
-        mount.subscriber(this.bankMountState(mount));
-      } catch (error) {
-        // A mounted renderer cannot break shared bank refresh.
-      }
+    const state = this.bankMountState(mount);
+    mount.seen = this.bankMountDisplayKey(state);
+    try {
+      mount.subscriber(state);
+    } catch (error) {
+      // A mounted renderer cannot break shared bank refresh.
     }
   }
 
+  // What a mount may show: the day, and each command's report, failure, and
+  // display flags.
+  bankMountDisplayKey(state) {
+    return [
+      state.today,
+      ...Object.values(state.results).flatMap((result) => [
+        result.report, result.error, result.outdated, result.checking,
+      ]),
+    ];
+  }
+
+  bankMountBehind(mount) {
+    return Boolean(mount) && mount.unloaded !== true &&
+      !reportDisplayKeyEquals(mount.seen, this.bankMountDisplayKey(this.bankMountState(mount)));
+  }
+
+  // Tells only the mounts whose view shows something else now.
+  bankNotify(options = {}) {
+    if (this.bankDataActive === false || ![...this.bankMountsStore()].some((mount) => this.bankMountBehind(mount))) {
+      return;
+    }
+    reportRecheckRunLane(this, "bank-report-notify", () => {
+      if (this.bankDataActive === false) return;
+      for (const mount of [...this.bankMountsStore()]) {
+        if (this.bankMountBehind(mount)) this.bankTellMount(mount);
+      }
+    }, options.bypass === true);
+  }
+
+  // `stale` and `refreshing` stay exact for code that writes from a report.
+  // Views paint from `outdated` and `checking`.
   bankMountState(mount) {
     const results = {};
     let stale = false;
+    let outdated = false;
+    let checking = false;
     let error = null;
     for (const entry of mount.keys || []) {
       const cached = this.bankCacheGet(entry.key);
       const flight = this.bankFlightsStore().get(entry.key);
-      results[entry.key] = {
+      results[entry.key] = reportDisplayState({
         report: cached ? cached.report : null,
+        fetchedAt: cached ? cached.fetchedAt : null,
         stale: Boolean(
           cached && (
             (cached.generation || 0) < (this.bankVaultGeneration || 0) ||
@@ -398,14 +499,16 @@ class BobLedgerToolsBankDataMixin {
         error: this.bankFetchErrorsStore().get(entry.key) || null,
         refreshing: Boolean(flight),
         args: entry.args,
-      };
-      if (results[entry.key].stale) {
-        stale = true;
-      }
+      });
+      stale = stale || results[entry.key].stale;
+      outdated = outdated || results[entry.key].outdated;
+      checking = checking || results[entry.key].checking;
     }
     return {
       results,
       stale,
+      outdated,
+      checking,
       error,
       generation: this.bankVaultGeneration || 0,
       today: this.bankLocalDay || bankLocalDate(),
@@ -421,33 +524,38 @@ class BobLedgerToolsBankDataMixin {
       const args = bankBuildArgs(options);
       return { options, args, key: bankCacheKey(args) };
     });
-    const mount = { spec, subscriber, keys, unloaded: false };
-    this.bankMountsStore().add(mount);
-    try {
-      subscriber(this.bankMountState(mount));
-    } catch (error) {
-      // A subscriber may mount before its renderer is ready.
-    }
+    const mount = { spec, subscriber, keys, seen: null, unloaded: false };
+    // An opening view shows the last good report and asks at once, but only for
+    // what needs a read. It asks first, so its first paint knows that it loads.
     for (const entry of keys) {
-      void this.apiBankFetch(entry.options);
+      if (this.bankKeyNeedsRead(entry.key)) {
+        void this.apiBankFetch({ ...entry.options, quiet: this.bankCacheStore().has(entry.key) });
+      }
     }
+    this.bankMountsStore().add(mount);
+    this.bankTellMount(mount);
     return () => {
       mount.unloaded = true;
       this.bankMountsStore().delete(mount);
     };
   }
 
-  apiBankInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark every report out of date and wait
+  // for the writes to go quiet. A direct call follows Bob's own bank action, so
+  // every view hears at once.
+  apiBankInvalidate(reason = "manual", options = {}) {
     if (this.bankDataActive === false) {
       return;
     }
     this.bankVaultGeneration = (this.bankVaultGeneration || 0) + 1;
     this.bankInvalidationReason = String(reason || "vault");
-    for (const mount of this.bankMountsStore()) {
-      if (!mount || mount.unloaded === true) continue;
-      try { mount.subscriber(this.bankMountState(mount)); } catch (error) {}
+    if (options?.passive === true) {
+      this.bankNotify();
+      this.bankScheduleRevalidate("write");
+      return;
     }
-    this.bankScheduleRevalidate(reason);
+    for (const mount of [...this.bankMountsStore()]) this.bankTellMount(mount);
+    this.bankScheduleRevalidate("prompt");
   }
 
   apiBankMonthPaths() {
@@ -475,43 +583,79 @@ class BobLedgerToolsBankDataMixin {
     });
   }
 
-  bankScheduleRevalidate(reason = "vault") {
-    void reason;
+  bankRevalidateWaiting() {
+    return this.bankRevalidateTimer !== null && this.bankRevalidateTimer !== undefined;
+  }
+
+  bankCancelRevalidate() {
+    this.bankClearTimeout(this.bankRevalidateTimer);
+    this.bankRevalidateTimer = null;
+    this.bankRevalidatePlan = null;
+  }
+
+  // `cause` is "write", "switch", "focus", or "prompt", as in 240x.
+  bankScheduleRevalidate(cause = "prompt") {
     if (this.bankDataActive === false || this.bankMountsStore().size === 0) {
       return;
     }
+    if (cause === "switch" && ![...this.bankMountedEntries().keys()].some((key) => this.bankKeyNeedsRead(key))) {
+      return;
+    }
+    const now = this.bankNow();
+    const plan = reportRecheckNextPlan(
+      this.bankRevalidateWaiting() ? this.bankRevalidatePlan : null,
+      cause,
+      now,
+      BANK_REVALIDATE_DEBOUNCE_MS,
+    );
+    if (!plan) {
+      return;
+    }
     this.bankClearTimeout(this.bankRevalidateTimer);
+    this.bankRevalidatePlan = plan;
     this.bankRevalidateTimer = this.bankSetTimeout(() => {
-      this.bankRevalidateTimer = null;
-      this.bankRevalidateMounts();
-    }, BANK_REVALIDATE_DEBOUNCE_MS);
+      this.bankCancelRevalidate();
+      if (plan.prompt) this.bankRevalidateMounts({ force: plan.force });
+      else this.bankRecheckInLane([...this.bankMountedEntries().keys()], plan.force);
+    }, Math.max(0, plan.dueAt - now));
   }
 
+  bankReadEntry(entry, options = {}) {
+    void this.apiBankFetch({
+      ...entry.options,
+      ...options,
+      force: true,
+      requiredGeneration: this.bankVaultGeneration || 0,
+    });
+  }
+
+  // Somebody waits for these reads, so they start now.
   bankRevalidateMounts(options = {}) {
     if (this.bankDataActive === false) {
       return;
     }
-    const generation = this.bankVaultGeneration || 0;
-    const seen = new Set();
-    if (options.refreshedKey && options.refreshedGeneration === generation) {
-      seen.add(options.refreshedKey);
+    for (const [key, entry] of this.bankMountedEntries()) {
+      const covered = (this.bankFlightsStore().get(key)?.generation ?? -1) >= (this.bankVaultGeneration || 0);
+      if (this.bankKeyNeedsRead(key) || (options.force === true && !covered)) this.bankReadEntry(entry);
     }
-    for (const mount of this.bankMountsStore()) {
-      if (!mount || mount.unloaded === true) {
-        continue;
-      }
-      for (const entry of mount.keys || []) {
-        if (seen.has(entry.key)) {
-          continue;
-        }
-        seen.add(entry.key);
-        void this.apiBankFetch({
-          ...entry.options,
-          force: true,
-          requiredGeneration: generation,
-        });
-      }
+  }
+
+  // Reads nobody waits for start when the writes around them settle. A key
+  // whose read is still running is left to `bankFollowUp`.
+  bankRecheckInLane(keys, force = false) {
+    if (!(this.bankLaneKeys instanceof Map)) this.bankLaneKeys = new Map();
+    for (const key of keys) {
+      this.bankLaneKeys.set(key, force || this.bankLaneKeys.get(key) === true);
     }
+    reportRecheckRunLane(this, "bank-report-fetch", () => {
+      const queued = this.bankLaneKeys;
+      this.bankLaneKeys = new Map();
+      if (this.bankDataActive === false) return;
+      for (const [key, entry] of this.bankMountedEntries()) {
+        if (!queued.has(key) || this.bankFlightsStore().has(key)) continue;
+        if (queued.get(key) || this.bankKeyNeedsRead(key)) this.bankReadEntry(entry, { passive: true });
+      }
+    }, false);
   }
 
   bankHandleFileEvent(file, oldPath) {
@@ -531,10 +675,15 @@ class BobLedgerToolsBankDataMixin {
       }
     }
     if (hitsFlagTarget && !current && !previous) {
-      this.apiBankInvalidate("flag-target");
+      this.apiBankInvalidate("flag-target", { passive: true });
       return;
     }
-    this.apiBankInvalidate("vault");
+    this.apiBankInvalidate("vault", { passive: true });
+    // The cards also paint day headings, the month list, and the hub color
+    // from the notes. The report may not change with them.
+    if (typeof this.bankCardsRefreshNoteFacts === "function") {
+      reportRecheckRunLane(this, "bank-note-facts", () => this.bankCardsRefreshNoteFacts(), false);
+    }
   }
 
   bankRefreshRollover(now = new Date()) {
@@ -550,7 +699,7 @@ class BobLedgerToolsBankDataMixin {
       return false;
     }
     this.bankLocalDay = day;
-    this.apiBankInvalidate("local-date-rollover");
+    this.apiBankInvalidate("local-date-rollover", { passive: true });
     return true;
   }
 
@@ -565,6 +714,8 @@ class BobLedgerToolsBankDataMixin {
     this.bankLatestGeneration = new Map();
     this.bankFetchErrors = new Map();
     this.bankRevalidateTimer = null;
+    this.bankRevalidatePlan = null;
+    this.bankLaneKeys = new Map();
     this.bankRolloverTimer = null;
     this.bankLocalDay = bankLocalDate();
     this.bankConfigUpdateOwnPaths = new Set();
@@ -597,19 +748,19 @@ class BobLedgerToolsBankDataMixin {
     try {
       const workspace = this.app && this.app.workspace;
       if (workspace && typeof workspace.on === "function") {
-        this.registerEvent(workspace.on("active-leaf-change", () => this.bankScheduleRevalidate("active-leaf")));
-        this.registerEvent(workspace.on("file-open", () => this.bankScheduleRevalidate("file-open")));
+        this.registerEvent(workspace.on("active-leaf-change", () => this.bankScheduleRevalidate("switch")));
+        this.registerEvent(workspace.on("file-open", () => this.bankScheduleRevalidate("switch")));
       }
     } catch (error) {
       // Focused-leaf revalidation is best-effort.
     }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.bankScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.bankScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) {
           this.registerDomEvent(document, "visibilitychange", () => {
             if (document.visibilityState === "visible") {
-              this.bankScheduleRevalidate("document-visible");
+              this.bankScheduleRevalidate("focus");
             }
           });
         }
@@ -638,8 +789,8 @@ class BobLedgerToolsBankDataMixin {
   teardownBankData() {
     this.bankDataActive = false;
     this.bankDataEpoch = (this.bankDataEpoch || 0) + 1;
-    this.bankClearTimeout(this.bankRevalidateTimer);
-    this.bankRevalidateTimer = null;
+    this.bankCancelRevalidate();
+    this.bankLaneKeys = new Map();
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
         this.unsubscribeMinuteTick("bank-rollover");

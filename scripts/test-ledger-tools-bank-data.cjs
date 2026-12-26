@@ -13,6 +13,7 @@ const {
 const {
   BANK_CACHE_SIZE,
   BANK_REVALIDATE_DEBOUNCE_MS,
+  REPORT_WRITE_QUIET_MS,
   BOB_SPAWN_MAX_BUFFER,
   BOB_SPAWN_TIMEOUT_MS,
   bankBuildArgs,
@@ -365,9 +366,12 @@ test("only hub and canonical month notes invalidate, and debounce coalesces", as
     assert.ok(plugin.bankVaultGeneration > generation);
     assert.notEqual(plugin.bankRevalidateTimer, null);
     const afterRelevant = spawns;
-    timers.tick(BANK_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_WRITE_QUIET_MS - 1);
     await flushMicrotasks();
-    assert.ok(spawns > afterRelevant, "mounted bank notes revalidate after debounce");
+    assert.equal(spawns, afterRelevant);
+    timers.tick(1);
+    await flushMicrotasks();
+    assert.equal(spawns, afterRelevant + 1, "mounted bank notes are read once after the writes go quiet");
     unsubscribe();
   } finally {
     plugin.teardownBankData();

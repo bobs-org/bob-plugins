@@ -217,7 +217,7 @@ function bankCardRecentMonths(paths, reports, limit = 6) {
         report: valid ? report : null,
         outCents: valid && report.totals && Number.isSafeInteger(report.totals.out_cents) ? report.totals.out_cents : null,
         label: valid ? (report.period.label || entry.month) : entry.month,
-        stale: Boolean(result && result.stale),
+        outdated: Boolean(result && result.outdated),
         error: result && result.error ? result.error : null,
       };
     });

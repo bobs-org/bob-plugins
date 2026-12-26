@@ -217,6 +217,32 @@ test("real bob JSON decodes into models and paints through the period host", asy
   });
 });
 
+test("the period panel marks its values old only after a refresh failed", async () => {
+  await withMissingConfig(async () => {
+    const plugin = makePlugin();
+    try {
+      const { el } = mount(plugin, "bob-stats-strip", "2026/2026-W46.md");
+      const record = recordFor(plugin, el);
+      const panel = record.bankPeriodRecord;
+      const show = (result) => { panel.result = result; panel.sync(); };
+      show({ report: null, error: null, checking: true });
+      assert.equal(record.periodHost.textContent, "", "the first read shows nothing, not an error");
+      activatePanelWithFixture(plugin, record, "week-2026-W46.json");
+      const { report } = panel.result;
+      const root = () => record.periodHost.querySelector(".bob-bank-period");
+      const painted = root();
+      show({ report, stale: true, refreshing: true, outdated: false, checking: false, error: null });
+      assert.ok(root() === painted, "a recheck repaints nothing");
+      assert.equal(root().getAttribute("data-stale"), "false");
+      show({ report, stale: true, outdated: true, checking: false, error: { code: "timeout", message: "timed out" } });
+      assert.equal(root().getAttribute("data-stale"), "true");
+      assert.match(root().getAttribute("title"), /Refresh failed/);
+    } finally {
+      plugin.onunload();
+    }
+  });
+});
+
 test("only non-day strip fences mount a third host, and future or unsupported hosts do not subscribe", async () => {
   await withMissingConfig(async () => {
     const plugin = makePlugin();

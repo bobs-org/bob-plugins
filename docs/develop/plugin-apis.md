@@ -467,9 +467,11 @@ Both methods return `{ ok: false, code, message }` on failure and refuse to
 spawn bob outside the desktop app.
 
 `bank.fetch(options)` returns cached, generation-guarded `list` / `report`
-documents; `subscribe(spec, subscriber)` registers a mount's date or month
-requirements and `invalidate(reason)` revalidates on hub or canonical month
-vault events, focus, local day rollover, or successful ensure and ack.
+documents. `subscribe(spec, subscriber)` registers a mount's date or month
+requirements and calls it again only when something that mount shows changes.
+`invalidate(reason)` is for use after a bank action: it tells every mount at once
+and reads again. Vault events, focus, and note switches follow the quieter
+[bank report rules](architecture.md#bank-reports).
 `monthPaths()` lists existing canonical month notes from the file catalogue,
 `locateHeading(source, month, date)` resolves a real day heading, and
 `recognize(path, source, line)` classifies a canonical bank row. Actions are

@@ -510,6 +510,9 @@ class BobLedgerToolsFreshnessStatusMixin {
       }
       walkerFooterPushBankAttention(this, route, bankSnapshot);
       walkerFooterPushLaneAttention(this, route, laneQueue, laneCaps);
+      if (route.legacy || route.mode !== "b") {
+        bankWalkerFooterMeterRelease(this);
+      }
       if (!route.legacy && route.mode === "n") {
         linksWalkerFooterRequest(this);
         return;

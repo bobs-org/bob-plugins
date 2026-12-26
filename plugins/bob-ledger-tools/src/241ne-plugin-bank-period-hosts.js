@@ -148,7 +148,7 @@ class BobLedgerToolsBankPeriodHostsMixin {
       panel.lastDigest = "hidden:older-bob";
       return;
     }
-    if (!result) {
+    if (!result || (!result.report && !result.error && result.checking === true)) {
       bankPeriodPaint(panel.host, null);
       panel.lastDigest = "loading";
       return;
@@ -158,7 +158,7 @@ class BobLedgerToolsBankPeriodHostsMixin {
       kind: panel.kind,
       periodId: panel.id,
       today: panel.state && panel.state.today || bankLocalDate(),
-      stale: result.stale === true,
+      stale: result.outdated === true,
       refreshFailed: Boolean(result.error),
       badgeEnabled: typeof this.bankBadgeEnabled === "function" ? this.bankBadgeEnabled() : true,
       view: prefs.view,

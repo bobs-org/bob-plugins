@@ -453,6 +453,7 @@ test("hidden fences subscribe once they become visible without an observer", asy
         // Simulate a hidden-at-mount fence that never subscribed.
         plugin.bankReleaseFenceBadge(record, { keepHost: true });
         plugin.bankReleaseFencePeriod(record, { keepHost: true });
+        plugin.bankCache.clear();
         plugin.__spawns.length = 0;
         fenceEl.isShown = () => shown;
         plugin.periodStripCheckAll();
@@ -494,6 +495,7 @@ test("day fences retry badge subscription when shown later without an observer",
         const record = stripRecord(plugin, el);
         const fenceEl = record.fenceEl || record.el;
         plugin.bankReleaseFenceBadge(record, { keepHost: true });
+        plugin.bankCache.clear();
         plugin.__spawns.length = 0;
         fenceEl.isShown = () => shown;
         plugin.dayStripCheckAll();

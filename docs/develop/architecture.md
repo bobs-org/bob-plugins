@@ -103,6 +103,25 @@ must check them, not the display flags. A guard that has to follow every step
 subscribes with `api…Subscribe(fn, { transitions: true })`, as the Schema Card
 does.
 
+### Bank reports
+
+Bank data has its own service, `241j-plugin-bank-data.js`. Each mount shows one or
+more cached commands (`bob bank list`, `report`, `config`, or `subscriptions`).
+The table above holds for each command, with these differences:
+
+- A note switch reads only the commands that need it. A bank note write puts every
+  shown command out of date.
+- `apiBankInvalidate(reason)` after a flag, an acknowledgment, or a config write
+  tells every mount at once, and the read follows 400 ms later.
+- A mount hears only about its own commands. `outdated` and `checking` are on each
+  entry of `state.results`, and on `state` when any entry has them.
+- Bank cards also paint day headings, the month list, and the hub color from the
+  notes. `bankCardsRefreshNoteFacts` repaints a card when one of those changes.
+
+Cards, badges, period panels, the Setup header, and the bank walk footer paint
+from `outdated` and `checking`. Code that writes the bank config reads `stale`
+from the result of its own refresh.
+
 ## Property-card extension API
 
 Bob Ledger Tools keeps the property-card `=` dispatcher open to registered

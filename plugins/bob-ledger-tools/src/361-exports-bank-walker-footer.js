@@ -12,8 +12,7 @@ try {
       bankWalkerFooterActivate,
       bankWalkerFooterRequest,
       bankWalkerFooterTakeMeter,
-      bankWalkerFooterRequestList,
-      bankWalkerFooterCachedList,
+      bankWalkerFooterMeterRelease,
       bankWalkerFooterListCacheKey,
       walkerFooterPushBankAttention,
     });

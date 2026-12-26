@@ -143,25 +143,19 @@ class BobLedgerToolsBankSetupMixin {
     }
   }
 
+  // Display state only. Writes read `stale` from their own refresh (248l).
   bankSetupEntry() {
     try {
-      const state = this.bankSetupLastState;
       const key = this.bankSetupConfigKey();
-      if (!state || !key || !state.results) {
-        return { report: null, stale: false, error: null, refreshing: false };
-      }
-      const entry = state.results[key];
-      if (!entry) {
-        return { report: null, stale: false, error: null, refreshing: false };
-      }
+      const entry = key ? this.bankSetupLastState?.results?.[key] : null;
       return {
-        report: entry.report || null,
-        stale: entry.stale === true,
-        error: entry.error || null,
-        refreshing: entry.refreshing === true,
+        report: entry?.report || null,
+        error: entry?.error || null,
+        outdated: entry?.outdated === true,
+        checking: entry?.checking === true,
       };
     } catch (error) {
-      return { report: null, stale: false, error: null, refreshing: false };
+      return { report: null, error: null, outdated: false, checking: false };
     }
   }
 
@@ -170,7 +164,7 @@ class BobLedgerToolsBankSetupMixin {
       const key = this.bankSetupConfigKey();
       const entry = key && state && state.results ? state.results[key] : null;
       if (entry && entry.report) {
-        this.bankSetupLastGoodAt = Date.now();
+        this.bankSetupLastGoodAt = Number.isFinite(entry.fetchedAt) ? entry.fetchedAt : Date.now();
       }
     } catch (error) {}
   }
@@ -227,8 +221,8 @@ class BobLedgerToolsBankSetupMixin {
       const lastGoodLabel = bankSetupClockLabel(this.bankSetupLastGoodAt);
       const baseOptions = {
         error: entry.error,
-        stale: entry.stale,
-        refreshing: entry.refreshing,
+        stale: entry.outdated,
+        refreshing: entry.checking,
         desktop,
         lastGoodAt: this.bankSetupLastGoodAt,
         lastGoodLabel,

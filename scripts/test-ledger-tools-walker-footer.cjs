@@ -128,12 +128,11 @@ const {
   todayWalkerFooterRequest,
   todayWalkerFooterSubscribeThemes,
   bankWalkerFooterMeterFromReport,
+  REPORT_WRITE_QUIET_MS,
   bankWalkerFooterArm,
   bankWalkerFooterActivate,
   bankWalkerFooterRequest,
   bankWalkerFooterTakeMeter,
-  bankWalkerFooterRequestList,
-  bankWalkerFooterCachedList,
   bankWalkerFooterListCacheKey,
   bankCacheKey,
   bankBuildArgs,
@@ -1758,7 +1757,6 @@ function bankMeterOk() {
         { label: "Card", kind: "credit", status: "balanced" },
       ],
     },
-    { currentGeneration: 4, resultGeneration: 4 },
   );
 }
 
@@ -1918,7 +1916,7 @@ test("bank day arms equal the shared planner including wrap", () => {
   assert.equal(view.linkNext.text, fromLast.next.text);
 });
 
-test("bank meter is honest about generation, ranking, and empty accounts", () => {
+test("bank meter is honest about ranking and empty accounts", () => {
   const today = "2026-11-14";
   const balanced = bankWalkerFooterMeterFromReport({
     today,
@@ -1927,7 +1925,7 @@ test("bank meter is honest about generation, ranking, and empty accounts", () =>
       { label: "Cash", kind: "cash", status: "untracked" },
       { label: "Ghost", kind: "checking", status: "untracked" },
     ],
-  }, { currentGeneration: 3, resultGeneration: 3 });
+  });
   assert.equal(balanced.text, "✓ balanced");
   assert.equal(balanced.state, "ok");
 
@@ -1940,23 +1938,15 @@ test("bank meter is honest about generation, ranking, and empty accounts", () =>
       { label: "Brokerage", kind: "brokerage", status: "delta", delta_cents: 320 },
       { label: "Wallet", kind: "cash", status: "delta", delta_cents: 99999 },
     ],
-  }, { currentGeneration: 3, resultGeneration: 3 });
+  });
   assert.equal(ranked.state, "delta");
   assert.equal(ranked.text, "Δ $3.20");
   assert.ok(ranked.lines.some((line) => line.includes("Checking gap")));
   assert.ok(ranked.lines.some((line) => /stale 12d/.test(line)));
   assert.equal(ranked.lines.some((line) => /Wallet/.test(line)), false);
 
-  const staleGen = bankWalkerFooterMeterFromReport(
-    { today, accounts: [{ label: "Checking", kind: "checking", status: "balanced" }] },
-    { currentGeneration: 5, resultGeneration: 4 },
-  );
-  assert.equal(staleGen.state, "stale-generation");
-  assert.equal(staleGen.text, "");
-
   const none = bankWalkerFooterMeterFromReport(
     { today, accounts: [{ label: "Cash", kind: "cash", status: "untracked" }] },
-    { currentGeneration: 1, resultGeneration: 1 },
   );
   assert.equal(none.state, "empty");
   assert.equal(none.text, "");
@@ -2067,9 +2057,13 @@ test("bank painter stamps family b, hue, scope, inflow, and arm labels", () => {
   assert.equal(amount.classList.contains("bob-freshness-inflow"), true);
 });
 
+function bankListReport(status, extra = {}) {
+  return { today: "2026-11-14", accounts: [{ label: "Checking", kind: "checking", status, ...extra }] };
+}
+
 function makeBankFooterPlugin({ mode = "b", version = 4, snapshot = null, cursor = null } = {}) {
   const calls = [];
-  const fetches = [];
+  const reads = [];
   const writes = [];
   const spawns = [];
   const walkMode = {
@@ -2106,25 +2100,39 @@ function makeBankFooterPlugin({ mode = "b", version = 4, snapshot = null, cursor
   plugin.freshnessEnsureMemo = () => ({ counts: { walk: 0, byTier: {} }, tasksAvailable: true });
   plugin.freshnessMemo = plugin.freshnessEnsureMemo();
   plugin.bankVaultGeneration = snapshot && snapshot.generation ? snapshot.generation : 4;
-  plugin.apiBankFetch = (options) => {
-    fetches.push(options);
-    return Promise.resolve({
-      report: {
-        today: "2026-11-14",
-        accounts: [{ label: "Checking", kind: "checking", status: "balanced" }],
-      },
-      generation: plugin.bankVaultGeneration,
-    });
+  // The real bank service, with a canned answer to each `bob bank list`.
+  plugin.bankDataActive = true;
+  plugin.bankDataEpoch = 1;
+  const timers = { now: 0, jobs: new Map(), next: 0 };
+  timers.setTimeout = (callback, delay) => {
+    timers.next += 1;
+    timers.jobs.set(timers.next, { callback, at: timers.now + delay });
+    return timers.next;
+  };
+  timers.clearTimeout = (id) => timers.jobs.delete(id);
+  timers.tick = async (ms) => {
+    timers.now += ms;
+    for (const [id, job] of [...timers.jobs]) {
+      if (job.at <= timers.now && timers.jobs.delete(id)) job.callback();
+    }
+    for (let i = 0; i < 20; i += 1) await Promise.resolve();
+  };
+  plugin.bankTimers = timers;
+  const bank = {
+    timers,
+    gate: null,
+    answer: { ok: true, raw: "balanced", report: bankListReport("balanced") },
+  };
+  plugin.bankSpawnFetch = async (args) => {
+    reads.push(args);
+    if (bank.gate) await bank.gate;
+    return bank.answer;
   };
   plugin.bobSpawnJson = () => {
     spawns.push("bob");
     return Promise.resolve(null);
   };
-  plugin.bankSpawnFetch = (...args) => {
-    spawns.push(args);
-    return Promise.resolve(null);
-  };
-  return { plugin, walkMode, calls, fetches, writes, spawns };
+  return { plugin, walkMode, calls, reads, writes, spawns, bank };
 }
 
 test("bank footer hides while indexing, on other families, and when nav predates v4", () => {
@@ -2198,133 +2206,96 @@ test("bank clicks route to bracket repeat and day-jump commands", () => {
   assert.equal(bankWalkerFooterActivate(other, "next"), false);
 });
 
-test("bank paint fetches list through the data service and never writes or spawns bob", async () => {
+function bankFooterOnRow() {
   const waiting = bankSnap(WAITING_ROWS);
   const shop = waiting.entries.find((entry) => entry.payee === "ShopRite");
-  const { plugin, fetches, writes, spawns } = makeBankFooterPlugin({
+  return makeBankFooterPlugin({
     mode: "b",
     snapshot: waiting,
     cursor: { path: shop.path, line0: shop.line - 1 },
   });
+}
+
+test("the bank footer reads the list once and keeps its meter during a recheck", async () => {
+  const { plugin, reads, writes, spawns, bank } = bankFooterOnRow();
+  let release;
+  bank.gate = new Promise((resolve) => { release = resolve; });
   bankWalkerFooterRequest(plugin);
   assert.equal(plugin.freshnessFooterLastView.panel, "bank");
-  assert.deepEqual(fetches, [{ command: "list" }]);
+  assert.equal(plugin.freshnessFooterLastView.meterText, "");
+  assert.equal(bankWalkerFooterTakeMeter(plugin).state, "pending");
   bankWalkerFooterRequest(plugin);
-  assert.deepEqual(fetches, [{ command: "list" }]);
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.equal(plugin.freshnessFooterLastView.meterText, "✓ balanced");
+  bank.gate = null;
+  release();
+  await bank.timers.tick(0);
+  assert.equal(plugin.freshnessFooterLastView.meterText, "✓ balanced", "the answer paints by itself");
   bankWalkerFooterRequest(plugin);
-  assert.deepEqual(fetches, [{ command: "list" }]);
-  plugin.bankVaultGeneration = 9;
-  const stale = bankWalkerFooterTakeMeter(plugin);
-  assert.equal(stale.state, "stale-generation");
-  assert.equal(stale.text, "");
+  assert.deepEqual(reads, [bankBuildArgs({ command: "list" })]);
+
+  plugin.apiBankInvalidate("vault", { passive: true });
+  bankWalkerFooterRequest(plugin);
+  assert.equal(plugin.freshnessFooterLastView.meterText, "✓ balanced", "a write blanks nothing");
+  assert.equal(reads.length, 1, "and the footer does not read before the writes go quiet");
+  bank.answer = { ok: true, raw: "delta", report: bankListReport("delta", { delta_cents: 320 }) };
+  await bank.timers.tick(REPORT_WRITE_QUIET_MS);
+  assert.equal(reads.length, 2);
+  assert.equal(plugin.freshnessFooterLastView.meterText, "Δ $3.20");
   assert.equal(writes.length, 0);
   assert.equal(spawns.length, 0);
 });
 
-test("an error or stale list result never paints balanced", async () => {
-  const waiting = bankSnap(WAITING_ROWS);
-  const shop = waiting.entries.find((entry) => entry.payee === "ShopRite");
-  const { plugin } = makeBankFooterPlugin({
-    mode: "b",
-    snapshot: waiting,
-    cursor: { path: shop.path, line0: shop.line - 1 },
-  });
-  const balanced = {
-    today: "2026-11-14",
-    accounts: [{ label: "Checking", kind: "checking", status: "balanced" }],
-  };
-  plugin.apiBankFetch = () => Promise.resolve({
-    report: balanced,
-    generation: plugin.bankVaultGeneration,
-    error: { code: "failed" },
-    stale: true,
-  });
+test("a failed list read never paints balanced", async () => {
+  const { plugin, bank } = bankFooterOnRow();
+  const good = bank.answer;
   bankWalkerFooterRequest(plugin);
-  await Promise.resolve();
-  await Promise.resolve();
+  await bank.timers.tick(0);
+  assert.equal(plugin.freshnessFooterLastView.meterText, "✓ balanced");
+  bank.answer = { ok: false, code: "failed", message: "down" };
+  plugin.apiBankInvalidate("vault", { passive: true });
+  await bank.timers.tick(REPORT_WRITE_QUIET_MS);
   assert.equal(plugin.freshnessFooterLastView.meterText, "");
-  assert.notEqual(plugin.freshnessFooterLastView.meterText, "✓ balanced");
-
-  const { plugin: stalePlugin } = makeBankFooterPlugin({
-    mode: "b",
-    snapshot: waiting,
-    cursor: { path: shop.path, line0: shop.line - 1 },
-  });
-  stalePlugin.bankCacheGet = () => ({
-    report: balanced,
-    generation: 2,
-    error: null,
-    stale: false,
-  });
-  stalePlugin.bankVaultGeneration = 5;
-  stalePlugin.bankWalkerFooterMeterAttempted = 5;
-  const meter = bankWalkerFooterTakeMeter(stalePlugin);
-  assert.equal(meter.text, "");
-  assert.equal(meter.state, "stale-generation");
+  assert.equal(bankWalkerFooterTakeMeter(plugin).state, "error");
+  bank.answer = good;
+  plugin.apiBankInvalidate("vault", { passive: true });
+  await bank.timers.tick(REPORT_WRITE_QUIET_MS);
+  assert.equal(plugin.freshnessFooterLastView.meterText, "✓ balanced");
 });
 
-test("list fetches once per vault generation even when overlapping or failing", async () => {
-  const waiting = bankSnap(WAITING_ROWS);
-  const shop = waiting.entries.find((entry) => entry.payee === "ShopRite");
-  const { plugin, fetches } = makeBankFooterPlugin({
-    mode: "b",
-    snapshot: waiting,
-    cursor: { path: shop.path, line0: shop.line - 1 },
-  });
-  let finish;
-  plugin.apiBankFetch = (options) => {
-    fetches.push(options);
-    return new Promise((resolve) => { finish = resolve; });
-  };
+test("the footer stops reading the list when another family shows", async () => {
+  const { plugin, walkMode, reads, bank } = bankFooterOnRow();
+  plugin.updateFreshnessStatusBar();
+  await bank.timers.tick(0);
+  assert.equal(plugin.bankMounts.size, 1);
+  walkMode.current = () => "w";
+  plugin.updateFreshnessStatusBar();
+  assert.equal(plugin.bankMounts.size, 0);
+  plugin.apiBankInvalidate("vault", { passive: true });
+  await bank.timers.tick(REPORT_WRITE_QUIET_MS);
+  assert.equal(reads.length, 1);
+  walkMode.current = () => "b";
+  plugin.updateFreshnessStatusBar();
+  await bank.timers.tick(0);
+  assert.equal(plugin.bankMounts.size, 1);
+  assert.equal(reads.length, 2, "coming back reads what the write left out of date");
+});
+
+test("the footer mounts again after the bank service restarts", async () => {
+  const { plugin, reads, bank } = bankFooterOnRow();
   bankWalkerFooterRequest(plugin);
+  await bank.timers.tick(0);
+  plugin.bankMounts.clear();
+  plugin.bankCache.clear();
+  plugin.bankDataEpoch += 1;
   bankWalkerFooterRequest(plugin);
-  bankWalkerFooterTakeMeter(plugin);
-  assert.equal(fetches.length, 1);
-  finish({
-    report: null,
-    generation: plugin.bankVaultGeneration,
-    error: { code: "failed" },
-  });
-  await Promise.resolve();
-  await Promise.resolve();
-  bankWalkerFooterRequest(plugin);
-  assert.equal(fetches.length, 1);
-  plugin.bankVaultGeneration += 1;
-  let finishNext;
-  plugin.apiBankFetch = (options) => {
-    fetches.push(options);
-    return new Promise((resolve) => { finishNext = resolve; });
-  };
-  bankWalkerFooterRequest(plugin);
-  assert.equal(fetches.length, 2);
-  finishNext({
-    report: {
-      today: "2026-11-14",
-      accounts: [{ label: "Checking", kind: "checking", status: "balanced" }],
-    },
-    generation: plugin.bankVaultGeneration,
-  });
-  await Promise.resolve();
-  await Promise.resolve();
+  await bank.timers.tick(0);
+  assert.equal(plugin.bankMounts.size, 1);
+  assert.equal(reads.length, 2);
+  assert.equal(plugin.freshnessFooterLastView.meterText, "✓ balanced");
 });
 
 test("the footer list cache key matches the data-service args", () => {
   const expected = bankCacheKey(bankBuildArgs({ command: "list" }));
   assert.equal(bankWalkerFooterListCacheKey(), expected);
-  const waiting = bankSnap(WAITING_ROWS);
-  const { plugin } = makeBankFooterPlugin({ mode: "b", snapshot: waiting });
-  const keys = [];
-  plugin.bankCacheGet = (key) => {
-    keys.push(key);
-    return null;
-  };
-  plugin.bankWalkerFooterMeterAttempted = plugin.bankVaultGeneration;
-  bankWalkerFooterCachedList(plugin);
-  bankWalkerFooterTakeMeter(plugin);
-  assert.ok(keys.includes(expected));
   assert.notEqual(expected, bankCacheKey(["bank", "list"]));
 });
 

@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.220.0 |
+| Version | 1.221.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -202,7 +202,7 @@ Bank Period Charts is third in week, quarter, ISO-year, and all-time
 `bob-stats-strip` fences; it skips Day strips, `bob-day-stats`,
 `bob-period-parts`, embeds, popovers, mobile, and future periods. A separate
 `bank report -p <id> -s -c` cache isolates old-bob and bad-`charts` failures;
-one warning/session, refreshed on bank events or revalidation.
+one warning/session; only failed refreshes mark values old.
 
 `BANK CHARTS` collapses the panel, cycles Both → In / Out → Categories (when
 available), and reads the hovered/focused bucket. Resting `BALANCE` shows the

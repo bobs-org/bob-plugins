@@ -970,6 +970,119 @@ test("badge modifier navigation opens a new leaf without saving a bank note", as
   plugin.teardownBankData();
 });
 
+// Waits until the service has read every shown command again after a write.
+async function settleWrite(plugin) {
+  for (let i = 0; i < 20; i += 1) await drain();
+  assert.equal(plugin.bankRevalidateTimer, null);
+  assert.equal(plugin.bankFlights.size, 0);
+}
+
+test("a recheck repaints no card or badge until something they show changes", async () => {
+  await withMissingConfig(async () => {
+    const { plugin, files, vaultEvents } = makeHarness();
+    plugin.setupBankCards();
+    const month = fakeDom().el;
+    const queue = fakeDom().el;
+    const badge = { host: fakeDom().el, day: "2026-11-12", result: null, state: null, unloaded: false };
+    plugin.renderBankCard(month, { sourcePath: "bank/2026-11.md" }, "view: month");
+    plugin.renderBankCard(queue, { sourcePath: "bank.md" }, "view: queue");
+    let badgePaints = 0;
+    plugin.apiBankSubscribe({ command: "report", date: "2026-11-12" }, (state) => {
+      badge.state = state;
+      [badge.result] = Object.values(state.results);
+      badgePaints += 1;
+      plugin.bankBadgePaintRecord(badge);
+    });
+    await drain();
+    const cards = () => [month.querySelector(".bob-bank-card-month"), queue.querySelector(".bob-bank-card-queue")];
+    const painted = cards();
+    assert.ok(painted[0] && painted[1]);
+    const badgePaintsBefore = badgePaints;
+    const stale = () => badge.host.querySelector(".bob-bank-badge").getAttribute("data-stale");
+    assert.equal(stale(), "false");
+
+    let reads = 0;
+    const answer = plugin.bankSpawnFetch;
+    plugin.bankSpawnFetch = (args) => { reads += 1; return answer(args); };
+    vaultEvents.emit("modify", files.get("bank/2026-11.md"));
+    assert.equal(plugin.bankMountState([...plugin.bankMounts][0]).stale, true);
+    await settleWrite(plugin);
+    assert.ok(reads > 0);
+    assert.ok(cards().every((card, index) => card === painted[index]), "the same nodes stay on screen");
+    assert.equal(badgePaints, badgePaintsBefore);
+
+    plugin.apiBankInvalidate("ack");
+    await drain();
+    assert.ok(cards().every((card, index) => card && card !== painted[index]), "a bank action paints at once");
+    await settleWrite(plugin);
+    for (const card of cards()) assert.equal(card.querySelector(".bob-bank-card-status"), null, "and dims nothing");
+    assert.equal(stale(), "false");
+
+    plugin.bankSpawnFetch = async () => ({ ok: false, code: "timeout", message: "timed out" });
+    vaultEvents.emit("modify", files.get("bank/2026-11.md"));
+    await settleWrite(plugin);
+    for (const card of cards()) {
+      assert.match(textOf(card.querySelector(".bob-bank-card-status")), /^Refresh failed · last good values shown$/);
+      assert.ok(card.querySelector(".bob-bank-retry"));
+    }
+    assert.match(textOf(cards()[1]), /· out of date/);
+    assert.equal(stale(), "true");
+    assert.match(badge.host.querySelector(".bob-bank-badge").getAttribute("title"), /Refresh failed; last good values shown/);
+
+    plugin.bankSpawnFetch = answer;
+    vaultEvents.emit("modify", files.get("bank/2026-11.md"));
+    await settleWrite(plugin);
+    for (const card of cards()) assert.equal(card.querySelector(".bob-bank-card-status"), null);
+    assert.equal(stale(), "false");
+    plugin.teardownBankCards();
+    plugin.teardownBankData();
+  });
+});
+
+test("cards follow day headings, month notes, and the hub color even when the report stays the same", async () => {
+  await withMissingConfig(async () => {
+    const { plugin, files, vaultEvents, metadataEvents } = makeHarness();
+    plugin.setupBankCards();
+    const month = fakeDom().el;
+    const queue = fakeDom().el;
+    plugin.renderBankCard(month, { sourcePath: "bank/2026-11.md" }, "view: month");
+    plugin.renderBankCard(queue, { sourcePath: "bank.md" }, "view: queue");
+    await drain();
+    const day = () => nodes(month, ".bob-bank-heat-day").find((button) => button.getAttribute("data-date") === "2026-11-01");
+    assert.equal(day().disabled, true);
+    const note = files.get("bank/2026-11.md");
+    note.source = `${monthSource}\n## Sun Nov 1\n`;
+    vaultEvents.emit("modify", note);
+    await settleWrite(plugin);
+    assert.equal(day().disabled, false, "the new heading can be opened");
+
+    assert.match(textOf(month), /No later month/);
+    const added = { path: "bank/2026-12.md", source: "", frontmatter: { month: "2026-12" } };
+    files.set(added.path, added);
+    vaultEvents.emit("create", added);
+    await settleWrite(plugin);
+    assert.match(textOf(month), /2026-12 →/);
+    assert.match(textOf(queue.querySelector(".bob-bank-recent-months")), /2026-12/);
+
+    const hue = () => queue.querySelector(".bob-bank-card-queue").getAttribute("data-root-hue");
+    assert.equal(hue(), "magenta");
+    files.get("bank.md").frontmatter.color = "blue";
+    metadataEvents.emit("changed", files.get("bank.md"));
+    await settleWrite(plugin);
+    assert.equal(hue(), "blue");
+
+    for (const path of ["bank/2026-11.md", "bank/2026-12.md"]) {
+      const gone = files.get(path);
+      files.delete(path);
+      vaultEvents.emit("delete", gone);
+    }
+    await settleWrite(plugin);
+    assert.match(textOf(queue), /No bank month notes yet/);
+    plugin.teardownBankCards();
+    plugin.teardownBankData();
+  });
+});
+
 test("disabled render children unsubscribe and unload blocks later repaint", async () => {
   await withMissingConfig(async () => {
     const { plugin } = makeHarness();

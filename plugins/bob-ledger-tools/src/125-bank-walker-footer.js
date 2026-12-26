@@ -62,15 +62,6 @@ function bankWalkerFooterAccountStatus(account, today) {
 
 function bankWalkerFooterMeterFromReport(report, options = {}) {
   try {
-    const current = Number.isInteger(options.currentGeneration)
-      ? options.currentGeneration
-      : 0;
-    const resultGen = Number.isInteger(options.resultGeneration)
-      ? options.resultGeneration
-      : 0;
-    if (resultGen < current) {
-      return { text: "", state: "stale-generation", lines: [] };
-    }
     const accounts = Array.isArray(report && report.accounts) ? report.accounts : [];
     const tracked = accounts.filter((account) => (
       account &&
@@ -471,139 +462,60 @@ function bankWalkerFooterListCacheKey() {
   }
 }
 
-function bankWalkerFooterCachedList(plugin) {
+// The meter mounts the waiting list while the bank footer is on screen, so the
+// shared recheck rules decide when it is read again. The last good meter stays
+// during a recheck and goes away only when a read fails.
+function bankWalkerFooterMeterResult(plugin) {
   try {
-    if (typeof plugin.bankCacheGet !== "function") {
-      return null;
+    const epoch = plugin.bankDataEpoch || 0;
+    if (plugin.bankWalkerFooterMeter && plugin.bankWalkerFooterMeter.epoch !== epoch) {
+      bankWalkerFooterMeterRelease(plugin);
     }
-    const key = bankWalkerFooterListCacheKey();
-    if (!key) {
-      return null;
+    if (!plugin.bankWalkerFooterMeter) {
+      const key = bankWalkerFooterListCacheKey();
+      if (!key || typeof plugin.apiBankSubscribe !== "function") {
+        return null;
+      }
+      const meter = { epoch, result: null, mounted: false, release: null };
+      plugin.bankWalkerFooterMeter = meter;
+      meter.release = plugin.apiBankSubscribe({ command: "list" }, (state) => {
+        meter.result = (state && state.results && state.results[key]) || null;
+        // The first call comes from inside the paint that mounted it.
+        if (meter.mounted && plugin.bankWalkerFooterMeter === meter &&
+            typeof plugin.updateFreshnessStatusBar === "function") {
+          plugin.updateFreshnessStatusBar();
+        }
+      });
+      meter.mounted = true;
     }
-    const cached = plugin.bankCacheGet(key);
-    if (!cached || !cached.report) {
-      return null;
-    }
-    return cached;
+    return plugin.bankWalkerFooterMeter.result;
   } catch (error) {
     return null;
   }
 }
 
-function bankWalkerFooterMeterEligible(result, current) {
-  if (!result || !result.report) {
-    return false;
+function bankWalkerFooterMeterRelease(plugin) {
+  const meter = plugin && plugin.bankWalkerFooterMeter;
+  if (!meter) {
+    return;
   }
-  if (result.error) {
-    return false;
-  }
-  if (result.stale === true) {
-    return false;
-  }
-  return (result.generation || 0) >= current;
-}
-
-function bankWalkerFooterHoldResult(result, generation) {
-  const resultGen = Number.isInteger(result && result.generation)
-    ? result.generation
-    : generation;
-  return {
-    report: result && result.report ? result.report : null,
-    generation: resultGen,
-    error: result && result.error ? result.error : null,
-    stale: Boolean(result && result.stale),
-  };
-}
-
-function bankWalkerFooterRequestList(plugin, generation) {
+  plugin.bankWalkerFooterMeter = null;
   try {
-    if (plugin.bankWalkerFooterMeterAttempted === generation) {
-      return;
-    }
-    if (
-      plugin.bankWalkerFooterMeterWanted === generation &&
-      plugin.bankWalkerFooterMeterPending
-    ) {
-      return;
-    }
-    if (typeof plugin.apiBankFetch !== "function") {
-      return;
-    }
-    plugin.bankWalkerFooterMeterWanted = generation;
-    plugin.bankWalkerFooterMeterPending = true;
-    plugin.bankWalkerFooterMeterAttempted = generation;
-    Promise.resolve(plugin.apiBankFetch({ command: "list" }))
-      .then((result) => {
-        if (plugin.bankWalkerFooterMeterWanted !== generation) {
-          return;
-        }
-        plugin.bankWalkerFooterMeterPending = false;
-        plugin.bankWalkerFooterMeterResult = bankWalkerFooterHoldResult(result, generation);
-        try {
-          const route = walkerFooterWalkMode(plugin);
-          if (route.legacy || route.mode !== "b") {
-            return;
-          }
-          if (typeof plugin.updateFreshnessStatusBar === "function") {
-            plugin.updateFreshnessStatusBar();
-          }
-        } catch (error) {
-          // A late fetch never throws into the data service.
-        }
-      })
-      .catch(() => {
-        if (plugin.bankWalkerFooterMeterWanted === generation) {
-          plugin.bankWalkerFooterMeterPending = false;
-          plugin.bankWalkerFooterMeterResult = {
-            report: null,
-            generation,
-            error: { code: "failed" },
-            stale: false,
-          };
-        }
-      });
+    if (typeof meter.release === "function") meter.release();
   } catch (error) {
-    plugin.bankWalkerFooterMeterPending = false;
+    // The data service may already be gone.
   }
 }
 
 function bankWalkerFooterTakeMeter(plugin) {
-  try {
-    const current = plugin && Number.isInteger(plugin.bankVaultGeneration)
-      ? plugin.bankVaultGeneration
-      : 0;
-    const held = plugin && plugin.bankWalkerFooterMeterResult;
-    if (bankWalkerFooterMeterEligible(held, current)) {
-      return bankWalkerFooterMeterFromReport(held.report, {
-        currentGeneration: current,
-        resultGeneration: held.generation || 0,
-      });
-    }
-    const cached = bankWalkerFooterCachedList(plugin);
-    if (bankWalkerFooterMeterEligible(cached, current)) {
-      return bankWalkerFooterMeterFromReport(cached.report, {
-        currentGeneration: current,
-        resultGeneration: cached.generation || 0,
-      });
-    }
-    const stale = Boolean(
-      (held && (held.generation || 0) < current) ||
-      (cached && (cached.generation || 0) < current),
-    );
-    if (plugin.bankWalkerFooterMeterAttempted !== current) {
-      bankWalkerFooterRequestList(plugin, current);
-    }
-    if (held && held.report && (held.error || held.stale === true) && (held.generation || 0) >= current) {
-      return { text: "", state: held.error ? "error" : "stale", lines: [] };
-    }
-    return {
-      text: "",
-      state: stale ? "stale-generation" : "pending",
-      lines: [],
-    };
-  } catch (error) {
+  const result = bankWalkerFooterMeterResult(plugin);
+  if (result && result.error) {
     return { text: "", state: "error", lines: [] };
   }
+  if (!result || !result.report) {
+    return { text: "", state: "pending", lines: [] };
+  }
+  return bankWalkerFooterMeterFromReport(result.report);
 }
 
 function bankWalkerFooterPaint(plugin, view, generation) {

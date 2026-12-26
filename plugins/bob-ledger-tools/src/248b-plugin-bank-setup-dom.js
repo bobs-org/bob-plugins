@@ -622,9 +622,10 @@ function bankSetupBuildEl(model, optionsOrHandlers, doc) {
     }
   }
   if (model.stale) {
+    const lead = model.errorMessage && !model.refreshing ? "Refresh failed" : "Updating";
     const staleText = model.lastGoodLabel
-      ? `Updating · last good values from ${model.lastGoodLabel}`
-      : "Updating · last good values shown";
+      ? `${lead} · last good values from ${model.lastGoodLabel}`
+      : `${lead} · last good values shown`;
     const note = bankSetupAppend(root, "div", "bob-bank-setup-status", staleText, { role: "status" });
     if (note && model.errorMessage) {
       const retry = bankSetupEl(doc, "button", "bob-bank-retry", "Retry", { type: "button" });

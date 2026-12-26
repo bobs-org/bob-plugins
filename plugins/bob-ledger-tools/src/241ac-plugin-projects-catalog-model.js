@@ -424,8 +424,8 @@ function projectsCardStatus(state, sourcePath) {
   let action = null;
   if (!state || !state.report) {
     messages.push((state && state.errorModel && state.errorModel.hint) || "Projects data is loading; counts are unavailable.");
-  } else if (state.stale) {
-    messages.push((state.errorModel && state.errorModel.hint) || "Showing cached projects while refreshing.");
+  } else if (state.outdated) {
+    messages.push((state.errorModel && state.errorModel.hint) || "Showing the last good projects list.");
   }
   if (catalog && catalog.state !== "current") {
     const health = projectsCardHealthModel(catalog);
@@ -445,13 +445,13 @@ function projectsCardStatus(state, sourcePath) {
   if (state && state.syncErrorModel) {
     messages.push(state.syncErrorModel.hint);
   }
-  if ((!state || state.errorModel || (!state.report && !state.refreshing))) {
+  if ((!state || state.errorModel || (!state.report && !state.checking))) {
     if (!state || !state.report || state.errorModel) {
       action = {
         kind: "retry",
         label: "Retry",
         hint: (state && state.errorModel && state.errorModel.hint) || "Read the projects list again.",
-        disabled: Boolean(state && state.refreshing),
+        disabled: Boolean(state && state.checking),
       };
     }
   }

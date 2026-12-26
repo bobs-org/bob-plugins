@@ -903,7 +903,10 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
         });
       }
     } catch (_) {}
-    this.schemaUnsubscribe = this.schemaPlugin?.apiAlbumSubscribe?.((state) => this.schemaAlbumState(state)) || null;
+    this.schemaUnsubscribe = this.schemaPlugin?.apiAlbumSubscribe?.(
+      (state) => this.schemaAlbumState(state),
+      { transitions: true },
+    ) || null;
   }
 
   onClose() {

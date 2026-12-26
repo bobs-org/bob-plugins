@@ -300,7 +300,7 @@ function areasPaintCallout(callout, options) {
   }
   areasSetAttr(callout, "data-bob-areas-card", "true");
   areasSetAttr(callout, "data-root-hue", areasCardHostHue(options.state, options.sourcePath));
-  areasSetAttr(callout, "data-stale", options.state.stale ? "true" : null);
+  areasSetAttr(callout, "data-stale", options.state.outdated ? "true" : null);
   const report = options.state.report;
   const content = areasContentHost(callout);
   const header = areasPaintHeader(content, options);
@@ -371,7 +371,7 @@ function areasPaintStandalone(host, options) {
   host.setAttribute?.("class", `${notebookDomAttr(host, "class") || ""} ${AREAS_STANDALONE_CLASS}`.trim());
   areasSetAttr(host, "data-bob-areas-card", "true");
   areasSetAttr(host, "data-root-hue", areasCardHostHue(options.state, options.sourcePath));
-  areasSetAttr(host, "data-stale", options.state.stale ? "true" : null);
+  areasSetAttr(host, "data-stale", options.state.outdated ? "true" : null);
   const header = areasPaintHeader(host, options);
   areasPaintStandaloneRows(host, options);
   areasPaintStatus(host, areasCardStatus(options.state, options.sourcePath), options.handlers, header);

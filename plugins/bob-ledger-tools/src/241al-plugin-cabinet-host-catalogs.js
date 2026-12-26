@@ -190,7 +190,7 @@ function propertyCardCabinetHostStatusParts(plugin, kind, state, path, catalog, 
   const missing = !regionScan?.regions?.length
     && (reportCount > 0 || catalogState === "missing");
   const damaged = Boolean(regionScan?.damage || catalogState === "damaged");
-  const stale = !damaged && !missing && (catalogState === "stale" || state?.stale === true);
+  const stale = !damaged && !missing && (catalogState === "stale" || state?.outdated === true);
   const needsSync = damaged || missing || catalogState === "missing" || catalogState === "stale";
   if (needsSync && typeof handlers?.sync === "function") {
     const reason = damaged ? "This catalog is damaged. Review the note, then sync it."
@@ -215,7 +215,7 @@ function propertyCardCabinetHostStatusParts(plugin, kind, state, path, catalog, 
   const problems = [
     damaged ? "damaged" : missing ? "missing" : stale ? "stale" : "",
     catalogState && catalogState !== "current" ? catalogState : "",
-    state?.stale ? "report-stale" : "",
+    state?.outdated ? "report-outdated" : "",
   ]
     .filter(Boolean).join(":");
   return { attention, actions, problems, status };
@@ -325,9 +325,8 @@ const PROPERTY_CARD_CABINET_HOST_DIGEST_MEMO_LIMIT = 40;
 function propertyCardCabinetHostStateSignature(state) {
   if (!state || typeof state !== "object") return [null];
   return [
-    state.report || null, state.stale === true, state.unavailable === true, state.refreshing === true,
+    state.report || null, state.outdated === true, state.unavailable === true, state.checking === true,
     state.syncBusy === true, state.error || null, state.syncError || null, state.today ?? null,
-    state.generation ?? null, state.reportGeneration ?? null,
   ];
 }
 
@@ -384,9 +383,9 @@ function propertyCardCabinetHostDigestCompute(plugin, path, currentSource) {
       const state = propertyCardCabinetHostReportState(plugin, kind);
       const reportText = JSON.stringify(propertyCardCabinetHostStableValue({
         report: state?.report || null,
-        stale: state?.stale === true,
+        outdated: state?.outdated === true,
         unavailable: state?.unavailable === true,
-        refreshing: state?.refreshing === true,
+        checking: state?.checking === true,
         syncBusy: state?.syncBusy === true,
         errorModel: state?.errorModel || null,
         syncErrorModel: state?.syncErrorModel || null,

@@ -134,13 +134,16 @@ function cabinetTracksReportContext(plugin, path) {
   };
 }
 
+// Whether this track can take a subtrack at all. The button answers that, so
+// it stays in place while the report is read again. The click still needs a
+// report no write has passed (cabinetTracksReportFresh, then schemaStage).
 function cabinetTracksCanAddSubtrack(plugin, entry, current) {
   try {
     if (!plugin || !current || typeof plugin.albumHeaderDesktop !== "function"
       || plugin.albumHeaderDesktop() !== true) return false;
     const reportState = typeof plugin.albumReportState === "function" ? plugin.albumReportState() : null;
     const report = reportState && reportState.report;
-    if (!report || reportState.stale === true || reportState.unavailable === true || reportState.refreshing === true) return false;
+    if (!report || reportState.unavailable === true) return false;
     if (!Array.isArray(report.capabilities) || !report.capabilities.includes("album_subtracks_v1")) return false;
     if (typeof plugin.albumHeaderModelFor !== "function" || typeof plugin.openAlbumSchemaCard !== "function") return false;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
@@ -163,15 +166,12 @@ function cabinetTracksCanAddSubtrack(plugin, entry, current) {
   }
 }
 
-function cabinetTracksReportMeta(plugin) {
+function cabinetTracksReportFresh(plugin) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
-    return {
-      stale: state ? state.stale === true : false,
-      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
-    };
+    return Boolean(state?.report) && state.stale !== true && state.unavailable !== true && state.refreshing !== true;
   } catch (_) {
-    return { stale: false, generation: "" };
+    return false;
   }
 }
 
@@ -293,14 +293,13 @@ function cabinetTracksPaintKeyFor(plugin, path) {
     const entry = resolved.entry;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return "tracks-empty";
-    const meta = cabinetTracksReportMeta(plugin);
     const counts = tracks.counts && typeof tracks.counts === "object" ? tracks.counts : {};
     const items = Array.isArray(tracks.items) ? tracks.items : [];
     const digest = items
       .map((item) => `${item && item.field ? item.field : ""}\u0000${item && item.value ? item.value : ""}\u0000${item && item.state ? item.state : ""}\u0000${Number.isInteger(item && item.count) ? item.count : "-"}`)
       .join(",");
     const current = resolved.current ? `${resolved.current.field}:${resolved.current.value}` : "";
-    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${current}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
+    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${current}|${digest.length}:${digest} r${reportIdentityKey(plugin?.albumReportState?.()?.report)}`;
   } catch (_) {
     return "tracks-empty";
   }
@@ -519,6 +518,11 @@ function cabinetTracksSubtrackGhost(plugin, doc, album, current) {
     button.addEventListener?.("click", (event) => {
       try { event?.preventDefault?.(); event?.stopPropagation?.(); } catch (_) {}
       try {
+        if (!cabinetTracksReportFresh(plugin)) {
+          void plugin.apiAlbumReport?.();
+          new Notice("Bob is still checking this album. Try again in a moment.");
+          return;
+        }
         const model = plugin.albumHeaderModelFor(album.path);
         if (!model) return;
         const opened = plugin.openAlbumSchemaCard(model, album.path, {

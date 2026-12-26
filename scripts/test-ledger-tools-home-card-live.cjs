@@ -147,12 +147,12 @@ function projectEntry(overrides = {}) {
   };
 }
 
-function projectStates(entry, { stale = false, unavailable = false, today = "2026-11-22" } = {}) {
+function projectStates(entry, { stale = false, unavailable = false, outdated = false, today = "2026-11-22" } = {}) {
   const report = {
     projectsByPath: new Map([[entry.path, entry]]),
     today,
   };
-  return { projects: { report, stale, unavailable }, areas: { report: null, stale: false, unavailable: true } };
+  return { projects: { report, stale, unavailable, outdated }, areas: { report: null, stale: false, unavailable: true } };
 }
 
 test("contract codes file under the stable settings-contract ids", () => {
@@ -190,11 +190,20 @@ test("issue normalization keeps code and message rows and drops the rest", () =>
   ]);
 });
 
-test("a missing, stale, or entry-less snapshot patches nothing, never zero", () => {
+test("a missing or entry-less snapshot patches nothing, and a report being reread keeps its counts", () => {
   const model = projectModel("- [?] #task #prj Wait for the review ^prj\n");
   assert.equal(H.homeCardLivePatch({ kind: "project", path: "sase_blog.md", model, states: {} }), null);
   const entry = projectEntry();
-  assert.equal(H.homeCardLivePatch({ kind: "project", path: "sase_blog.md", model, states: projectStates(entry, { stale: true }) }), null);
+  const current = H.homeCardLivePatch({ kind: "project", path: "sase_blog.md", model, states: projectStates(entry) });
+  assert.ok(current, "a current report patches the card");
+  assert.deepEqual(
+    H.homeCardLivePatch({ kind: "project", path: "sase_blog.md", model, states: projectStates(entry, { stale: true, refreshing: true }) }),
+    current,
+    "a report behind a write paints the same card",
+  );
+  const failed = H.homeCardLivePatch({ kind: "project", path: "sase_blog.md", model, states: projectStates(entry, { stale: true, outdated: true }) });
+  assert.deepEqual(failed, { ...current, outdated: true }, "a failed refresh keeps the counts and says so");
+  assert.equal(H.homeCardApplyLivePatch(model, failed).report.outdated, true);
   assert.equal(H.homeCardLivePatch({ kind: "project", path: "sase_blog.md", model, states: projectStates(entry, { unavailable: true }) }), null);
   assert.equal(H.homeCardLivePatch({ kind: "project", path: "other.md", model, states: projectStates(entry) }), null);
   assert.equal(H.homeCardApplyLivePatch(model, null), model, "a null patch keeps the model untouched");

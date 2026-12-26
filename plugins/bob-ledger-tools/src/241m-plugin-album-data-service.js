@@ -28,7 +28,7 @@ class BobLedgerToolsAlbumDataMixin {
 
   albumReportState() {
     const report = this.albumReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.albumReportStale || (this.albumReportGeneration || 0) < (this.albumVaultGeneration || 0))),
       unavailable: !report,
@@ -41,21 +41,11 @@ class BobLedgerToolsAlbumDataMixin {
       syncBusy: Boolean(this.albumSyncBusy),
       syncError: this.albumSyncError || null,
       syncErrorModel: this.albumSyncError ? albumErrorModel(this.albumSyncError) : null,
-    };
+    });
   }
 
-  albumNotify() {
-    if (this.albumDataActive === false || !(this.albumSubscribers instanceof Set)) {
-      return;
-    }
-    const state = this.albumReportState();
-    for (const subscriber of this.albumSubscribers) {
-      try {
-        subscriber(state);
-      } catch (error) {
-        // A mounted renderer cannot break shared data refresh for other views.
-      }
-    }
+  albumNotify(options = {}) {
+    reportRecheckNotify(this, ALBUM_RECHECK, options);
   }
 
   albumWaitersStore() {
@@ -113,14 +103,9 @@ class BobLedgerToolsAlbumDataMixin {
     return this.albumSpawnCommand(albumSyncArgs(), albumDecodeSyncReport, options);
   }
 
-  albumStartListFetch(generation) {
-    const epoch = this.albumDataEpoch || 0;
-    if ((this.albumQueuedGeneration || 0) <= generation) {
-      this.albumQueuedGeneration = 0;
-    }
-    const flight = { generation, epoch, promise: null };
-    this.albumListFlight = flight;
-    this.albumNotify();
+  albumStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, ALBUM_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.albumSpawnList();
@@ -128,9 +113,8 @@ class BobLedgerToolsAlbumDataMixin {
           return this.albumReportState();
         }
         if (result && result.ok && result.report) {
-          const nextRaw = typeof result.raw === "string" ? result.raw : null;
-          const currentRaw = typeof this.albumReportRaw === "string" ? this.albumReportRaw : null;
-          if (nextRaw !== null && currentRaw !== null && nextRaw === currentRaw && this.albumReport) {
+          this.albumReportCheckedAt = flight.startedAt;
+          if (reportOutputUnchanged(this.albumReport, this.albumReportRaw, result.raw)) {
             // Unrelated writes revalidate to byte-identical output: keep the
             // existing report object so subscriber identity keys stay stable.
             // Generation, staleness, error, and stems still advance.
@@ -143,7 +127,7 @@ class BobLedgerToolsAlbumDataMixin {
             // plan. Keep the plan that write returned until a newer list.
             const held = this.albumProseHeldFrom(generation);
             this.albumReport = held.size ? albumReportWithProse(result.report, held) : result.report;
-            this.albumReportRaw = held.size ? null : nextRaw;
+            this.albumReportRaw = held.size || typeof result.raw !== "string" ? null : result.raw;
             this.albumReportGeneration = generation;
             this.albumReportStale = generation < (this.albumVaultGeneration || 0);
             this.albumReportError = null;
@@ -175,15 +159,8 @@ class BobLedgerToolsAlbumDataMixin {
         }
         this.albumListFlight = null;
         this.albumResolveWaiters(generation);
-        const queued = this.albumQueuedGeneration || 0;
-        if (
-          this.albumDataActive !== false && queued > generation &&
-          this.albumRevalidateTimer === null
-        ) {
-          this.albumQueuedGeneration = 0;
-          this.albumStartListFetch(queued);
-        }
-        this.albumNotify();
+        reportRecheckFollowUp(this, ALBUM_RECHECK, flight);
+        this.albumNotify({ bypass: flight.urgent });
       });
     return flight;
   }
@@ -229,10 +206,7 @@ class BobLedgerToolsAlbumDataMixin {
     const force = opts.force === true;
     const wait = opts.wait === true;
     if (this.albumListFlight) {
-      const flight = this.albumListFlight;
-      if (target > flight.generation) {
-        this.albumQueuedGeneration = Math.max(this.albumQueuedGeneration || 0, target);
-      }
+      reportRecheckJoin(this, ALBUM_RECHECK, target, opts);
       if (wait) {
         return this.albumWaitForReportGeneration(target);
       }
@@ -246,17 +220,16 @@ class BobLedgerToolsAlbumDataMixin {
     }
     if (force && this.albumReport) {
       this.albumReportStale = true;
-      this.albumNotify();
     }
     const generation = Math.max(target, this.albumVaultGeneration || 0);
-    this.albumStartListFetch(generation);
+    this.albumStartListFetch(generation, opts);
     if (this.albumReport && !wait) {
       return Promise.resolve(this.albumReportState());
     }
     return this.albumWaitForReportGeneration(generation);
   }
 
-  albumRevalidateAfterSync() {
+  albumRevalidateAfterSync(quiet = false) {
     const flight = this.albumListFlight;
     if (flight && flight.promise) {
       // A list started before the write cannot prove the catalogs after it.
@@ -265,32 +238,19 @@ class BobLedgerToolsAlbumDataMixin {
         if (this.albumDataActive === false) {
           return this.albumReportState();
         }
-        return this.apiAlbumReport({ force: true, wait: true });
+        return this.apiAlbumReport({ force: true, wait: true, quiet });
       });
     }
-    return this.apiAlbumReport({ force: true, wait: true });
+    return this.apiAlbumReport({ force: true, wait: true, quiet });
   }
 
-  apiAlbumSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.albumDataActive === false) {
-      return () => {};
-    }
-    if (!(this.albumSubscribers instanceof Set)) {
-      this.albumSubscribers = new Set();
-    }
-    this.albumSubscribers.add(subscriber);
-    try {
-      subscriber(this.albumReportState());
-    } catch (error) {
-      // A subscriber may mount before its renderer is ready.
-    }
-    void this.apiAlbumReport();
-    return () => {
-      this.albumSubscribers.delete(subscriber);
-    };
+  apiAlbumSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, ALBUM_RECHECK, subscriber, options);
   }
 
-  apiAlbumInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiAlbumInvalidate(reason = "manual", options = {}) {
     if (this.albumDataActive === false) {
       return this.albumReportState();
     }
@@ -305,27 +265,14 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumVaultGeneration,
       );
     }
-    this.albumNotify();
-    this.albumScheduleRevalidate(reason);
+    const passive = options?.passive === true;
+    this.albumNotify({ bypass: !passive });
+    this.albumScheduleRevalidate(passive ? "write" : "prompt");
     return this.albumReportState();
   }
 
-  albumScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (
-      this.albumDataActive === false ||
-      !(this.albumSubscribers instanceof Set) ||
-      this.albumSubscribers.size === 0
-    ) {
-      return;
-    }
-    this.albumClearTimeout(this.albumRevalidateTimer);
-    this.albumRevalidateTimer = this.albumSetTimeout(() => {
-      this.albumRevalidateTimer = null;
-      if (this.albumDataActive !== false && this.albumSubscribers.size > 0) {
-        void this.apiAlbumReport({ force: true });
-      }
-    }, ALBUM_REVALIDATE_DEBOUNCE_MS);
+  albumScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, ALBUM_RECHECK, cause);
   }
 
   albumKnownStemsStore() {
@@ -384,7 +331,10 @@ class BobLedgerToolsAlbumDataMixin {
       albumIsTrackPath(path, this.albumKnownStemsStore());
     const ownSyncEcho = isTrackPath && Boolean(this.albumSyncFlight || this.albumSyncBusy);
     if (options.invalidate !== false && !ownSyncEcho) {
-      this.apiAlbumInvalidate(options.reason || "markdown-change");
+      this.apiAlbumInvalidate(options.reason || "markdown-change", { passive: true });
+    }
+    if (previous && previous.contentKey !== next.contentKey) {
+      reportRefreshNoteFacts(this);
     }
     // Track files never schedule a sync: bob's own sync writes echo back
     // through this same path and must not start a trailing sync. During an
@@ -423,7 +373,7 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumFrontmatterByPath.delete(albumReportPath(file));
       }
       if (albumRelevantPath(file)) {
-        this.apiAlbumInvalidate("markdown-delete");
+        this.apiAlbumInvalidate("markdown-delete", { passive: true });
       }
       if (previous && (previous.isAlbum || previous.isOwner || albumIsMember(previous, file, this.albumKnownStemsStore()))) {
         this.albumScheduleSync("album-delete");
@@ -449,7 +399,7 @@ class BobLedgerToolsAlbumDataMixin {
     if (currentRelevant) {
       this.albumRecordFrontmatter(file, null, { reason: `markdown-${event}` });
     } else {
-      this.apiAlbumInvalidate(`markdown-${event}`);
+      this.apiAlbumInvalidate(`markdown-${event}`, { passive: true });
     }
   }
 
@@ -530,9 +480,12 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumSyncDebounceTimer = null;
     this.albumSyncTrailing = false;
     const epoch = this.albumDataEpoch || 0;
+    // The steps of a sync somebody asked for show at once. One that a write
+    // started may wait for the writes around it.
+    const quiet = options?.automatic === true;
     this.albumSyncBusy = true;
     this.albumSyncError = null;
-    this.albumNotify();
+    this.albumNotify({ bypass: !quiet });
     let syncPromise;
     const run = async () => {
       let processResult;
@@ -582,12 +535,12 @@ class BobLedgerToolsAlbumDataMixin {
       if (this.albumSyncFlight === syncPromise) {
         this.albumSyncFlight = null;
       }
-      this.albumNotify();
+      this.albumNotify({ bypass: !quiet });
       let refreshed = this.albumReportState();
       try {
         // Re-read even after a partial/refused sync. Catalog state comes from
         // the list report, never from the sync command's optimistic result.
-        refreshed = await this.albumRevalidateAfterSync();
+        refreshed = await this.albumRevalidateAfterSync(quiet);
       } catch (error) {
         // The last report remains visible as stale/unavailable on failure.
       }
@@ -612,9 +565,9 @@ class BobLedgerToolsAlbumDataMixin {
         if (this.albumSyncFlight === syncPromise) {
           this.albumSyncFlight = null;
         }
-        this.albumNotify();
+        this.albumNotify({ bypass: !quiet });
         try {
-          await this.albumRevalidateAfterSync();
+          await this.albumRevalidateAfterSync(quiet);
         } catch (ignored) {}
         if (
           this.albumSyncTrailing === true &&
@@ -628,7 +581,6 @@ class BobLedgerToolsAlbumDataMixin {
       return { ok: false, error: failure, report: null, refreshed: this.albumReportState() };
     });
     this.albumSyncFlight = syncPromise;
-    void options;
     return syncPromise;
   }
 
@@ -660,13 +612,11 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumUpdateBusy = false;
     this.albumUpdateOwnPaths = new Set();
     this.albumListFlight = null;
-    this.albumQueuedGeneration = 0;
     this.albumListWaiters = [];
-    this.albumSubscribers = new Set();
+    reportRecheckSetup(this, ALBUM_RECHECK);
     this.albumFrontmatterByPath = new Map();
     this.albumKnownStems = new Set();
     this.albumMetadataReady = false;
-    this.albumRevalidateTimer = null;
     this.albumSyncDebounceTimer = null;
     this.albumRolloverTimer = null;
     this.albumLocalDay = albumLocalDate();
@@ -693,7 +643,7 @@ class BobLedgerToolsAlbumDataMixin {
       const workspace = this.app && this.app.workspace;
       if (workspace && typeof workspace.on === "function") {
         for (const event of ["file-open", "active-leaf-change"]) {
-          this.registerEvent(workspace.on(event, () => this.albumScheduleRevalidate(`workspace-${event}`)));
+          this.registerEvent(workspace.on(event, () => this.albumScheduleRevalidate("switch")));
         }
       }
       if (workspace && typeof workspace.onLayoutReady === "function") {
@@ -704,11 +654,11 @@ class BobLedgerToolsAlbumDataMixin {
     }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.albumScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.albumScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) {
           this.registerDomEvent(document, "visibilitychange", () => {
             if (document.visibilityState === "visible") {
-              this.albumScheduleRevalidate("document-visible");
+              this.albumScheduleRevalidate("focus");
             }
           });
         }
@@ -733,9 +683,8 @@ class BobLedgerToolsAlbumDataMixin {
   teardownAlbumData() {
     this.albumDataActive = false;
     this.albumDataEpoch = (this.albumDataEpoch || 0) + 1;
-    this.albumClearTimeout(this.albumRevalidateTimer);
+    reportRecheckTeardown(this, ALBUM_RECHECK);
     this.albumClearTimeout(this.albumSyncDebounceTimer);
-    this.albumRevalidateTimer = null;
     this.albumSyncDebounceTimer = null;
     this.albumSyncTrailing = false;
     try {
@@ -747,9 +696,6 @@ class BobLedgerToolsAlbumDataMixin {
     }
     this.albumRolloverTimer = null;
     this.albumResolveWaiters(0);
-    if (this.albumSubscribers instanceof Set) {
-      this.albumSubscribers.clear();
-    }
     if (this.albumFrontmatterByPath instanceof Map) {
       this.albumFrontmatterByPath.clear();
     }

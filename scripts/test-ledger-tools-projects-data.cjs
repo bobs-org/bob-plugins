@@ -9,7 +9,8 @@ const {
   PROJECTS_REPORT_SCHEMA_VERSION,
   PROJECTS_LIST_TIMEOUT_MS,
   PROJECTS_LIST_MAX_BUFFER,
-  PROJECTS_REVALIDATE_DEBOUNCE_MS,
+  REPORT_PROMPT_DELAY_MS,
+  REPORT_WRITE_QUIET_MS,
   PROJECTS_SYNC_DEBOUNCE_MS,
   projectsListArgs,
   projectsSyncArgs,
@@ -385,7 +386,7 @@ test("projects list and sync use fixed JSON argv and the versioned report decode
   assert.deepEqual(projectsSyncArgs(), ["projects", "sync", "-f", "json"]);
   assert.equal(PROJECTS_LIST_TIMEOUT_MS, 20000);
   assert.equal(PROJECTS_LIST_MAX_BUFFER, 32 * 1024 * 1024);
-  assert.equal(PROJECTS_REVALIDATE_DEBOUNCE_MS, 300);
+  assert.equal(REPORT_PROMPT_DELAY_MS, 300);
   assert.equal(PROJECTS_SYNC_DEBOUNCE_MS, 3000);
 
   const valid = decodedList();
@@ -647,7 +648,7 @@ test("a change during list fetch coalesces into one later generation", async () 
     assert.equal(firstState.reportGeneration, 0);
     assert.equal(firstState.stale, true, "the old response does not satisfy newer demand");
     assert.equal(spawns, 1, "debounce prevents a parallel or premature second request");
-    timers.tick(PROJECTS_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_PROMPT_DELAY_MS);
     const latestPromise = plugin.apiProjectsReport({ wait: true });
     await flushMicrotasks();
     assert.equal(spawns, 2);
@@ -809,7 +810,7 @@ test("body, callout, and unrelated notes invalidate without syncing", async () =
     metadataChanged(projectFile, { frontmatter: projectFrontmatter, text: `${calloutText}\nprose\n` });
     assert.equal(plugin.projectsSyncDebounceTimer, null, "ordinary prose edits do not sync");
     assert.notEqual(plugin.projectsRevalidateTimer, null, "mounted data revalidates after a body edit");
-    timers.tick(PROJECTS_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_WRITE_QUIET_MS);
     plugin.projectsClearTimeout(plugin.projectsRevalidateTimer);
     plugin.projectsRevalidateTimer = null;
     await flushMicrotasks();
@@ -1040,7 +1041,7 @@ test("sync waits out a pre-write list and then fetches a post-sync report", asyn
   }
 });
 
-test("a view-show demand refreshes the shared report and day rollover invalidates", async () => {
+test("a note switch reads only an out-of-date report and day rollover invalidates", async () => {
   const { plugin, timers, workspaceEvent } = makeProjectsPlugin();
   let listCalls = 0;
   plugin.projectsSpawnList = async () => {
@@ -1052,9 +1053,14 @@ test("a view-show demand refreshes the shared report and day rollover invalidate
     await flushMicrotasks();
     assert.equal(listCalls, 1);
     workspaceEvent("file-open");
-    timers.tick(PROJECTS_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_PROMPT_DELAY_MS);
     await flushMicrotasks();
-    assert.equal(listCalls, 2);
+    assert.equal(listCalls, 1, "a switch with nothing changed reads nothing");
+    plugin.apiProjectsInvalidate("vault-write", { passive: true });
+    workspaceEvent("file-open");
+    timers.tick(REPORT_WRITE_QUIET_MS);
+    await flushMicrotasks();
+    assert.equal(listCalls, 2, "a write is read once");
     const before = plugin.projectsVaultGeneration;
     const nextDay = new Date(2027, 0, 2);
     assert.notEqual(projectsLocalDate(nextDay), plugin.projectsLocalDay);

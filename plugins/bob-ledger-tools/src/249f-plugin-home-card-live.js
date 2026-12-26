@@ -3,7 +3,7 @@
 // plus the recognized ^prj goal-line locators for both surfaces.
 //
 // Never spawns bob and never writes: entry lookup reads the shared indexed
-// reports only. A missing or old snapshot hides only the report-backed parts
+// reports only. A missing snapshot hides only the report-backed parts
 // (blocked reasons, close dates, open/today readouts, contract lint) and the
 // card keeps painting from local data. Terminal projects keep no report
 // readouts (decisions:card_structure_counts = no, and the terminal card owns
@@ -25,13 +25,14 @@ function homeCardLivePath(value) {
   return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
 }
 
-// Fresh shared state only: unavailable, stale, or entry-less reports patch
-// nothing. Refresh-in-flight alone does not hide a current report.
+// The last good report keeps painting while Bob reads it again, so counts and
+// badges never blank after a write. Only a missing report or a report without
+// this note patches nothing.
 function homeCardLiveUsableState(state) {
   if (!state || typeof state !== "object") return null;
   const report = state.report;
   if (!report || typeof report !== "object") return null;
-  if (state.stale === true || state.unavailable === true) return null;
+  if (state.unavailable === true) return null;
   return report;
 }
 
@@ -246,6 +247,8 @@ function homeCardLivePatch(input = {}) {
       const counts = homeCardLiveToday(kind, entry);
       patch.open = counts.open;
       patch.today = counts.today;
+      // Counts from the last good report say so once a refresh has failed.
+      if ((kind === "area" ? states.areas : states.projects)?.outdated === true) patch.outdated = true;
     }
     for (const issue of patch.contractIssues) {
       if (issue.setting) {
@@ -316,6 +319,7 @@ function homeCardApplyLivePatch(model, patch) {
         kind: next.kind,
         open: patch.open,
         today: patch.today,
+        ...(patch.outdated ? { outdated: true } : {}),
       };
     }
     if (Array.isArray(patch.contractIssues)) {

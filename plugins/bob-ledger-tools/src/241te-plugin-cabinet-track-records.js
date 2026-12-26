@@ -375,8 +375,6 @@ function trackOutlineAppliesFor(plugin, context = {}) {
       plural,
       singular,
       state: model.state || "unknown",
-      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
-      stale: Boolean(state && state.stale),
     };
     trackOutlineLastApplies.set(path, record);
     const result = { summary: record.summary, count: record.count };
@@ -396,15 +394,15 @@ function trackOutlineAppliesFor(plugin, context = {}) {
 function trackOutlinePaintKeyFor(plugin, path) {
   try {
     const record = trackOutlineLastApplies.get(path);
-    const state = trackOutlineReportState(plugin);
-    const generation = (record && record.generation)
-      || (state && state.reportGeneration != null ? String(state.reportGeneration) : "-");
-    const stale = record ? record.stale === true : Boolean(state && state.stale);
+    const report = reportIdentityKey(trackOutlineReportState(plugin)?.report);
     const rows = record && Array.isArray(record.rows)
-      ? record.rows.map((row) => `${row.kind}:${row.line == null ? "-" : row.line}:${row.kind === "record" ? row.noteCount || 0 : row.memberCount || 0}`).join("|")
+      ? record.rows.map((row) => JSON.stringify([
+        row.kind, row.line ?? null, row.kind === "record" ? row.noteCount || 0 : row.memberCount || 0,
+        row.number || "", row.title || "", row.linkText || "",
+      ])).join("|")
       : "pending";
     const digest = `s${record ? record.summary : "-"} c${record ? record.count : "-"} ${record ? record.state : "-"}`;
-    return `${digest} rows:${rows} r${generation} ${stale ? "stale" : "fresh"}`;
+    return `${digest} rows:${rows} r${report}`;
   } catch (_) {
     return "pending";
   }

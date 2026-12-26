@@ -347,9 +347,8 @@ function notebookRetryActionModel(state) {
   }
   const errorModel = state.errorModel || null;
   const unavailable = state.unavailable === true;
-  const stale = state.stale === true && Boolean(state.report);
-  const busy = state.refreshing === true;
-  if (!unavailable && !stale && !errorModel) {
+  const busy = state.checking === true;
+  if (!unavailable && !errorModel) {
     return null;
   }
   if (unavailable || (errorModel && !state.report)) {
@@ -364,8 +363,8 @@ function notebookRetryActionModel(state) {
       state: "unavailable",
     };
   }
-  // Stale-while-revalidate stays silent: a report that only lags a vault
-  // change, with no recorded error, paints no Retry and no status.
+  // A quiet recheck stays silent: a report that only lags a vault change,
+  // with no recorded error, paints no Retry and no status.
   // A failed refresh (errorModel) with a report always offers Retry.
   if (errorModel && state.report) {
     return {

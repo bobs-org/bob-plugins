@@ -6,7 +6,8 @@ const {
   AREAS_REPORT_SCHEMA_VERSION,
   AREAS_LIST_TIMEOUT_MS,
   AREAS_LIST_MAX_BUFFER,
-  AREAS_REVALIDATE_DEBOUNCE_MS,
+  REPORT_PROMPT_DELAY_MS,
+  REPORT_WRITE_QUIET_MS,
   areasListArgs,
   areasSyncArgs,
   areasDecodeListReport,
@@ -100,7 +101,7 @@ test("Areas list and sync use JSON argv and strict schema-1 report decoders", ()
   assert.equal(AREAS_REPORT_SCHEMA_VERSION, 1);
   assert.equal(AREAS_LIST_TIMEOUT_MS, 20000);
   assert.equal(AREAS_LIST_MAX_BUFFER, 32 * 1024 * 1024);
-  assert.equal(AREAS_REVALIDATE_DEBOUNCE_MS, 300);
+  assert.equal(REPORT_PROMPT_DELAY_MS, 300);
   assert.deepEqual(areasListArgs(), ["areas", "list", "-f", "json"]);
   assert.deepEqual(areasSyncArgs(), ["areas", "sync", "-f", "json"]);
 
@@ -165,7 +166,7 @@ test("report refreshes are debounced, stale rows survive a failed refresh, and s
   plugin.areasHandleMetadataChanged(file, { frontmatter: { type: "[[area]]" } });
   assert.equal(plugin.areasReportState().stale, true);
   assert.equal(timers.jobs.size, 1);
-  await timers.tick(AREAS_REVALIDATE_DEBOUNCE_MS);
+  await timers.tick(REPORT_WRITE_QUIET_MS);
   await flush();
   assert.equal(counts().listCalls, 2);
   assert.equal(counts().syncCalls, 0, "vault changes never run areas sync");
@@ -218,7 +219,7 @@ test("failed invalidation refresh keeps cached rows and concurrent waiters settl
       return new Promise((resolve) => { settle = resolve; });
     };
     plugin.areasHandleMetadataChanged(file, { frontmatter: { type: "[[area]]" } });
-    await timers.tick(AREAS_REVALIDATE_DEBOUNCE_MS);
+    await timers.tick(REPORT_WRITE_QUIET_MS);
     const waiter = plugin.apiAreasReport({ wait: true });
     settle({ ok: false, code: "timeout" });
     await flush();
@@ -247,10 +248,10 @@ test("a vault change during a failed fetch still gets one refresh for the newer 
     await flush();
     plugin.areasHandleMetadataChanged(file, { frontmatter: { type: "[[area]]" } });
     // The debounce fires while the old generation is still fetching.
-    await timers.tick(AREAS_REVALIDATE_DEBOUNCE_MS);
+    await timers.tick(REPORT_WRITE_QUIET_MS);
     settle({ ok: false, code: "timeout" });
     await flush();
-    await timers.tick(AREAS_REVALIDATE_DEBOUNCE_MS);
+    await timers.tick(REPORT_WRITE_QUIET_MS);
     assert.equal(attempts, 2);
     assert.equal(plugin.areasReportState().stale, false);
     assert.equal(plugin.areasReportState().error, null);

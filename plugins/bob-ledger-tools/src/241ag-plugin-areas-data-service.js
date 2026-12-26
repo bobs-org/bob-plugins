@@ -22,7 +22,7 @@ class BobLedgerToolsAreasDataMixin {
 
   areasReportState() {
     const report = this.areasReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.areasReportStale || this.areasReportGeneration < this.areasVaultGeneration)),
       unavailable: !report,
@@ -35,15 +35,11 @@ class BobLedgerToolsAreasDataMixin {
       syncBusy: Boolean(this.areasSyncBusy),
       syncError: this.areasSyncError || null,
       syncErrorModel: this.areasSyncError ? areasErrorModel(this.areasSyncError) : null,
-    };
+    });
   }
 
-  areasNotify() {
-    if (this.areasDataActive === false || !(this.areasSubscribers instanceof Set)) return;
-    const state = this.areasReportState();
-    for (const subscriber of this.areasSubscribers) {
-      try { subscriber(state); } catch (_error) { /* one pane cannot break another */ }
-    }
+  areasNotify(options = {}) {
+    reportRecheckNotify(this, AREAS_RECHECK, options);
   }
 
   areasSpawnCommand(args, decoder) {
@@ -65,17 +61,20 @@ class BobLedgerToolsAreasDataMixin {
     return this.areasSpawnCommand(areasSyncArgs(), areasDecodeSyncReport);
   }
 
-  areasStartListFetch(generation) {
-    const epoch = this.areasDataEpoch || 0;
-    const flight = { generation, epoch, promise: null };
-    this.areasListFlight = flight;
-    this.areasNotify();
+  areasStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, AREAS_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.areasSpawnList();
         if (this.areasDataActive === false || this.areasDataEpoch !== epoch) return this.areasReportState();
         if (result && result.ok && result.report) {
-          this.areasReport = result.report;
+          // Identical output keeps the report object, so nothing repaints.
+          if (!reportOutputUnchanged(this.areasReport, this.areasReportRaw, result.raw)) {
+            this.areasReport = result.report;
+            this.areasReportRaw = typeof result.raw === "string" ? result.raw : null;
+          }
+          this.areasReportCheckedAt = flight.startedAt;
           this.areasReportGeneration = generation;
           this.areasReportStale = generation < (this.areasVaultGeneration || 0);
           this.areasReportError = null;
@@ -96,12 +95,10 @@ class BobLedgerToolsAreasDataMixin {
     flight.promise = Promise.resolve().then(run).finally(() => {
       if (this.areasListFlight !== flight) return;
       this.areasListFlight = null;
-      this.areasNotify();
       // Only changes newer than this attempt need another fetch. A failed
       // attempt leaves the last good report stale until new demand or Retry.
-      if (this.areasDataActive !== false && generation < (this.areasVaultGeneration || 0)) {
-        this.areasScheduleRevalidate("changed-during-fetch");
-      }
+      reportRecheckFollowUp(this, AREAS_RECHECK, flight);
+      this.areasNotify({ bypass: flight.urgent });
     });
     return flight;
   }
@@ -111,10 +108,11 @@ class BobLedgerToolsAreasDataMixin {
     if (this.areasDataActive === false) return Promise.resolve(this.areasReportState());
     if (this.areasListFlight) {
       const flight = this.areasListFlight;
+      reportRecheckJoin(this, AREAS_RECHECK, this.areasVaultGeneration || 0, opts);
       if (!opts.wait) return Promise.resolve(this.areasReportState());
       return flight.promise.then(() => {
         if (this.areasDataActive !== false && this.areasDataEpoch === flight.epoch && flight.generation < (this.areasVaultGeneration || 0)) {
-          return this.apiAreasReport({ force: true, wait: true });
+          return this.apiAreasReport({ force: true, wait: true, quiet: opts.quiet === true });
         }
         return this.areasReportState();
       });
@@ -122,43 +120,35 @@ class BobLedgerToolsAreasDataMixin {
     if (!opts.force && this.areasReport && !this.areasReportStale && this.areasReportGeneration >= this.areasVaultGeneration) {
       return Promise.resolve(this.areasReportState());
     }
-    if (opts.force && this.areasReport) {
-      this.areasReportStale = true;
-      this.areasNotify();
-    }
+    if (opts.force && this.areasReport) this.areasReportStale = true;
     const generation = this.areasVaultGeneration || 0;
-    const flight = this.areasStartListFetch(generation);
+    const flight = this.areasStartListFetch(generation, opts);
     if (this.areasReport && !opts.wait) return Promise.resolve(this.areasReportState());
     return flight.promise;
   }
 
-  apiAreasSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.areasDataActive === false) return () => {};
-    if (!(this.areasSubscribers instanceof Set)) this.areasSubscribers = new Set();
-    this.areasSubscribers.add(subscriber);
-    try { subscriber(this.areasReportState()); } catch (_error) { /* render may not be mounted yet */ }
-    void this.apiAreasReport();
-    return () => this.areasSubscribers.delete(subscriber);
+  apiAreasSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, AREAS_RECHECK, subscriber, options);
   }
 
-  apiAreasInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiAreasInvalidate(reason = "manual", options = {}) {
     if (this.areasDataActive === false) return this.areasReportState();
     this.areasVaultGeneration = (this.areasVaultGeneration || 0) + 1;
     this.areasInvalidationReason = String(reason || "vault");
     if (this.areasReport) this.areasReportStale = true;
-    this.areasNotify();
-    this.areasScheduleRevalidate(reason);
+    if (this.areasListFlight) {
+      this.areasQueuedGeneration = Math.max(this.areasQueuedGeneration || 0, this.areasVaultGeneration);
+    }
+    const passive = options?.passive === true;
+    this.areasNotify({ bypass: !passive });
+    this.areasScheduleRevalidate(passive ? "write" : "prompt");
     return this.areasReportState();
   }
 
-  areasScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (this.areasDataActive === false || !(this.areasSubscribers instanceof Set) || this.areasSubscribers.size === 0) return;
-    this.areasClearTimeout(this.areasRevalidateTimer);
-    this.areasRevalidateTimer = this.areasSetTimeout(() => {
-      this.areasRevalidateTimer = null;
-      if (this.areasDataActive !== false && this.areasSubscribers.size > 0) void this.apiAreasReport({ force: true });
-    }, AREAS_REVALIDATE_DEBOUNCE_MS);
+  areasScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, AREAS_RECHECK, cause);
   }
 
   areasFrontmatterFor(file, eventData) {
@@ -198,7 +188,7 @@ class BobLedgerToolsAreasDataMixin {
     });
     if (relevant) this.areasKnownPaths.add(path);
     else this.areasKnownPaths.delete(path);
-    if (wasRelevant || relevant) this.apiAreasInvalidate(reason);
+    if (wasRelevant || relevant) this.apiAreasInvalidate(reason, { passive: true });
     return wasRelevant || relevant;
   }
 
@@ -214,7 +204,7 @@ class BobLedgerToolsAreasDataMixin {
     if (event === "delete") {
       const relevant = this.areasKnownPaths.has(path) || this.areasIsRelevant(path);
       this.areasKnownPaths.delete(path);
-      if (relevant) this.apiAreasInvalidate("markdown-delete");
+      if (relevant) this.apiAreasInvalidate("markdown-delete", { passive: true });
       return;
     }
     const oldRelevant = Boolean(oldKey && (this.areasKnownPaths.has(oldKey) || this.areasIsRelevant(oldKey)));
@@ -227,7 +217,7 @@ class BobLedgerToolsAreasDataMixin {
     });
     if (currentRelevant) this.areasKnownPaths.add(path);
     else this.areasKnownPaths.delete(path);
-    if (oldRelevant || currentRelevant) this.apiAreasInvalidate(`markdown-${event}`);
+    if (oldRelevant || currentRelevant) this.apiAreasInvalidate(`markdown-${event}`, { passive: true });
   }
 
   areasSeedRelevantPaths(files = null) {
@@ -248,7 +238,7 @@ class BobLedgerToolsAreasDataMixin {
     const day = areasLocalDate(now);
     if (!day || day === this.areasLocalDay) return false;
     this.areasLocalDay = day;
-    this.apiAreasInvalidate("day-rollover");
+    this.apiAreasInvalidate("day-rollover", { passive: true });
     return true;
   }
 
@@ -258,7 +248,7 @@ class BobLedgerToolsAreasDataMixin {
     const epoch = this.areasDataEpoch || 0;
     this.areasSyncBusy = true;
     this.areasSyncError = null;
-    this.areasNotify();
+    this.areasNotify({ bypass: true });
     let flight;
     const run = async () => {
       let result;
@@ -274,12 +264,12 @@ class BobLedgerToolsAreasDataMixin {
       this.areasSyncError = operation.error;
       this.areasVaultGeneration = (this.areasVaultGeneration || 0) + 1;
       this.areasReportStale = Boolean(this.areasReport);
-      this.areasNotify();
+      this.areasNotify({ bypass: true });
       let refreshed = this.areasReportState();
       try { refreshed = await this.apiAreasReport({ force: true, wait: true }); } catch (_error) { /* keep the last good report */ }
       if (this.areasDataActive !== false && this.areasDataEpoch === epoch) {
         this.areasSyncBusy = false;
-        this.areasNotify();
+        this.areasNotify({ bypass: true });
       }
       return { ...operation, refreshed };
     };
@@ -288,7 +278,7 @@ class BobLedgerToolsAreasDataMixin {
       if (this.areasDataActive !== false && this.areasDataEpoch === epoch) {
         this.areasSyncBusy = false;
         this.areasSyncError = failure;
-        this.areasNotify();
+        this.areasNotify({ bypass: true });
       }
       return { ok: false, error: failure, report: null, refreshed: this.areasReportState() };
     }).finally(() => {
@@ -303,6 +293,7 @@ class BobLedgerToolsAreasDataMixin {
     this.areasDataEpoch = (this.areasDataEpoch || 0) + 1;
     this.areasVaultGeneration = 0;
     this.areasReport = null;
+    this.areasReportRaw = null;
     this.areasReportGeneration = -1;
     this.areasReportStale = true;
     this.areasReportError = null;
@@ -310,9 +301,8 @@ class BobLedgerToolsAreasDataMixin {
     this.areasSyncError = null;
     this.areasSyncFlight = null;
     this.areasListFlight = null;
-    this.areasSubscribers = new Set();
+    reportRecheckSetup(this, AREAS_RECHECK);
     this.areasKnownPaths = new Set();
-    this.areasRevalidateTimer = null;
     this.areasRolloverTimer = null;
     this.areasLocalDay = areasLocalDate();
     try {
@@ -325,14 +315,14 @@ class BobLedgerToolsAreasDataMixin {
     } catch (_error) { /* partial app hosts can omit vault events */ }
     try {
       const workspace = this.app?.workspace;
-      if (workspace?.on) for (const event of ["file-open", "active-leaf-change"]) this.registerEvent(workspace.on(event, () => this.areasScheduleRevalidate(`workspace-${event}`)));
+      if (workspace?.on) for (const event of ["file-open", "active-leaf-change"]) this.registerEvent(workspace.on(event, () => this.areasScheduleRevalidate("switch")));
       if (workspace?.onLayoutReady) workspace.onLayoutReady(() => this.areasSeedRelevantPaths());
     } catch (_error) { /* layout readiness is optional */ }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.areasScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.areasScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) this.registerDomEvent(document, "visibilitychange", () => {
-          if (document.visibilityState === "visible") this.areasScheduleRevalidate("document-visible");
+          if (document.visibilityState === "visible") this.areasScheduleRevalidate("focus");
         });
       }
     } catch (_error) { /* focus/visibility are best-effort */ }
@@ -351,17 +341,16 @@ class BobLedgerToolsAreasDataMixin {
   teardownAreasData() {
     this.areasDataActive = false;
     this.areasDataEpoch = (this.areasDataEpoch || 0) + 1;
-    this.areasClearTimeout(this.areasRevalidateTimer);
-    this.areasRevalidateTimer = null;
+    reportRecheckTeardown(this, AREAS_RECHECK);
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
         this.unsubscribeMinuteTick("areas-rollover");
       }
     } catch (_error) { /* best-effort */ }
     this.areasRolloverTimer = null;
-    this.areasSubscribers?.clear?.();
     this.areasKnownPaths?.clear?.();
     this.areasReport = null;
+    this.areasReportRaw = null;
     this.areasReportError = null;
     this.areasSyncBusy = false;
     this.areasSyncError = null;

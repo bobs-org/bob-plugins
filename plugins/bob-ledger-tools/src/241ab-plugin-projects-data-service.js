@@ -29,7 +29,7 @@ class BobLedgerToolsProjectsDataMixin {
 
   projectsReportState() {
     const report = this.projectsReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.projectsReportStale || (this.projectsReportGeneration || 0) < (this.projectsVaultGeneration || 0))),
       unavailable: !report,
@@ -42,21 +42,11 @@ class BobLedgerToolsProjectsDataMixin {
       syncBusy: Boolean(this.projectsSyncBusy),
       syncError: this.projectsSyncError || null,
       syncErrorModel: this.projectsSyncError ? projectsErrorModel(this.projectsSyncError) : null,
-    };
+    });
   }
 
-  projectsNotify() {
-    if (this.projectsDataActive === false || !(this.projectsSubscribers instanceof Set)) {
-      return;
-    }
-    const state = this.projectsReportState();
-    for (const subscriber of this.projectsSubscribers) {
-      try {
-        subscriber(state);
-      } catch (error) {
-        // A mounted renderer cannot break shared data refresh for other views.
-      }
-    }
+  projectsNotify(options = {}) {
+    reportRecheckNotify(this, PROJECTS_RECHECK, options);
   }
 
   projectsWaitersStore() {
@@ -114,14 +104,9 @@ class BobLedgerToolsProjectsDataMixin {
     return this.projectsSpawnCommand(projectsSyncArgs(), projectsDecodeSyncReport, options);
   }
 
-  projectsStartListFetch(generation) {
-    const epoch = this.projectsDataEpoch || 0;
-    if ((this.projectsQueuedGeneration || 0) <= generation) {
-      this.projectsQueuedGeneration = 0;
-    }
-    const flight = { generation, epoch, promise: null };
-    this.projectsListFlight = flight;
-    this.projectsNotify();
+  projectsStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, PROJECTS_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.projectsSpawnList();
@@ -129,7 +114,12 @@ class BobLedgerToolsProjectsDataMixin {
           return this.projectsReportState();
         }
         if (result && result.ok && result.report) {
-          this.projectsReport = result.report;
+          // Identical output keeps the report object, so nothing repaints.
+          if (!reportOutputUnchanged(this.projectsReport, this.projectsReportRaw, result.raw)) {
+            this.projectsReport = result.report;
+            this.projectsReportRaw = typeof result.raw === "string" ? result.raw : null;
+          }
+          this.projectsReportCheckedAt = flight.startedAt;
           this.projectsReportGeneration = generation;
           this.projectsReportStale = generation < (this.projectsVaultGeneration || 0);
           this.projectsReportError = null;
@@ -159,15 +149,8 @@ class BobLedgerToolsProjectsDataMixin {
         }
         this.projectsListFlight = null;
         this.projectsResolveWaiters(generation);
-        const queued = this.projectsQueuedGeneration || 0;
-        if (
-          this.projectsDataActive !== false && queued > generation &&
-          this.projectsRevalidateTimer === null
-        ) {
-          this.projectsQueuedGeneration = 0;
-          this.projectsStartListFetch(queued);
-        }
-        this.projectsNotify();
+        reportRecheckFollowUp(this, PROJECTS_RECHECK, flight);
+        this.projectsNotify({ bypass: flight.urgent });
       });
     return flight;
   }
@@ -184,10 +167,7 @@ class BobLedgerToolsProjectsDataMixin {
     const force = opts.force === true;
     const wait = opts.wait === true;
     if (this.projectsListFlight) {
-      const flight = this.projectsListFlight;
-      if (target > flight.generation) {
-        this.projectsQueuedGeneration = Math.max(this.projectsQueuedGeneration || 0, target);
-      }
+      reportRecheckJoin(this, PROJECTS_RECHECK, target, opts);
       if (wait) {
         return this.projectsWaitForReportGeneration(target);
       }
@@ -201,49 +181,35 @@ class BobLedgerToolsProjectsDataMixin {
     }
     if (force && this.projectsReport) {
       this.projectsReportStale = true;
-      this.projectsNotify();
     }
     const generation = Math.max(target, this.projectsVaultGeneration || 0);
-    this.projectsStartListFetch(generation);
+    this.projectsStartListFetch(generation, opts);
     if (this.projectsReport && !wait) {
       return Promise.resolve(this.projectsReportState());
     }
     return this.projectsWaitForReportGeneration(generation);
   }
 
-  projectsRevalidateAfterSync() {
+  projectsRevalidateAfterSync(quiet = false) {
     const flight = this.projectsListFlight;
     if (flight && flight.promise) {
       return flight.promise.then(() => {
         if (this.projectsDataActive === false) {
           return this.projectsReportState();
         }
-        return this.apiProjectsReport({ force: true, wait: true });
+        return this.apiProjectsReport({ force: true, wait: true, quiet });
       });
     }
-    return this.apiProjectsReport({ force: true, wait: true });
+    return this.apiProjectsReport({ force: true, wait: true, quiet });
   }
 
-  apiProjectsSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.projectsDataActive === false) {
-      return () => {};
-    }
-    if (!(this.projectsSubscribers instanceof Set)) {
-      this.projectsSubscribers = new Set();
-    }
-    this.projectsSubscribers.add(subscriber);
-    try {
-      subscriber(this.projectsReportState());
-    } catch (error) {
-      // A subscriber may mount before its renderer is ready.
-    }
-    void this.apiProjectsReport();
-    return () => {
-      this.projectsSubscribers.delete(subscriber);
-    };
+  apiProjectsSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, PROJECTS_RECHECK, subscriber, options);
   }
 
-  apiProjectsInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiProjectsInvalidate(reason = "manual", options = {}) {
     if (this.projectsDataActive === false) {
       return this.projectsReportState();
     }
@@ -258,27 +224,14 @@ class BobLedgerToolsProjectsDataMixin {
         this.projectsVaultGeneration,
       );
     }
-    this.projectsNotify();
-    this.projectsScheduleRevalidate(reason);
+    const passive = options?.passive === true;
+    this.projectsNotify({ bypass: !passive });
+    this.projectsScheduleRevalidate(passive ? "write" : "prompt");
     return this.projectsReportState();
   }
 
-  projectsScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (
-      this.projectsDataActive === false ||
-      !(this.projectsSubscribers instanceof Set) ||
-      this.projectsSubscribers.size === 0
-    ) {
-      return;
-    }
-    this.projectsClearTimeout(this.projectsRevalidateTimer);
-    this.projectsRevalidateTimer = this.projectsSetTimeout(() => {
-      this.projectsRevalidateTimer = null;
-      if (this.projectsDataActive !== false && this.projectsSubscribers.size > 0) {
-        void this.apiProjectsReport({ force: true });
-      }
-    }, PROJECTS_REVALIDATE_DEBOUNCE_MS);
+  projectsScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, PROJECTS_RECHECK, cause);
   }
 
   projectsFingerprintStore() {
@@ -365,7 +318,7 @@ class BobLedgerToolsProjectsDataMixin {
     const previous = store.get(path) || null;
     store.set(path, next);
     if (options.invalidate !== false) {
-      this.apiProjectsInvalidate(options.reason || "markdown-change");
+      this.apiProjectsInvalidate(options.reason || "markdown-change", { passive: true });
     }
     if (
       this.projectsMetadataReady &&
@@ -449,7 +402,7 @@ class BobLedgerToolsProjectsDataMixin {
       this.projectsFingerprintStore().delete(path);
       this.projectsBeginFingerprint(path);
       if (projectsRelevantPath(file) || previous) {
-        this.apiProjectsInvalidate("markdown-delete");
+        this.apiProjectsInvalidate("markdown-delete", { passive: true });
       }
       if (previous && (previous.isProject || previous.isHost)) {
         this.projectsScheduleSync("project-delete");
@@ -472,7 +425,7 @@ class BobLedgerToolsProjectsDataMixin {
     if (currentRelevant) {
       this.projectsIngestFile(file, null, { reason: `markdown-${event}` });
     } else {
-      this.apiProjectsInvalidate(`markdown-${event}`);
+      this.apiProjectsInvalidate(`markdown-${event}`, { passive: true });
     }
   }
 
@@ -548,9 +501,12 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsSyncDebounceTimer = null;
     this.projectsSyncTrailing = false;
     const epoch = this.projectsDataEpoch || 0;
+    // The steps of a sync somebody asked for show at once. One that a write
+    // started may wait for the writes around it.
+    const quiet = options?.automatic === true;
     this.projectsSyncBusy = true;
     this.projectsSyncError = null;
-    this.projectsNotify();
+    this.projectsNotify({ bypass: !quiet });
     let syncPromise;
     const run = async () => {
       let processResult;
@@ -600,10 +556,10 @@ class BobLedgerToolsProjectsDataMixin {
       if (this.projectsSyncFlight === syncPromise) {
         this.projectsSyncFlight = null;
       }
-      this.projectsNotify();
+      this.projectsNotify({ bypass: !quiet });
       let refreshed = this.projectsReportState();
       try {
-        refreshed = await this.projectsRevalidateAfterSync();
+        refreshed = await this.projectsRevalidateAfterSync(quiet);
       } catch (error) {
         // The last list report remains visible as stale/unavailable.
       }
@@ -628,9 +584,9 @@ class BobLedgerToolsProjectsDataMixin {
         if (this.projectsSyncFlight === syncPromise) {
           this.projectsSyncFlight = null;
         }
-        this.projectsNotify();
+        this.projectsNotify({ bypass: !quiet });
         try {
-          await this.projectsRevalidateAfterSync();
+          await this.projectsRevalidateAfterSync(quiet);
         } catch (ignored) {}
         if (
           this.projectsSyncTrailing === true &&
@@ -644,7 +600,6 @@ class BobLedgerToolsProjectsDataMixin {
       return { ok: false, error: failure, report: null, refreshed: this.projectsReportState() };
     });
     this.projectsSyncFlight = syncPromise;
-    void options;
     return syncPromise;
   }
 
@@ -654,7 +609,7 @@ class BobLedgerToolsProjectsDataMixin {
       return false;
     }
     this.projectsLocalDay = day;
-    this.apiProjectsInvalidate("day-rollover");
+    this.apiProjectsInvalidate("day-rollover", { passive: true });
     return true;
   }
 
@@ -663,6 +618,7 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsDataEpoch = (this.projectsDataEpoch || 0) + 1;
     this.projectsVaultGeneration = 0;
     this.projectsReport = null;
+    this.projectsReportRaw = null;
     this.projectsReportGeneration = -1;
     this.projectsReportStale = true;
     this.projectsReportError = null;
@@ -671,9 +627,8 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsSyncFlight = null;
     this.projectsSyncTrailing = false;
     this.projectsListFlight = null;
-    this.projectsQueuedGeneration = 0;
     this.projectsListWaiters = [];
-    this.projectsSubscribers = new Set();
+    reportRecheckSetup(this, PROJECTS_RECHECK);
     this.projectsFingerprintByPath = new Map();
     this.projectsFingerprintGeneration = new Map();
     this.projectsMetadataReady = false;
@@ -681,7 +636,6 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsSeedStarted = false;
     this.projectsSeedPending = 0;
     this.projectsSeeding = false;
-    this.projectsRevalidateTimer = null;
     this.projectsSyncDebounceTimer = null;
     this.projectsRolloverTimer = null;
     this.projectsLocalDay = projectsLocalDate();
@@ -708,7 +662,7 @@ class BobLedgerToolsProjectsDataMixin {
       const workspace = this.app && this.app.workspace;
       if (workspace && typeof workspace.on === "function") {
         for (const event of ["file-open", "active-leaf-change"]) {
-          this.registerEvent(workspace.on(event, () => this.projectsScheduleRevalidate(`workspace-${event}`)));
+          this.registerEvent(workspace.on(event, () => this.projectsScheduleRevalidate("switch")));
         }
       }
       if (workspace && typeof workspace.onLayoutReady === "function") {
@@ -722,11 +676,11 @@ class BobLedgerToolsProjectsDataMixin {
     }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.projectsScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.projectsScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) {
           this.registerDomEvent(document, "visibilitychange", () => {
             if (document.visibilityState === "visible") {
-              this.projectsScheduleRevalidate("document-visible");
+              this.projectsScheduleRevalidate("focus");
             }
           });
         }
@@ -755,9 +709,8 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsLayoutReady = false;
     this.projectsSeedStarted = false;
     this.projectsDataEpoch = (this.projectsDataEpoch || 0) + 1;
-    this.projectsClearTimeout(this.projectsRevalidateTimer);
+    reportRecheckTeardown(this, PROJECTS_RECHECK);
     this.projectsClearTimeout(this.projectsSyncDebounceTimer);
-    this.projectsRevalidateTimer = null;
     this.projectsSyncDebounceTimer = null;
     this.projectsSyncTrailing = false;
     try {
@@ -769,9 +722,6 @@ class BobLedgerToolsProjectsDataMixin {
     }
     this.projectsRolloverTimer = null;
     this.projectsResolveWaiters(0);
-    if (this.projectsSubscribers instanceof Set) {
-      this.projectsSubscribers.clear();
-    }
     if (this.projectsFingerprintByPath instanceof Map) {
       this.projectsFingerprintByPath.clear();
     }
@@ -779,6 +729,7 @@ class BobLedgerToolsProjectsDataMixin {
       this.projectsFingerprintGeneration.clear();
     }
     this.projectsReport = null;
+    this.projectsReportRaw = null;
     this.projectsReportError = null;
     this.projectsSyncBusy = false;
     this.projectsSyncError = null;

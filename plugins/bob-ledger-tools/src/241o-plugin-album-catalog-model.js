@@ -73,7 +73,7 @@ function albumCatalogStatus(state, sourcePath) {
   const messages = [];
   let action = null;
   if (!state.report) messages.push(state.errorModel?.hint || "Album data is loading; counts are unavailable.");
-  else if (state.stale) messages.push(state.errorModel?.hint || "Showing cached album data while refreshing.");
+  else if (state.outdated) messages.push(state.errorModel?.hint || "Showing the last good album list.");
   if (catalog && catalog.state !== "current") {
     messages.push(`Albums catalog: ${catalog.state}. ${albumIssueHint(issues)}`.trim());
   }
@@ -82,8 +82,8 @@ function albumCatalogStatus(state, sourcePath) {
   const repairable = ["missing", "stale"].includes(catalog?.state)
     || rows.some((album) => (album.path && (album.owner === sourcePath.replace(/\.md$/, "")
       || album.root === sourcePath.replace(/\.md$/, ""))) && albumHealthModel(album)?.repairable);
-  if (state.errorModel || (!state.report && !state.refreshing)) {
-    action = { kind: "retry", label: "Retry", hint: state.errorModel?.hint || "Read the album report again.", disabled: state.refreshing };
+  if (state.errorModel || (!state.report && !state.checking)) {
+    action = { kind: "retry", label: "Retry", hint: state.errorModel?.hint || "Read the album report again.", disabled: state.checking };
   } else if (state.syncBusy || repairable) {
     action = { kind: "sync", label: state.syncBusy ? "Syncing…" : "Sync albums",
       hint: "Refresh generated album catalogs and record indexes.", disabled: state.syncBusy };

@@ -7,7 +7,6 @@
 const PROJECTS_REPORT_SCHEMA_VERSION = 1;
 const PROJECTS_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const PROJECTS_LIST_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
-const PROJECTS_REVALIDATE_DEBOUNCE_MS = 300;
 const PROJECTS_SYNC_DEBOUNCE_MS = 3000;
 const PROJECTS_ROLLOVER_INTERVAL_MS = 60 * 1000;
 const PROJECTS_ROW_STATES = new Set([
@@ -234,7 +233,8 @@ function projectsDecodeListReport(stdout, stderr = "") {
   }
   // `ok: false` is a valid list: damaged catalogs and warning rows stay
   // visible. Transport failure is different from invalid content.
-  return { ok: true, report: projectsIndexReport(body) };
+  // The raw text lets the service keep the report object for equal output.
+  return { ok: true, report: projectsIndexReport(body), raw: String(stdout) };
 }
 
 function projectsDecodeSyncReport(stdout, stderr = "") {

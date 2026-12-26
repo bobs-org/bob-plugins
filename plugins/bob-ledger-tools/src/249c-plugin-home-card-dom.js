@@ -291,14 +291,15 @@ function homeCardDomMeta(doc, model, options) {
   // Report-backed readouts paint only from a present snapshot: a missing
   // snapshot leaves them absent, never zero. Areas show direct today only
   // (decisions:card_structure_counts = no); terminal cards keep no readout.
+  const cue = report?.outdated === true ? ". The last refresh failed, so this may be old." : "";
   if (open != null && report.kind === "project") {
     row.appendChild(homeCardDomReportReadout(doc, `${open} open`,
-      `Open tasks in this project: ${open}`, "open"));
+      `Open tasks in this project: ${open}${cue}`, "open"));
   }
   if (today != null) {
     const scope = report.kind === "area" ? "directly in this area" : "in this project";
     row.appendChild(homeCardDomReportReadout(doc, `${today} today`,
-      `Today tasks ${scope}: ${today}`, "today"));
+      `Today tasks ${scope}: ${today}${cue}`, "today"));
   }
   return row;
 }

@@ -69,6 +69,40 @@ passes `ownKeys` and its `scope` gets a front catch-all from the controller that
 the band out first. A card that routes keys itself backs out in `onEscapeKey` before
 closing.
 
+## Shared vault reports
+
+The Areas, Projects, Notebooks, and Albums cards each share one cached
+`bob … list -f json` report. `240x-plugin-report-recheck.js` decides for all four
+when the report is read again and when its views hear about it:
+
+| Event | Read | Views |
+| --- | --- | --- |
+| Note switch | Only if a write made the report out of date, the last read failed, or it is over 5 minutes old | Nothing |
+| Vault write | Once, 1 s after the last write and at most 5 s after the first | Nothing |
+| Window focus | Always | Nothing |
+| A card opens on an out-of-date report, or **Retry** | At once | Nothing |
+| A read starts | — | Nothing, unless there is no report yet or an error is showing |
+| Direct `api…Invalidate(reason)` after Bob's own write | 300 ms later; a vault write never delays it | Nothing |
+| The answer has the same text | — | Nothing; the report object stays the same |
+| The answer changed, a read failed, or a read recovered | — | One notification |
+| New day, or a sync starts or ends | — | One notification |
+
+Reads and notifications that nobody asked for go through the burst refresh
+queue, so they wait for a burst of note changes to end.
+
+`api…Subscribe(fn)` calls `fn(state)` once at first, then only when something a
+view shows has changed. Views paint from `report`, `unavailable`, `error`,
+`today`, the sync fields, and two display flags: `outdated` (a report is on
+screen and the last read failed) and `checking` (a read is running, and there is
+no report yet or an error is showing). Paint keys use the report object, or
+`reportIdentityKey(report)` in string keys.
+
+`stale`, `refreshing`, `generation`, and `reportGeneration` stay exact for write
+guards: `stale` turns true with the write itself. Code that writes from a report
+must check them, not the display flags. A guard that has to follow every step
+subscribes with `api…Subscribe(fn, { transitions: true })`, as the Schema Card
+does.
+
 ## Property-card extension API
 
 Bob Ledger Tools keeps the property-card `=` dispatcher open to registered

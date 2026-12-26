@@ -28,9 +28,10 @@ Obsidian navigation and hover previews. Navigation Hotkeys records the group jum
 in its jump history when installed. If the group is absent or ambiguous, Bob
 opens the Records region and explains how to refresh it.
 
-Counts come from the shared `bob albums list -f json` report. While a refresh runs,
-cached counts stay visible with a status message. A failed read offers **Retry**;
-missing data is never displayed as zero records. Empty albums still show a real
+Counts come from the shared `bob albums list -f json` report. The last good counts
+stay in place while Bob reads the report again, with no message. A failed read
+keeps them, says why, and offers **Retry**; missing data is never displayed as
+zero records. Empty albums still show a real
 zero from the report.
 
 A missing or stale generated catalog/index offers **Sync albums**, which shares

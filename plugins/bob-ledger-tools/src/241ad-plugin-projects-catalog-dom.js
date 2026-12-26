@@ -501,7 +501,7 @@ function projectsPaintCallout(callout, context) {
   if (!context?.cabinetBody && propertyCardCabinetStandDown?.(callout, context?.view, context?.sourcePath, "projects")) return false;
   albumSetAttr(callout, "data-bob-projects-card", "true");
   albumSetAttr(callout, "data-root-hue", context.hue);
-  albumSetAttr(callout, "data-stale", context.state.stale ? "true" : null);
+  albumSetAttr(callout, "data-stale", context.state.outdated ? "true" : null);
   const rows = projectsCardRowEntries(context.state, context.sourcePath);
   const partition = projectsCardPartition(rows);
   const tally = projectsCardTally(partition);

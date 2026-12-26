@@ -126,7 +126,7 @@ class BobLedgerToolsNotebookCardMixin {
       const state = typeof this.notebookCatalogState === "function"
         ? this.notebookCatalogState()
         : this.notebookHeaderLastState || null;
-      if (!state?.report || state.stale === true || state.unavailable === true) return null;
+      if (!state?.report || state.unavailable === true) return null;
       return this.notebookHeaderModelFor(path, state);
     } catch (_) { return null; }
   }

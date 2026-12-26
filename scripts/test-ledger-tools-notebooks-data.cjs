@@ -9,7 +9,8 @@ const {
   NOTEBOOK_REPORT_SCHEMA_VERSION,
   NOTEBOOK_LIST_TIMEOUT_MS,
   NOTEBOOK_LIST_MAX_BUFFER,
-  NOTEBOOK_REVALIDATE_DEBOUNCE_MS,
+  REPORT_PROMPT_DELAY_MS,
+  REPORT_WRITE_QUIET_MS,
   NOTEBOOK_SYNC_DEBOUNCE_MS,
   notebookListArgs,
   notebookSyncArgs,
@@ -202,7 +203,7 @@ test("notebook list and sync use fixed JSON argv and the versioned report decode
   assert.deepEqual(notebookSyncArgs(), ["notebooks", "sync", "-f", "json"]);
   assert.equal(NOTEBOOK_LIST_TIMEOUT_MS, 20000);
   assert.equal(NOTEBOOK_LIST_MAX_BUFFER, 32 * 1024 * 1024);
-  assert.equal(NOTEBOOK_REVALIDATE_DEBOUNCE_MS, 300);
+  assert.equal(REPORT_PROMPT_DELAY_MS, 300);
   assert.equal(NOTEBOOK_SYNC_DEBOUNCE_MS, 3000);
 
   const valid = decodedList();
@@ -373,7 +374,7 @@ test("a change during list fetch coalesces into one later generation", async () 
     assert.equal(firstState.reportGeneration, 0);
     assert.equal(firstState.stale, true, "the old response does not satisfy newer demand");
     assert.equal(spawns, 1, "debounce prevents a parallel or premature second request");
-    timers.tick(NOTEBOOK_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_PROMPT_DELAY_MS);
     const latestPromise = plugin.apiNotebookReport({ wait: true });
     await flushMicrotasks();
     assert.equal(spawns, 2);
@@ -477,7 +478,7 @@ test("body edits invalidate display data without scheduling catalog sync", () =>
     assert.ok(plugin.notebookVaultGeneration > before, "body changes invalidate report data");
     assert.equal(plugin.notebookSyncDebounceTimer, null, "body-only edits do not run catalog sync");
     assert.notEqual(plugin.notebookRevalidateTimer, null, "mounted data revalidates after a body edit");
-    timers.tick(NOTEBOOK_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_WRITE_QUIET_MS);
     assert.notEqual(plugin.notebookListFlight, null);
   } finally {
     plugin.teardownNotebookData();
@@ -631,7 +632,7 @@ test("the trailing three-second sync fires once after parent and summary edits",
   }
 });
 
-test("a view-show demand refreshes the shared report and local-day rollover notifies", async () => {
+test("a note switch reads only an out-of-date report and local-day rollover notifies", async () => {
   const { plugin, timers, workspaceEvent } = makeNotebookPlugin();
   let listCalls = 0;
   let notifications = 0;
@@ -644,9 +645,14 @@ test("a view-show demand refreshes the shared report and local-day rollover noti
     await flushMicrotasks();
     assert.equal(listCalls, 1);
     workspaceEvent("file-open");
-    timers.tick(NOTEBOOK_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_PROMPT_DELAY_MS);
     await flushMicrotasks();
-    assert.equal(listCalls, 2);
+    assert.equal(listCalls, 1, "a switch with nothing changed reads nothing");
+    plugin.apiNotebookInvalidate("vault-write", { passive: true });
+    workspaceEvent("file-open");
+    timers.tick(REPORT_WRITE_QUIET_MS);
+    await flushMicrotasks();
+    assert.equal(listCalls, 2, "a write is read once");
     const beforeRollover = notifications;
     const nextDay = new Date(2027, 0, 2);
     assert.notEqual(notebookLocalDate(nextDay), plugin.notebookLocalDay);

@@ -384,7 +384,7 @@ function notebookPaintCallout(callout, options = {}) {
       } else if (typeof callout.removeAttribute === "function") {
         callout.removeAttribute("data-root-hue");
       }
-      if (options.stale) {
+      if (options.outdated) {
         callout.setAttribute("data-stale", "true");
       } else if (typeof callout.removeAttribute === "function") {
         callout.removeAttribute("data-stale");

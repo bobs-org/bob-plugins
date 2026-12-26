@@ -5,7 +5,6 @@
 const NOTEBOOK_REPORT_SCHEMA_VERSION = 1;
 const NOTEBOOK_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const NOTEBOOK_LIST_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
-const NOTEBOOK_REVALIDATE_DEBOUNCE_MS = 300;
 const NOTEBOOK_SYNC_DEBOUNCE_MS = 3000;
 const NOTEBOOK_ROLLOVER_INTERVAL_MS = 60 * 1000;
 
@@ -129,7 +128,8 @@ function notebookDecodeListReport(stdout, stderr = "") {
   }
   // `ok: false` is a valid list: its rows and findings still describe the
   // damaged notebooks and catalogs that the UI must keep visible.
-  return { ok: true, report: notebookIndexReport(body) };
+  // The raw text lets the service keep the report object for equal output.
+  return { ok: true, report: notebookIndexReport(body), raw: String(stdout) };
 }
 
 function notebookDecodeSyncReport(stdout, stderr = "") {
@@ -331,7 +331,7 @@ class BobLedgerToolsNotebookDataMixin {
 
   notebookReportState() {
     const report = this.notebookReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.notebookReportStale || (this.notebookReportGeneration || 0) < (this.notebookVaultGeneration || 0))),
       unavailable: !report,
@@ -344,21 +344,11 @@ class BobLedgerToolsNotebookDataMixin {
       syncBusy: Boolean(this.notebookSyncBusy),
       syncError: this.notebookSyncError || null,
       syncErrorModel: this.notebookSyncError ? notebookErrorModel(this.notebookSyncError) : null,
-    };
+    });
   }
 
-  notebookNotify() {
-    if (this.notebookDataActive === false || !(this.notebookSubscribers instanceof Set)) {
-      return;
-    }
-    const state = this.notebookReportState();
-    for (const subscriber of this.notebookSubscribers) {
-      try {
-        subscriber(state);
-      } catch (error) {
-        // A mounted renderer cannot break shared data refresh for other views.
-      }
-    }
+  notebookNotify(options = {}) {
+    reportRecheckNotify(this, NOTEBOOK_RECHECK, options);
   }
 
   notebookWaitersStore() {
@@ -416,14 +406,9 @@ class BobLedgerToolsNotebookDataMixin {
     return this.notebookSpawnCommand(notebookSyncArgs(), notebookDecodeSyncReport, options);
   }
 
-  notebookStartListFetch(generation) {
-    const epoch = this.notebookDataEpoch || 0;
-    if ((this.notebookQueuedGeneration || 0) <= generation) {
-      this.notebookQueuedGeneration = 0;
-    }
-    const flight = { generation, epoch, promise: null };
-    this.notebookListFlight = flight;
-    this.notebookNotify();
+  notebookStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, NOTEBOOK_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.notebookSpawnList();
@@ -431,7 +416,12 @@ class BobLedgerToolsNotebookDataMixin {
           return this.notebookReportState();
         }
         if (result && result.ok && result.report) {
-          this.notebookReport = result.report;
+          // Identical output keeps the report object, so nothing repaints.
+          if (!reportOutputUnchanged(this.notebookReport, this.notebookReportRaw, result.raw)) {
+            this.notebookReport = result.report;
+            this.notebookReportRaw = typeof result.raw === "string" ? result.raw : null;
+          }
+          this.notebookReportCheckedAt = flight.startedAt;
           this.notebookReportGeneration = generation;
           this.notebookReportStale = generation < (this.notebookVaultGeneration || 0);
           this.notebookReportError = null;
@@ -461,15 +451,8 @@ class BobLedgerToolsNotebookDataMixin {
         }
         this.notebookListFlight = null;
         this.notebookResolveWaiters(generation);
-        const queued = this.notebookQueuedGeneration || 0;
-        if (
-          this.notebookDataActive !== false && queued > generation &&
-          this.notebookRevalidateTimer === null
-        ) {
-          this.notebookQueuedGeneration = 0;
-          this.notebookStartListFetch(queued);
-        }
-        this.notebookNotify();
+        reportRecheckFollowUp(this, NOTEBOOK_RECHECK, flight);
+        this.notebookNotify({ bypass: flight.urgent });
       });
     return flight;
   }
@@ -486,10 +469,7 @@ class BobLedgerToolsNotebookDataMixin {
     const force = opts.force === true;
     const wait = opts.wait === true;
     if (this.notebookListFlight) {
-      const flight = this.notebookListFlight;
-      if (target > flight.generation) {
-        this.notebookQueuedGeneration = Math.max(this.notebookQueuedGeneration || 0, target);
-      }
+      reportRecheckJoin(this, NOTEBOOK_RECHECK, target, opts);
       if (wait) {
         return this.notebookWaitForReportGeneration(target);
       }
@@ -503,17 +483,16 @@ class BobLedgerToolsNotebookDataMixin {
     }
     if (force && this.notebookReport) {
       this.notebookReportStale = true;
-      this.notebookNotify();
     }
     const generation = Math.max(target, this.notebookVaultGeneration || 0);
-    this.notebookStartListFetch(generation);
+    this.notebookStartListFetch(generation, opts);
     if (this.notebookReport && !wait) {
       return Promise.resolve(this.notebookReportState());
     }
     return this.notebookWaitForReportGeneration(generation);
   }
 
-  notebookRevalidateAfterSync() {
+  notebookRevalidateAfterSync(quiet = false) {
     const flight = this.notebookListFlight;
     if (flight && flight.promise) {
       // A list started before the write cannot prove the catalogs after it.
@@ -522,32 +501,19 @@ class BobLedgerToolsNotebookDataMixin {
         if (this.notebookDataActive === false) {
           return this.notebookReportState();
         }
-        return this.apiNotebookReport({ force: true, wait: true });
+        return this.apiNotebookReport({ force: true, wait: true, quiet });
       });
     }
-    return this.apiNotebookReport({ force: true, wait: true });
+    return this.apiNotebookReport({ force: true, wait: true, quiet });
   }
 
-  apiNotebookSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.notebookDataActive === false) {
-      return () => {};
-    }
-    if (!(this.notebookSubscribers instanceof Set)) {
-      this.notebookSubscribers = new Set();
-    }
-    this.notebookSubscribers.add(subscriber);
-    try {
-      subscriber(this.notebookReportState());
-    } catch (error) {
-      // A subscriber may mount before its renderer is ready.
-    }
-    void this.apiNotebookReport();
-    return () => {
-      this.notebookSubscribers.delete(subscriber);
-    };
+  apiNotebookSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, NOTEBOOK_RECHECK, subscriber, options);
   }
 
-  apiNotebookInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiNotebookInvalidate(reason = "manual", options = {}) {
     if (this.notebookDataActive === false) {
       return this.notebookReportState();
     }
@@ -562,27 +528,14 @@ class BobLedgerToolsNotebookDataMixin {
         this.notebookVaultGeneration,
       );
     }
-    this.notebookNotify();
-    this.notebookScheduleRevalidate(reason);
+    const passive = options?.passive === true;
+    this.notebookNotify({ bypass: !passive });
+    this.notebookScheduleRevalidate(passive ? "write" : "prompt");
     return this.notebookReportState();
   }
 
-  notebookScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (
-      this.notebookDataActive === false ||
-      !(this.notebookSubscribers instanceof Set) ||
-      this.notebookSubscribers.size === 0
-    ) {
-      return;
-    }
-    this.notebookClearTimeout(this.notebookRevalidateTimer);
-    this.notebookRevalidateTimer = this.notebookSetTimeout(() => {
-      this.notebookRevalidateTimer = null;
-      if (this.notebookDataActive !== false && this.notebookSubscribers.size > 0) {
-        void this.apiNotebookReport({ force: true });
-      }
-    }, NOTEBOOK_REVALIDATE_DEBOUNCE_MS);
+  notebookScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, NOTEBOOK_RECHECK, cause);
   }
 
   notebookFrontmatterFor(file, eventData) {
@@ -614,7 +567,7 @@ class BobLedgerToolsNotebookDataMixin {
     // not cause the same metadata transition to schedule another sync.
     this.notebookFrontmatterByPath.set(path, next);
     if (options.invalidate !== false) {
-      this.apiNotebookInvalidate(options.reason || "markdown-change");
+      this.apiNotebookInvalidate(options.reason || "markdown-change", { passive: true });
     }
     if (
       this.notebookMetadataReady && notebookFingerprintNeedsSync(previous, next)
@@ -640,7 +593,7 @@ class BobLedgerToolsNotebookDataMixin {
         this.notebookFrontmatterByPath.delete(notebookReportPath(file));
       }
       if (notebookRelevantPath(file)) {
-        this.apiNotebookInvalidate("markdown-delete");
+        this.apiNotebookInvalidate("markdown-delete", { passive: true });
       }
       if (previous && previous.isNotebook) {
         this.notebookScheduleSync("notebook-delete");
@@ -662,7 +615,7 @@ class BobLedgerToolsNotebookDataMixin {
     if (currentRelevant) {
       this.notebookRecordFrontmatter(file, null, { reason: `markdown-${event}` });
     } else {
-      this.apiNotebookInvalidate(`markdown-${event}`);
+      this.apiNotebookInvalidate(`markdown-${event}`, { passive: true });
     }
   }
 
@@ -715,9 +668,12 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookClearTimeout(this.notebookSyncDebounceTimer);
     this.notebookSyncDebounceTimer = null;
     const epoch = this.notebookDataEpoch || 0;
+    // The steps of a sync somebody asked for show at once. One that a write
+    // started may wait for the writes around it.
+    const quiet = options?.automatic === true;
     this.notebookSyncBusy = true;
     this.notebookSyncError = null;
-    this.notebookNotify();
+    this.notebookNotify({ bypass: !quiet });
     let syncPromise;
     const run = async () => {
       let processResult;
@@ -765,12 +721,12 @@ class BobLedgerToolsNotebookDataMixin {
       if (this.notebookSyncFlight === syncPromise) {
         this.notebookSyncFlight = null;
       }
-      this.notebookNotify();
+      this.notebookNotify({ bypass: !quiet });
       let refreshed = this.notebookReportState();
       try {
         // Re-read even after a partial/refused sync. Catalog state comes from
         // the list report, never from the sync command's optimistic result.
-        refreshed = await this.notebookRevalidateAfterSync();
+        refreshed = await this.notebookRevalidateAfterSync(quiet);
       } catch (error) {
         // The last report remains visible as stale/unavailable on failure.
       }
@@ -787,15 +743,14 @@ class BobLedgerToolsNotebookDataMixin {
         if (this.notebookSyncFlight === syncPromise) {
           this.notebookSyncFlight = null;
         }
-        this.notebookNotify();
+        this.notebookNotify({ bypass: !quiet });
         try {
-          await this.notebookRevalidateAfterSync();
+          await this.notebookRevalidateAfterSync(quiet);
         } catch (ignored) {}
       }
       return { ok: false, error: failure, report: null, refreshed: this.notebookReportState() };
     });
     this.notebookSyncFlight = syncPromise;
-    void options;
     return syncPromise;
   }
 
@@ -814,6 +769,7 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookDataEpoch = (this.notebookDataEpoch || 0) + 1;
     this.notebookVaultGeneration = 0;
     this.notebookReport = null;
+    this.notebookReportRaw = null;
     this.notebookReportGeneration = -1;
     this.notebookReportStale = true;
     this.notebookReportError = null;
@@ -821,12 +777,10 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookSyncError = null;
     this.notebookSyncFlight = null;
     this.notebookListFlight = null;
-    this.notebookQueuedGeneration = 0;
     this.notebookListWaiters = [];
-    this.notebookSubscribers = new Set();
+    reportRecheckSetup(this, NOTEBOOK_RECHECK);
     this.notebookFrontmatterByPath = new Map();
     this.notebookMetadataReady = false;
-    this.notebookRevalidateTimer = null;
     this.notebookSyncDebounceTimer = null;
     this.notebookRolloverTimer = null;
     this.notebookLocalDay = notebookLocalDate();
@@ -853,7 +807,7 @@ class BobLedgerToolsNotebookDataMixin {
       const workspace = this.app && this.app.workspace;
       if (workspace && typeof workspace.on === "function") {
         for (const event of ["file-open", "active-leaf-change"]) {
-          this.registerEvent(workspace.on(event, () => this.notebookScheduleRevalidate(`workspace-${event}`)));
+          this.registerEvent(workspace.on(event, () => this.notebookScheduleRevalidate("switch")));
         }
       }
       if (workspace && typeof workspace.onLayoutReady === "function") {
@@ -864,11 +818,11 @@ class BobLedgerToolsNotebookDataMixin {
     }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.notebookScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.notebookScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) {
           this.registerDomEvent(document, "visibilitychange", () => {
             if (document.visibilityState === "visible") {
-              this.notebookScheduleRevalidate("document-visible");
+              this.notebookScheduleRevalidate("focus");
             }
           });
         }
@@ -895,9 +849,8 @@ class BobLedgerToolsNotebookDataMixin {
   teardownNotebookData() {
     this.notebookDataActive = false;
     this.notebookDataEpoch = (this.notebookDataEpoch || 0) + 1;
-    this.notebookClearTimeout(this.notebookRevalidateTimer);
+    reportRecheckTeardown(this, NOTEBOOK_RECHECK);
     this.notebookClearTimeout(this.notebookSyncDebounceTimer);
-    this.notebookRevalidateTimer = null;
     this.notebookSyncDebounceTimer = null;
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
@@ -908,13 +861,11 @@ class BobLedgerToolsNotebookDataMixin {
     }
     this.notebookRolloverTimer = null;
     this.notebookResolveWaiters(0);
-    if (this.notebookSubscribers instanceof Set) {
-      this.notebookSubscribers.clear();
-    }
     if (this.notebookFrontmatterByPath instanceof Map) {
       this.notebookFrontmatterByPath.clear();
     }
     this.notebookReport = null;
+    this.notebookReportRaw = null;
     this.notebookReportError = null;
     this.notebookSyncBusy = false;
     this.notebookSyncError = null;

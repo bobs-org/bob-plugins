@@ -160,11 +160,12 @@ function readoutSlot(doc) {
   return slot;
 }
 
-test("notebook readout omits every part without a fresh report row", () => {
+test("notebook readout omits every part without a report row and keeps the last good one", () => {
   const { plugin, current } = fakePlugin({ report: reportWith([entryRow()]) });
-  assert.ok(H.notebookCardReadoutModel(plugin, "git.md"));
+  const shown = H.notebookCardReadoutModel(plugin, "git.md");
+  assert.ok(shown);
   current.stale = true;
-  assert.equal(H.notebookCardReadoutModel(plugin, "git.md"), null);
+  assert.deepEqual(H.notebookCardReadoutModel(plugin, "git.md"), shown, "a report behind a write keeps its readout");
   current.stale = false;
   current.unavailable = true;
   assert.equal(H.notebookCardReadoutModel(plugin, "git.md"), null);

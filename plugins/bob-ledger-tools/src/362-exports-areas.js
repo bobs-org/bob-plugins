@@ -5,7 +5,6 @@ try {
       AREAS_REPORT_SCHEMA_VERSION,
       AREAS_LIST_TIMEOUT_MS,
       AREAS_LIST_MAX_BUFFER,
-      AREAS_REVALIDATE_DEBOUNCE_MS,
       AREAS_ROLLOVER_INTERVAL_MS,
       areasListArgs,
       areasSyncArgs,

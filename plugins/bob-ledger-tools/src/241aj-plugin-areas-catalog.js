@@ -239,7 +239,7 @@ class BobLedgerToolsAreasCatalogMixin {
     const options = this.areasCatalogOptions(path, folds);
     if (!options.catalog) return Decoration.none;
     const plugin = this;
-    const key = JSON.stringify([path, options.catalog.state, options.rows, options.state.stale, options.state.error, options.state.syncBusy, options.state.syncError, [...folds]]);
+    const key = JSON.stringify([path, options.catalog.state, options.rows, options.state.outdated, options.state.checking, options.state.error, options.state.syncBusy, options.state.syncError, [...folds]]);
     const AreaStatusWidget = class extends WidgetType {
       constructor() { super(); this.key = key; }
       eq(other) { return other?.key === this.key; }

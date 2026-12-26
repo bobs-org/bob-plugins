@@ -131,11 +131,11 @@ class BobLedgerToolsNotebookCatalogMixin {
       vault: this.app && this.app.vault,
       handlers: this.notebookCatalogHandlers(sourcePath),
       chipsEnabled,
-      stale: Boolean(current.stale),
+      outdated: Boolean(current.outdated),
       unavailable: Boolean(current.unavailable),
       errorModel: current.errorModel || null,
       syncErrorModel: current.syncErrorModel || null,
-      refreshing: Boolean(current.refreshing),
+      checking: Boolean(current.checking),
     };
   }
 

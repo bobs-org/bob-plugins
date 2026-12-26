@@ -231,6 +231,22 @@ function setNewFieldKind(modal, kind) {
   return input;
 }
 
+test("the schema card watches every report step and stages nothing behind a write", () => {
+  const { plugin, state, model, modal } = openCard();
+  modal.close?.();
+  const subscriptions = [];
+  plugin.apiAlbumSubscribe = (_fn, options) => { subscriptions.push(options); return () => {}; };
+  const card = plugin.openAlbumSchemaCard(model, "eat.md").modal;
+  assert.deepEqual(subscriptions, [{ transitions: true }]);
+  assert.equal(card.schemaFresh(), true);
+  for (const behind of [{ stale: true }, { refreshing: true }, { generation: 2 }, { unavailable: true }]) {
+    assert.equal(card.schemaFresh({ ...state, ...behind }), false, JSON.stringify(behind));
+  }
+  state.stale = true;
+  assert.equal(card.schemaStage("album", "stats"), false);
+  assert.equal(card.stage, null);
+});
+
 test("Schema Card shell paints stable regions, pills, and a hidden empty status rule", () => {
   const { model } = openCard();
   const card = helpers.albumSchemaCardBuildEl(model, { editable: true, selectedKey: "stats", handlers: {} }, makeDoc());

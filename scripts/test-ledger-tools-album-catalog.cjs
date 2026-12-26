@@ -601,10 +601,15 @@ test('unavailable, stale, invalid and damaged reports keep distinct feedback and
   assert.match(f.root.textContent, /bob missing/);
   f.root.querySelector('.bob-album-action').fire('click');
   assert.equal(f.plugin.retries, 1);
-  f.setState({ report: report(), stale: true });
+  f.setState({ report: report(), stale: true, outdated: true });
   f.plugin.paintAlbumCatalogReading(f.root, 'body.md');
   assert.equal(chips(f.first).length, 1);
   assert.equal(f.callout.getAttribute('data-stale'), 'true');
+  f.setState({ errorModel: null, refreshing: true, outdated: false });
+  f.plugin.paintAlbumCatalogReading(f.root, 'body.md');
+  assert.equal(chips(f.first).length, 1);
+  assert.equal(f.callout.getAttribute('data-stale'), null, 'a quiet recheck leaves the card as it was');
+  assert.doesNotMatch(f.root.textContent, /refreshing|last good/i);
   const invalid = album({ index: { state: 'damaged' }, issues: [{ code: 'schema', severity: 'error', path: 'eat.md', line: 8, key_path: 'record.noun', message: 'Invalid noun', suggestions: ['Use restaurant'] }] });
   f.setState({ report: report([invalid]), stale: false, errorModel: null });
   f.plugin.paintAlbumCatalogReading(f.root, 'body.md');

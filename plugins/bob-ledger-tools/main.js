@@ -94603,6 +94603,367 @@ function propertyCardCabinetsAssemble(parent, pathValue, footEl, context = {}) {
     return null;
   }
 }
+// ---- src/240x-plugin-report-recheck.js ----
+// One set of rules for when the shared vault reports (areas, projects,
+// notebooks, albums) are read again and when their views are told. Each
+// service keeps its own command, decoder, and state; these helpers decide the
+// timing and the notifications for all of them.
+//
+// - Note switch: read again only when a write made the report out of date,
+//   the last try failed, or the report is too old.
+// - Vault write: say nothing, and read once after the writes go quiet.
+// - Window focus: always read again.
+// - Views hear only about something they show: another report object, a
+//   failure or a recovery, the day, or the sync state.
+
+// A write that Obsidian misses can hide for this long before a note switch
+// reads the report again. Every report service shares it.
+const REPORT_MAX_AGE_MS = 5 * 60 * 1000;
+// A run of writes becomes one read this long after the last write...
+const REPORT_WRITE_QUIET_MS = 1000;
+// ...but never later than this after the first one.
+const REPORT_WRITE_MAX_WAIT_MS = 5000;
+// Switches, window focus, and Bob's own writes keep the short delay.
+const REPORT_PROMPT_DELAY_MS = 300;
+
+// The property and method names one service gives these helpers.
+function reportRecheckService(prefix, api) {
+  return Object.freeze({
+    prefix,
+    active: `${prefix}DataActive`,
+    report: `${prefix}Report`,
+    stale: `${prefix}ReportStale`,
+    generation: `${prefix}VaultGeneration`,
+    reportGeneration: `${prefix}ReportGeneration`,
+    error: `${prefix}ReportError`,
+    checkedAt: `${prefix}ReportCheckedAt`,
+    flight: `${prefix}ListFlight`,
+    queuedGeneration: `${prefix}QueuedGeneration`,
+    queuedPrompt: `${prefix}QueuedPrompt`,
+    subscribers: `${prefix}Subscribers`,
+    transitions: `${prefix}TransitionSubscribers`,
+    seen: `${prefix}SeenKeys`,
+    timer: `${prefix}RevalidateTimer`,
+    plan: `${prefix}RevalidatePlan`,
+    laneFetch: `${prefix}LaneFetch`,
+    timerApi: `${prefix}TimerApi`,
+    setTimeout: `${prefix}SetTimeout`,
+    clearTimeout: `${prefix}ClearTimeout`,
+    state: `${prefix}ReportState`,
+    start: `${prefix}StartListFetch`,
+    read: `api${api}Report`,
+    fetchLane: `${prefix}-report-fetch`,
+    notifyLane: `${prefix}-report-notify`,
+  });
+}
+
+const PROJECTS_RECHECK = reportRecheckService("projects", "Projects");
+const AREAS_RECHECK = reportRecheckService("areas", "Areas");
+const NOTEBOOK_RECHECK = reportRecheckService("notebook", "Notebook");
+const ALBUM_RECHECK = reportRecheckService("album", "Album");
+
+// What a view may show, next to the exact `stale` and `refreshing` flags that
+// write guards read. `outdated`: a report is on screen and the last read
+// failed. `checking`: a read is running and there is nothing good to show.
+function reportDisplayState(state) {
+  const hasReport = Boolean(state.report);
+  const failed = Boolean(state.error);
+  state.outdated = hasReport && failed;
+  state.checking = Boolean(state.refreshing) && (!hasReport || failed);
+  return state;
+}
+
+function reportDisplayKey(state) {
+  return [
+    state.report || null,
+    Boolean(state.unavailable),
+    Boolean(state.outdated),
+    Boolean(state.checking),
+    state.error || null,
+    state.today || "",
+    Boolean(state.syncBusy),
+    state.syncError || null,
+  ];
+}
+
+function reportDisplayKeyEquals(left, right) {
+  return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+    left.every((value, index) => value === right[index]);
+}
+
+// Paint keys that are strings need a name for "this report object". Identical
+// command output keeps the object, so it keeps the name.
+const reportIdentityIds = new WeakMap();
+let reportIdentityNext = 1;
+
+function reportIdentityKey(report) {
+  if (!report || typeof report !== "object") return "0";
+  let id = reportIdentityIds.get(report);
+  if (!id) {
+    id = String(reportIdentityNext);
+    reportIdentityNext += 1;
+    reportIdentityIds.set(report, id);
+  }
+  return id;
+}
+
+function reportOutputUnchanged(report, currentRaw, nextRaw) {
+  return Boolean(report) && typeof currentRaw === "string" && currentRaw === nextRaw;
+}
+
+function reportRecheckNow(plugin, service) {
+  try {
+    const timers = plugin[service.timerApi]();
+    if (typeof timers.now === "number") return timers.now;
+    if (typeof timers.now === "function") return Number(timers.now()) || 0;
+  } catch (_error) { /* fall back to the wall clock */ }
+  return Date.now();
+}
+
+function reportRecheckTooOld(plugin, service) {
+  const checkedAt = plugin[service.checkedAt];
+  if (!plugin[service.report] || !Number.isFinite(checkedAt)) return false;
+  const age = reportRecheckNow(plugin, service) - checkedAt;
+  return age > REPORT_MAX_AGE_MS || age < 0;
+}
+
+function reportRecheckHasReaders(plugin, service) {
+  return plugin[service.active] !== false &&
+    plugin[service.subscribers] instanceof Set && plugin[service.subscribers].size > 0;
+}
+
+function reportRecheckRunLane(plugin, lane, work, bypass) {
+  if (typeof plugin.burstRefreshRunLane !== "function") {
+    work();
+    return;
+  }
+  // `freshFacts`: a lane that already ran in this flush runs again, so news
+  // that arrives during a flush is never dropped.
+  plugin.burstRefreshRunLane(lane, work, bypass ? { bypass: true, freshFacts: true } : { freshFacts: true });
+}
+
+function reportRecheckTell(plugin, service, subscriber, state) {
+  plugin[service.seen]?.set?.(subscriber, reportDisplayKey(state));
+  try { subscriber(state); } catch (_error) { /* one view cannot break another */ }
+}
+
+function reportRecheckBehind(plugin, service, subscriber, key) {
+  if (plugin[service.transitions]?.has?.(subscriber)) return false;
+  return !reportDisplayKeyEquals(plugin[service.seen]?.get?.(subscriber), key);
+}
+
+function reportRecheckNotify(plugin, service, options = {}) {
+  if (!reportRecheckHasReaders(plugin, service)) return;
+  if (!(plugin[service.seen] instanceof WeakMap)) plugin[service.seen] = new WeakMap();
+  // Write guards watch every step, at once.
+  if (plugin[service.transitions]?.size) {
+    for (const subscriber of [...plugin[service.transitions]]) {
+      reportRecheckTell(plugin, service, subscriber, plugin[service.state]());
+    }
+  }
+  const key = reportDisplayKey(plugin[service.state]());
+  if (![...plugin[service.subscribers]].some((subscriber) => reportRecheckBehind(plugin, service, subscriber, key))) return;
+  reportRecheckRunLane(plugin, service.notifyLane, () => {
+    if (!reportRecheckHasReaders(plugin, service)) return;
+    for (const subscriber of plugin[service.subscribers]) {
+      // A view may change the state while it paints, so read it each time.
+      const state = plugin[service.state]();
+      if (reportRecheckBehind(plugin, service, subscriber, reportDisplayKey(state))) {
+        reportRecheckTell(plugin, service, subscriber, state);
+      }
+    }
+  }, options.bypass === true);
+}
+
+function reportRecheckSubscribe(plugin, service, subscriber, options = {}) {
+  if (typeof subscriber !== "function" || plugin[service.active] === false) return () => {};
+  if (!(plugin[service.subscribers] instanceof Set)) plugin[service.subscribers] = new Set();
+  if (!(plugin[service.transitions] instanceof Set)) plugin[service.transitions] = new Set();
+  if (!(plugin[service.seen] instanceof WeakMap)) plugin[service.seen] = new WeakMap();
+  plugin[service.subscribers].add(subscriber);
+  if (options && options.transitions === true) plugin[service.transitions].add(subscriber);
+  reportRecheckTell(plugin, service, subscriber, plugin[service.state]());
+  // An opening card shows the last good report and asks at once. Only the
+  // answer may wait for a burst of writes to end.
+  void plugin[service.read]({
+    force: reportRecheckTooOld(plugin, service),
+    quiet: Boolean(plugin[service.report]),
+  });
+  return () => {
+    plugin[service.subscribers]?.delete?.(subscriber);
+    plugin[service.transitions]?.delete?.(subscriber);
+    plugin[service.seen]?.delete?.(subscriber);
+  };
+}
+
+function reportRecheckCancel(plugin, service) {
+  plugin[service.clearTimeout](plugin[service.timer]);
+  plugin[service.timer] = null;
+  plugin[service.plan] = null;
+}
+
+function reportRecheckArm(plugin, service, plan, now) {
+  plugin[service.clearTimeout](plugin[service.timer]);
+  plugin[service.plan] = plan;
+  plugin[service.timer] = plugin[service.setTimeout](
+    () => reportRecheckFire(plugin, service),
+    Math.max(0, plan.dueAt - now),
+  );
+}
+
+// `cause` is "write", "switch", "focus", or "prompt" (Bob changed the note
+// itself and waits for the result).
+function reportRecheckSchedule(plugin, service, cause) {
+  if (!reportRecheckHasReaders(plugin, service)) return;
+  const now = reportRecheckNow(plugin, service);
+  const waiting = plugin[service.timer] !== null && plugin[service.timer] !== undefined;
+  const plan = waiting ? plugin[service.plan] : null;
+  if (cause === "switch") {
+    // A read that is running or waiting already covers this switch.
+    if (waiting || plugin[service.laneFetch] || plugin[service.flight]) return;
+    const force = reportRecheckTooOld(plugin, service);
+    const current = plugin[service.report] && !plugin[service.stale] && !plugin[service.error] &&
+      (plugin[service.reportGeneration] || 0) >= (plugin[service.generation] || 0);
+    if (current && !force) return;
+    reportRecheckArm(plugin, service, { prompt: false, force, dueAt: now + REPORT_PROMPT_DELAY_MS, firstWriteAt: null }, now);
+    return;
+  }
+  if (cause === "write") {
+    // A write never moves a read that somebody waits for.
+    if (plan?.prompt) return;
+    const firstWriteAt = plan?.firstWriteAt ?? now;
+    reportRecheckArm(plugin, service, {
+      prompt: false,
+      force: plan?.force === true,
+      dueAt: Math.min(now + REPORT_WRITE_QUIET_MS, firstWriteAt + REPORT_WRITE_MAX_WAIT_MS),
+      firstWriteAt,
+    }, now);
+    return;
+  }
+  const soon = now + REPORT_PROMPT_DELAY_MS;
+  if (cause === "focus") {
+    reportRecheckArm(plugin, service, {
+      prompt: plan?.prompt === true,
+      force: true,
+      dueAt: plan ? Math.min(plan.dueAt, soon) : soon,
+      firstWriteAt: plan?.firstWriteAt ?? null,
+    }, now);
+    return;
+  }
+  reportRecheckArm(plugin, service, {
+    prompt: true,
+    force: plan?.force === true,
+    dueAt: plan && !plan.prompt ? Math.min(plan.dueAt, soon) : soon,
+    firstWriteAt: null,
+  }, now);
+}
+
+function reportRecheckFire(plugin, service) {
+  const plan = plugin[service.plan] || { prompt: true, force: false };
+  plugin[service.timer] = null;
+  plugin[service.plan] = null;
+  if (!reportRecheckHasReaders(plugin, service)) return;
+  if (plan.prompt) void plugin[service.read]({ force: plan.force });
+  else reportRecheckInLane(plugin, service, plan.force);
+}
+
+// A read nobody waits for starts when the writes around it settle.
+function reportRecheckInLane(plugin, service, force) {
+  plugin[service.laneFetch] = { force: force === true || plugin[service.laneFetch]?.force === true };
+  reportRecheckRunLane(plugin, service.fetchLane, () => {
+    const queued = plugin[service.laneFetch];
+    plugin[service.laneFetch] = null;
+    if (queued && reportRecheckHasReaders(plugin, service)) {
+      void plugin[service.read]({ force: queued.force, passive: true });
+    }
+  }, false);
+}
+
+// The read that starts now answers everything asked for before it, so a timer
+// that was waiting has nothing left to do.
+function reportRecheckBegin(plugin, service, generation, options = {}) {
+  let urgent = options.passive !== true && options.quiet !== true;
+  if (generation >= (plugin[service.generation] || 0)) {
+    if (plugin[service.plan]?.prompt) urgent = true;
+    reportRecheckCancel(plugin, service);
+  }
+  if ((plugin[service.queuedGeneration] || 0) <= generation) {
+    plugin[service.queuedGeneration] = 0;
+    plugin[service.queuedPrompt] = false;
+  }
+  plugin[service.laneFetch] = null;
+  const flight = {
+    generation,
+    epoch: plugin[`${service.prefix}DataEpoch`] || 0,
+    startedAt: reportRecheckNow(plugin, service),
+    urgent,
+    promise: null,
+  };
+  plugin[service.flight] = flight;
+  reportRecheckNotify(plugin, service, { bypass: urgent });
+  return flight;
+}
+
+// Demand that arrives while a read is running.
+function reportRecheckJoin(plugin, service, target, options = {}) {
+  const flight = plugin[service.flight];
+  if (options.passive !== true && options.quiet !== true) flight.urgent = true;
+  if (target <= flight.generation) return;
+  plugin[service.queuedGeneration] = Math.max(plugin[service.queuedGeneration] || 0, target);
+  if (options.passive !== true) plugin[service.queuedPrompt] = true;
+}
+
+// A write that landed during a read needs one more read after it.
+function reportRecheckFollowUp(plugin, service, flight) {
+  const queued = plugin[service.queuedGeneration] || 0;
+  if (plugin[service.active] === false || queued <= flight.generation) return;
+  const waiting = plugin[service.timer] !== null && plugin[service.timer] !== undefined;
+  const prompt = plugin[service.queuedPrompt] === true;
+  // The timer that is already set will do it, unless somebody waits now and
+  // the timer only follows a run of writes.
+  if (waiting && (!prompt || plugin[service.plan]?.prompt !== false)) return;
+  if (prompt) plugin[service.start](queued, { quiet: !flight.urgent });
+  else if (reportRecheckHasReaders(plugin, service)) reportRecheckInLane(plugin, service, false);
+}
+
+function reportRecheckSetup(plugin, service) {
+  plugin[service.checkedAt] = null;
+  plugin[service.queuedGeneration] = 0;
+  plugin[service.queuedPrompt] = false;
+  plugin[service.subscribers] = new Set();
+  plugin[service.transitions] = new Set();
+  plugin[service.seen] = new WeakMap();
+  plugin[service.timer] = null;
+  plugin[service.plan] = null;
+  plugin[service.laneFetch] = null;
+}
+
+function reportRecheckTeardown(plugin, service) {
+  reportRecheckCancel(plugin, service);
+  plugin[service.laneFetch] = null;
+  plugin[service.queuedPrompt] = false;
+  plugin[service.checkedAt] = null;
+  plugin[service.subscribers]?.clear?.();
+  plugin[service.transitions]?.clear?.();
+}
+
+// Some painted facts come from the metadata cache instead of a report: the
+// date chips on album records, a catalog's hue, a notebook header's links.
+// The reports no longer speak on every write, so refresh those views when a
+// note's frontmatter really changed.
+function reportRefreshNoteFacts(plugin) {
+  reportRecheckRunLane(plugin, "report-note-facts", () => {
+    for (const method of [
+      "scheduleAlbumRecordsRefresh",
+      "scheduleAlbumCatalogRefresh",
+      "scheduleProjectsCatalogRefresh",
+      "scheduleNotebookCatalogRefresh",
+      "scheduleNotebookHeaderRefresh",
+    ]) {
+      try { plugin[method]?.(); } catch (_error) { /* one view cannot block another */ }
+    }
+  }, false);
+}
 // ---- src/241-plugin-reading-board-data.js ----
 // --- Reading Board data path (bob-cli-99.2) -------------------------------
 // Bob owns the reading queue and all blocking rules. This fragment only
@@ -95357,7 +95718,6 @@ class BobLedgerToolsReadingBoardDataMixin {
 const NOTEBOOK_REPORT_SCHEMA_VERSION = 1;
 const NOTEBOOK_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const NOTEBOOK_LIST_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
-const NOTEBOOK_REVALIDATE_DEBOUNCE_MS = 300;
 const NOTEBOOK_SYNC_DEBOUNCE_MS = 3000;
 const NOTEBOOK_ROLLOVER_INTERVAL_MS = 60 * 1000;
 
@@ -95481,7 +95841,8 @@ function notebookDecodeListReport(stdout, stderr = "") {
   }
   // `ok: false` is a valid list: its rows and findings still describe the
   // damaged notebooks and catalogs that the UI must keep visible.
-  return { ok: true, report: notebookIndexReport(body) };
+  // The raw text lets the service keep the report object for equal output.
+  return { ok: true, report: notebookIndexReport(body), raw: String(stdout) };
 }
 
 function notebookDecodeSyncReport(stdout, stderr = "") {
@@ -95683,7 +96044,7 @@ class BobLedgerToolsNotebookDataMixin {
 
   notebookReportState() {
     const report = this.notebookReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.notebookReportStale || (this.notebookReportGeneration || 0) < (this.notebookVaultGeneration || 0))),
       unavailable: !report,
@@ -95696,21 +96057,11 @@ class BobLedgerToolsNotebookDataMixin {
       syncBusy: Boolean(this.notebookSyncBusy),
       syncError: this.notebookSyncError || null,
       syncErrorModel: this.notebookSyncError ? notebookErrorModel(this.notebookSyncError) : null,
-    };
+    });
   }
 
-  notebookNotify() {
-    if (this.notebookDataActive === false || !(this.notebookSubscribers instanceof Set)) {
-      return;
-    }
-    const state = this.notebookReportState();
-    for (const subscriber of this.notebookSubscribers) {
-      try {
-        subscriber(state);
-      } catch (error) {
-        // A mounted renderer cannot break shared data refresh for other views.
-      }
-    }
+  notebookNotify(options = {}) {
+    reportRecheckNotify(this, NOTEBOOK_RECHECK, options);
   }
 
   notebookWaitersStore() {
@@ -95768,14 +96119,9 @@ class BobLedgerToolsNotebookDataMixin {
     return this.notebookSpawnCommand(notebookSyncArgs(), notebookDecodeSyncReport, options);
   }
 
-  notebookStartListFetch(generation) {
-    const epoch = this.notebookDataEpoch || 0;
-    if ((this.notebookQueuedGeneration || 0) <= generation) {
-      this.notebookQueuedGeneration = 0;
-    }
-    const flight = { generation, epoch, promise: null };
-    this.notebookListFlight = flight;
-    this.notebookNotify();
+  notebookStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, NOTEBOOK_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.notebookSpawnList();
@@ -95783,7 +96129,12 @@ class BobLedgerToolsNotebookDataMixin {
           return this.notebookReportState();
         }
         if (result && result.ok && result.report) {
-          this.notebookReport = result.report;
+          // Identical output keeps the report object, so nothing repaints.
+          if (!reportOutputUnchanged(this.notebookReport, this.notebookReportRaw, result.raw)) {
+            this.notebookReport = result.report;
+            this.notebookReportRaw = typeof result.raw === "string" ? result.raw : null;
+          }
+          this.notebookReportCheckedAt = flight.startedAt;
           this.notebookReportGeneration = generation;
           this.notebookReportStale = generation < (this.notebookVaultGeneration || 0);
           this.notebookReportError = null;
@@ -95813,15 +96164,8 @@ class BobLedgerToolsNotebookDataMixin {
         }
         this.notebookListFlight = null;
         this.notebookResolveWaiters(generation);
-        const queued = this.notebookQueuedGeneration || 0;
-        if (
-          this.notebookDataActive !== false && queued > generation &&
-          this.notebookRevalidateTimer === null
-        ) {
-          this.notebookQueuedGeneration = 0;
-          this.notebookStartListFetch(queued);
-        }
-        this.notebookNotify();
+        reportRecheckFollowUp(this, NOTEBOOK_RECHECK, flight);
+        this.notebookNotify({ bypass: flight.urgent });
       });
     return flight;
   }
@@ -95838,10 +96182,7 @@ class BobLedgerToolsNotebookDataMixin {
     const force = opts.force === true;
     const wait = opts.wait === true;
     if (this.notebookListFlight) {
-      const flight = this.notebookListFlight;
-      if (target > flight.generation) {
-        this.notebookQueuedGeneration = Math.max(this.notebookQueuedGeneration || 0, target);
-      }
+      reportRecheckJoin(this, NOTEBOOK_RECHECK, target, opts);
       if (wait) {
         return this.notebookWaitForReportGeneration(target);
       }
@@ -95855,17 +96196,16 @@ class BobLedgerToolsNotebookDataMixin {
     }
     if (force && this.notebookReport) {
       this.notebookReportStale = true;
-      this.notebookNotify();
     }
     const generation = Math.max(target, this.notebookVaultGeneration || 0);
-    this.notebookStartListFetch(generation);
+    this.notebookStartListFetch(generation, opts);
     if (this.notebookReport && !wait) {
       return Promise.resolve(this.notebookReportState());
     }
     return this.notebookWaitForReportGeneration(generation);
   }
 
-  notebookRevalidateAfterSync() {
+  notebookRevalidateAfterSync(quiet = false) {
     const flight = this.notebookListFlight;
     if (flight && flight.promise) {
       // A list started before the write cannot prove the catalogs after it.
@@ -95874,32 +96214,19 @@ class BobLedgerToolsNotebookDataMixin {
         if (this.notebookDataActive === false) {
           return this.notebookReportState();
         }
-        return this.apiNotebookReport({ force: true, wait: true });
+        return this.apiNotebookReport({ force: true, wait: true, quiet });
       });
     }
-    return this.apiNotebookReport({ force: true, wait: true });
+    return this.apiNotebookReport({ force: true, wait: true, quiet });
   }
 
-  apiNotebookSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.notebookDataActive === false) {
-      return () => {};
-    }
-    if (!(this.notebookSubscribers instanceof Set)) {
-      this.notebookSubscribers = new Set();
-    }
-    this.notebookSubscribers.add(subscriber);
-    try {
-      subscriber(this.notebookReportState());
-    } catch (error) {
-      // A subscriber may mount before its renderer is ready.
-    }
-    void this.apiNotebookReport();
-    return () => {
-      this.notebookSubscribers.delete(subscriber);
-    };
+  apiNotebookSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, NOTEBOOK_RECHECK, subscriber, options);
   }
 
-  apiNotebookInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiNotebookInvalidate(reason = "manual", options = {}) {
     if (this.notebookDataActive === false) {
       return this.notebookReportState();
     }
@@ -95914,27 +96241,14 @@ class BobLedgerToolsNotebookDataMixin {
         this.notebookVaultGeneration,
       );
     }
-    this.notebookNotify();
-    this.notebookScheduleRevalidate(reason);
+    const passive = options?.passive === true;
+    this.notebookNotify({ bypass: !passive });
+    this.notebookScheduleRevalidate(passive ? "write" : "prompt");
     return this.notebookReportState();
   }
 
-  notebookScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (
-      this.notebookDataActive === false ||
-      !(this.notebookSubscribers instanceof Set) ||
-      this.notebookSubscribers.size === 0
-    ) {
-      return;
-    }
-    this.notebookClearTimeout(this.notebookRevalidateTimer);
-    this.notebookRevalidateTimer = this.notebookSetTimeout(() => {
-      this.notebookRevalidateTimer = null;
-      if (this.notebookDataActive !== false && this.notebookSubscribers.size > 0) {
-        void this.apiNotebookReport({ force: true });
-      }
-    }, NOTEBOOK_REVALIDATE_DEBOUNCE_MS);
+  notebookScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, NOTEBOOK_RECHECK, cause);
   }
 
   notebookFrontmatterFor(file, eventData) {
@@ -95966,7 +96280,7 @@ class BobLedgerToolsNotebookDataMixin {
     // not cause the same metadata transition to schedule another sync.
     this.notebookFrontmatterByPath.set(path, next);
     if (options.invalidate !== false) {
-      this.apiNotebookInvalidate(options.reason || "markdown-change");
+      this.apiNotebookInvalidate(options.reason || "markdown-change", { passive: true });
     }
     if (
       this.notebookMetadataReady && notebookFingerprintNeedsSync(previous, next)
@@ -95992,7 +96306,7 @@ class BobLedgerToolsNotebookDataMixin {
         this.notebookFrontmatterByPath.delete(notebookReportPath(file));
       }
       if (notebookRelevantPath(file)) {
-        this.apiNotebookInvalidate("markdown-delete");
+        this.apiNotebookInvalidate("markdown-delete", { passive: true });
       }
       if (previous && previous.isNotebook) {
         this.notebookScheduleSync("notebook-delete");
@@ -96014,7 +96328,7 @@ class BobLedgerToolsNotebookDataMixin {
     if (currentRelevant) {
       this.notebookRecordFrontmatter(file, null, { reason: `markdown-${event}` });
     } else {
-      this.apiNotebookInvalidate(`markdown-${event}`);
+      this.apiNotebookInvalidate(`markdown-${event}`, { passive: true });
     }
   }
 
@@ -96067,9 +96381,12 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookClearTimeout(this.notebookSyncDebounceTimer);
     this.notebookSyncDebounceTimer = null;
     const epoch = this.notebookDataEpoch || 0;
+    // The steps of a sync somebody asked for show at once. One that a write
+    // started may wait for the writes around it.
+    const quiet = options?.automatic === true;
     this.notebookSyncBusy = true;
     this.notebookSyncError = null;
-    this.notebookNotify();
+    this.notebookNotify({ bypass: !quiet });
     let syncPromise;
     const run = async () => {
       let processResult;
@@ -96117,12 +96434,12 @@ class BobLedgerToolsNotebookDataMixin {
       if (this.notebookSyncFlight === syncPromise) {
         this.notebookSyncFlight = null;
       }
-      this.notebookNotify();
+      this.notebookNotify({ bypass: !quiet });
       let refreshed = this.notebookReportState();
       try {
         // Re-read even after a partial/refused sync. Catalog state comes from
         // the list report, never from the sync command's optimistic result.
-        refreshed = await this.notebookRevalidateAfterSync();
+        refreshed = await this.notebookRevalidateAfterSync(quiet);
       } catch (error) {
         // The last report remains visible as stale/unavailable on failure.
       }
@@ -96139,15 +96456,14 @@ class BobLedgerToolsNotebookDataMixin {
         if (this.notebookSyncFlight === syncPromise) {
           this.notebookSyncFlight = null;
         }
-        this.notebookNotify();
+        this.notebookNotify({ bypass: !quiet });
         try {
-          await this.notebookRevalidateAfterSync();
+          await this.notebookRevalidateAfterSync(quiet);
         } catch (ignored) {}
       }
       return { ok: false, error: failure, report: null, refreshed: this.notebookReportState() };
     });
     this.notebookSyncFlight = syncPromise;
-    void options;
     return syncPromise;
   }
 
@@ -96166,6 +96482,7 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookDataEpoch = (this.notebookDataEpoch || 0) + 1;
     this.notebookVaultGeneration = 0;
     this.notebookReport = null;
+    this.notebookReportRaw = null;
     this.notebookReportGeneration = -1;
     this.notebookReportStale = true;
     this.notebookReportError = null;
@@ -96173,12 +96490,10 @@ class BobLedgerToolsNotebookDataMixin {
     this.notebookSyncError = null;
     this.notebookSyncFlight = null;
     this.notebookListFlight = null;
-    this.notebookQueuedGeneration = 0;
     this.notebookListWaiters = [];
-    this.notebookSubscribers = new Set();
+    reportRecheckSetup(this, NOTEBOOK_RECHECK);
     this.notebookFrontmatterByPath = new Map();
     this.notebookMetadataReady = false;
-    this.notebookRevalidateTimer = null;
     this.notebookSyncDebounceTimer = null;
     this.notebookRolloverTimer = null;
     this.notebookLocalDay = notebookLocalDate();
@@ -96205,7 +96520,7 @@ class BobLedgerToolsNotebookDataMixin {
       const workspace = this.app && this.app.workspace;
       if (workspace && typeof workspace.on === "function") {
         for (const event of ["file-open", "active-leaf-change"]) {
-          this.registerEvent(workspace.on(event, () => this.notebookScheduleRevalidate(`workspace-${event}`)));
+          this.registerEvent(workspace.on(event, () => this.notebookScheduleRevalidate("switch")));
         }
       }
       if (workspace && typeof workspace.onLayoutReady === "function") {
@@ -96216,11 +96531,11 @@ class BobLedgerToolsNotebookDataMixin {
     }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.notebookScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.notebookScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) {
           this.registerDomEvent(document, "visibilitychange", () => {
             if (document.visibilityState === "visible") {
-              this.notebookScheduleRevalidate("document-visible");
+              this.notebookScheduleRevalidate("focus");
             }
           });
         }
@@ -96247,9 +96562,8 @@ class BobLedgerToolsNotebookDataMixin {
   teardownNotebookData() {
     this.notebookDataActive = false;
     this.notebookDataEpoch = (this.notebookDataEpoch || 0) + 1;
-    this.notebookClearTimeout(this.notebookRevalidateTimer);
+    reportRecheckTeardown(this, NOTEBOOK_RECHECK);
     this.notebookClearTimeout(this.notebookSyncDebounceTimer);
-    this.notebookRevalidateTimer = null;
     this.notebookSyncDebounceTimer = null;
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
@@ -96260,13 +96574,11 @@ class BobLedgerToolsNotebookDataMixin {
     }
     this.notebookRolloverTimer = null;
     this.notebookResolveWaiters(0);
-    if (this.notebookSubscribers instanceof Set) {
-      this.notebookSubscribers.clear();
-    }
     if (this.notebookFrontmatterByPath instanceof Map) {
       this.notebookFrontmatterByPath.clear();
     }
     this.notebookReport = null;
+    this.notebookReportRaw = null;
     this.notebookReportError = null;
     this.notebookSyncBusy = false;
     this.notebookSyncError = null;
@@ -96305,7 +96617,6 @@ function refLibraryReportRow(snapshot, path) {
 const ALBUM_REPORT_SCHEMA_VERSION = 1;
 const ALBUM_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const ALBUM_LIST_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
-const ALBUM_REVALIDATE_DEBOUNCE_MS = 300;
 const ALBUM_SYNC_DEBOUNCE_MS = 3000;
 const ALBUM_ROLLOVER_INTERVAL_MS = 60 * 1000;
 
@@ -97152,7 +97463,7 @@ class BobLedgerToolsAlbumDataMixin {
 
   albumReportState() {
     const report = this.albumReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.albumReportStale || (this.albumReportGeneration || 0) < (this.albumVaultGeneration || 0))),
       unavailable: !report,
@@ -97165,21 +97476,11 @@ class BobLedgerToolsAlbumDataMixin {
       syncBusy: Boolean(this.albumSyncBusy),
       syncError: this.albumSyncError || null,
       syncErrorModel: this.albumSyncError ? albumErrorModel(this.albumSyncError) : null,
-    };
+    });
   }
 
-  albumNotify() {
-    if (this.albumDataActive === false || !(this.albumSubscribers instanceof Set)) {
-      return;
-    }
-    const state = this.albumReportState();
-    for (const subscriber of this.albumSubscribers) {
-      try {
-        subscriber(state);
-      } catch (error) {
-        // A mounted renderer cannot break shared data refresh for other views.
-      }
-    }
+  albumNotify(options = {}) {
+    reportRecheckNotify(this, ALBUM_RECHECK, options);
   }
 
   albumWaitersStore() {
@@ -97237,14 +97538,9 @@ class BobLedgerToolsAlbumDataMixin {
     return this.albumSpawnCommand(albumSyncArgs(), albumDecodeSyncReport, options);
   }
 
-  albumStartListFetch(generation) {
-    const epoch = this.albumDataEpoch || 0;
-    if ((this.albumQueuedGeneration || 0) <= generation) {
-      this.albumQueuedGeneration = 0;
-    }
-    const flight = { generation, epoch, promise: null };
-    this.albumListFlight = flight;
-    this.albumNotify();
+  albumStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, ALBUM_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.albumSpawnList();
@@ -97252,9 +97548,8 @@ class BobLedgerToolsAlbumDataMixin {
           return this.albumReportState();
         }
         if (result && result.ok && result.report) {
-          const nextRaw = typeof result.raw === "string" ? result.raw : null;
-          const currentRaw = typeof this.albumReportRaw === "string" ? this.albumReportRaw : null;
-          if (nextRaw !== null && currentRaw !== null && nextRaw === currentRaw && this.albumReport) {
+          this.albumReportCheckedAt = flight.startedAt;
+          if (reportOutputUnchanged(this.albumReport, this.albumReportRaw, result.raw)) {
             // Unrelated writes revalidate to byte-identical output: keep the
             // existing report object so subscriber identity keys stay stable.
             // Generation, staleness, error, and stems still advance.
@@ -97267,7 +97562,7 @@ class BobLedgerToolsAlbumDataMixin {
             // plan. Keep the plan that write returned until a newer list.
             const held = this.albumProseHeldFrom(generation);
             this.albumReport = held.size ? albumReportWithProse(result.report, held) : result.report;
-            this.albumReportRaw = held.size ? null : nextRaw;
+            this.albumReportRaw = held.size || typeof result.raw !== "string" ? null : result.raw;
             this.albumReportGeneration = generation;
             this.albumReportStale = generation < (this.albumVaultGeneration || 0);
             this.albumReportError = null;
@@ -97299,15 +97594,8 @@ class BobLedgerToolsAlbumDataMixin {
         }
         this.albumListFlight = null;
         this.albumResolveWaiters(generation);
-        const queued = this.albumQueuedGeneration || 0;
-        if (
-          this.albumDataActive !== false && queued > generation &&
-          this.albumRevalidateTimer === null
-        ) {
-          this.albumQueuedGeneration = 0;
-          this.albumStartListFetch(queued);
-        }
-        this.albumNotify();
+        reportRecheckFollowUp(this, ALBUM_RECHECK, flight);
+        this.albumNotify({ bypass: flight.urgent });
       });
     return flight;
   }
@@ -97353,10 +97641,7 @@ class BobLedgerToolsAlbumDataMixin {
     const force = opts.force === true;
     const wait = opts.wait === true;
     if (this.albumListFlight) {
-      const flight = this.albumListFlight;
-      if (target > flight.generation) {
-        this.albumQueuedGeneration = Math.max(this.albumQueuedGeneration || 0, target);
-      }
+      reportRecheckJoin(this, ALBUM_RECHECK, target, opts);
       if (wait) {
         return this.albumWaitForReportGeneration(target);
       }
@@ -97370,17 +97655,16 @@ class BobLedgerToolsAlbumDataMixin {
     }
     if (force && this.albumReport) {
       this.albumReportStale = true;
-      this.albumNotify();
     }
     const generation = Math.max(target, this.albumVaultGeneration || 0);
-    this.albumStartListFetch(generation);
+    this.albumStartListFetch(generation, opts);
     if (this.albumReport && !wait) {
       return Promise.resolve(this.albumReportState());
     }
     return this.albumWaitForReportGeneration(generation);
   }
 
-  albumRevalidateAfterSync() {
+  albumRevalidateAfterSync(quiet = false) {
     const flight = this.albumListFlight;
     if (flight && flight.promise) {
       // A list started before the write cannot prove the catalogs after it.
@@ -97389,32 +97673,19 @@ class BobLedgerToolsAlbumDataMixin {
         if (this.albumDataActive === false) {
           return this.albumReportState();
         }
-        return this.apiAlbumReport({ force: true, wait: true });
+        return this.apiAlbumReport({ force: true, wait: true, quiet });
       });
     }
-    return this.apiAlbumReport({ force: true, wait: true });
+    return this.apiAlbumReport({ force: true, wait: true, quiet });
   }
 
-  apiAlbumSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.albumDataActive === false) {
-      return () => {};
-    }
-    if (!(this.albumSubscribers instanceof Set)) {
-      this.albumSubscribers = new Set();
-    }
-    this.albumSubscribers.add(subscriber);
-    try {
-      subscriber(this.albumReportState());
-    } catch (error) {
-      // A subscriber may mount before its renderer is ready.
-    }
-    void this.apiAlbumReport();
-    return () => {
-      this.albumSubscribers.delete(subscriber);
-    };
+  apiAlbumSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, ALBUM_RECHECK, subscriber, options);
   }
 
-  apiAlbumInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiAlbumInvalidate(reason = "manual", options = {}) {
     if (this.albumDataActive === false) {
       return this.albumReportState();
     }
@@ -97429,27 +97700,14 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumVaultGeneration,
       );
     }
-    this.albumNotify();
-    this.albumScheduleRevalidate(reason);
+    const passive = options?.passive === true;
+    this.albumNotify({ bypass: !passive });
+    this.albumScheduleRevalidate(passive ? "write" : "prompt");
     return this.albumReportState();
   }
 
-  albumScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (
-      this.albumDataActive === false ||
-      !(this.albumSubscribers instanceof Set) ||
-      this.albumSubscribers.size === 0
-    ) {
-      return;
-    }
-    this.albumClearTimeout(this.albumRevalidateTimer);
-    this.albumRevalidateTimer = this.albumSetTimeout(() => {
-      this.albumRevalidateTimer = null;
-      if (this.albumDataActive !== false && this.albumSubscribers.size > 0) {
-        void this.apiAlbumReport({ force: true });
-      }
-    }, ALBUM_REVALIDATE_DEBOUNCE_MS);
+  albumScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, ALBUM_RECHECK, cause);
   }
 
   albumKnownStemsStore() {
@@ -97508,7 +97766,10 @@ class BobLedgerToolsAlbumDataMixin {
       albumIsTrackPath(path, this.albumKnownStemsStore());
     const ownSyncEcho = isTrackPath && Boolean(this.albumSyncFlight || this.albumSyncBusy);
     if (options.invalidate !== false && !ownSyncEcho) {
-      this.apiAlbumInvalidate(options.reason || "markdown-change");
+      this.apiAlbumInvalidate(options.reason || "markdown-change", { passive: true });
+    }
+    if (previous && previous.contentKey !== next.contentKey) {
+      reportRefreshNoteFacts(this);
     }
     // Track files never schedule a sync: bob's own sync writes echo back
     // through this same path and must not start a trailing sync. During an
@@ -97547,7 +97808,7 @@ class BobLedgerToolsAlbumDataMixin {
         this.albumFrontmatterByPath.delete(albumReportPath(file));
       }
       if (albumRelevantPath(file)) {
-        this.apiAlbumInvalidate("markdown-delete");
+        this.apiAlbumInvalidate("markdown-delete", { passive: true });
       }
       if (previous && (previous.isAlbum || previous.isOwner || albumIsMember(previous, file, this.albumKnownStemsStore()))) {
         this.albumScheduleSync("album-delete");
@@ -97573,7 +97834,7 @@ class BobLedgerToolsAlbumDataMixin {
     if (currentRelevant) {
       this.albumRecordFrontmatter(file, null, { reason: `markdown-${event}` });
     } else {
-      this.apiAlbumInvalidate(`markdown-${event}`);
+      this.apiAlbumInvalidate(`markdown-${event}`, { passive: true });
     }
   }
 
@@ -97654,9 +97915,12 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumSyncDebounceTimer = null;
     this.albumSyncTrailing = false;
     const epoch = this.albumDataEpoch || 0;
+    // The steps of a sync somebody asked for show at once. One that a write
+    // started may wait for the writes around it.
+    const quiet = options?.automatic === true;
     this.albumSyncBusy = true;
     this.albumSyncError = null;
-    this.albumNotify();
+    this.albumNotify({ bypass: !quiet });
     let syncPromise;
     const run = async () => {
       let processResult;
@@ -97706,12 +97970,12 @@ class BobLedgerToolsAlbumDataMixin {
       if (this.albumSyncFlight === syncPromise) {
         this.albumSyncFlight = null;
       }
-      this.albumNotify();
+      this.albumNotify({ bypass: !quiet });
       let refreshed = this.albumReportState();
       try {
         // Re-read even after a partial/refused sync. Catalog state comes from
         // the list report, never from the sync command's optimistic result.
-        refreshed = await this.albumRevalidateAfterSync();
+        refreshed = await this.albumRevalidateAfterSync(quiet);
       } catch (error) {
         // The last report remains visible as stale/unavailable on failure.
       }
@@ -97736,9 +98000,9 @@ class BobLedgerToolsAlbumDataMixin {
         if (this.albumSyncFlight === syncPromise) {
           this.albumSyncFlight = null;
         }
-        this.albumNotify();
+        this.albumNotify({ bypass: !quiet });
         try {
-          await this.albumRevalidateAfterSync();
+          await this.albumRevalidateAfterSync(quiet);
         } catch (ignored) {}
         if (
           this.albumSyncTrailing === true &&
@@ -97752,7 +98016,6 @@ class BobLedgerToolsAlbumDataMixin {
       return { ok: false, error: failure, report: null, refreshed: this.albumReportState() };
     });
     this.albumSyncFlight = syncPromise;
-    void options;
     return syncPromise;
   }
 
@@ -97784,13 +98047,11 @@ class BobLedgerToolsAlbumDataMixin {
     this.albumUpdateBusy = false;
     this.albumUpdateOwnPaths = new Set();
     this.albumListFlight = null;
-    this.albumQueuedGeneration = 0;
     this.albumListWaiters = [];
-    this.albumSubscribers = new Set();
+    reportRecheckSetup(this, ALBUM_RECHECK);
     this.albumFrontmatterByPath = new Map();
     this.albumKnownStems = new Set();
     this.albumMetadataReady = false;
-    this.albumRevalidateTimer = null;
     this.albumSyncDebounceTimer = null;
     this.albumRolloverTimer = null;
     this.albumLocalDay = albumLocalDate();
@@ -97817,7 +98078,7 @@ class BobLedgerToolsAlbumDataMixin {
       const workspace = this.app && this.app.workspace;
       if (workspace && typeof workspace.on === "function") {
         for (const event of ["file-open", "active-leaf-change"]) {
-          this.registerEvent(workspace.on(event, () => this.albumScheduleRevalidate(`workspace-${event}`)));
+          this.registerEvent(workspace.on(event, () => this.albumScheduleRevalidate("switch")));
         }
       }
       if (workspace && typeof workspace.onLayoutReady === "function") {
@@ -97828,11 +98089,11 @@ class BobLedgerToolsAlbumDataMixin {
     }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.albumScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.albumScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) {
           this.registerDomEvent(document, "visibilitychange", () => {
             if (document.visibilityState === "visible") {
-              this.albumScheduleRevalidate("document-visible");
+              this.albumScheduleRevalidate("focus");
             }
           });
         }
@@ -97857,9 +98118,8 @@ class BobLedgerToolsAlbumDataMixin {
   teardownAlbumData() {
     this.albumDataActive = false;
     this.albumDataEpoch = (this.albumDataEpoch || 0) + 1;
-    this.albumClearTimeout(this.albumRevalidateTimer);
+    reportRecheckTeardown(this, ALBUM_RECHECK);
     this.albumClearTimeout(this.albumSyncDebounceTimer);
-    this.albumRevalidateTimer = null;
     this.albumSyncDebounceTimer = null;
     this.albumSyncTrailing = false;
     try {
@@ -97871,9 +98131,6 @@ class BobLedgerToolsAlbumDataMixin {
     }
     this.albumRolloverTimer = null;
     this.albumResolveWaiters(0);
-    if (this.albumSubscribers instanceof Set) {
-      this.albumSubscribers.clear();
-    }
     if (this.albumFrontmatterByPath instanceof Map) {
       this.albumFrontmatterByPath.clear();
     }
@@ -97903,7 +98160,6 @@ class BobLedgerToolsAlbumDataMixin {
 const PROJECTS_REPORT_SCHEMA_VERSION = 1;
 const PROJECTS_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const PROJECTS_LIST_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
-const PROJECTS_REVALIDATE_DEBOUNCE_MS = 300;
 const PROJECTS_SYNC_DEBOUNCE_MS = 3000;
 const PROJECTS_ROLLOVER_INTERVAL_MS = 60 * 1000;
 const PROJECTS_ROW_STATES = new Set([
@@ -98130,7 +98386,8 @@ function projectsDecodeListReport(stdout, stderr = "") {
   }
   // `ok: false` is a valid list: damaged catalogs and warning rows stay
   // visible. Transport failure is different from invalid content.
-  return { ok: true, report: projectsIndexReport(body) };
+  // The raw text lets the service keep the report object for equal output.
+  return { ok: true, report: projectsIndexReport(body), raw: String(stdout) };
 }
 
 function projectsDecodeSyncReport(stdout, stderr = "") {
@@ -98473,7 +98730,7 @@ class BobLedgerToolsProjectsDataMixin {
 
   projectsReportState() {
     const report = this.projectsReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.projectsReportStale || (this.projectsReportGeneration || 0) < (this.projectsVaultGeneration || 0))),
       unavailable: !report,
@@ -98486,21 +98743,11 @@ class BobLedgerToolsProjectsDataMixin {
       syncBusy: Boolean(this.projectsSyncBusy),
       syncError: this.projectsSyncError || null,
       syncErrorModel: this.projectsSyncError ? projectsErrorModel(this.projectsSyncError) : null,
-    };
+    });
   }
 
-  projectsNotify() {
-    if (this.projectsDataActive === false || !(this.projectsSubscribers instanceof Set)) {
-      return;
-    }
-    const state = this.projectsReportState();
-    for (const subscriber of this.projectsSubscribers) {
-      try {
-        subscriber(state);
-      } catch (error) {
-        // A mounted renderer cannot break shared data refresh for other views.
-      }
-    }
+  projectsNotify(options = {}) {
+    reportRecheckNotify(this, PROJECTS_RECHECK, options);
   }
 
   projectsWaitersStore() {
@@ -98558,14 +98805,9 @@ class BobLedgerToolsProjectsDataMixin {
     return this.projectsSpawnCommand(projectsSyncArgs(), projectsDecodeSyncReport, options);
   }
 
-  projectsStartListFetch(generation) {
-    const epoch = this.projectsDataEpoch || 0;
-    if ((this.projectsQueuedGeneration || 0) <= generation) {
-      this.projectsQueuedGeneration = 0;
-    }
-    const flight = { generation, epoch, promise: null };
-    this.projectsListFlight = flight;
-    this.projectsNotify();
+  projectsStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, PROJECTS_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.projectsSpawnList();
@@ -98573,7 +98815,12 @@ class BobLedgerToolsProjectsDataMixin {
           return this.projectsReportState();
         }
         if (result && result.ok && result.report) {
-          this.projectsReport = result.report;
+          // Identical output keeps the report object, so nothing repaints.
+          if (!reportOutputUnchanged(this.projectsReport, this.projectsReportRaw, result.raw)) {
+            this.projectsReport = result.report;
+            this.projectsReportRaw = typeof result.raw === "string" ? result.raw : null;
+          }
+          this.projectsReportCheckedAt = flight.startedAt;
           this.projectsReportGeneration = generation;
           this.projectsReportStale = generation < (this.projectsVaultGeneration || 0);
           this.projectsReportError = null;
@@ -98603,15 +98850,8 @@ class BobLedgerToolsProjectsDataMixin {
         }
         this.projectsListFlight = null;
         this.projectsResolveWaiters(generation);
-        const queued = this.projectsQueuedGeneration || 0;
-        if (
-          this.projectsDataActive !== false && queued > generation &&
-          this.projectsRevalidateTimer === null
-        ) {
-          this.projectsQueuedGeneration = 0;
-          this.projectsStartListFetch(queued);
-        }
-        this.projectsNotify();
+        reportRecheckFollowUp(this, PROJECTS_RECHECK, flight);
+        this.projectsNotify({ bypass: flight.urgent });
       });
     return flight;
   }
@@ -98628,10 +98868,7 @@ class BobLedgerToolsProjectsDataMixin {
     const force = opts.force === true;
     const wait = opts.wait === true;
     if (this.projectsListFlight) {
-      const flight = this.projectsListFlight;
-      if (target > flight.generation) {
-        this.projectsQueuedGeneration = Math.max(this.projectsQueuedGeneration || 0, target);
-      }
+      reportRecheckJoin(this, PROJECTS_RECHECK, target, opts);
       if (wait) {
         return this.projectsWaitForReportGeneration(target);
       }
@@ -98645,49 +98882,35 @@ class BobLedgerToolsProjectsDataMixin {
     }
     if (force && this.projectsReport) {
       this.projectsReportStale = true;
-      this.projectsNotify();
     }
     const generation = Math.max(target, this.projectsVaultGeneration || 0);
-    this.projectsStartListFetch(generation);
+    this.projectsStartListFetch(generation, opts);
     if (this.projectsReport && !wait) {
       return Promise.resolve(this.projectsReportState());
     }
     return this.projectsWaitForReportGeneration(generation);
   }
 
-  projectsRevalidateAfterSync() {
+  projectsRevalidateAfterSync(quiet = false) {
     const flight = this.projectsListFlight;
     if (flight && flight.promise) {
       return flight.promise.then(() => {
         if (this.projectsDataActive === false) {
           return this.projectsReportState();
         }
-        return this.apiProjectsReport({ force: true, wait: true });
+        return this.apiProjectsReport({ force: true, wait: true, quiet });
       });
     }
-    return this.apiProjectsReport({ force: true, wait: true });
+    return this.apiProjectsReport({ force: true, wait: true, quiet });
   }
 
-  apiProjectsSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.projectsDataActive === false) {
-      return () => {};
-    }
-    if (!(this.projectsSubscribers instanceof Set)) {
-      this.projectsSubscribers = new Set();
-    }
-    this.projectsSubscribers.add(subscriber);
-    try {
-      subscriber(this.projectsReportState());
-    } catch (error) {
-      // A subscriber may mount before its renderer is ready.
-    }
-    void this.apiProjectsReport();
-    return () => {
-      this.projectsSubscribers.delete(subscriber);
-    };
+  apiProjectsSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, PROJECTS_RECHECK, subscriber, options);
   }
 
-  apiProjectsInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiProjectsInvalidate(reason = "manual", options = {}) {
     if (this.projectsDataActive === false) {
       return this.projectsReportState();
     }
@@ -98702,27 +98925,14 @@ class BobLedgerToolsProjectsDataMixin {
         this.projectsVaultGeneration,
       );
     }
-    this.projectsNotify();
-    this.projectsScheduleRevalidate(reason);
+    const passive = options?.passive === true;
+    this.projectsNotify({ bypass: !passive });
+    this.projectsScheduleRevalidate(passive ? "write" : "prompt");
     return this.projectsReportState();
   }
 
-  projectsScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (
-      this.projectsDataActive === false ||
-      !(this.projectsSubscribers instanceof Set) ||
-      this.projectsSubscribers.size === 0
-    ) {
-      return;
-    }
-    this.projectsClearTimeout(this.projectsRevalidateTimer);
-    this.projectsRevalidateTimer = this.projectsSetTimeout(() => {
-      this.projectsRevalidateTimer = null;
-      if (this.projectsDataActive !== false && this.projectsSubscribers.size > 0) {
-        void this.apiProjectsReport({ force: true });
-      }
-    }, PROJECTS_REVALIDATE_DEBOUNCE_MS);
+  projectsScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, PROJECTS_RECHECK, cause);
   }
 
   projectsFingerprintStore() {
@@ -98809,7 +99019,7 @@ class BobLedgerToolsProjectsDataMixin {
     const previous = store.get(path) || null;
     store.set(path, next);
     if (options.invalidate !== false) {
-      this.apiProjectsInvalidate(options.reason || "markdown-change");
+      this.apiProjectsInvalidate(options.reason || "markdown-change", { passive: true });
     }
     if (
       this.projectsMetadataReady &&
@@ -98893,7 +99103,7 @@ class BobLedgerToolsProjectsDataMixin {
       this.projectsFingerprintStore().delete(path);
       this.projectsBeginFingerprint(path);
       if (projectsRelevantPath(file) || previous) {
-        this.apiProjectsInvalidate("markdown-delete");
+        this.apiProjectsInvalidate("markdown-delete", { passive: true });
       }
       if (previous && (previous.isProject || previous.isHost)) {
         this.projectsScheduleSync("project-delete");
@@ -98916,7 +99126,7 @@ class BobLedgerToolsProjectsDataMixin {
     if (currentRelevant) {
       this.projectsIngestFile(file, null, { reason: `markdown-${event}` });
     } else {
-      this.apiProjectsInvalidate(`markdown-${event}`);
+      this.apiProjectsInvalidate(`markdown-${event}`, { passive: true });
     }
   }
 
@@ -98992,9 +99202,12 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsSyncDebounceTimer = null;
     this.projectsSyncTrailing = false;
     const epoch = this.projectsDataEpoch || 0;
+    // The steps of a sync somebody asked for show at once. One that a write
+    // started may wait for the writes around it.
+    const quiet = options?.automatic === true;
     this.projectsSyncBusy = true;
     this.projectsSyncError = null;
-    this.projectsNotify();
+    this.projectsNotify({ bypass: !quiet });
     let syncPromise;
     const run = async () => {
       let processResult;
@@ -99044,10 +99257,10 @@ class BobLedgerToolsProjectsDataMixin {
       if (this.projectsSyncFlight === syncPromise) {
         this.projectsSyncFlight = null;
       }
-      this.projectsNotify();
+      this.projectsNotify({ bypass: !quiet });
       let refreshed = this.projectsReportState();
       try {
-        refreshed = await this.projectsRevalidateAfterSync();
+        refreshed = await this.projectsRevalidateAfterSync(quiet);
       } catch (error) {
         // The last list report remains visible as stale/unavailable.
       }
@@ -99072,9 +99285,9 @@ class BobLedgerToolsProjectsDataMixin {
         if (this.projectsSyncFlight === syncPromise) {
           this.projectsSyncFlight = null;
         }
-        this.projectsNotify();
+        this.projectsNotify({ bypass: !quiet });
         try {
-          await this.projectsRevalidateAfterSync();
+          await this.projectsRevalidateAfterSync(quiet);
         } catch (ignored) {}
         if (
           this.projectsSyncTrailing === true &&
@@ -99088,7 +99301,6 @@ class BobLedgerToolsProjectsDataMixin {
       return { ok: false, error: failure, report: null, refreshed: this.projectsReportState() };
     });
     this.projectsSyncFlight = syncPromise;
-    void options;
     return syncPromise;
   }
 
@@ -99098,7 +99310,7 @@ class BobLedgerToolsProjectsDataMixin {
       return false;
     }
     this.projectsLocalDay = day;
-    this.apiProjectsInvalidate("day-rollover");
+    this.apiProjectsInvalidate("day-rollover", { passive: true });
     return true;
   }
 
@@ -99107,6 +99319,7 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsDataEpoch = (this.projectsDataEpoch || 0) + 1;
     this.projectsVaultGeneration = 0;
     this.projectsReport = null;
+    this.projectsReportRaw = null;
     this.projectsReportGeneration = -1;
     this.projectsReportStale = true;
     this.projectsReportError = null;
@@ -99115,9 +99328,8 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsSyncFlight = null;
     this.projectsSyncTrailing = false;
     this.projectsListFlight = null;
-    this.projectsQueuedGeneration = 0;
     this.projectsListWaiters = [];
-    this.projectsSubscribers = new Set();
+    reportRecheckSetup(this, PROJECTS_RECHECK);
     this.projectsFingerprintByPath = new Map();
     this.projectsFingerprintGeneration = new Map();
     this.projectsMetadataReady = false;
@@ -99125,7 +99337,6 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsSeedStarted = false;
     this.projectsSeedPending = 0;
     this.projectsSeeding = false;
-    this.projectsRevalidateTimer = null;
     this.projectsSyncDebounceTimer = null;
     this.projectsRolloverTimer = null;
     this.projectsLocalDay = projectsLocalDate();
@@ -99152,7 +99363,7 @@ class BobLedgerToolsProjectsDataMixin {
       const workspace = this.app && this.app.workspace;
       if (workspace && typeof workspace.on === "function") {
         for (const event of ["file-open", "active-leaf-change"]) {
-          this.registerEvent(workspace.on(event, () => this.projectsScheduleRevalidate(`workspace-${event}`)));
+          this.registerEvent(workspace.on(event, () => this.projectsScheduleRevalidate("switch")));
         }
       }
       if (workspace && typeof workspace.onLayoutReady === "function") {
@@ -99166,11 +99377,11 @@ class BobLedgerToolsProjectsDataMixin {
     }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.projectsScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.projectsScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) {
           this.registerDomEvent(document, "visibilitychange", () => {
             if (document.visibilityState === "visible") {
-              this.projectsScheduleRevalidate("document-visible");
+              this.projectsScheduleRevalidate("focus");
             }
           });
         }
@@ -99199,9 +99410,8 @@ class BobLedgerToolsProjectsDataMixin {
     this.projectsLayoutReady = false;
     this.projectsSeedStarted = false;
     this.projectsDataEpoch = (this.projectsDataEpoch || 0) + 1;
-    this.projectsClearTimeout(this.projectsRevalidateTimer);
+    reportRecheckTeardown(this, PROJECTS_RECHECK);
     this.projectsClearTimeout(this.projectsSyncDebounceTimer);
-    this.projectsRevalidateTimer = null;
     this.projectsSyncDebounceTimer = null;
     this.projectsSyncTrailing = false;
     try {
@@ -99213,9 +99423,6 @@ class BobLedgerToolsProjectsDataMixin {
     }
     this.projectsRolloverTimer = null;
     this.projectsResolveWaiters(0);
-    if (this.projectsSubscribers instanceof Set) {
-      this.projectsSubscribers.clear();
-    }
     if (this.projectsFingerprintByPath instanceof Map) {
       this.projectsFingerprintByPath.clear();
     }
@@ -99223,6 +99430,7 @@ class BobLedgerToolsProjectsDataMixin {
       this.projectsFingerprintGeneration.clear();
     }
     this.projectsReport = null;
+    this.projectsReportRaw = null;
     this.projectsReportError = null;
     this.projectsSyncBusy = false;
     this.projectsSyncError = null;
@@ -99655,8 +99863,8 @@ function projectsCardStatus(state, sourcePath) {
   let action = null;
   if (!state || !state.report) {
     messages.push((state && state.errorModel && state.errorModel.hint) || "Projects data is loading; counts are unavailable.");
-  } else if (state.stale) {
-    messages.push((state.errorModel && state.errorModel.hint) || "Showing cached projects while refreshing.");
+  } else if (state.outdated) {
+    messages.push((state.errorModel && state.errorModel.hint) || "Showing the last good projects list.");
   }
   if (catalog && catalog.state !== "current") {
     const health = projectsCardHealthModel(catalog);
@@ -99676,13 +99884,13 @@ function projectsCardStatus(state, sourcePath) {
   if (state && state.syncErrorModel) {
     messages.push(state.syncErrorModel.hint);
   }
-  if ((!state || state.errorModel || (!state.report && !state.refreshing))) {
+  if ((!state || state.errorModel || (!state.report && !state.checking))) {
     if (!state || !state.report || state.errorModel) {
       action = {
         kind: "retry",
         label: "Retry",
         hint: (state && state.errorModel && state.errorModel.hint) || "Read the projects list again.",
-        disabled: Boolean(state && state.refreshing),
+        disabled: Boolean(state && state.checking),
       };
     }
   }
@@ -100280,7 +100488,7 @@ function projectsPaintCallout(callout, context) {
   if (!context?.cabinetBody && propertyCardCabinetStandDown?.(callout, context?.view, context?.sourcePath, "projects")) return false;
   albumSetAttr(callout, "data-bob-projects-card", "true");
   albumSetAttr(callout, "data-root-hue", context.hue);
-  albumSetAttr(callout, "data-stale", context.state.stale ? "true" : null);
+  albumSetAttr(callout, "data-stale", context.state.outdated ? "true" : null);
   const rows = projectsCardRowEntries(context.state, context.sourcePath);
   const partition = projectsCardPartition(rows);
   const tally = projectsCardTally(partition);
@@ -100795,7 +101003,6 @@ class BobLedgerToolsProjectsCatalogMixin {
 const AREAS_REPORT_SCHEMA_VERSION = 1;
 const AREAS_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const AREAS_LIST_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
-const AREAS_REVALIDATE_DEBOUNCE_MS = 300;
 const AREAS_ROLLOVER_INTERVAL_MS = 60 * 1000;
 const AREAS_HUES = new Set(["blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red"]);
 const AREAS_HUE_SOURCES = new Set(["color", "muted", "hash"]);
@@ -100932,7 +101139,8 @@ function areasDecodeListReport(stdout, stderr = "") {
   ) {
     return { ok: false, code: "bad-shape", message: "bob areas list returned an incomplete report.", detail: statsFirstLine(stderr) };
   }
-  return { ok: true, report: areasIndexReport(body) };
+  // The raw text lets the service keep the report object for equal output.
+  return { ok: true, report: areasIndexReport(body), raw: String(stdout) };
 }
 
 function areasDecodeSyncReport(stdout, stderr = "") {
@@ -101033,7 +101241,7 @@ class BobLedgerToolsAreasDataMixin {
 
   areasReportState() {
     const report = this.areasReport || null;
-    return {
+    return reportDisplayState({
       report,
       stale: Boolean(report && (this.areasReportStale || this.areasReportGeneration < this.areasVaultGeneration)),
       unavailable: !report,
@@ -101046,15 +101254,11 @@ class BobLedgerToolsAreasDataMixin {
       syncBusy: Boolean(this.areasSyncBusy),
       syncError: this.areasSyncError || null,
       syncErrorModel: this.areasSyncError ? areasErrorModel(this.areasSyncError) : null,
-    };
+    });
   }
 
-  areasNotify() {
-    if (this.areasDataActive === false || !(this.areasSubscribers instanceof Set)) return;
-    const state = this.areasReportState();
-    for (const subscriber of this.areasSubscribers) {
-      try { subscriber(state); } catch (_error) { /* one pane cannot break another */ }
-    }
+  areasNotify(options = {}) {
+    reportRecheckNotify(this, AREAS_RECHECK, options);
   }
 
   areasSpawnCommand(args, decoder) {
@@ -101076,17 +101280,20 @@ class BobLedgerToolsAreasDataMixin {
     return this.areasSpawnCommand(areasSyncArgs(), areasDecodeSyncReport);
   }
 
-  areasStartListFetch(generation) {
-    const epoch = this.areasDataEpoch || 0;
-    const flight = { generation, epoch, promise: null };
-    this.areasListFlight = flight;
-    this.areasNotify();
+  areasStartListFetch(generation, options = {}) {
+    const flight = reportRecheckBegin(this, AREAS_RECHECK, generation, options);
+    const { epoch } = flight;
     const run = async () => {
       try {
         const result = await this.areasSpawnList();
         if (this.areasDataActive === false || this.areasDataEpoch !== epoch) return this.areasReportState();
         if (result && result.ok && result.report) {
-          this.areasReport = result.report;
+          // Identical output keeps the report object, so nothing repaints.
+          if (!reportOutputUnchanged(this.areasReport, this.areasReportRaw, result.raw)) {
+            this.areasReport = result.report;
+            this.areasReportRaw = typeof result.raw === "string" ? result.raw : null;
+          }
+          this.areasReportCheckedAt = flight.startedAt;
           this.areasReportGeneration = generation;
           this.areasReportStale = generation < (this.areasVaultGeneration || 0);
           this.areasReportError = null;
@@ -101107,12 +101314,10 @@ class BobLedgerToolsAreasDataMixin {
     flight.promise = Promise.resolve().then(run).finally(() => {
       if (this.areasListFlight !== flight) return;
       this.areasListFlight = null;
-      this.areasNotify();
       // Only changes newer than this attempt need another fetch. A failed
       // attempt leaves the last good report stale until new demand or Retry.
-      if (this.areasDataActive !== false && generation < (this.areasVaultGeneration || 0)) {
-        this.areasScheduleRevalidate("changed-during-fetch");
-      }
+      reportRecheckFollowUp(this, AREAS_RECHECK, flight);
+      this.areasNotify({ bypass: flight.urgent });
     });
     return flight;
   }
@@ -101122,10 +101327,11 @@ class BobLedgerToolsAreasDataMixin {
     if (this.areasDataActive === false) return Promise.resolve(this.areasReportState());
     if (this.areasListFlight) {
       const flight = this.areasListFlight;
+      reportRecheckJoin(this, AREAS_RECHECK, this.areasVaultGeneration || 0, opts);
       if (!opts.wait) return Promise.resolve(this.areasReportState());
       return flight.promise.then(() => {
         if (this.areasDataActive !== false && this.areasDataEpoch === flight.epoch && flight.generation < (this.areasVaultGeneration || 0)) {
-          return this.apiAreasReport({ force: true, wait: true });
+          return this.apiAreasReport({ force: true, wait: true, quiet: opts.quiet === true });
         }
         return this.areasReportState();
       });
@@ -101133,43 +101339,35 @@ class BobLedgerToolsAreasDataMixin {
     if (!opts.force && this.areasReport && !this.areasReportStale && this.areasReportGeneration >= this.areasVaultGeneration) {
       return Promise.resolve(this.areasReportState());
     }
-    if (opts.force && this.areasReport) {
-      this.areasReportStale = true;
-      this.areasNotify();
-    }
+    if (opts.force && this.areasReport) this.areasReportStale = true;
     const generation = this.areasVaultGeneration || 0;
-    const flight = this.areasStartListFetch(generation);
+    const flight = this.areasStartListFetch(generation, opts);
     if (this.areasReport && !opts.wait) return Promise.resolve(this.areasReportState());
     return flight.promise;
   }
 
-  apiAreasSubscribe(subscriber) {
-    if (typeof subscriber !== "function" || this.areasDataActive === false) return () => {};
-    if (!(this.areasSubscribers instanceof Set)) this.areasSubscribers = new Set();
-    this.areasSubscribers.add(subscriber);
-    try { subscriber(this.areasReportState()); } catch (_error) { /* render may not be mounted yet */ }
-    void this.apiAreasReport();
-    return () => this.areasSubscribers.delete(subscriber);
+  apiAreasSubscribe(subscriber, options = {}) {
+    return reportRecheckSubscribe(this, AREAS_RECHECK, subscriber, options);
   }
 
-  apiAreasInvalidate(reason = "manual") {
+  // Vault events pass `passive`: they mark the report out of date and wait for
+  // the writes to go quiet. A direct call follows Bob's own write.
+  apiAreasInvalidate(reason = "manual", options = {}) {
     if (this.areasDataActive === false) return this.areasReportState();
     this.areasVaultGeneration = (this.areasVaultGeneration || 0) + 1;
     this.areasInvalidationReason = String(reason || "vault");
     if (this.areasReport) this.areasReportStale = true;
-    this.areasNotify();
-    this.areasScheduleRevalidate(reason);
+    if (this.areasListFlight) {
+      this.areasQueuedGeneration = Math.max(this.areasQueuedGeneration || 0, this.areasVaultGeneration);
+    }
+    const passive = options?.passive === true;
+    this.areasNotify({ bypass: !passive });
+    this.areasScheduleRevalidate(passive ? "write" : "prompt");
     return this.areasReportState();
   }
 
-  areasScheduleRevalidate(reason = "vault") {
-    void reason;
-    if (this.areasDataActive === false || !(this.areasSubscribers instanceof Set) || this.areasSubscribers.size === 0) return;
-    this.areasClearTimeout(this.areasRevalidateTimer);
-    this.areasRevalidateTimer = this.areasSetTimeout(() => {
-      this.areasRevalidateTimer = null;
-      if (this.areasDataActive !== false && this.areasSubscribers.size > 0) void this.apiAreasReport({ force: true });
-    }, AREAS_REVALIDATE_DEBOUNCE_MS);
+  areasScheduleRevalidate(cause = "prompt") {
+    reportRecheckSchedule(this, AREAS_RECHECK, cause);
   }
 
   areasFrontmatterFor(file, eventData) {
@@ -101209,7 +101407,7 @@ class BobLedgerToolsAreasDataMixin {
     });
     if (relevant) this.areasKnownPaths.add(path);
     else this.areasKnownPaths.delete(path);
-    if (wasRelevant || relevant) this.apiAreasInvalidate(reason);
+    if (wasRelevant || relevant) this.apiAreasInvalidate(reason, { passive: true });
     return wasRelevant || relevant;
   }
 
@@ -101225,7 +101423,7 @@ class BobLedgerToolsAreasDataMixin {
     if (event === "delete") {
       const relevant = this.areasKnownPaths.has(path) || this.areasIsRelevant(path);
       this.areasKnownPaths.delete(path);
-      if (relevant) this.apiAreasInvalidate("markdown-delete");
+      if (relevant) this.apiAreasInvalidate("markdown-delete", { passive: true });
       return;
     }
     const oldRelevant = Boolean(oldKey && (this.areasKnownPaths.has(oldKey) || this.areasIsRelevant(oldKey)));
@@ -101238,7 +101436,7 @@ class BobLedgerToolsAreasDataMixin {
     });
     if (currentRelevant) this.areasKnownPaths.add(path);
     else this.areasKnownPaths.delete(path);
-    if (oldRelevant || currentRelevant) this.apiAreasInvalidate(`markdown-${event}`);
+    if (oldRelevant || currentRelevant) this.apiAreasInvalidate(`markdown-${event}`, { passive: true });
   }
 
   areasSeedRelevantPaths(files = null) {
@@ -101259,7 +101457,7 @@ class BobLedgerToolsAreasDataMixin {
     const day = areasLocalDate(now);
     if (!day || day === this.areasLocalDay) return false;
     this.areasLocalDay = day;
-    this.apiAreasInvalidate("day-rollover");
+    this.apiAreasInvalidate("day-rollover", { passive: true });
     return true;
   }
 
@@ -101269,7 +101467,7 @@ class BobLedgerToolsAreasDataMixin {
     const epoch = this.areasDataEpoch || 0;
     this.areasSyncBusy = true;
     this.areasSyncError = null;
-    this.areasNotify();
+    this.areasNotify({ bypass: true });
     let flight;
     const run = async () => {
       let result;
@@ -101285,12 +101483,12 @@ class BobLedgerToolsAreasDataMixin {
       this.areasSyncError = operation.error;
       this.areasVaultGeneration = (this.areasVaultGeneration || 0) + 1;
       this.areasReportStale = Boolean(this.areasReport);
-      this.areasNotify();
+      this.areasNotify({ bypass: true });
       let refreshed = this.areasReportState();
       try { refreshed = await this.apiAreasReport({ force: true, wait: true }); } catch (_error) { /* keep the last good report */ }
       if (this.areasDataActive !== false && this.areasDataEpoch === epoch) {
         this.areasSyncBusy = false;
-        this.areasNotify();
+        this.areasNotify({ bypass: true });
       }
       return { ...operation, refreshed };
     };
@@ -101299,7 +101497,7 @@ class BobLedgerToolsAreasDataMixin {
       if (this.areasDataActive !== false && this.areasDataEpoch === epoch) {
         this.areasSyncBusy = false;
         this.areasSyncError = failure;
-        this.areasNotify();
+        this.areasNotify({ bypass: true });
       }
       return { ok: false, error: failure, report: null, refreshed: this.areasReportState() };
     }).finally(() => {
@@ -101314,6 +101512,7 @@ class BobLedgerToolsAreasDataMixin {
     this.areasDataEpoch = (this.areasDataEpoch || 0) + 1;
     this.areasVaultGeneration = 0;
     this.areasReport = null;
+    this.areasReportRaw = null;
     this.areasReportGeneration = -1;
     this.areasReportStale = true;
     this.areasReportError = null;
@@ -101321,9 +101520,8 @@ class BobLedgerToolsAreasDataMixin {
     this.areasSyncError = null;
     this.areasSyncFlight = null;
     this.areasListFlight = null;
-    this.areasSubscribers = new Set();
+    reportRecheckSetup(this, AREAS_RECHECK);
     this.areasKnownPaths = new Set();
-    this.areasRevalidateTimer = null;
     this.areasRolloverTimer = null;
     this.areasLocalDay = areasLocalDate();
     try {
@@ -101336,14 +101534,14 @@ class BobLedgerToolsAreasDataMixin {
     } catch (_error) { /* partial app hosts can omit vault events */ }
     try {
       const workspace = this.app?.workspace;
-      if (workspace?.on) for (const event of ["file-open", "active-leaf-change"]) this.registerEvent(workspace.on(event, () => this.areasScheduleRevalidate(`workspace-${event}`)));
+      if (workspace?.on) for (const event of ["file-open", "active-leaf-change"]) this.registerEvent(workspace.on(event, () => this.areasScheduleRevalidate("switch")));
       if (workspace?.onLayoutReady) workspace.onLayoutReady(() => this.areasSeedRelevantPaths());
     } catch (_error) { /* layout readiness is optional */ }
     try {
       if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && window) {
-        this.registerDomEvent(window, "focus", () => this.areasScheduleRevalidate("window-focus"));
+        this.registerDomEvent(window, "focus", () => this.areasScheduleRevalidate("focus"));
         if (typeof document !== "undefined" && document) this.registerDomEvent(document, "visibilitychange", () => {
-          if (document.visibilityState === "visible") this.areasScheduleRevalidate("document-visible");
+          if (document.visibilityState === "visible") this.areasScheduleRevalidate("focus");
         });
       }
     } catch (_error) { /* focus/visibility are best-effort */ }
@@ -101362,17 +101560,16 @@ class BobLedgerToolsAreasDataMixin {
   teardownAreasData() {
     this.areasDataActive = false;
     this.areasDataEpoch = (this.areasDataEpoch || 0) + 1;
-    this.areasClearTimeout(this.areasRevalidateTimer);
-    this.areasRevalidateTimer = null;
+    reportRecheckTeardown(this, AREAS_RECHECK);
     try {
       if (typeof this.unsubscribeMinuteTick === "function") {
         this.unsubscribeMinuteTick("areas-rollover");
       }
     } catch (_error) { /* best-effort */ }
     this.areasRolloverTimer = null;
-    this.areasSubscribers?.clear?.();
     this.areasKnownPaths?.clear?.();
     this.areasReport = null;
+    this.areasReportRaw = null;
     this.areasReportError = null;
     this.areasSyncBusy = false;
     this.areasSyncError = null;
@@ -101600,9 +101797,7 @@ function areasCardStatus(state, sourcePath) {
   let action = null;
   if (state.error) {
     messages.push(state.errorModel?.hint || "Could not refresh the Areas report.");
-    action = { kind: "retry", label: "Retry", hint: "Read the Areas report again.", disabled: Boolean(state.refreshing) };
-  } else if (state.stale) {
-    messages.push(state.refreshing ? "Refreshing Areas report…" : "Showing cached Areas while refreshing.");
+    action = { kind: "retry", label: "Retry", hint: "Read the Areas report again.", disabled: Boolean(state.checking) };
   }
   if (health && catalog.state === "damaged") {
     messages.push(health.hint);
@@ -101962,7 +102157,7 @@ function areasPaintCallout(callout, options) {
   }
   areasSetAttr(callout, "data-bob-areas-card", "true");
   areasSetAttr(callout, "data-root-hue", areasCardHostHue(options.state, options.sourcePath));
-  areasSetAttr(callout, "data-stale", options.state.stale ? "true" : null);
+  areasSetAttr(callout, "data-stale", options.state.outdated ? "true" : null);
   const report = options.state.report;
   const content = areasContentHost(callout);
   const header = areasPaintHeader(content, options);
@@ -102033,7 +102228,7 @@ function areasPaintStandalone(host, options) {
   host.setAttribute?.("class", `${notebookDomAttr(host, "class") || ""} ${AREAS_STANDALONE_CLASS}`.trim());
   areasSetAttr(host, "data-bob-areas-card", "true");
   areasSetAttr(host, "data-root-hue", areasCardHostHue(options.state, options.sourcePath));
-  areasSetAttr(host, "data-stale", options.state.stale ? "true" : null);
+  areasSetAttr(host, "data-stale", options.state.outdated ? "true" : null);
   const header = areasPaintHeader(host, options);
   areasPaintStandaloneRows(host, options);
   areasPaintStatus(host, areasCardStatus(options.state, options.sourcePath), options.handlers, header);
@@ -102296,7 +102491,7 @@ class BobLedgerToolsAreasCatalogMixin {
     const options = this.areasCatalogOptions(path, folds);
     if (!options.catalog) return Decoration.none;
     const plugin = this;
-    const key = JSON.stringify([path, options.catalog.state, options.rows, options.state.stale, options.state.error, options.state.syncBusy, options.state.syncError, [...folds]]);
+    const key = JSON.stringify([path, options.catalog.state, options.rows, options.state.outdated, options.state.checking, options.state.error, options.state.syncBusy, options.state.syncError, [...folds]]);
     const AreaStatusWidget = class extends WidgetType {
       constructor() { super(); this.key = key; }
       eq(other) { return other?.key === this.key; }
@@ -103571,7 +103766,7 @@ function propertyCardCabinetHostStatusParts(plugin, kind, state, path, catalog, 
   const missing = !regionScan?.regions?.length
     && (reportCount > 0 || catalogState === "missing");
   const damaged = Boolean(regionScan?.damage || catalogState === "damaged");
-  const stale = !damaged && !missing && (catalogState === "stale" || state?.stale === true);
+  const stale = !damaged && !missing && (catalogState === "stale" || state?.outdated === true);
   const needsSync = damaged || missing || catalogState === "missing" || catalogState === "stale";
   if (needsSync && typeof handlers?.sync === "function") {
     const reason = damaged ? "This catalog is damaged. Review the note, then sync it."
@@ -103596,7 +103791,7 @@ function propertyCardCabinetHostStatusParts(plugin, kind, state, path, catalog, 
   const problems = [
     damaged ? "damaged" : missing ? "missing" : stale ? "stale" : "",
     catalogState && catalogState !== "current" ? catalogState : "",
-    state?.stale ? "report-stale" : "",
+    state?.outdated ? "report-outdated" : "",
   ]
     .filter(Boolean).join(":");
   return { attention, actions, problems, status };
@@ -103706,9 +103901,8 @@ const PROPERTY_CARD_CABINET_HOST_DIGEST_MEMO_LIMIT = 40;
 function propertyCardCabinetHostStateSignature(state) {
   if (!state || typeof state !== "object") return [null];
   return [
-    state.report || null, state.stale === true, state.unavailable === true, state.refreshing === true,
+    state.report || null, state.outdated === true, state.unavailable === true, state.checking === true,
     state.syncBusy === true, state.error || null, state.syncError || null, state.today ?? null,
-    state.generation ?? null, state.reportGeneration ?? null,
   ];
 }
 
@@ -103765,9 +103959,9 @@ function propertyCardCabinetHostDigestCompute(plugin, path, currentSource) {
       const state = propertyCardCabinetHostReportState(plugin, kind);
       const reportText = JSON.stringify(propertyCardCabinetHostStableValue({
         report: state?.report || null,
-        stale: state?.stale === true,
+        outdated: state?.outdated === true,
         unavailable: state?.unavailable === true,
-        refreshing: state?.refreshing === true,
+        checking: state?.checking === true,
         syncBusy: state?.syncBusy === true,
         errorModel: state?.errorModel || null,
         syncErrorModel: state?.syncErrorModel || null,
@@ -149688,14 +149882,15 @@ function homeCardDomMeta(doc, model, options) {
   // Report-backed readouts paint only from a present snapshot: a missing
   // snapshot leaves them absent, never zero. Areas show direct today only
   // (decisions:card_structure_counts = no); terminal cards keep no readout.
+  const cue = report?.outdated === true ? ". The last refresh failed, so this may be old." : "";
   if (open != null && report.kind === "project") {
     row.appendChild(homeCardDomReportReadout(doc, `${open} open`,
-      `Open tasks in this project: ${open}`, "open"));
+      `Open tasks in this project: ${open}${cue}`, "open"));
   }
   if (today != null) {
     const scope = report.kind === "area" ? "directly in this area" : "in this project";
     row.appendChild(homeCardDomReportReadout(doc, `${today} today`,
-      `Today tasks ${scope}: ${today}`, "today"));
+      `Today tasks ${scope}: ${today}${cue}`, "today"));
   }
   return row;
 }
@@ -151389,7 +151584,7 @@ class BobLedgerToolsHomeCardFootMixin {
 // plus the recognized ^prj goal-line locators for both surfaces.
 //
 // Never spawns bob and never writes: entry lookup reads the shared indexed
-// reports only. A missing or old snapshot hides only the report-backed parts
+// reports only. A missing snapshot hides only the report-backed parts
 // (blocked reasons, close dates, open/today readouts, contract lint) and the
 // card keeps painting from local data. Terminal projects keep no report
 // readouts (decisions:card_structure_counts = no, and the terminal card owns
@@ -151411,13 +151606,14 @@ function homeCardLivePath(value) {
   return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
 }
 
-// Fresh shared state only: unavailable, stale, or entry-less reports patch
-// nothing. Refresh-in-flight alone does not hide a current report.
+// The last good report keeps painting while Bob reads it again, so counts and
+// badges never blank after a write. Only a missing report or a report without
+// this note patches nothing.
 function homeCardLiveUsableState(state) {
   if (!state || typeof state !== "object") return null;
   const report = state.report;
   if (!report || typeof report !== "object") return null;
-  if (state.stale === true || state.unavailable === true) return null;
+  if (state.unavailable === true) return null;
   return report;
 }
 
@@ -151632,6 +151828,8 @@ function homeCardLivePatch(input = {}) {
       const counts = homeCardLiveToday(kind, entry);
       patch.open = counts.open;
       patch.today = counts.today;
+      // Counts from the last good report say so once a refresh has failed.
+      if ((kind === "area" ? states.areas : states.projects)?.outdated === true) patch.outdated = true;
     }
     for (const issue of patch.contractIssues) {
       if (issue.setting) {
@@ -151702,6 +151900,7 @@ function homeCardApplyLivePatch(model, patch) {
         kind: next.kind,
         open: patch.open,
         today: patch.today,
+        ...(patch.outdated ? { outdated: true } : {}),
       };
     }
     if (Array.isArray(patch.contractIssues)) {
@@ -152345,7 +152544,7 @@ class BobLedgerToolsNotebookCardMixin {
       const state = typeof this.notebookCatalogState === "function"
         ? this.notebookCatalogState()
         : this.notebookHeaderLastState || null;
-      if (!state?.report || state.stale === true || state.unavailable === true) return null;
+      if (!state?.report || state.unavailable === true) return null;
       return this.notebookHeaderModelFor(path, state);
     } catch (_) { return null; }
   }
@@ -153063,8 +153262,9 @@ class BobLedgerToolsNotebookCardFootMixin {
 // notebook report service (241a). One plugin-level apiNotebookSubscribe
 // patches every mounted card in place. Nothing here spawns bob or writes
 // the vault: painting, folding, resizing, and drawer toggles only re-read
-// the stored report state. Without a fresh report row for the path, every
-// report-backed part is omitted, never zeroed.
+// the stored report state. The last good report keeps painting while Bob reads
+// it again. Without a report row for the path, every report-backed part is
+// omitted, never zeroed.
 const NOTEBOOK_CARD_READOUT_SLOT = "notebook-readouts";
 const NOTEBOOK_CARD_READOUT_SECTION_LIMIT = 8;
 const NOTEBOOK_CARD_READOUT_SECTION_VISIBLE = 7;
@@ -153075,7 +153275,7 @@ function notebookCardReadoutEntry(plugin, path) {
     const key = notebookCardPath(path);
     if (!key || typeof plugin?.notebookReportState !== "function") return null;
     const state = plugin.notebookReportState();
-    if (!state || !state.report || state.stale === true || state.unavailable === true) return null;
+    if (!state || !state.report || state.unavailable === true) return null;
     const entry = notebookHeaderEntryForPath(state.report, key);
     return entry && typeof entry === "object" ? entry : null;
   } catch (_) {
@@ -169581,9 +169781,8 @@ function notebookRetryActionModel(state) {
   }
   const errorModel = state.errorModel || null;
   const unavailable = state.unavailable === true;
-  const stale = state.stale === true && Boolean(state.report);
-  const busy = state.refreshing === true;
-  if (!unavailable && !stale && !errorModel) {
+  const busy = state.checking === true;
+  if (!unavailable && !errorModel) {
     return null;
   }
   if (unavailable || (errorModel && !state.report)) {
@@ -169598,8 +169797,8 @@ function notebookRetryActionModel(state) {
       state: "unavailable",
     };
   }
-  // Stale-while-revalidate stays silent: a report that only lags a vault
-  // change, with no recorded error, paints no Retry and no status.
+  // A quiet recheck stays silent: a report that only lags a vault change,
+  // with no recorded error, paints no Retry and no status.
   // A failed refresh (errorModel) with a report always offers Retry.
   if (errorModel && state.report) {
     return {
@@ -170124,7 +170323,7 @@ function notebookPaintCallout(callout, options = {}) {
       } else if (typeof callout.removeAttribute === "function") {
         callout.removeAttribute("data-root-hue");
       }
-      if (options.stale) {
+      if (options.outdated) {
         callout.setAttribute("data-stale", "true");
       } else if (typeof callout.removeAttribute === "function") {
         callout.removeAttribute("data-stale");
@@ -170569,11 +170768,11 @@ class BobLedgerToolsNotebookCatalogMixin {
       vault: this.app && this.app.vault,
       handlers: this.notebookCatalogHandlers(sourcePath),
       chipsEnabled,
-      stale: Boolean(current.stale),
+      outdated: Boolean(current.outdated),
       unavailable: Boolean(current.unavailable),
       errorModel: current.errorModel || null,
       syncErrorModel: current.syncErrorModel || null,
-      refreshing: Boolean(current.refreshing),
+      checking: Boolean(current.checking),
     };
   }
 
@@ -171404,7 +171603,7 @@ function albumCatalogStatus(state, sourcePath) {
   const messages = [];
   let action = null;
   if (!state.report) messages.push(state.errorModel?.hint || "Album data is loading; counts are unavailable.");
-  else if (state.stale) messages.push(state.errorModel?.hint || "Showing cached album data while refreshing.");
+  else if (state.outdated) messages.push(state.errorModel?.hint || "Showing the last good album list.");
   if (catalog && catalog.state !== "current") {
     messages.push(`Albums catalog: ${catalog.state}. ${albumIssueHint(issues)}`.trim());
   }
@@ -171413,8 +171612,8 @@ function albumCatalogStatus(state, sourcePath) {
   const repairable = ["missing", "stale"].includes(catalog?.state)
     || rows.some((album) => (album.path && (album.owner === sourcePath.replace(/\.md$/, "")
       || album.root === sourcePath.replace(/\.md$/, ""))) && albumHealthModel(album)?.repairable);
-  if (state.errorModel || (!state.report && !state.refreshing)) {
-    action = { kind: "retry", label: "Retry", hint: state.errorModel?.hint || "Read the album report again.", disabled: state.refreshing };
+  if (state.errorModel || (!state.report && !state.checking)) {
+    action = { kind: "retry", label: "Retry", hint: state.errorModel?.hint || "Read the album report again.", disabled: state.checking };
   } else if (state.syncBusy || repairable) {
     action = { kind: "sync", label: state.syncBusy ? "Syncing…" : "Sync albums",
       hint: "Refresh generated album catalogs and record indexes.", disabled: state.syncBusy };
@@ -171850,7 +172049,7 @@ function albumPaintCallout(callout, options) {
   if (!options?.cabinetBody && propertyCardCabinetStandDown?.(callout, options?.view, options?.sourcePath, "albums")) return false;
   albumSetAttr(callout, "data-bob-album-card", "true");
   albumSetAttr(callout, "data-root-hue", options.hue);
-  albumSetAttr(callout, "data-stale", options.state.stale ? "true" : null);
+  albumSetAttr(callout, "data-stale", options.state.outdated ? "true" : null);
   for (const li of callout.querySelectorAll("li")) {
     if (albumIsSyntheticSliceNode(li)) continue;
     const link = notebookLiOwnLink(li);
@@ -174602,8 +174801,6 @@ function trackOutlineAppliesFor(plugin, context = {}) {
       plural,
       singular,
       state: model.state || "unknown",
-      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
-      stale: Boolean(state && state.stale),
     };
     trackOutlineLastApplies.set(path, record);
     const result = { summary: record.summary, count: record.count };
@@ -174623,15 +174820,15 @@ function trackOutlineAppliesFor(plugin, context = {}) {
 function trackOutlinePaintKeyFor(plugin, path) {
   try {
     const record = trackOutlineLastApplies.get(path);
-    const state = trackOutlineReportState(plugin);
-    const generation = (record && record.generation)
-      || (state && state.reportGeneration != null ? String(state.reportGeneration) : "-");
-    const stale = record ? record.stale === true : Boolean(state && state.stale);
+    const report = reportIdentityKey(trackOutlineReportState(plugin)?.report);
     const rows = record && Array.isArray(record.rows)
-      ? record.rows.map((row) => `${row.kind}:${row.line == null ? "-" : row.line}:${row.kind === "record" ? row.noteCount || 0 : row.memberCount || 0}`).join("|")
+      ? record.rows.map((row) => JSON.stringify([
+        row.kind, row.line ?? null, row.kind === "record" ? row.noteCount || 0 : row.memberCount || 0,
+        row.number || "", row.title || "", row.linkText || "",
+      ])).join("|")
       : "pending";
     const digest = `s${record ? record.summary : "-"} c${record ? record.count : "-"} ${record ? record.state : "-"}`;
-    return `${digest} rows:${rows} r${generation} ${stale ? "stale" : "fresh"}`;
+    return `${digest} rows:${rows} r${report}`;
   } catch (_) {
     return "pending";
   }
@@ -175100,13 +175297,16 @@ function cabinetTracksReportContext(plugin, path) {
   };
 }
 
+// Whether this track can take a subtrack at all. The button answers that, so
+// it stays in place while the report is read again. The click still needs a
+// report no write has passed (cabinetTracksReportFresh, then schemaStage).
 function cabinetTracksCanAddSubtrack(plugin, entry, current) {
   try {
     if (!plugin || !current || typeof plugin.albumHeaderDesktop !== "function"
       || plugin.albumHeaderDesktop() !== true) return false;
     const reportState = typeof plugin.albumReportState === "function" ? plugin.albumReportState() : null;
     const report = reportState && reportState.report;
-    if (!report || reportState.stale === true || reportState.unavailable === true || reportState.refreshing === true) return false;
+    if (!report || reportState.unavailable === true) return false;
     if (!Array.isArray(report.capabilities) || !report.capabilities.includes("album_subtracks_v1")) return false;
     if (typeof plugin.albumHeaderModelFor !== "function" || typeof plugin.openAlbumSchemaCard !== "function") return false;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
@@ -175129,15 +175329,12 @@ function cabinetTracksCanAddSubtrack(plugin, entry, current) {
   }
 }
 
-function cabinetTracksReportMeta(plugin) {
+function cabinetTracksReportFresh(plugin) {
   try {
     const state = typeof plugin?.albumReportState === "function" ? plugin.albumReportState() : null;
-    return {
-      stale: state ? state.stale === true : false,
-      generation: state && state.reportGeneration != null ? String(state.reportGeneration) : "",
-    };
+    return Boolean(state?.report) && state.stale !== true && state.unavailable !== true && state.refreshing !== true;
   } catch (_) {
-    return { stale: false, generation: "" };
+    return false;
   }
 }
 
@@ -175259,14 +175456,13 @@ function cabinetTracksPaintKeyFor(plugin, path) {
     const entry = resolved.entry;
     const tracks = entry && entry.tracks && typeof entry.tracks === "object" ? entry.tracks : null;
     if (!tracks) return "tracks-empty";
-    const meta = cabinetTracksReportMeta(plugin);
     const counts = tracks.counts && typeof tracks.counts === "object" ? tracks.counts : {};
     const items = Array.isArray(tracks.items) ? tracks.items : [];
     const digest = items
       .map((item) => `${item && item.field ? item.field : ""}\u0000${item && item.value ? item.value : ""}\u0000${item && item.state ? item.state : ""}\u0000${Number.isInteger(item && item.count) ? item.count : "-"}`)
       .join(",");
     const current = resolved.current ? `${resolved.current.field}:${resolved.current.value}` : "";
-    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${current}|${digest.length}:${digest} r${meta.generation || "-"} ${meta.stale ? "stale" : "fresh"}`;
+    return `tracks:${tracks.selection || ""}|${tracks.state || ""}|${items.length}|${counts.missing || 0},${counts.stale || 0},${counts.edited || 0},${counts.orphan || 0}|${current}|${digest.length}:${digest} r${reportIdentityKey(plugin?.albumReportState?.()?.report)}`;
   } catch (_) {
     return "tracks-empty";
   }
@@ -175485,6 +175681,11 @@ function cabinetTracksSubtrackGhost(plugin, doc, album, current) {
     button.addEventListener?.("click", (event) => {
       try { event?.preventDefault?.(); event?.stopPropagation?.(); } catch (_) {}
       try {
+        if (!cabinetTracksReportFresh(plugin)) {
+          void plugin.apiAlbumReport?.();
+          new Notice("Bob is still checking this album. Try again in a moment.");
+          return;
+        }
         const model = plugin.albumHeaderModelFor(album.path);
         if (!model) return;
         const opened = plugin.openAlbumSchemaCard(model, album.path, {
@@ -191199,7 +191400,10 @@ class AlbumSchemaCardModal extends albumSchemaCardModalBase() {
         });
       }
     } catch (_) {}
-    this.schemaUnsubscribe = this.schemaPlugin?.apiAlbumSubscribe?.((state) => this.schemaAlbumState(state)) || null;
+    this.schemaUnsubscribe = this.schemaPlugin?.apiAlbumSubscribe?.(
+      (state) => this.schemaAlbumState(state),
+      { transitions: true },
+    ) || null;
   }
 
   onClose() {
@@ -314662,7 +314866,6 @@ module.exports.helpers = {
   notebookSyncArgs,
   NOTEBOOK_LIST_TIMEOUT_MS,
   NOTEBOOK_LIST_MAX_BUFFER,
-  NOTEBOOK_REVALIDATE_DEBOUNCE_MS,
   NOTEBOOK_SYNC_DEBOUNCE_MS,
   NOTEBOOK_ROLLOVER_INTERVAL_MS,
   notebookDecodeListReport,
@@ -315663,7 +315866,6 @@ try {
       ALBUM_REPORT_SCHEMA_VERSION,
       ALBUM_LIST_TIMEOUT_MS,
       ALBUM_LIST_MAX_BUFFER,
-      ALBUM_REVALIDATE_DEBOUNCE_MS,
       ALBUM_SYNC_DEBOUNCE_MS,
       ALBUM_ROLLOVER_INTERVAL_MS,
       albumListArgs,
@@ -316383,7 +316585,6 @@ try {
       PROJECTS_REPORT_SCHEMA_VERSION,
       PROJECTS_LIST_TIMEOUT_MS,
       PROJECTS_LIST_MAX_BUFFER,
-      PROJECTS_REVALIDATE_DEBOUNCE_MS,
       PROJECTS_SYNC_DEBOUNCE_MS,
       PROJECTS_ROLLOVER_INTERVAL_MS,
       projectsListArgs,
@@ -316409,6 +316610,23 @@ try {
   }
 } catch (error) {
   // Test exports are best-effort.
+}
+// ---- src/358a-exports-report-recheck.js ----
+// Shared recheck rules of the vault reports, exported for tests.
+try {
+  if (module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, {
+      REPORT_MAX_AGE_MS,
+      REPORT_WRITE_QUIET_MS,
+      REPORT_WRITE_MAX_WAIT_MS,
+      REPORT_PROMPT_DELAY_MS,
+      reportDisplayState,
+      reportIdentityKey,
+      reportOutputUnchanged,
+    });
+  }
+} catch (error) {
+  // Export registration never throws outside Node tests.
 }
 // ---- src/359-exports-projects-catalog.js ----
 // Projects catalog card helpers, exported beside the projects report/sync
@@ -316614,7 +316832,6 @@ try {
       AREAS_REPORT_SCHEMA_VERSION,
       AREAS_LIST_TIMEOUT_MS,
       AREAS_LIST_MAX_BUFFER,
-      AREAS_REVALIDATE_DEBOUNCE_MS,
       AREAS_ROLLOVER_INTERVAL_MS,
       areasListArgs,
       areasSyncArgs,

@@ -4,8 +4,9 @@
 // notebook report service (241a). One plugin-level apiNotebookSubscribe
 // patches every mounted card in place. Nothing here spawns bob or writes
 // the vault: painting, folding, resizing, and drawer toggles only re-read
-// the stored report state. Without a fresh report row for the path, every
-// report-backed part is omitted, never zeroed.
+// the stored report state. The last good report keeps painting while Bob reads
+// it again. Without a report row for the path, every report-backed part is
+// omitted, never zeroed.
 const NOTEBOOK_CARD_READOUT_SLOT = "notebook-readouts";
 const NOTEBOOK_CARD_READOUT_SECTION_LIMIT = 8;
 const NOTEBOOK_CARD_READOUT_SECTION_VISIBLE = 7;
@@ -16,7 +17,7 @@ function notebookCardReadoutEntry(plugin, path) {
     const key = notebookCardPath(path);
     if (!key || typeof plugin?.notebookReportState !== "function") return null;
     const state = plugin.notebookReportState();
-    if (!state || !state.report || state.stale === true || state.unavailable === true) return null;
+    if (!state || !state.report || state.unavailable === true) return null;
     const entry = notebookHeaderEntryForPath(state.report, key);
     return entry && typeof entry === "object" ? entry : null;
   } catch (_) {

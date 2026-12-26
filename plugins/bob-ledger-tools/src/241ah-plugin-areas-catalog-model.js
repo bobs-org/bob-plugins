@@ -219,9 +219,7 @@ function areasCardStatus(state, sourcePath) {
   let action = null;
   if (state.error) {
     messages.push(state.errorModel?.hint || "Could not refresh the Areas report.");
-    action = { kind: "retry", label: "Retry", hint: "Read the Areas report again.", disabled: Boolean(state.refreshing) };
-  } else if (state.stale) {
-    messages.push(state.refreshing ? "Refreshing Areas report…" : "Showing cached Areas while refreshing.");
+    action = { kind: "retry", label: "Retry", hint: "Read the Areas report again.", disabled: Boolean(state.checking) };
   }
   if (health && catalog.state === "damaged") {
     messages.push(health.hint);

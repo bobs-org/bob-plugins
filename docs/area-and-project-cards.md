@@ -135,9 +135,12 @@ inside a collapsible body. A click re-resolves the walk, then runs the same
 ## Report-backed live parts
 
 The card subscribes to the already-shared Areas and Projects report services and
-patches itself in place when a fresh snapshot arrives. Painting still starts no
-per-card fetch and no Bob process. A missing or stale snapshot hides only the
-report-backed parts below; the card keeps painting everything local.
+patches itself in place when a report with other contents arrives. Painting
+still starts no per-card fetch and no Bob process. The parts below keep showing
+the last good report while Bob reads it again, so a badge or count never blanks
+after an edit. When that read fails they stay, and the open and today tooltips
+say that the last refresh failed. Only a missing report, or one without this
+note, hides them; the card keeps painting everything local.
 
 - **Blocked reasons:** a dependency-blocked Project names up to two `waits on`
   links (a `+N` remainder when more wait), and an inherited-blocked Project

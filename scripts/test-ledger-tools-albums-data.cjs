@@ -9,7 +9,8 @@ const {
   ALBUM_REPORT_SCHEMA_VERSION,
   ALBUM_LIST_TIMEOUT_MS,
   ALBUM_LIST_MAX_BUFFER,
-  ALBUM_REVALIDATE_DEBOUNCE_MS,
+  REPORT_PROMPT_DELAY_MS,
+  REPORT_WRITE_QUIET_MS,
   ALBUM_SYNC_DEBOUNCE_MS,
   albumListArgs,
   albumSyncArgs,
@@ -325,7 +326,7 @@ test("album list and sync use fixed JSON argv and the versioned report decoders"
   assert.deepEqual(albumSyncArgs(), ["albums", "sync", "-f", "json"]);
   assert.equal(ALBUM_LIST_TIMEOUT_MS, 20000);
   assert.equal(ALBUM_LIST_MAX_BUFFER, 32 * 1024 * 1024);
-  assert.equal(ALBUM_REVALIDATE_DEBOUNCE_MS, 300);
+  assert.equal(REPORT_PROMPT_DELAY_MS, 300);
   assert.equal(ALBUM_SYNC_DEBOUNCE_MS, 3000);
 
   const valid = decodedList();
@@ -608,7 +609,7 @@ test("a change during list fetch coalesces into one later generation", async () 
     assert.equal(firstState.reportGeneration, 0);
     assert.equal(firstState.stale, true, "the old response does not satisfy newer demand");
     assert.equal(spawns, 1, "debounce prevents a parallel or premature second request");
-    timers.tick(ALBUM_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_PROMPT_DELAY_MS);
     const latestPromise = plugin.apiAlbumReport({ wait: true });
     await flushMicrotasks();
     assert.equal(spawns, 2);
@@ -645,7 +646,7 @@ test("failed refresh keeps last good data stale and retries only on new demand",
   }
 });
 
-test("identical list output keeps report identity while generation, stale, and notify advance", async () => {
+test("identical list output keeps report identity, advances the generation, and tells no view", async () => {
   const { plugin } = makeAlbumPlugin();
   let notifications = 0;
   plugin.albumSubscribers.add(() => { notifications += 1; });
@@ -673,7 +674,7 @@ test("identical list output keeps report identity while generation, stale, and n
     assert.equal(second.reportGeneration, 1, "generation still advances");
     assert.equal(second.stale, false);
     assert.equal(second.error, null);
-    assert.ok(notifications > notifiedAfterFirst, "identical revalidate still notifies");
+    assert.equal(notifications, notifiedAfterFirst, "an identical answer tells nobody");
   } finally {
     plugin.teardownAlbumData();
   }
@@ -819,7 +820,7 @@ test("record edits sync, body edits and unrelated notes do not", async () => {
     assert.ok(plugin.albumVaultGeneration > before, "body changes invalidate report data");
     assert.equal(plugin.albumSyncDebounceTimer, null, "body-only edits do not run sync");
     assert.notEqual(plugin.albumRevalidateTimer, null, "mounted data revalidates after a body edit");
-    timers.tick(ALBUM_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_WRITE_QUIET_MS);
     plugin.albumClearTimeout(plugin.albumRevalidateTimer);
     plugin.albumRevalidateTimer = null;
     await flushMicrotasks();
@@ -1093,7 +1094,7 @@ test("the trailing three-second sync fires once after schema and member edits", 
   }
 });
 
-test("a view-show demand refreshes the shared report and local-day rollover notifies", async () => {
+test("a note switch reads only an out-of-date report and local-day rollover notifies", async () => {
   const { plugin, timers, workspaceEvent } = makeAlbumPlugin();
   let listCalls = 0;
   let notifications = 0;
@@ -1106,9 +1107,14 @@ test("a view-show demand refreshes the shared report and local-day rollover noti
     await flushMicrotasks();
     assert.equal(listCalls, 1);
     workspaceEvent("file-open");
-    timers.tick(ALBUM_REVALIDATE_DEBOUNCE_MS);
+    timers.tick(REPORT_PROMPT_DELAY_MS);
     await flushMicrotasks();
-    assert.equal(listCalls, 2);
+    assert.equal(listCalls, 1, "a switch with nothing changed reads nothing");
+    plugin.apiAlbumInvalidate("vault-write", { passive: true });
+    workspaceEvent("file-open");
+    timers.tick(REPORT_WRITE_QUIET_MS);
+    await flushMicrotasks();
+    assert.equal(listCalls, 2, "a write is read once");
     const beforeRollover = notifications;
     const nextDay = new Date(2027, 0, 2);
     assert.notEqual(albumLocalDate(nextDay), plugin.albumLocalDay);

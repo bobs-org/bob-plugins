@@ -6,11 +6,12 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const test = require("node:test");
 
+const notices = [];
 const originalLoad = Module._load;
 Module._load = function loadWithStubs(request, parent, isMain) {
   if (request === "obsidian") return {
     MarkdownRenderChild: class {}, MarkdownRenderer: {}, MarkdownView: {}, Modal: class {},
-    Notice: class {}, Platform: { isDesktopApp: true }, Plugin: class {},
+    Notice: class { constructor(message) { notices.push(message); } }, Platform: { isDesktopApp: true }, Plugin: class {},
     PluginSettingTab: class {}, Setting: class {}, normalizePath: (value) => value,
     parseYaml: () => ({}),
   };
@@ -408,6 +409,47 @@ test("a Track Card Tracks cabinet offers a desktop subtrack ghost only for a cap
     container: heldContainer,
   });
   assert.equal(heldContainer.querySelector("button.bob-cabinet-tracks-subtrack"), null);
+});
+
+test("the subtrack button stays while the album report is read again, and refuses until it is current", () => {
+  const entry = trackEntry();
+  let opened = 0;
+  let reads = 0;
+  const plugin = trackPlugin(entry, {
+    albumHeaderDesktop: () => true,
+    albumHeaderModelFor: (path) => ({ path }),
+    openAlbumSchemaCard: () => { opened += 1; return { ok: true, modal: { schemaStartAddSubtrack: () => true } }; },
+    apiAlbumReport: async () => { reads += 1; },
+  });
+  const report = { ...trackReport(entry), capabilities: ["album_subtracks_v1"] };
+  let state = { report, stale: false, reportGeneration: 7 };
+  plugin.albumReportState = () => state;
+  const path = "eat/tracks/status/loved.md";
+  const doc = new Document();
+  const build = () => {
+    const container = doc.createElement("div");
+    H.cabinetTracksBuildBody(plugin, { doc, path, container });
+    return container.querySelector("button.bob-cabinet-tracks-subtrack");
+  };
+  const key = H.cabinetTracksPaintKeyFor(plugin, path);
+
+  for (const behind of [{ stale: true }, { stale: true, refreshing: true, generation: 9 }]) {
+    state = { report, reportGeneration: 7, ...behind };
+    assert.equal(H.cabinetTracksPaintKeyFor(plugin, path), key, "a recheck repaints nothing");
+    const button = build();
+    assert.ok(button, "the button stays");
+    notices.length = 0;
+    button.fire("click");
+    assert.equal(opened, 0, "nothing opens on a report behind a write");
+    assert.match(notices.join(), /still checking this album/);
+  }
+  assert.equal(reads, 2, "each refused click asks for the current report");
+
+  state = { report, stale: false, reportGeneration: 9 };
+  build().fire("click");
+  assert.equal(opened, 1);
+  state = { report: { ...report }, stale: false, reportGeneration: 9 };
+  assert.notEqual(H.cabinetTracksPaintKeyFor(plugin, path), key, "a new report repaints");
 });
 
 test("record choice chips link to their track at this record", () => {

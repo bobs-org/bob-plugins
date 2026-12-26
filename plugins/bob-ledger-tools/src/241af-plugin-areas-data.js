@@ -5,7 +5,6 @@
 const AREAS_REPORT_SCHEMA_VERSION = 1;
 const AREAS_LIST_TIMEOUT_MS = BOB_SPAWN_TIMEOUT_MS;
 const AREAS_LIST_MAX_BUFFER = BOB_SPAWN_MAX_BUFFER;
-const AREAS_REVALIDATE_DEBOUNCE_MS = 300;
 const AREAS_ROLLOVER_INTERVAL_MS = 60 * 1000;
 const AREAS_HUES = new Set(["blue", "orange", "aqua", "yellow", "magenta", "green", "violet", "red"]);
 const AREAS_HUE_SOURCES = new Set(["color", "muted", "hash"]);
@@ -142,7 +141,8 @@ function areasDecodeListReport(stdout, stderr = "") {
   ) {
     return { ok: false, code: "bad-shape", message: "bob areas list returned an incomplete report.", detail: statsFirstLine(stderr) };
   }
-  return { ok: true, report: areasIndexReport(body) };
+  // The raw text lets the service keep the report object for equal output.
+  return { ok: true, report: areasIndexReport(body), raw: String(stdout) };
 }
 
 function areasDecodeSyncReport(stdout, stderr = "") {

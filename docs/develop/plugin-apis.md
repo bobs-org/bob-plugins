@@ -149,6 +149,7 @@ now Notice, with the destination-name segment omitted.
 | `periodNotes` | 2 | Open or create a canonical period note through `bob periods ensure`; v2 refuses pre-adoption past targets unless `allowPreAdoption`. |
 | `navGroups` | 1 | Resolve derived group and step stops for `[N` / `]N` and `[n` / `]n`. Dispatch is record, then tree, then calendar. `lane` and `stepNone` are additive and null on existing routes. |
 | `snapshots` | 1 | Serve the cached `bob snapshots list` history of every note, keep and print versions through `bob snapshots keep`, and run Bob Prose's `bob prose snapshot` writes: [`snapshots` v1](#snapshots-v1). |
+| `landingHold` | 1 | Make refresh work wait while a walk opens the next note. `take()` returns a release function that is safe to call twice. Overlapping holds share one deadline, 2.5 s after the first began; then the waiting work runs even if nobody released. It never throws. |
 | `taskTags` | 1 | Serve the cached `bob tags` catalog and the effective-clock resolver: [`taskTags` v1](#tasktags-v1). |
 | `taskTodos` | 1 | Find the unfinished TODOs of every task in a note's text, or read the count of one task in any note: [`taskTodos` v1](#tasktodos-v1). |
 

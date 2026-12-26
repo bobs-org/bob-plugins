@@ -55805,6 +55805,10 @@ class BobLedgerToolsMinuteTickerMixin {
 // Lifecycle-owned gate for expensive refresh lanes during closely spaced
 // Markdown writes. File-specific invalidation stays in the event handlers;
 // only the derived work is coalesced here.
+//
+// A caller can also hold the lanes itself (`hold()`), so a walk landing opens
+// the next note before any repaint. Every overlapping hold shares one deadline,
+// so a caller that never lets go cannot keep the lanes waiting.
 function createBurstRefreshCoordinator(options = {}) {
   const now = typeof options.now === "function" ? options.now : () => Date.now();
   const schedule = typeof options.setTimeout === "function" ? options.setTimeout : (fn, ms) => setTimeout(fn, ms);
@@ -55812,8 +55816,10 @@ function createBurstRefreshCoordinator(options = {}) {
   const windowMs = Number.isFinite(Number(options.windowMs)) && Number(options.windowMs) >= 0 ? Number(options.windowMs) : 100;
   const quietMs = Number.isFinite(Number(options.quietMs)) && Number(options.quietMs) >= 0 ? Number(options.quietMs) : 150;
   const maxDeferralMs = Number.isFinite(Number(options.maxDeferralMs)) && Number(options.maxDeferralMs) > 0 ? Number(options.maxDeferralMs) : 2000;
+  const maxHoldMs = Number.isFinite(Number(options.maxHoldMs)) && Number(options.maxHoldMs) > 0 ? Number(options.maxHoldMs) : 2500;
   const queued = new Map();
   const slices = new Map();
+  const holds = new Set();
   let candidatePaths = new Set();
   let candidateStartedAt = null;
   let active = false;
@@ -55821,6 +55827,7 @@ function createBurstRefreshCoordinator(options = {}) {
   let quietTimer = null;
   let maxTimer = null;
   let sliceTimer = null;
+  let holdTimer = null;
   let sliceRunning = false;
   let flushedLanes = null;
   let flushingLanes = null;
@@ -55846,7 +55853,7 @@ function createBurstRefreshCoordinator(options = {}) {
   }
 
   function scheduleNextSlice() {
-    if (disposed || sliceRunning || sliceTimer !== null || slices.size === 0) return;
+    if (disposed || holds.size > 0 || sliceRunning || sliceTimer !== null || slices.size === 0) return;
     sliceTimer = schedule(() => {
       sliceTimer = null;
       runNextSlice();
@@ -55854,7 +55861,7 @@ function createBurstRefreshCoordinator(options = {}) {
   }
 
   function runNextSlice() {
-    if (disposed || sliceRunning) return;
+    if (disposed || holds.size > 0 || sliceRunning) return;
     sliceTimer = null;
     absorbQueued();
     const first = slices.entries().next();
@@ -55880,10 +55887,51 @@ function createBurstRefreshCoordinator(options = {}) {
     scheduleNextSlice();
   }
 
+  // A quiet release or a maximum flush that comes due during a hold leaves the
+  // queue alone; the end of the hold drains it.
   function flushQueued() {
+    if (holds.size > 0) return;
     absorbQueued();
     if (sliceRunning || sliceTimer !== null) return;
     runNextSlice();
+  }
+
+  // The caller that lets go is still landing a note, so even the first lane
+  // waits for its own task. Lanes that ran before the hold may run again: the
+  // facts behind them can have changed since.
+  function resumeAfterHold() {
+    clearTimer(holdTimer);
+    holdTimer = null;
+    if (disposed || sliceRunning) return;
+    absorbQueued();
+    flushedLanes = slices.size > 0 ? new Set() : null;
+    scheduleNextSlice();
+  }
+
+  function takeHold() {
+    if (disposed) return () => {};
+    const token = {};
+    if (holds.size === 0) {
+      clearTimer(sliceTimer);
+      sliceTimer = null;
+      holdTimer = schedule(() => {
+        holds.clear();
+        resumeAfterHold();
+      }, maxHoldMs);
+    }
+    holds.add(token);
+    return () => {
+      if (!holds.delete(token) || holds.size > 0) return;
+      if (active) {
+        // The burst's own quiet timer decides when its lanes run. Forget the
+        // paused drain, or it would swallow new work for lanes it already ran.
+        clearTimer(holdTimer);
+        holdTimer = null;
+        if (!sliceRunning) flushedLanes = null;
+        return;
+      }
+      resumeAfterHold();
+    };
   }
 
   function scheduleQuietRelease() {
@@ -55962,6 +56010,17 @@ function createBurstRefreshCoordinator(options = {}) {
         else queued.set(lane, work);
         return false;
       }
+      if (holds.size > 0) {
+        if (runOptions.bypass === true) {
+          queued.delete(lane);
+          slices.delete(lane);
+          safeCall(work);
+          return true;
+        }
+        if (slices.has(lane)) slices.set(lane, work);
+        else queued.set(lane, work);
+        return false;
+      }
       const slicedFlushPending = sliceRunning || sliceTimer !== null || slices.size > 0 || queued.size > 0;
       if (slicedFlushPending && flushedLanes) {
         if (flushedLanes.has(lane)) return true;
@@ -56001,8 +56060,13 @@ function createBurstRefreshCoordinator(options = {}) {
       const lane = String(key || "");
       return queued.has(lane) || slices.has(lane);
     },
+    // Returns a release function that is safe to call twice.
+    hold() {
+      return takeHold();
+    },
+    // True during a burst or while any hold is live.
     isActive() {
-      return active;
+      return active || holds.size > 0;
     },
     pendingLanes() {
       return [...slices.keys(), ...Array.from(queued.keys()).filter((lane) => !slices.has(lane))];
@@ -56014,9 +56078,12 @@ function createBurstRefreshCoordinator(options = {}) {
       clearTimer(quietTimer);
       clearTimer(maxTimer);
       clearTimer(sliceTimer);
+      clearTimer(holdTimer);
       quietTimer = null;
       maxTimer = null;
       sliceTimer = null;
+      holdTimer = null;
+      holds.clear();
       candidatePaths.clear();
       candidateStartedAt = null;
       queued.clear();
@@ -56065,6 +56132,21 @@ class BobLedgerToolsBurstRefreshMixin {
     this.burstRefreshCoordinator = null;
     this.burstRefreshWasTornDown = true;
     try { if (coordinator && typeof coordinator.dispose === "function") coordinator.dispose(); } catch (_error) {}
+  }
+
+  // `api.landingHold` v1: hold the ordinary refresh lanes while a walk lands.
+  // `take()` never throws and always returns a release function.
+  landingHoldApi() {
+    return Object.freeze({
+      version: 1,
+      take: () => {
+        try {
+          return this.burstRefreshCoordinator.hold();
+        } catch (_error) {
+          return () => {};
+        }
+      },
+    });
   }
 
   burstRefreshWrapLaneWork(key, work) {
@@ -56657,6 +56739,7 @@ class BobLedgerToolsPlugin extends Plugin {
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),
       snapshots: this.snapshotServiceApi(), // v1: shared SnapshotService (`bob snapshots`)
+      landingHold: this.landingHoldApi(), // v1: refresh lanes wait while a walk lands
     });
     try {
       this.taskRelateWarmCapability();
@@ -125363,7 +125446,13 @@ function createPropertyCardHost(options) {
         return;
       }
       if (plugin[fields.refreshTimer] != null) return;
-      plugin[fields.refreshTimer] = schedule(run, PROPERTY_CARD_HOST_REFRESH_MS);
+      plugin[fields.refreshTimer] = schedule(() => {
+        plugin[fields.refreshTimer] = null;
+        // A burst or a landing hold can begin while this timer waits. It then
+        // owns the refresh, like one asked for after it began.
+        if (plugin.burstRefreshCoordinator?.isActive?.()) controller.scheduleRefresh();
+        else run();
+      }, PROPERTY_CARD_HOST_REFRESH_MS);
     },
 
     refresh() {

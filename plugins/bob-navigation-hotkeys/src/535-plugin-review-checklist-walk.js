@@ -154,6 +154,8 @@ class BobNavigationHotkeysChecklistWalkMixin {
         }),
       )
         .then((ok) => {
+          // The landing gave up, so the lock belongs to whatever came next.
+          if (ok === null) return { ok: true };
           const destTier =
             this.reviewLanding && typeof this.reviewLanding.tier === "string"
               ? this.reviewLanding.tier
@@ -218,7 +220,25 @@ class BobNavigationHotkeysChecklistWalkMixin {
     return live;
   }
 
+  // Complete the row and land on the next one. Resolves true when it is done,
+  // false when nothing was completed, and null when it was completed but the
+  // landing gave up: the caller then leaves the walk lock alone.
   async completeReviewChecklistRow(cm, options = {}) {
+    const walk = { releaseHold: WALK_NO_REFRESH_HOLD, landing: null };
+    try {
+      const done = await this.completeChecklistRowAndLand(cm, options, walk);
+      if (!walk.landing) return done;
+      await walk.landing.settled;
+      return this.isReviewWalkLandingLive(walk.landing) ? done : null;
+    } finally {
+      walk.releaseHold();
+      this.finishReviewWalkLanding(walk.landing);
+    }
+  }
+
+  // `walk` receives the refresh hold once the row is written, and the landing
+  // token once nothing is left but landing.
+  async completeChecklistRowAndLand(cm, options, walk) {
     const api = options.api;
     const entry = options.entry;
     const queueBefore = Array.isArray(options.queueBefore) ? options.queueBefore : [];
@@ -297,6 +317,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
       new Notice(`Not completed — ${result && result.reason ? result.reason : "not-closed"}`);
       return false;
     }
+    walk.releaseHold = this.takeWalkRefreshHold();
     this.applyNavTaskSettleToCurrentEditor(cm, filePath, {
       joinHistory: true,
       today: todayText,
@@ -392,6 +413,10 @@ class BobNavigationHotkeysChecklistWalkMixin {
       entry && typeof entry.text === "string" && entry.text.trim()
         ? entry.text.trim()
         : "task";
+    const landing = this.beginReviewWalkLanding(
+      withSuccessorToast(`✓ Done · ${taskText}`),
+    );
+    walk.landing = landing;
     const groupWalk = withinGroup && tier === "pre" || tier === "post";
     let liveGroup = { after: [], before: [] };
     if (groupWalk) {
@@ -421,6 +446,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
       }
       stageDone = reviewChecklistStageDoneLabel(entry, stageRows);
     }
+    if (!this.isReviewWalkLandingLive(landing)) return null;
     if (groupWalk) {
       const liveGroupKeys = new Set(
         liveGroup.after.concat(liveGroup.before).map((row) => reviewQueueEntryKey(row)),
@@ -448,10 +474,12 @@ class BobNavigationHotkeysChecklistWalkMixin {
         try {
           landed = await this.landOnReviewQueueEntry(successor, {
             jumpOrigin,
+            landing,
           });
         } catch (error) {
           landed = { ok: false, stale: true };
         }
+        if (landed && landed.expired) return null;
         if (landed && landed.ok) {
           this.reviewAnchor = buildReviewAnchor(
             queueBefore,
@@ -498,7 +526,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
         }
         if (landed && landed.stale !== true) {
           new Notice(
-            withSuccessorToast(`✓ Done · ${taskText}\nCould not jump to task`),
+            withSuccessorToast(`✓ Done · ${taskText}\n${REVIEW_JUMP_FAILED_NOTICE}`),
           );
           return true;
         }
@@ -533,10 +561,12 @@ class BobNavigationHotkeysChecklistWalkMixin {
         try {
           landed = await this.landOnReviewQueueEntry(next.entry, {
             jumpOrigin,
+            landing,
           });
         } catch (error) {
           landed = { ok: false, stale: true };
         }
+        if (landed && landed.expired) return null;
         if (landed && landed.ok) {
           this.reviewAnchor = buildReviewAnchor(
             queueBefore,
@@ -568,6 +598,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
               remaining,
             },
           );
+          if (!this.isReviewWalkLandingLive(landing)) return null;
           new Notice(
             withSuccessorToast(
               [doneLine, boundary, landingNotice].filter(Boolean).join("\n"),
@@ -622,7 +653,9 @@ class BobNavigationHotkeysChecklistWalkMixin {
     }
     const landed = await this.landOnReviewQueueEntry(nextPlan.entry, {
       jumpOrigin,
+      landing,
     });
+    if (landed.expired) return null;
     if (!landed.ok) {
       new Notice(withSuccessorToast(doneLine));
       return true;

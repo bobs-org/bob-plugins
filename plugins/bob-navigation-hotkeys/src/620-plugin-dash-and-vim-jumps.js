@@ -80,7 +80,7 @@ class BobNavigationHotkeysVimJumpMixin {
     });
   }
 
-  async activateWorkspaceLeaf(leaf) {
+  async activateWorkspaceLeaf(leaf, isCurrent = () => true) {
     const workspace = this.app && this.app.workspace;
     if (!workspace || !leaf) {
       return false;
@@ -113,6 +113,7 @@ class BobNavigationHotkeysVimJumpMixin {
       } catch (error) {
         // revealLeaf may still load the deferred tab.
       }
+      if (!isCurrent()) return false;
     }
 
     if (typeof workspace.revealLeaf === "function") {

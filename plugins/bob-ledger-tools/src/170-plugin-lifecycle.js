@@ -535,6 +535,7 @@ class BobLedgerToolsPlugin extends Plugin {
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),
       snapshots: this.snapshotServiceApi(), // v1: shared SnapshotService (`bob snapshots`)
+      landingHold: this.landingHoldApi(), // v1: refresh lanes wait while a walk lands
     });
     try {
       this.taskRelateWarmCapability();

@@ -848,35 +848,6 @@ function isReviewRefreshKeydown(event, wantAdvance) {
   return event.code === "KeyF" || event.key === "f" || event.key === "F";
 }
 
-async function openMarkdownFileWithLeafReuse(plugin, file, failureNotice) {
-  if (!plugin || !plugin.isMarkdownFile(file)) {
-    if (failureNotice) {
-      new Notice(failureNotice);
-    }
-    return false;
-  }
-
-  const activeView = plugin.getActiveMarkdownView();
-  if (activeView && activeView.file && activeView.file.path === file.path) {
-    return true;
-  }
-
-  try {
-    const existingLeaf = plugin.findMarkdownLeafByPath(file.path);
-    if (existingLeaf && (await plugin.activateWorkspaceLeaf(existingLeaf))) {
-      return true;
-    }
-
-    const leaf = plugin.app.workspace.getLeaf(false);
-    return await openWithLeafSwitchGuard(plugin, file, leaf, () => leaf.openFile(file));
-  } catch (error) {
-    if (failureNotice) {
-      new Notice(failureNotice);
-    }
-    return false;
-  }
-}
-
 // nav api v3: frozen, never throws. Feature-detect members; dependency calls
 // return Promises of `{ok, reason?}`. `recordJump` is additive; version stays 3.
 function createDependencyNavApi(plugin) {

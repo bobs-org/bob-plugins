@@ -2,14 +2,91 @@
 // `landOnReviewQueueEntry` (review advance) is a thin wrapper that calls
 // this and then records the review landing; the lane walk calls this
 // directly so a `]w` landing never touches the `]s` walk.
+//
+// Every landing holds back bob-ledger-tools' refresh lanes until the note it
+// opened has painted, so the note never waits behind a repaint. An older
+// bob-ledger-tools has no hold, and the walk lands without one.
 const WALK_LANDING_SETTLE_TIMEOUT_MS = 1500;
+const WALK_LANDING_PAINT_FALLBACK_MS = 100;
+const WALK_NO_REFRESH_HOLD = () => {};
+
+// Two frames after the landing settles, its note is on screen. A hidden window
+// gets no frames, so a timer releases the hold there.
+function releaseWalkHoldAfterPaint(settled, release) {
+  if (release === WALK_NO_REFRESH_HOLD) {
+    return;
+  }
+  const waitForPaint = () => {
+    const fallback = setTimeout(release, WALK_LANDING_PAINT_FALLBACK_MS);
+    deferToNextFrame(() =>
+      deferToNextFrame(() => {
+        clearTimeout(fallback);
+        release();
+      }),
+    );
+  };
+  Promise.resolve(settled).then(waitForPaint, waitForPaint);
+}
 
 class BobNavigationHotkeysWalkLandingMixin {
+  // Take `bob-ledger-tools.api.landingHold` v1. Never throws; always returns a
+  // release function that is safe to call twice.
+  takeWalkRefreshHold() {
+    try {
+      const holder = this.app.plugins.plugins["bob-ledger-tools"];
+      const landingHold = holder && holder.api && holder.api.landingHold;
+      if (
+        !landingHold ||
+        !(Number(landingHold.version) >= 1) ||
+        typeof landingHold.take !== "function"
+      ) {
+        return WALK_NO_REFRESH_HOLD;
+      }
+      const release = landingHold.take();
+      if (typeof release !== "function") {
+        return WALK_NO_REFRESH_HOLD;
+      }
+      return () => {
+        try {
+          release();
+        } catch (_error) {
+          // The hold has its own deadline.
+        }
+      };
+    } catch (_error) {
+      return WALK_NO_REFRESH_HOLD;
+    }
+  }
+
+  // Resolves `{ ok, stale, settled }`, plus `openedNote: true` when the row is
+  // in another note. `options.isCurrent` lets the caller give up on a slow
+  // landing: once it returns false, no note opens and the result is
+  // `{ ok: false, expired: true }`.
   async landOnWalkEntry(entry, options = {}) {
-    const jumpOrigin =
-      options && typeof options === "object" ? options.jumpOrigin : null;
+    const releaseHold = this.takeWalkRefreshHold();
+    const isCurrent =
+      options && typeof options.isCurrent === "function"
+        ? options.isCurrent
+        : () => true;
+    let landed = null;
+    try {
+      landed = await this.moveToWalkEntry(entry, { ...options, isCurrent });
+      return landed.ok || isCurrent()
+        ? landed
+        : { ok: false, stale: false, expired: true, settled: landed.settled };
+    } finally {
+      if (landed && landed.ok && landed.openedNote) {
+        releaseWalkHoldAfterPaint(landed.settled, releaseHold);
+      } else {
+        releaseHold();
+      }
+    }
+  }
+
+  async moveToWalkEntry(entry, options) {
+    const jumpOrigin = options.jumpOrigin || null;
     const resolveLine =
-      options && typeof options.resolveLine === "function"
+      typeof options.resolveLine === "function"
         ? options.resolveLine
         : null;
     const path = entry && typeof entry.path === "string" ? entry.path : "";
@@ -91,8 +168,9 @@ class BobNavigationHotkeysWalkLandingMixin {
       this,
       file,
       `Review jump, but could not open ${path}`,
+      options.isCurrent,
     );
-    if (!opened) {
+    if (!opened || !options.isCurrent()) {
       return { ok: false, stale: false, settled: Promise.resolve(false) };
     }
     let settleResolve = null;
@@ -188,6 +266,6 @@ class BobNavigationHotkeysWalkLandingMixin {
         wrappedSettle(true);
       }
     }
-    return { ok: true, stale: false, settled };
+    return { ok: true, stale: false, openedNote: true, settled };
   }
 }

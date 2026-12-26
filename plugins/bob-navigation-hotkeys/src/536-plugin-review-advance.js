@@ -2,6 +2,8 @@
 // helper, the gesture lock, and the shared advance tail
 // (`docs/freshness.md` §6).
 //
+// The lock itself lives in `536e-plugin-review-walk-lock.js`.
+//
 // The rule: a gesture that started on the row `]s` just landed on, and that
 // committed a write taking that row out of today's walk, advances the walk
 // exactly once to the next remaining review item. Capture runs synchronously
@@ -11,9 +13,6 @@
 // landing (behave normally) or REVIEW_WALK_BUSY while locked (swallow the
 // key, write nothing), and continue resolves `{ ok, advanced, stopped }`.
 
-const REVIEW_GESTURE_LOCK_MS = 3000;
-const REVIEW_ADVANCE_SETTLE_MS = 350;
-const REVIEW_PRE_EXIT_SETTLE_MS = 1500;
 const REVIEW_WALK_BUSY = Object.freeze({ busy: true });
 
 function reviewWalkOutcomeResolves(origin, input, todayText) {
@@ -118,69 +117,6 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   // window without sleeping.
   reviewAdvanceNow() {
     return Date.now();
-  }
-
-  // True while an answer is in flight or settling. An expired lock reads
-  // free. The lock only exists during a review answer, so daytime use
-  // never sees it.
-  reviewWalkBusy() {
-    try {
-      if (this.isReviewSuccessorWalkHeld()) {
-        return true;
-      }
-      const until = this.reviewWalkLock;
-      if (until === null || until === undefined) {
-        return false;
-      }
-      if (this.reviewAdvanceNow() >= until) {
-        this.reviewWalkLock = null;
-        this.reviewWalkLockKind = null;
-        return false;
-      }
-      return true;
-    } catch (error) {
-      return false;
-    }
-  }
-
-  takeReviewWalkLock(ms, kind) {
-    try {
-      const duration = Math.max(
-        0,
-        Math.floor(numericOrDefault(ms, REVIEW_GESTURE_LOCK_MS)),
-      );
-      this.reviewWalkLock = this.reviewAdvanceNow() + duration;
-      this.reviewWalkLockKind = typeof kind === "string" && kind ? kind : "gesture";
-    } catch (error) {
-      this.reviewWalkLock = null;
-      this.reviewWalkLockKind = null;
-    }
-  }
-
-  // End the gesture lock: start the settle window when the gesture wrote,
-  // otherwise free the lock immediately. `settleMs` overrides the usual
-  // 350 ms window (the PRE-exit crossing uses 1500 ms).
-  settleReviewWalkLock(wrote, settleMs) {
-    try {
-      if (wrote === true) {
-        const duration =
-          settleMs === undefined || settleMs === null
-            ? REVIEW_ADVANCE_SETTLE_MS
-            : Math.max(
-                0,
-                Math.floor(
-                  numericOrDefault(settleMs, REVIEW_ADVANCE_SETTLE_MS),
-                ),
-              );
-        this.takeReviewWalkLock(duration, "settle");
-      } else {
-        this.reviewWalkLock = null;
-        this.reviewWalkLockKind = null;
-      }
-    } catch (error) {
-      this.reviewWalkLock = null;
-      this.reviewWalkLockKind = null;
-    }
   }
 
   // One landing setter: every walk landing replaces the landing and bumps
@@ -443,7 +379,18 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   // non-resolving outcomes, and otherwise consume the landing and advance
   // exactly once through the shared tail. Never throws. `outcome.notice`
   // is shown exactly once: composed into the landing toast, or on its own.
+  // Background refreshes wait from here until every exit, so no repaint gets
+  // between the answer and the next note.
   async continueReviewWalkAfter(origin, outcome) {
+    const releaseHold = this.takeWalkRefreshHold();
+    try {
+      return await this.continueHeldReviewWalk(origin, outcome);
+    } finally {
+      releaseHold();
+    }
+  }
+
+  async continueHeldReviewWalk(origin, outcome) {
     let notice = "";
     let shown = false;
     const showNotice = (text) => {
@@ -636,150 +583,181 @@ class BobNavigationHotkeysReviewAdvanceMixin {
 
   // Shared advance tail. Plans anchor-only from the pre-write queue (never
   // from the post-write cursor, which can sit on a different due row after
-  // a move or a line-shifting write), holds the in-flight lock, records
-  // the Vim jump at landing, and shows one composed toast. Resolves
-  // `{ advanced, stopped }`; `jumpToDueTask` narrows that to a boolean.
+  // a move or a line-shifting write), keeps the walk locked until the landing
+  // finishes, records the Vim jump at landing, and shows one composed toast.
+  // Resolves `{ advanced, stopped }`; `jumpToDueTask` narrows that to a boolean.
   async advanceReviewWalkAfterAnswer(options = {}) {
     const settings = options && typeof options === "object" ? options : {};
-    this.takeReviewWalkLock(REVIEW_GESTURE_LOCK_MS);
+    const preamble =
+      typeof settings.preamble === "string" && settings.preamble
+        ? settings.preamble
+        : "";
+    const releaseHold = this.takeWalkRefreshHold();
+    const landing = this.beginReviewWalkLanding(preamble);
     try {
-      const preamble =
-        typeof settings.preamble === "string" && settings.preamble
-          ? settings.preamble
-          : "";
-      const api = getReviewFreshnessApi(this.app);
-      if (!api) {
-        new Notice(preamble || REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
-        return { advanced: false, stopped: false };
+      const result = await this.landReviewWalkAdvance(settings, preamble, landing);
+      await landing.settled;
+      return result;
+    } finally {
+      releaseHold();
+      if (this.finishReviewWalkLanding(landing)) {
+        this.settleReviewWalkLock(true);
       }
-      const todayText = this.laneReleaseDateText({});
-      const anchor =
-        settings.anchor && typeof settings.anchor === "object"
-          ? settings.anchor
-          : settings.fromStamp && typeof settings.fromStamp === "object"
-            ? settings.fromStamp
-            : null;
-      let queue = this.readFreshnessQueue(api);
-      const counts = this.readFreshnessCounts(api);
-      if (queue.length === 0) {
-        this.reviewLanding = null;
-        this.reviewWalkCurrent = null;
-        new Notice(
-          this.composeReviewAdvanceNotice(preamble, buildReviewEmptyNotice(counts)),
-        );
-        return { advanced: false, stopped: false };
-      }
-      const planOnce = (walkQueue) =>
-        planReviewJump(walkQueue, {
-          direction: 1,
-          cursor: null,
-          anchor,
-          todayText,
-        });
-      let plan = planOnce(queue);
+    }
+  }
+
+  async landReviewWalkAdvance(settings, preamble, landing) {
+    const api = getReviewFreshnessApi(this.app);
+    if (!api) {
+      new Notice(preamble || REVIEW_FRESHNESS_API_REQUIRED_NOTICE);
+      return { advanced: false, stopped: false };
+    }
+    const todayText = this.laneReleaseDateText({});
+    const anchor =
+      settings.anchor && typeof settings.anchor === "object"
+        ? settings.anchor
+        : settings.fromStamp && typeof settings.fromStamp === "object"
+          ? settings.fromStamp
+          : null;
+    let queue = this.readFreshnessQueue(api);
+    const counts = this.readFreshnessCounts(api);
+    if (queue.length === 0) {
+      this.reviewLanding = null;
+      this.reviewWalkCurrent = null;
+      new Notice(
+        this.composeReviewAdvanceNotice(preamble, buildReviewEmptyNotice(counts)),
+      );
+      return { advanced: false, stopped: false };
+    }
+    const planOnce = (walkQueue) =>
+      planReviewJump(walkQueue, {
+        direction: 1,
+        cursor: null,
+        anchor,
+        todayText,
+      });
+    let plan = planOnce(queue);
+    if (plan.kind === "empty") {
+      this.reviewLanding = null;
+      this.reviewWalkCurrent = null;
+      new Notice(
+        this.composeReviewAdvanceNotice(preamble, buildReviewEmptyNotice(counts)),
+      );
+      return { advanced: false, stopped: false };
+    }
+    const remaining =
+      settings.remaining && typeof settings.remaining === "object"
+        ? settings.remaining
+        : reviewWalkRemaining(
+            queue,
+            reviewVerifiedHandledKeys(queue, anchor),
+          );
+    const stopped = this.checkReviewAdvanceStop(plan, settings, remaining);
+    if (stopped !== null) {
+      new Notice(this.composeReviewAdvanceNotice(preamble, stopped));
+      return { advanced: false, stopped: true };
+    }
+    let landed = await this.landOnReviewQueueEntry(plan.entry, {
+      jumpOrigin: this.reviewAnswerLandingOrigin(settings.answer),
+      landing,
+    });
+    if (!landed.ok && landed.stale) {
+      queue = this.readFreshnessQueue(api);
+      plan = planOnce(queue);
       if (plan.kind === "empty") {
         this.reviewLanding = null;
         this.reviewWalkCurrent = null;
-        new Notice(
-          this.composeReviewAdvanceNotice(preamble, buildReviewEmptyNotice(counts)),
-        );
+        const emptyNotice = buildReviewEmptyNotice(counts);
+        new Notice(this.composeReviewAdvanceNotice(preamble, emptyNotice));
         return { advanced: false, stopped: false };
       }
-      const remaining =
-        settings.remaining && typeof settings.remaining === "object"
-          ? settings.remaining
-          : reviewWalkRemaining(
-              queue,
-              reviewVerifiedHandledKeys(queue, anchor),
-            );
-      const stopped = this.checkReviewAdvanceStop(plan, settings, remaining);
-      if (stopped !== null) {
-        new Notice(this.composeReviewAdvanceNotice(preamble, stopped));
+      const restopped = this.checkReviewAdvanceStop(plan, settings, remaining);
+      if (restopped !== null) {
+        new Notice(this.composeReviewAdvanceNotice(preamble, restopped));
         return { advanced: false, stopped: true };
       }
-      let landed = await this.landOnReviewQueueEntry(plan.entry, {
+      landed = await this.landOnReviewQueueEntry(plan.entry, {
         jumpOrigin: this.reviewAnswerLandingOrigin(settings.answer),
+        landing,
       });
-      if (!landed.ok && landed.stale) {
-        queue = this.readFreshnessQueue(api);
-        plan = planOnce(queue);
-        if (plan.kind === "empty") {
-          this.reviewLanding = null;
-          this.reviewWalkCurrent = null;
-          const emptyNotice = buildReviewEmptyNotice(counts);
-          new Notice(this.composeReviewAdvanceNotice(preamble, emptyNotice));
-          return { advanced: false, stopped: false };
-        }
-        const restopped = this.checkReviewAdvanceStop(plan, settings, remaining);
-        if (restopped !== null) {
-          new Notice(this.composeReviewAdvanceNotice(preamble, restopped));
-          return { advanced: false, stopped: true };
-        }
-        landed = await this.landOnReviewQueueEntry(plan.entry, {
-          jumpOrigin: this.reviewAnswerLandingOrigin(settings.answer),
-        });
-      }
-      if (!landed.ok) {
-        new Notice(
-          this.composeReviewAdvanceNotice(
-            preamble,
-            landed.stale
-              ? REVIEW_QUEUE_CHANGED_NOTICE
-              : "Could not jump to task",
-          ),
-        );
-        return { advanced: false, stopped: false };
-      }
-      // The walk anchor follows every successful landing, so a later
-      // gesture continues from here.
-      this.reviewAnchor = buildReviewAnchorWithIdentityExclusions(
-        queue,
-        [reviewQueueEntryKey(plan.entry)],
-        plan.rank,
+    }
+    if (landed.expired) {
+      return { advanced: false, stopped: false };
+    }
+    if (!landed.ok) {
+      new Notice(
+        this.composeReviewAdvanceNotice(
+          preamble,
+          landed.stale
+            ? REVIEW_QUEUE_CHANGED_NOTICE
+            : REVIEW_JUMP_FAILED_NOTICE,
+        ),
+      );
+      return { advanced: false, stopped: false };
+    }
+    // The walk anchor follows every successful landing, so a later
+    // gesture continues from here.
+    this.reviewAnchor = buildReviewAnchorWithIdentityExclusions(
+      queue,
+      [reviewQueueEntryKey(plan.entry)],
+      plan.rank,
+      todayText,
+      anchor && Array.isArray(anchor.excludeRefs) ? anchor.excludeRefs : [],
+    );
+    const destTier = reviewEntryMachineTier(plan.entry);
+    const originTier =
+      typeof settings.originTier === "string" && settings.originTier
+        ? settings.originTier
+        : plan && typeof plan.originTier === "string"
+          ? plan.originTier
+          : null;
+    const boundary = buildReviewBoundaryNotice({
+      originTier,
+      destTier,
+      commitmentsLeft: remaining.commitments,
+      rottenLeft: remaining.rotten,
+      postLeft: remaining.post,
+    });
+    const landingNotice = await this.composeReviewWalkLandingNotice(
+      plan.entry,
+      plan.rank,
+      plan.total,
+      {
+        wrapped: plan.wrapped,
         todayText,
-        anchor && Array.isArray(anchor.excludeRefs) ? anchor.excludeRefs : [],
-      );
-      const destTier = reviewEntryMachineTier(plan.entry);
-      const originTier =
-        typeof settings.originTier === "string" && settings.originTier
-          ? settings.originTier
-          : plan && typeof plan.originTier === "string"
-            ? plan.originTier
-            : null;
-      const boundary = buildReviewBoundaryNotice({
-        originTier,
-        destTier,
-        commitmentsLeft: remaining.commitments,
-        rottenLeft: remaining.rotten,
-        postLeft: remaining.post,
-      });
-      const landingNotice = await this.composeReviewWalkLandingNotice(
-        plan.entry,
-        plan.rank,
-        plan.total,
-        {
-          wrapped: plan.wrapped,
-          todayText,
-          api,
-          remaining,
-        },
-      );
+        api,
+        remaining,
+      },
+    );
+    if (this.isReviewWalkLandingLive(landing)) {
       new Notice(
         this.composeReviewAdvanceNotice(preamble, boundary, landingNotice),
       );
-      return { advanced: true, stopped: false };
-    } finally {
-      this.settleReviewWalkLock(true);
     }
+    return { advanced: true, stopped: false };
   }
 
   // Thin wrapper over the shared walk landing: cursor movement lives in
   // `landOnWalkEntry`; this picks the column on a REVIEW row and records the
-  // review landing on success.
+  // review landing on success. `options.landing` is the landing token of an
+  // answer: once it expires the result is `{ ok: false, expired: true }`, and
+  // the caller changes nothing and says nothing.
   async landOnReviewQueueEntry(entry, options = {}) {
-    const landed = await this.landOnWalkEntry(entry, reviewLandingOptions(entry, options));
+    const token = options && options.landing ? options.landing : null;
+    const landed = await this.landOnWalkEntry(entry, {
+      ...reviewLandingOptions(entry, options),
+      ...(token ? { isCurrent: () => this.isReviewWalkLandingLive(token) } : null),
+    });
     if (!landed || !landed.ok) {
-      return { ok: false, stale: Boolean(landed && landed.stale) };
+      return {
+        ok: false,
+        stale: Boolean(landed && landed.stale),
+        ...(landed && landed.expired ? { expired: true } : null),
+      };
+    }
+    if (token) {
+      token.landed = true;
+      token.settled = landed.settled;
     }
     try {
       const path = entry && typeof entry.path === "string" ? entry.path : "";
@@ -933,7 +911,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
     }
     if (!landed.ok) {
       new Notice(
-        landed.stale ? REVIEW_QUEUE_CHANGED_NOTICE : "Could not jump to task",
+        landed.stale ? REVIEW_QUEUE_CHANGED_NOTICE : REVIEW_JUMP_FAILED_NOTICE,
       );
       return false;
     }

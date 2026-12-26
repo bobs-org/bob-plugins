@@ -237,6 +237,30 @@ test("detached then attached roots paint on refresh and teardown cancels pending
   assert.equal(plugin.probePending.size, 0);
 });
 
+test("a refresh already waiting on its timer joins a landing hold that begins meanwhile", () => {
+  const plugin = fakePlugin();
+  plugin.burstRefreshCoordinator = helpers.createBurstRefreshCoordinator({
+    setTimeout: (fn, ms) => plugin.albumSetTimeout(fn, ms),
+    clearTimeout: (id) => plugin.albumClearTimeout(id),
+  });
+  const host = makeHost(plugin, { allowEmbedDisplay: true });
+  host.setup();
+  host.renderInReading(preview(makeDoc()), { sourcePath: "eat.md", addChild() {} });
+  plugin.flush();
+  const before = host.painted.length;
+  host.scheduleRefresh();
+  const release = plugin.burstRefreshCoordinator.hold();
+  const cardTimer = [...plugin.pendingTimers.entries()].find(([, row]) => row.ms === 100);
+  plugin.pendingTimers.delete(cardTimer[0]);
+  cardTimer[1].fn();
+  assert.equal(host.painted.length, before, "no card repaints while the next note opens");
+  release();
+  plugin.flush();
+  assert.equal(host.painted.length, before + 1, "it repaints once after the landing");
+  assert.equal(plugin.pendingTimers.size, 0);
+  host.dispose();
+});
+
 test("a new host defaults to excluding embeds, while adapters may opt in", () => {
   const deniedPlugin = fakePlugin();
   const denied = makeHost(deniedPlugin);

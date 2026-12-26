@@ -180,3 +180,48 @@ async function openWithLeafSwitchGuard(owner, targetFile, leaf, openAction) {
   await openAction();
   return checkLeafSwitchLanding(owner, targetFile, leaf, context);
 }
+
+// Open a note, reusing its tab when it has one. `isCurrent` belongs to a walk
+// landing: once it returns false, a slow save or tab load no longer opens the
+// note, and nothing is reported.
+async function openMarkdownFileWithLeafReuse(
+  plugin,
+  file,
+  failureNotice,
+  isCurrent = () => true,
+) {
+  if (!plugin || !plugin.isMarkdownFile(file)) {
+    if (failureNotice) {
+      new Notice(failureNotice);
+    }
+    return false;
+  }
+
+  const activeView = plugin.getActiveMarkdownView();
+  if (activeView && activeView.file && activeView.file.path === file.path) {
+    return true;
+  }
+
+  try {
+    if (!isCurrent()) {
+      return false;
+    }
+    const existingLeaf = plugin.findMarkdownLeafByPath(file.path);
+    if (existingLeaf && (await plugin.activateWorkspaceLeaf(existingLeaf, isCurrent))) {
+      return true;
+    }
+    if (!isCurrent()) {
+      return false;
+    }
+
+    const leaf = plugin.app.workspace.getLeaf(false);
+    return await openWithLeafSwitchGuard(plugin, file, leaf, () =>
+      isCurrent() ? leaf.openFile(file) : undefined,
+    );
+  } catch (error) {
+    if (failureNotice && isCurrent()) {
+      new Notice(failureNotice);
+    }
+    return false;
+  }
+}

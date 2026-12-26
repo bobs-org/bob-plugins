@@ -579,3 +579,161 @@ test("continuations run every slice in one flush and freshFacts repaints once", 
   timers.advance(200);
   assert.equal(calls.length, before + 1, "plain lanes still run once per flush");
 });
+
+function heldCoordinator() {
+  const timers = new FakeTimers();
+  const coordinator = createBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const calls = [];
+  return { timers, coordinator, calls, run: (lane, options) => coordinator.run(lane, () => calls.push(lane), options) };
+}
+
+test("a hold queues ordinary lanes and its release drains them one per task", () => {
+  const { timers, coordinator, calls, run } = heldCoordinator();
+  const release = coordinator.hold();
+  assert.equal(coordinator.isActive(), true, "a hold reads as active, so schedulers hand their timers over");
+  assert.equal(run("cards"), false);
+  assert.equal(run("marks"), false);
+  assert.equal(run("cards"), false, "a repeat replaces the queued copy");
+  assert.equal(run("urgent", { bypass: true }), true);
+  assert.equal(run("slice", { continuation: true }), true);
+  assert.equal(run("counts", { freshFacts: true }), false);
+  timers.advance(2000);
+  assert.deepEqual(calls, ["urgent", "slice"], "only bypass and continuation lanes run");
+
+  release();
+  assert.equal(coordinator.isActive(), false);
+  assert.deepEqual(calls, ["urgent", "slice"], "nothing runs inside the caller's own task");
+  for (const lane of ["cards", "marks", "counts"]) {
+    timers.runNext();
+    assert.equal(calls.at(-1), lane);
+  }
+  assert.equal(calls.length, 5);
+  release();
+  assert.equal(timers.rows.size, 0, "a second release does nothing, and no timer is left");
+});
+
+test("overlapping holds share the first one's deadline, and only the last release drains", () => {
+  const { timers, coordinator, calls, run } = heldCoordinator();
+  const first = coordinator.hold();
+  run("cards");
+  timers.advance(1000);
+  const second = coordinator.hold();
+  first();
+  first();
+  timers.advance(100);
+  assert.deepEqual(calls, [], "releasing the first twice does not release the second");
+  second();
+  timers.advance(0);
+  assert.deepEqual(calls, ["cards"]);
+
+  coordinator.hold();
+  run("cards");
+  timers.advance(2400);
+  const late = coordinator.hold();
+  timers.advance(99);
+  assert.deepEqual(calls, ["cards"]);
+  timers.advance(1);
+  assert.deepEqual(calls, ["cards", "cards"], "2.5 s after the first hold the queue drains although nobody released");
+  assert.equal(coordinator.isActive(), false);
+
+  const next = coordinator.hold();
+  run("marks");
+  late();
+  timers.advance(100);
+  assert.equal(coordinator.isActive(), true, "an expired hold cannot release a newer one");
+  assert.deepEqual(calls, ["cards", "cards"]);
+  next();
+  timers.advance(0);
+  assert.deepEqual(calls, ["cards", "cards", "marks"]);
+});
+
+test("a hold pauses a drain, and a lane that already ran can queue again", () => {
+  const { timers, coordinator, calls, run } = heldCoordinator();
+  const start = coordinator.hold();
+  for (const lane of ["one", "two", "three"]) run(lane);
+  start();
+  timers.runNext();
+  assert.deepEqual(calls, ["one"]);
+  const release = coordinator.hold();
+  timers.advance(500);
+  assert.deepEqual(calls, ["one"], "the remaining slices wait");
+  assert.equal(run("one"), false, "new facts for a finished lane are kept");
+  assert.equal(run("two"), false, "a direct run of a paused slice waits too");
+  release();
+  timers.advance(0);
+  assert.deepEqual(calls, ["one", "two", "three", "one"]);
+});
+
+test("a hold inside a burst outlasts the maximum flush, then the burst's quiet timer decides", () => {
+  const { timers, coordinator, calls, run } = heldCoordinator();
+  coordinator.observe("notes/a.md");
+  coordinator.observe("notes/b.md");
+  run("cards");
+  const keepBusy = (ms) => {
+    for (let at = 0; at < ms; at += 100) {
+      timers.advance(100);
+      coordinator.observe("notes/a.md");
+    }
+  };
+  keepBusy(1500);
+  const release = coordinator.hold();
+  keepBusy(700);
+  assert.deepEqual(calls, [], "the 2 s maximum flush leaves a held queue alone");
+  release();
+  timers.advance(149);
+  assert.deepEqual(calls, [], "the burst is still running");
+  timers.advance(1);
+  assert.deepEqual(calls, ["cards"]);
+
+  // The burst can also end first. The hold then drains the queue itself.
+  coordinator.observe("notes/a.md");
+  coordinator.observe("notes/b.md");
+  run("marks");
+  const outlasts = coordinator.hold();
+  timers.advance(400);
+  assert.deepEqual(calls, ["cards"]);
+  outlasts();
+  timers.advance(0);
+  assert.deepEqual(calls, ["cards", "marks"]);
+});
+
+test("a burst still running after a hold keeps new work for lanes its flush already ran", () => {
+  const { timers, coordinator, calls, run } = heldCoordinator();
+  coordinator.observe("notes/a.md");
+  coordinator.observe("notes/b.md");
+  run("one");
+  run("two");
+  timers.time = 1950;
+  coordinator.observe("notes/a.md");
+  assert.equal(timers.runAt(2000), true, "the maximum flush starts a drain");
+  assert.deepEqual(calls, ["one"]);
+  coordinator.hold()();
+  assert.equal(run("one"), false);
+  timers.advance(300);
+  assert.deepEqual(calls, ["one", "two", "one"]);
+});
+
+test("unload clears holds and timers, and a late take or release is harmless", () => {
+  const timers = new FakeTimers();
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  plugin.app = {};
+  plugin.registerEvent = () => {};
+  const api = plugin.landingHoldApi();
+  assert.equal(api.version, 1);
+  assert.equal(Object.isFrozen(api), true);
+  api.take()();
+  const coordinator = plugin.setupBurstRefreshCoordinator({ now: () => timers.time, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+  const release = api.take();
+  let ran = 0;
+  plugin.burstRefreshRunLane("cards", () => { ran += 1; });
+  assert.equal(coordinator.isActive(), true);
+  plugin.teardownBurstRefreshCoordinator();
+  assert.equal(coordinator.isActive(), false);
+  assert.equal(timers.rows.size, 0);
+  release();
+  coordinator.hold()();
+  api.take()();
+  timers.advance(5000);
+  assert.equal(ran, 0);
+  assert.equal(timers.rows.size, 0);
+});

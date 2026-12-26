@@ -256,6 +256,7 @@
   "536b-plugin-review-walk-follow.js",
   "536c-plugin-review-answers.js",
   "536d-plugin-review-answer-jump.js",
+  "536e-plugin-review-walk-lock.js",
   "537-plugin-review-move-park.js",
   "538-review-walk-identity.js",
   "538a-nav-settle-identity.js",

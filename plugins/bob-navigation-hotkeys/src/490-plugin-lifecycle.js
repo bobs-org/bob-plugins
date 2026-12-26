@@ -854,6 +854,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
       this.activeImageZoomModal = null;
     }
     this.successorPickerUnavailable = true;
+    this.dropReviewWalkLanding();
     try {
       this.closeSuccessorPickerForUnload();
     } catch (_error) {

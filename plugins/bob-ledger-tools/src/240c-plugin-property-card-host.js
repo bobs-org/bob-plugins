@@ -788,7 +788,13 @@ function createPropertyCardHost(options) {
         return;
       }
       if (plugin[fields.refreshTimer] != null) return;
-      plugin[fields.refreshTimer] = schedule(run, PROPERTY_CARD_HOST_REFRESH_MS);
+      plugin[fields.refreshTimer] = schedule(() => {
+        plugin[fields.refreshTimer] = null;
+        // A burst or a landing hold can begin while this timer waits. It then
+        // owns the refresh, like one asked for after it began.
+        if (plugin.burstRefreshCoordinator?.isActive?.()) controller.scheduleRefresh();
+        else run();
+      }, PROPERTY_CARD_HOST_REFRESH_MS);
     },
 
     refresh() {

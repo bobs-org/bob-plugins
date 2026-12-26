@@ -1,11 +1,12 @@
 // Review-walk answer publication (nav api v3 `reviewWalk.answers()`).
 // Additive, read-only, never-throwing. Returns frozen
 // `{ day, inFlight, refs: [{ key, text, at }] }`, omitting refs with no
-// text. `inFlight` is true while the gesture lock is held, false during
-// the settle window. Day rollover yields the current day with no refs.
+// text. `inFlight` is true while the gesture lock is held or the walk is
+// landing, false during the settle window. Day rollover yields the current day with no refs.
 class BobNavigationHotkeysReviewAnswersMixin {
   reviewWalkInFlight() {
     try {
+      if (this.isReviewWalkLandingLive(this.reviewWalkLandingToken)) return true;
       if (this.reviewWalkLockKind !== "gesture") return false;
       return this.reviewWalkBusy();
     } catch (error) {

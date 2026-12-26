@@ -654,9 +654,10 @@ class BobNavigationHotkeysLaneReviewMixin {
             dateText: options.dateText,
             advance: options.advance === true,
           });
-          return completed;
+          return completed !== false;
         } finally {
-          this.settleReviewWalkLock(completed === true);
+          // Null: the landing gave up, so the lock belongs to a later key.
+          if (completed !== null) this.settleReviewWalkLock(completed === true);
         }
       }
       if (

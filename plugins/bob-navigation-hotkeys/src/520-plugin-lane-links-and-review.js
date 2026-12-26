@@ -613,7 +613,7 @@ class BobNavigationHotkeysLaneReviewMixin {
         path: target.path,
         line: target.line,
         raw,
-      });
+      }, content);
       const isToday = match.ok === true ? freshnessTargetIsToday(api, match.entry) : false;
       const keep = keepsSupported
         ? classifyRottenKeepTarget({ match, raw, stamper: options.stamper, dateText: options.dateText, isToday, priorityProperty })

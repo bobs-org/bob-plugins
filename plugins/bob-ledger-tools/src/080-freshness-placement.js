@@ -587,12 +587,14 @@ function freshnessMarkUnblockedLine(line, options = {}) {
 // streak by one (saturating at 999; absence means 0 so the first
 // counted keep writes 1), while an uncounted keep preserves the valid
 // semantic value. Both paths canonicalize and repair
-// malformed/duplicate placement. A valid prior `fresh < today` is
-// independently required before incrementing, even when `counted` is
-// true, so NEW and same-day lines never inflate under stale caches or
-// repeated events — those stamp and preserve instead. Refusals match
-// the generic stamper. Rust reads, clears, and reports `keeps`; it has
-// no increment path.
+// malformed/duplicate placement. The line itself must also allow the
+// increment, even when `counted` is true: a readable stamp must be before
+// today, and a line with no readable stamp (none, or only malformed or
+// future dates) counts only as WIP or Next, whose lanes are due without
+// one (§4). NEW and same-day lines therefore never inflate under stale
+// caches or repeated events — those stamp and preserve instead. Refusals
+// match the generic stamper. Rust reads, clears, and reports `keeps`; it
+// has no increment path.
 function freshnessKeepLine(line, dateText, options) {
   const text = String(line || "");
   const day = freshnessNormalizeDateText(dateText);
@@ -615,10 +617,11 @@ function freshnessKeepLine(line, dateText, options) {
     typeof options === "object" &&
     Boolean(options.counted);
   const read = readFreshness(text, day);
-  const priorValid = read.fresh !== null && read.fresh < day;
+  const countable =
+    read.fresh === null ? status === "/" || status === "*" : read.fresh < day;
   const returnedBy = freshnessReturnedByFromLine(text, day, options);
   let keptKeeps = null;
-  if (counted && priorValid && returnedBy !== "unblocked") {
+  if (counted && countable && returnedBy !== "unblocked") {
     keptKeeps = Math.min(read.keeps + 1, 999);
   } else if (read.keeps > 0) {
     keptKeeps = read.keeps;

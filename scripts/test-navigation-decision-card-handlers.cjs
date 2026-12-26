@@ -841,6 +841,146 @@ test("Keep with advance commits once and advances exactly once", async () => {
   assert.equal(plugin.jumpCalls, 1);
 });
 
+// --- 5a. an at-limit row an earlier answer moved in the same note ---
+
+// The queue still holds the pre-write lines: the walk's previous answer moved
+// a block from below this Next task to above it.
+const MOVED_NEXT =
+  "- [*] #task Allow only xlarge epics [fresh:: 2026-10-18] [keeps:: 2] ^only-xlarge-epics";
+const MOVED_NEIGHBOUR =
+  "- [*] #task Neighbour at its limit [fresh:: 2026-10-17] [keeps:: 2] ^neighbour";
+const MOVED_LINE = 4;
+
+async function openMovedNextCard() {
+  clearNotices();
+  openedModals.length = 0;
+  const lines = [
+    "# Tasks",
+    "",
+    "- [ ] #task Release the next version [fresh:: 2026-10-20] ^release-next-version",
+    "\t- Moved above by its own decay step",
+    MOVED_NEXT,
+    "\t- 🥀 **ROTTEN LOG**",
+    "\t\t- *2026-10-18 06:05* — second reason · kept 2× in Next",
+    "\t\t- *2026-10-16 06:05* — first reason · kept 1× in Next",
+    MOVED_NEIGHBOUR,
+  ];
+  const editor = makeEditor(lines.join("\n"), MOVED_LINE);
+  const nextRow = (line, raw, blockId, rank) => rottenEntry({
+    key: `a.md:${line}`, line, originalMarkdown: raw, blockId, rank,
+    lane: "next", tier: "next", tierLabel: "NEXT", state: "next", keeps: 2, decide: true,
+  });
+  const queue = [
+    nextRow(3, MOVED_NEXT, "only-xlarge-epics", 1),
+    nextRow(7, MOVED_NEIGHBOUR, "neighbour", 2),
+  ];
+  const plugin = makePlugin({
+    filePath: "a.md",
+    editor,
+    freshness: freshnessCapable(queue, BASE_COUNTS, { decay: { next: 2 } }),
+  });
+  let prompts = 0;
+  plugin.requestFreshnessRefreshAnswers = async () => {
+    prompts += 1;
+    return { cancelled: false, failed: false, summary: "", keepReason: "" };
+  };
+  const ok = await plugin.refreshTaskFreshness(editor, { dateText: DATE, advance: true });
+  assert.equal(ok, true);
+  assert.equal(prompts, 0, "the card replaces the reason prompt");
+  assert.deepEqual(editor.state.lines, lines, "opening the card writes nothing");
+  assert.equal(editor.state.transactions.length, 0);
+  assert.equal(plugin.jumpCalls, 0);
+  assert.equal(plugin.openedCards.length, 1);
+  const cardCtx = plugin.openedCards[0];
+  assert.equal(cardCtx.line, MOVED_LINE);
+  assert.equal(cardCtx.rung, "Next");
+  assert.equal(cardCtx.limit, 2);
+  assert.deepEqual(
+    cardCtx.rottenHistory.entries.map((entry) => entry.reason),
+    ["second reason", "first reason"],
+  );
+  // The Tasks cache catches up: every row reports its live line and text.
+  const catchUp = () => {
+    for (const entry of queue) {
+      const at = editor.state.lines.findIndex((line) => line.endsWith(`^${entry.blockId}`));
+      entry.line = at + 1;
+      entry.originalMarkdown = editor.state.lines[at];
+    }
+  };
+  return { editor, plugin, cardCtx, lines, catchUp };
+}
+
+test("a moved at-limit Next row opens its card and each choice lands once", async () => {
+  for (const caughtUp of [false, true]) {
+    for (const action of ["step", "stay"]) {
+      const name = `${action} caughtUp=${caughtUp}`;
+      const { editor, plugin, cardCtx, lines, catchUp } = await openMovedNextCard();
+      if (caughtUp) catchUp();
+      const ok = await plugin.applyFreshnessDecayCardChoice(cardCtx, action, {
+        reason: "still the rule",
+      });
+      assert.equal(ok, true, `${name}: ${notices.join(" | ")}`);
+      const after = editor.state.lines;
+      const at = after.findIndex((line) => line.endsWith("^only-xlarge-epics"));
+      assert.equal(
+        after[at],
+        `- [${action === "step" ? " " : "*"}] #task Allow only xlarge epics [fresh:: ${DATE}] ^only-xlarge-epics`,
+        name,
+      );
+      const { entries } = helpers.readRottenLog(after.join("\n"), at);
+      assert.equal(entries.length, 3, name);
+      assert.equal(entries[0].kind, action === "step" ? "step" : "stayed", name);
+      assert.equal(entries[0].keeps, 2, name);
+      // Every other line survives byte for byte.
+      const own = lines.indexOf(MOVED_NEXT);
+      for (const line of lines.filter((_line, index) => index !== own)) {
+        assert.equal(after.filter((text) => text === line).length, 1, `${name}: ${line}`);
+      }
+      assert.equal(after.length, lines.length + 1, name);
+      assert.equal(plugin.jumpCalls, 1, name);
+      assert.equal(plugin.openedCards.length, 1, name);
+    }
+  }
+});
+
+test("a moved row's card refuses a child-log edit and reopens under the stale queue", async () => {
+  const { editor, plugin, cardCtx } = await openMovedNextCard();
+  editor.state.lines[MOVED_LINE + 2] += " (edited)";
+  const before = editor.state.lines.join("\n");
+  assert.equal(await plugin.applyFreshnessDecayCardChoice(cardCtx, "step"), false);
+  assert.equal(editor.state.lines.join("\n"), before);
+  assert.equal(editor.state.transactions.length, 0);
+  assert.equal(plugin.jumpCalls, 0);
+  assert.equal(plugin.openedCards.length, 2);
+  assert.equal(plugin.openedCards[1].rawLine, MOVED_NEXT);
+  assert.equal(plugin.openedCards[1].line, MOVED_LINE);
+});
+
+test("a neighbour moved into the card's position is never answered or reopened", async () => {
+  // `swap` leaves the card's task elsewhere in the note; `replace` removes it.
+  for (const { shape, caughtUp } of [
+    { shape: "swap", caughtUp: false },
+    { shape: "swap", caughtUp: true },
+    { shape: "replace", caughtUp: false },
+  ]) {
+    const name = `${shape} caughtUp=${caughtUp}`;
+    const { editor, plugin, cardCtx, catchUp } = await openMovedNextCard();
+    const { lines } = editor.state;
+    const neighbour = lines.pop();
+    const block = lines.splice(MOVED_LINE, 4, neighbour);
+    if (shape === "swap") lines.push(...block);
+    assert.equal(lines[MOVED_LINE], MOVED_NEIGHBOUR, name);
+    if (caughtUp) catchUp();
+    const before = lines.join("\n");
+    for (const action of ["step", "stay"]) {
+      assert.equal(await plugin.applyFreshnessDecayCardChoice(cardCtx, action), false, name);
+    }
+    assert.equal(editor.state.lines.join("\n"), before, name);
+    assert.equal(plugin.openedCards.length, 1, name);
+    assert.equal(plugin.jumpCalls, 0, name);
+  }
+});
+
 // --- 6. Reword stamps, logs, places the cursor, and never advances ---
 
 test("Reword stamps, clears, logs, and never advances", async () => {

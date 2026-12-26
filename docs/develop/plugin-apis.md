@@ -603,8 +603,10 @@ earlier. Its methods include `config`,
 `keepLine` is the sole helper that increments the keep streak.
 Generic freshness stampers clear that count. A counted keep saturates at 999
 and increments only when the line has a valid `[fresh::]` date before today;
-missing, malformed, or same-day freshness does not add to the streak, and an
-uncounted keep preserves it.
+same-day freshness does not add to the streak, and an uncounted keep preserves
+it. A line with no readable date (missing, or only malformed or future dates)
+increments only as WIP (`[/]`) or Next (`[*]`), whose lanes are due without a
+stamp; a Ready line stamps without counting.
 
 Navigation Hotkeys exposes `freshnessDecayCard.version >= 2` as a capability
 for the approved decay decision card. Ledger Tools shows the decision-card

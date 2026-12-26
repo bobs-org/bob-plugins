@@ -777,17 +777,15 @@ function freshnessSupportsDecayDecisions(freshnessApi) {
 }
 
 // Strict keep-counting eligibility for one explicit keep (`docs/freshness.md`
-// §2a): `ref` (`{ path, line, raw }` with the pre-write 0-based editor line)
-// authorizes counting only when the pre-write queue holds exactly one row
-// with `entry.path === path`, `entry.line === editorLine + 1`,
-// `entry.originalMarkdown === rawLine`, and the row on its rung's due
-// tier (PENDING for pending, NEXT for next, ROTTEN/TICKLER for
-// ready). Line-only or raw-only matches, age,
-// glyph, bucket alone, block ID alone, a changed line number, or a selected
-// DOM row never authorize. Anything else stamps uncounted through
-// `keepLine` and preserves the streak. Returns `{ ok, entry, reason }`
-// with `reason` one of `ok`, `missing`, `ambiguous`, `lane`, or `tier`.
-function matchFreshStampExactEntry(queueBefore, ref) {
+// §2a): `ref` is `{ path, line, raw }` with the pre-write 0-based editor
+// line. Only a queue row with that path and exact text, on its rung's due
+// tier, authorizes. A row on the editor's line wins. The queue lags a write,
+// so an earlier answer may have moved the line: then exactly one row may
+// match, and `content` (the live note) must resolve it to this line, so a
+// copy never counts. Nearest line, block ID alone, age, or glyph never
+// authorize. Anything else stamps uncounted and preserves the streak.
+// Returns `{ ok, entry, reason }`: `ok|missing|ambiguous|lane|tier`.
+function matchFreshStampExactEntry(queueBefore, ref, content) {
   const missing = (reason) =>
     Object.freeze({ ok: false, entry: null, reason });
   const list = Array.isArray(queueBefore) ? queueBefore : [];
@@ -800,20 +798,25 @@ function matchFreshStampExactEntry(queueBefore, ref) {
   if (!Number.isInteger(refLine) || !refRaw) {
     return missing("missing");
   }
-  const candidates = list.filter(
+  const rows = list.filter(
     (entry) =>
       Boolean(entry) &&
       String(entry.path || "") === refPath &&
-      Number(entry.line) === refLine + 1 &&
       String(entry.originalMarkdown || "") === refRaw,
   );
-  if (candidates.length === 0) {
-    return missing("missing");
-  }
-  if (candidates.length > 1) {
-    return missing("ambiguous");
+  const inPlace = rows.filter((entry) => Number(entry.line) === refLine + 1);
+  const candidates = inPlace.length > 0 ? inPlace : rows;
+  if (candidates.length !== 1) {
+    return missing(candidates.length > 1 ? "ambiguous" : "missing");
   }
   const entry = candidates[0];
+  if (inPlace.length === 0) {
+    const moved = resolveReviewQueueLine(content, entry);
+    if (!moved.ok || moved.line !== refLine ||
+      splitMarkdownContent(content).lines[refLine] !== refRaw) {
+      return missing("missing");
+    }
+  }
   if (entry.lane !== "pending" && entry.lane !== "next" && entry.lane !== "ready") {
     return Object.freeze({ ok: false, entry, reason: "lane" });
   }

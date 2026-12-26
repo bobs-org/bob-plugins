@@ -167,11 +167,28 @@ test("exact eligibility refuses every stale-cache shape", () => {
     }).ok,
     false,
   );
-  // Right raw, wrong line (moved since the queue read).
+  // Edited text never authorizes, even with the same block ID.
+  const withId = rottenEntry({ originalMarkdown: `${raw} ^milk`, blockId: "milk" });
+  const edited = "- [ ] #task Buy oat milk [fresh:: 2026-09-30] [keeps:: 2] ^milk";
+  for (const line of [2, 4]) {
+    const content = [...Array(line).fill(""), edited].join("\n");
+    assert.equal(
+      helpers.matchFreshStampExactEntry([withId], { path: "a.md", line, raw: edited }, content)
+        .ok,
+      false,
+    );
+  }
+  // Right raw, wrong line (moved since the queue read): only the live note
+  // can confirm the move, and only for the line that really holds the row.
+  const moved = { path: "a.md", line: 4, raw };
+  const live = ["# Tasks", "", "- [ ] #task Other", "", raw].join("\n");
+  assert.equal(helpers.matchFreshStampExactEntry(queue, moved).reason, "missing");
+  const hit = helpers.matchFreshStampExactEntry(queue, moved, live);
+  assert.equal(hit.ok, true);
+  assert.equal(hit.entry, queue[0], "the queue entry and its key stay intact");
   assert.equal(
-    helpers.matchFreshStampExactEntry(queue, { path: "a.md", line: 9, raw })
-      .ok,
-    false,
+    helpers.matchFreshStampExactEntry(queue, { ...moved, line: 3 }, live).reason,
+    "missing",
   );
   // Wrong path.
   assert.equal(
@@ -198,6 +215,20 @@ test("exact eligibility refuses every stale-cache shape", () => {
     }).reason,
     "ambiguous",
   );
+});
+
+test("identical queue rows authorize only a unique same-line hit", () => {
+  const raw = ROTTEN_LINE;
+  const queue = [
+    rottenEntry({ key: "a.md:1", line: 1 }),
+    rottenEntry({ key: "a.md:3", line: 3 }),
+  ];
+  const live = [raw, "", raw, "", raw].join("\n");
+  const at = (line) =>
+    helpers.matchFreshStampExactEntry(queue, { path: "a.md", line, raw }, live);
+  assert.equal(at(0).entry.key, "a.md:1");
+  assert.equal(at(2).entry.key, "a.md:3");
+  assert.equal(at(4).reason, "ambiguous");
 });
 
 test("exact eligibility authorizes due rows on every rung and refuses the rest", () => {
@@ -616,12 +647,13 @@ test("single Alt+F preserves NEW, lane, and early tasks without counting", async
       }),
     },
     {
-      name: "pending lane",
-      line: "- [*] #task Waiting [fresh:: 2026-10-07]",
+      name: "early pending lane",
+      line: "- [/] #task Waiting [fresh:: 2026-10-07]",
       entry: rottenEntry({
-        originalMarkdown: "- [*] #task Waiting [fresh:: 2026-10-07]",
-        state: null,
-        tier: "pending",
+        originalMarkdown: "- [/] #task Waiting [fresh:: 2026-10-07]",
+        state: "fresh",
+        tier: null,
+        bucket: null,
         lane: "pending",
         fresh: "2026-10-07",
         keeps: 0,
@@ -647,7 +679,7 @@ test("single Alt+F preserves NEW, lane, and early tasks without counting", async
     const plugin = makePlugin({
       filePath: "a.md",
       editor,
-      freshness: freshnessV5([entry], BASE_COUNTS),
+      freshness: freshnessV5([{ ...entry, key: "a.md:1", line: 1 }], BASE_COUNTS),
     });
     const ok = await plugin.refreshTaskFreshness(editor, { keepReason: "", dateText: DATE });
     assert.equal(ok, true, name);
@@ -830,7 +862,7 @@ test("quiet WIP refresh advances; cancelled or stale keep prompts write nothing"
   }
 });
 
-test("stale queue match stamps uncounted and never inflates", async () => {
+test("a uniquely moved row under a stale queue counts exactly once and logs", async () => {
   clearNotices();
   // The queue still shows the old line number after the task moved.
   const editor = makeEditor(["# Other", ROTTEN_LINE].join("\n"), 1);
@@ -843,9 +875,178 @@ test("stale queue match stamps uncounted and never inflates", async () => {
   assert.equal(ok, true);
   assert.equal(
     editor.state.lines[1],
-    "- [ ] #task Buy milk [fresh:: 2026-10-08] [keeps:: 2]",
+    "- [ ] #task Buy milk [fresh:: 2026-10-08] [keeps:: 3]",
   );
-  assert.doesNotMatch(notices[notices.length - 1], /kept \d+×/);
+  assert.equal(helpers.readRottenLog(editor.state.lines.join("\n"), 1).entries.length, 1);
+  assert.match(notices[notices.length - 1], /kept 1×/);
+  // A repeat press while the queue still lags preserves the same-day streak.
+  await plugin.refreshTaskFreshness(editor, { keepReason: "", dateText: DATE });
+  assert.match(editor.state.lines[1], /\[keeps:: 3\]/);
+  assert.equal(helpers.readRottenLog(editor.state.lines.join("\n"), 1).entries.length, 1);
+});
+
+// Record every Keep prompt and answer it, asserting nothing was written yet.
+function answerPrompts(plugin, editor, answer) {
+  const prompts = [];
+  plugin.requestFreshnessRefreshAnswers = async (options) => {
+    prompts.push({ keep: options.keep, writes: editor.state.transactions.length });
+    return { cancelled: false, failed: false, summary: "", ...answer };
+  };
+  return prompts;
+}
+
+test("a copy of a queued line never counts or opens a card", async () => {
+  const taskLines = (editor) => editor.state.lines.filter((line) => line.includes("#task"));
+  const run = async ({ cached, cursor, batch }) => {
+    clearNotices();
+    const editor = makeEditor([ROTTEN_LINE, ROTTEN_LINE].join("\n"), cursor);
+    const plugin = makePlugin({
+      filePath: "a.md",
+      editor,
+      freshness: freshnessV6(
+        [rottenEntry({ key: `a.md:${cached}`, line: cached, decide: !batch })],
+        BASE_COUNTS,
+      ),
+    });
+    let cards = 0;
+    plugin.maybeOpenFreshnessDecayCard = async () => {
+      cards += 1;
+      return true;
+    };
+    const ok = await plugin.refreshTaskFreshness(editor, {
+      keepReason: "", dateText: DATE,
+      ...(batch ? { countExplicit: true, additionalTaskCount: 1 } : {}),
+    });
+    assert.equal(ok, true);
+    return { cards, lines: taskLines(editor), logs: editor.state.lines.join("\n").match(/kept \d+× in/g) || [] };
+  };
+  const stamped = (keeps) => `- [ ] #task Buy milk [fresh:: ${DATE}] [keeps:: ${keeps}]`;
+  // The copy alone, while the original still sits on the cached line.
+  const alone = await run({ cached: 1, cursor: 1, batch: false });
+  assert.deepEqual(alone, { cards: 0, lines: [ROTTEN_LINE, stamped(2)], logs: [] });
+  // One cached row authorizes one of the two lines in a counted batch.
+  const both = await run({ cached: 1, cursor: 0, batch: true });
+  assert.deepEqual(both.lines, [stamped(3), stamped(2)]);
+  assert.equal(both.logs.length, 1);
+  // With neither line on the cached position the move is unknowable.
+  const neither = await run({ cached: 9, cursor: 0, batch: true });
+  assert.deepEqual(neither.lines, [stamped(2), stamped(2)]);
+  assert.equal(neither.logs.length, 0);
+});
+
+test("a keep that moves the next row in the same note still leaves it asking", async () => {
+  clearNotices();
+  const first = "- [ ] #task First [fresh:: 2026-09-30] [keeps:: 1] ^first";
+  const second = "- [*] #task Second [fresh:: 2026-09-30] [keeps:: 1] ^second";
+  const editor = makeEditor(["# Tasks", first, second].join("\n"), 1);
+  // The queue keeps returning the pre-write rows, as the Tasks cache does.
+  const plugin = makePlugin({
+    filePath: "a.md",
+    editor,
+    freshness: freshnessV5([
+      rottenEntry({ key: "a.md:2", line: 2, originalMarkdown: first, blockId: "first", keeps: 1 }),
+      rottenEntry({
+        key: "a.md:3", line: 3, originalMarkdown: second, blockId: "second", keeps: 1,
+        lane: "next", tier: "next", tierLabel: "NEXT", state: "next", rank: 2,
+      }),
+    ], BASE_COUNTS),
+  });
+  const prompts = answerPrompts(plugin, editor, { keepReason: "still on" });
+  assert.equal(await plugin.refreshTaskFreshness(editor, { dateText: DATE }), true);
+  const line = editor.state.lines.indexOf(second);
+  assert.ok(line > 2, "the first keep's log pushed the second task down");
+  editor.state.cursor = { line, ch: 0 };
+  assert.equal(await plugin.refreshTaskFreshness(editor, { dateText: DATE }), true);
+  assert.deepEqual(prompts.map((prompt) => prompt.writes), [0, 1]);
+  assert.equal(prompts[1].keep.line, line, "the prompt carries the live line");
+  assert.equal(
+    editor.state.lines[line],
+    `- [*] #task Second [fresh:: ${DATE}] [keeps:: 2] ^second`,
+  );
+  const history = helpers.readRottenLog(editor.state.lines.join("\n"), line);
+  assert.equal(history.entries.length, 1);
+  assert.match(editor.state.lines.join("\n"), /still on · kept 2× in Next/);
+});
+
+const UNSTAMPED_LANES = [
+  { mark: "/", lane: "pending", rung: "WIP" },
+  { mark: "*", lane: "next", rung: "Next" },
+];
+
+function unstampedLaneFixture({ mark, lane }, overrides = {}) {
+  const raw = `- [${mark}] #task Captured into the lane ^lane`;
+  const editor = makeEditor(raw, 0);
+  const freshness = {
+    ...freshnessV5([
+      rottenEntry({
+        key: "a.md:1", line: 1, originalMarkdown: raw, blockId: "lane",
+        state: lane, tier: lane, lane, fresh: null, keeps: 0,
+      }),
+    ], BASE_COUNTS),
+    ...overrides,
+  };
+  const plugin = makePlugin({ filePath: "a.md", editor, freshness });
+  plugin.advances = 0;
+  plugin.jumpToDueTask = async () => {
+    plugin.advances += 1;
+    return true;
+  };
+  return { raw, editor, plugin };
+}
+
+test("the first due keep of an unstamped WIP or Next task asks, counts, and logs", async () => {
+  for (const shape of UNSTAMPED_LANES) {
+    for (const advance of [false, true]) {
+      const name = `${shape.rung} advance=${advance}`;
+      clearNotices();
+      const { editor, plugin } = unstampedLaneFixture(shape);
+      const prompts = answerPrompts(plugin, editor, { keepReason: "needed" });
+      assert.equal(await plugin.refreshTaskFreshness(editor, { dateText: DATE, advance }), true, name);
+      assert.equal(prompts.length, 1, name);
+      assert.equal(prompts[0].writes, 0, name);
+      assert.equal(prompts[0].keep.rung, shape.rung, name);
+      assert.equal(
+        editor.state.lines[0],
+        `- [${shape.mark}] #task Captured into the lane [fresh:: ${DATE}] [keeps:: 1] ^lane`,
+        name,
+      );
+      const logged = editor.state.lines.join("\n").match(/needed · kept 1× in (WIP|Next)/g);
+      assert.deepEqual(logged, [`needed · kept 1× in ${shape.rung}`], name);
+      assert.equal(plugin.advances, advance ? 1 : 0, name);
+    }
+  }
+});
+
+test("Esc on an unstamped lane keep leaves the note and the walk untouched", async () => {
+  for (const shape of UNSTAMPED_LANES) {
+    clearNotices();
+    const { raw, editor, plugin } = unstampedLaneFixture(shape);
+    const prompts = answerPrompts(plugin, editor, { cancelled: true, keepReason: "" });
+    assert.equal(await plugin.refreshTaskFreshness(editor, { dateText: DATE, advance: true }), false);
+    assert.equal(prompts.length, 1);
+    assert.deepEqual(editor.state.lines, [raw]);
+    assert.equal(editor.state.transactions.length, 0);
+    assert.equal(plugin.advances, 0);
+    assert.equal(plugin.reviewAnchor, null);
+  }
+});
+
+test("an unstamped Next row linked under today's Pomodoro stays quiet", async () => {
+  clearNotices();
+  const asked = [];
+  const { editor, plugin } = unstampedLaneFixture(UNSTAMPED_LANES[1], {
+    isToday: (ref) => {
+      asked.push(ref);
+      return true;
+    },
+  });
+  const prompts = answerPrompts(plugin, editor, { keepReason: "should not be asked" });
+  assert.equal(await plugin.refreshTaskFreshness(editor, { dateText: DATE }), true);
+  assert.deepEqual(asked, [{ path: "a.md", blockId: "lane" }]);
+  assert.equal(prompts.length, 0);
+  assert.deepEqual(editor.state.lines, [
+    `- [*] #task Captured into the lane [fresh:: ${DATE}] ^lane`,
+  ]);
 });
 
 test("counted Alt+F increments every exact target once", async () => {
@@ -1133,6 +1334,35 @@ test("duplicate Task Links to one target stamp and count once", async () => {
   assert.match(notices[notices.length - 1], /kept 1×/);
 });
 
+test("repeated Task Links to a uniquely moved target count once; at the limit they skip", async () => {
+  for (const decide of [false, true]) {
+    clearNotices();
+    const before = ["# Moved down", "", TARGET_LINE].join("\n");
+    const noteMap = new Map([["Target.md", before]]);
+    const plugin = makeLinkPlugin({
+      cursorContent: [LINK_LINE, LINK_LINE].join("\n"),
+      cursorLine: 0,
+      noteMap,
+      freshness: freshnessV6(linkQueue().map((entry) => ({ ...entry, blockId: "abc", decide })), BASE_COUNTS),
+    });
+    const ok = await plugin.refreshTaskFreshness(plugin.view.editor, {
+      keepReason: "", dateText: DATE,
+      countExplicit: true,
+      additionalTaskCount: 1,
+    });
+    assert.equal(ok, true);
+    const after = noteMap.get("Target.md");
+    if (decide) {
+      assert.equal(after, before);
+      assert.match(notices.at(-1), /needs a decision/);
+    } else {
+      assert.match(after.split("\n")[2], /\[fresh:: 2026-10-08\] \[keeps:: 3\] \^abc/);
+      assert.equal(helpers.readRottenLog(after, 2).entries.length, 1);
+      assert.match(notices.at(-1), /kept 1×/);
+    }
+  }
+});
+
 test("counted Task Link sessions route Pending, counted, and Next answers to separate logs", async () => {
   clearNotices();
   const rottenRaw = TARGET_LINE;
@@ -1169,8 +1399,8 @@ test("counted Task Link sessions route Pending, counted, and Next answers to sep
   plugin.requestFreshnessRefreshAnswers = async (options) => {
     promptCalls += 1;
     assert.equal(options.showWorkField, false);
-    assert.equal(options.keepTargets.length, 2);
-    assert.deepEqual(options.keepTargets.map((target) => target.kind), ["counted", "lane"]);
+    assert.equal(options.keepTargets.length, 3);
+    assert.deepEqual(options.keepTargets.map((target) => target.kind), ["counted", "lane", "lane"]);
     return await originalPrompt({
       ...options,
       keepReason: "still useful",
@@ -1185,7 +1415,8 @@ test("counted Task Link sessions route Pending, counted, and Next answers to sep
   assert.equal((after.match(/still useful · kept 3× in Ready/g) || []).length, 1);
   assert.equal((after.match(/still useful · kept 3× in Next/g) || []).length, 1);
   assert.match(after, /\[\*\] #task Next linked work \[fresh:: 2026-10-08\] \[keeps:: 3\] \^n/);
-  assert.match(after, /\[\/\] #task Pending linked work \[fresh:: 2026-10-08\] \^p/);
+  assert.equal((after.match(/still useful · kept 1× in WIP/g) || []).length, 1);
+  assert.match(after, /\[\/\] #task Pending linked work \[fresh:: 2026-10-08\] \[keeps:: 1\] \^p/);
   assert.doesNotMatch(after, /WORK LOG/);
   assert.match(after, /ROTTEN LOG/);
   assert.equal(helpers.readRottenLog(after, after.split("\n").findIndex((line) => line.includes("^n"))).entries[0].lane, "next");

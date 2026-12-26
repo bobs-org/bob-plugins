@@ -468,6 +468,26 @@ test("counted keep needs a valid prior fresh before today", () => {
   assert.equal(future.line, "- [ ] #task A [fresh:: 2026-10-08] [keeps:: 2]");
 });
 
+test("K15 a counted keep of an unstamped WIP or Next line writes keeps 1", () => {
+  const keep = (line, counted = true) => freshnessKeepLine(line, D, { counted }).line;
+  for (const mark of ["/", "*"]) {
+    const kept = `- [${mark}] #task A [fresh:: 2026-10-08] [keeps:: 1]`;
+    const quiet = `- [${mark}] #task A [fresh:: 2026-10-08]`;
+    // No readable stamp: none, only malformed, or only future dates.
+    for (const stamp of ["", " [fresh:: soon]", " [fresh:: 2026-10-09]"]) {
+      assert.equal(keep(`- [${mark}] #task A${stamp}`), kept, `${mark}${stamp}`);
+      assert.equal(keep(`- [${mark}] #task A${stamp}`, false), quiet, `${mark}${stamp}`);
+    }
+    // The first keep stamps today, so a second same-day call is a noop.
+    assert.equal(keep(kept), kept);
+    // A valid stamp for today wins over an unreadable one beside it.
+    assert.equal(keep(`- [${mark}] #task A [fresh:: 2026-10-08] [fresh:: soon]`), quiet);
+  }
+  for (const stamp of ["", " [fresh:: soon]", " [fresh:: 2026-10-09]"]) {
+    assert.equal(keep(`- [ ] #task A${stamp}`), "- [ ] #task A [fresh:: 2026-10-08]");
+  }
+});
+
 test("counted keep repairs malformed and duplicate placement", () => {
   const malformed = freshnessKeepLine(
     "- [ ] #task A [fresh:: 2026-10-01] [keeps:: soon]",

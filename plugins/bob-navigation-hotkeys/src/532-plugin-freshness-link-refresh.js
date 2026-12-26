@@ -79,7 +79,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
               path: group.path,
               line: target.line,
               raw,
-            });
+            }, group.content);
             const isToday = match.ok === true ? freshnessTargetIsToday(api, match.entry) : false;
             const keep = canCountKeeps
               ? classifyRottenKeepTarget({

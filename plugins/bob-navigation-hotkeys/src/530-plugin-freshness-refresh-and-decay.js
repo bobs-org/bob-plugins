@@ -459,7 +459,7 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         path: cardCtx.filePath,
         line: cardCtx.line,
         raw: liveLine,
-      });
+      }, liveContent);
       if (match.ok !== true || !isFreshnessDecayDecisionEntry(match.entry)) {
         return stale("eligibility");
       }
@@ -520,7 +520,8 @@ class BobNavigationHotkeysFreshnessDecayMixin {
   }
 
   // Rebuild for a fresh choice after a stale commit: new preview, new
-  // card. False when the task no longer decides — the next press stamps.
+  // card. False when the task no longer decides — the next press stamps —
+  // or when another task now sits on the card's line.
   async reopenFreshnessDecayCard(cardCtx) {
     try {
       const cm = cardCtx ? cardCtx.cm : null;
@@ -532,13 +533,20 @@ class BobNavigationHotkeysFreshnessDecayMixin {
       if (liveLine === null) {
         return false;
       }
+      // The card's own line is still in the note but no longer here: this
+      // line is a neighbour. Other changed text may be an edit, which only
+      // an in-place queue row can confirm, never the moved-row match.
+      const sameLine = liveLine === cardCtx.rawLine;
+      if (!sameLine && splitMarkdownContent(content).lines.includes(cardCtx.rawLine)) {
+        return false;
+      }
       const api = getReviewFreshnessApi(this.app);
       const queue = this.readFreshnessQueue(api);
       const match = matchFreshStampExactEntry(queue, {
         path: cardCtx.filePath,
         line: cardCtx.line,
         raw: liveLine,
-      });
+      }, sameLine ? content : undefined);
       if (match.ok !== true || !isFreshnessDecayDecisionEntry(match.entry)) {
         return false;
       }

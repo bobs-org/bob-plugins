@@ -324,7 +324,7 @@ On several tasks, or a closed task that never had an agent, it is dimmed and say
 | --- | --- |
 | `Launch an agent` | No recipe yet |
 | `Recipe ready · #beau #plan` | A recipe is saved, but `#agent` is not on the task |
-| `◌ Waiting · @apollo` | `#agent` is on the task, and no agent has picked it up |
+| `◌ Waiting · @apollo` | `#agent` is on the task, and [no agent has picked it up](task-card-agent-runs.md#waiting) |
 | `⚠ Refused · …` | Dispatch refused the task, with its reason |
 | `● Running · Epic 3/6 · @apollo` | [How its agent is doing](task-card-agent-runs.md) |
 
@@ -403,24 +403,20 @@ public (`🌐`), and the size. `estimate` means the choices are not saved yet, s
 size and destination come from the workflow's configured `mode`. Dispatch has the last
 word on every launch.
 
+Any computer can launch a task, even one that another machine dispatches. When a launch
+is blocked, the reason is usually dispatch's own. The stage adds these:
+
+| Reason | What to do |
+| --- | --- |
+| `… Press e to save this change, then launch` | The check read only the saved recipe. Save the new one, then launch it |
+| `SASE doesn't know #name` | Fix or remove the macro |
+| `@name isn't a configured machine` | Press `@` to pick another |
+| `This task runs on apollo. Update sase-bob to launch it from here` | Update sase-bob on this computer, or launch from apollo |
+
 If the note changes while the stage is open, nothing is written. The stage shows the
 task as it is now and says `This note changed. Check and press Enter again.`
 
 Launching needs the desktop app. On mobile, add `#agent` with [Tags](#tags) instead.
-
-### Waiting for an agent
-
-When `#agent` is on the task and no agent has picked it up, the stage adds a line on
-top, such as `◌ Waiting for @apollo`. **Update** stays dimmed until you change a choice.
-
-- **Take back** (`x`) removes `#agent` and keeps the recipe.
-- **Take back and edit** (`e`) does the same and puts the caret in the recipe, so
-  dispatch can't pick it up while you type.
-
-An agent that already picked up the task keeps running, even if its 🤖 link hasn't
-appeared yet. When the link arrives, the stage switches to
-[the agent](task-card-agent-runs.md). When dispatch refused the task, its reason and fix replace
-the waiting line.
 
 ### Configure recipes {#agent-recipes}
 

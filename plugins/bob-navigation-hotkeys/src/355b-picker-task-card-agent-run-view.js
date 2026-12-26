@@ -34,6 +34,9 @@ function drawTaskCardAgentRun(el, run, several, act) {
   const factsEl = lineEl.createSpan({ cls: "bob-task-card-agent-run-facts" });
   if (run.machine) drawTaskCardAgentPill(factsEl, run.machine);
   if (run.duration) factsEl.createSpan({ text: run.duration });
+  // A size with nothing beside it doesn't need a line of its own.
+  const alone = !run.label && !run.bar && !run.count;
+  if (alone && run.extra) factsEl.createSpan({ text: run.extra });
 
   const detailEl = bodyEl.createDiv({ cls: "bob-task-card-agent-run-detail" });
   if (run.label) detailEl.createSpan({ cls: "bob-task-card-agent-run-label", text: run.label });
@@ -45,7 +48,7 @@ function drawTaskCardAgentRun(el, run, several, act) {
     }
   }
   if (run.count) detailEl.createSpan({ cls: "bob-task-card-agent-run-count", text: run.count });
-  if (run.extra) detailEl.createSpan({ cls: "bob-task-card-agent-run-extra", text: run.extra });
+  if (!alone && run.extra) detailEl.createSpan({ cls: "bob-task-card-agent-run-extra", text: run.extra });
   if (run.status) bodyEl.createDiv({ cls: "bob-task-card-agent-run-note", text: run.status });
   // A click on the picked agent opens it, like Enter.
   taskCardAgentControl(runEl, () => (run.selected ? act("launch") : act("select", run.id)));

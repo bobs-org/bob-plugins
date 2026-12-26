@@ -31,26 +31,47 @@ function parseArgs(argv) {
   return args;
 }
 
-// bob-sase's own row painter, so the recipe has the note's colors.
+// bob-sase's own row painter, so the recipe has the note's colors. The test
+// element makes every span a div and takes no plain strings, so teach it both.
 function recipePainter() {
-  Object.defineProperty(ElementStub.prototype, "dataset", { get() { return {}; }, configurable: true });
+  const { prototype } = ElementStub;
+  const { append } = prototype;
+  Object.defineProperty(prototype, "dataset", { get() { return {}; }, configurable: true });
+  prototype.createSpan = function createSpan(options = {}) {
+    return this.createEl("span", options);
+  };
+  prototype.append = function appendNodes(...nodes) {
+    for (const node of nodes) typeof node === "string" ? this.createSpan({ text: node }) : append.call(this, node);
+  };
   const load = Module._load;
   Module._load = (request, ...rest) => (request === "obsidian" ? new Proxy({}, {
     get: (_target, name) => (name === "Platform" ? { isDesktopApp: true } : class {}),
   }) : load(request, ...rest));
+  let saseCardBody;
   try {
-    const { saseCardBody } = require("../plugins/bob-sase/main.js").helpers;
-    return (el, text) => {
-      const payloadLines = text.split("\n");
-      let at = 0;
-      const payloadStarts = payloadLines.map((line) => (at += line.length + 1) - line.length - 1);
-      el.classList.add("bob-sase-recipe");
-      saseCardBody(el, { text, from: 0, payloadStarts, payloadLines }, null, payloadLines.length);
-    };
+    ({ saseCardBody } = require("../plugins/bob-sase/main.js").helpers);
   } finally {
     Module._load = load;
   }
+  return (el, text, issues = []) => {
+    const payloadLines = text.split("\n");
+    let at = 0;
+    const payloadStarts = payloadLines.map((line) => (at += line.length + 1) - line.length - 1);
+    const marks = payloadLines.flatMap((words, line) => issues.map(({ from, to, severity }) => ({
+      line, from: Math.max(0, from - payloadStarts[line]), to: Math.min(words.length, to - payloadStarts[line]),
+      cls: `bob-sase-diagnostic bob-sase-${severity}`,
+    })).filter((mark) => mark.from < mark.to));
+    el.classList.add("bob-sase-recipe");
+    try {
+      saseCardBody(el, { text, from: 0, payloadStarts, payloadLines }, null, payloadLines.length, marks);
+    } catch (error) {
+      // The stage falls back to plain text, which would hide this.
+      paintErrors.push(error);
+      throw error;
+    }
+  };
 }
+const paintErrors = [];
 
 function html(node) {
   const tag = node.tagName.toLowerCase();
@@ -181,6 +202,7 @@ async function renderCases(prefix) {
     rendered.push({ name, html: html(stage.picker.contentEl) });
     stage.picker.close();
   }
+  if (paintErrors.length) throw paintErrors[0];
   return rendered;
 }
 
@@ -198,6 +220,35 @@ async function waitForApp(client) {
     await sleep(100);
   }
   throw new Error("Obsidian did not start");
+}
+
+// Runs in the page. The contrast of each piece of text against what is behind
+// it, below `least`. Text of something that is switched off doesn't count.
+function weakText(modal, least) {
+  const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
+  const over = (color, under) => {
+    context.fillStyle = `rgb(${under.join(" ")})`;
+    context.fillRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const light = (color) => color.map((part) => part / 255)
+    .map((part) => (part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index], 0);
+  const weak = [];
+  for (const el of modal.querySelectorAll(".bob-task-card-agent *")) {
+    const text = [...el.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join("").trim();
+    if (!text || el.closest(".is-dimmed, [aria-disabled=true], del, svg")) continue;
+    const chain = [];
+    for (let node = el; node && modal.contains(node); node = node.parentElement) chain.unshift(getComputedStyle(node));
+    const back = chain.reduce((under, style) => over(style.backgroundColor, under), [0, 0, 0]);
+    const [a, b] = [light(over(getComputedStyle(el).color, back)), light(back)].sort((x, y) => y - x);
+    const ratio = (a + 0.05) / (b + 0.05);
+    // A glyph only repeats the word beside it, so it needs less.
+    if (ratio < (el.closest("[aria-hidden=true]") ? 3 : least)) weak.push(`${ratio.toFixed(2)} ${el.className} ${text.slice(0, 24)}`);
+  }
+  return weak;
 }
 
 async function shoot(client, { name, html: content }, mode, outDir) {
@@ -222,12 +273,15 @@ async function shoot(client, { name, html: content }, mode, outDir) {
     const { x, y, width, height } = modal.getBoundingClientRect();
     const wide = [...modal.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().right > x + width + 1)
       .map((el) => el.className);
-    return { x, y, width, height, wide };
+    const footer = modal.querySelector(".bob-task-card-agent-footer");
+    const clipped = Boolean(footer) && footer.getBoundingClientRect().bottom > y + height + 1;
+    const root = modal.querySelector(".bob-task-card-root");
+    return { x, y, width, height, wide, clipped, scrolls: root.scrollHeight - root.clientHeight, weak: (${weakText})(modal, 4.5) };
   })()`);
   if (!(box.width > 0 && box.height > 0)) throw new Error(`${name}: nothing was drawn`);
-  const image = await client.call("Page.captureScreenshot", { format: "png", clip: { ...box, wide: undefined, scale: 1 } });
+  const image = await client.call("Page.captureScreenshot", { format: "png", clip: { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 } });
   fs.writeFileSync(path.join(outDir, `${name}-${mode.name}.png`), Buffer.from(image.data, "base64"));
-  return { case: name, mode: mode.name, width: Math.round(box.width), height: Math.round(box.height), overflow: box.wide };
+  return { case: name, mode: mode.name, width: Math.round(box.width), height: Math.round(box.height), overflow: box.wide, clipped: box.clipped, scrolls: box.scrolls, weak: mode.forced ? [] : box.weak };
 }
 
 async function main() {
@@ -265,9 +319,9 @@ async function main() {
       for (const item of cases) report.push(await shoot(client, item, mode, outDir));
     }
     fs.writeFileSync(path.join(outDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-    const overflow = report.filter((entry) => entry.overflow.length);
     process.stdout.write(`Rendered ${report.length} Agent stage screenshots to ${outDir}\n`);
-    if (overflow.length) throw new Error(`Content is wider than the card: ${JSON.stringify(overflow)}`);
+    const wrong = report.filter(({ overflow, clipped, weak }) => overflow.length || clipped || weak.length);
+    if (wrong.length) throw new Error(`Too wide, cut off or hard to read: ${JSON.stringify(wrong)}`);
   } finally {
     if (client) client.close();
     try {

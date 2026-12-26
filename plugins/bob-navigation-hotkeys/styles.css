@@ -3686,11 +3686,20 @@ button.bob-cnp-send-chip.is-hidden,
 
 /* The Agent stage. Its skeleton never changes, and each region that can be
    empty keeps its height, so nothing moves when a check comes back. */
+/* Ink is a hue for small text. On a light page it is mixed into the text color
+   until it reads at 4.5:1. Edges and fills keep the plain hue. */
 .bob-task-card-agent {
+  --bob-agent-ink-share: 100%;
+  --bob-agent-warning-ink: color-mix(in srgb, var(--text-warning, var(--color-orange)) var(--bob-agent-ink-share), var(--text-normal));
+  --bob-agent-accent-ink: color-mix(in srgb, var(--text-accent) var(--bob-agent-ink-share), var(--text-normal));
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
+}
+
+.theme-light .bob-task-card-agent {
+  --bob-agent-ink-share: 60%;
 }
 
 .bob-task-card-agent > .bob-cnp-header {
@@ -3738,7 +3747,7 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-status.is-refused .bob-task-card-agent-status-text {
-  color: var(--bob-agent-tone);
+  color: var(--bob-agent-warning-ink);
 }
 
 .bob-task-card-agent-status-detail {
@@ -3793,7 +3802,7 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-hint.is-reason {
-  color: var(--text-warning, var(--color-orange));
+  color: var(--bob-agent-warning-ink);
 }
 
 .bob-task-card-agent .is-dimmed .bob-task-card-agent-name,
@@ -3801,6 +3810,12 @@ button.bob-cnp-send-chip.is-hidden,
 .bob-task-card-agent .is-dimmed .bob-cnp-hint-label,
 .bob-task-card-agent .is-dimmed .bob-cnp-kbd {
   color: var(--text-faint);
+}
+
+/* The picked row is still what you read, even when it can't launch. */
+.bob-task-card-agent .is-selected.is-dimmed .bob-task-card-agent-name,
+.bob-task-card-agent .is-selected.is-dimmed .bob-cnp-kbd {
+  color: var(--text-muted);
 }
 
 .bob-task-card-agent-options {
@@ -3859,15 +3874,30 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 /* Machine pill: `@name` in the machine's configured hue. The default has no
-   outline; an unknown name warns with a dashed outline. */
+   outline; an unknown name warns with a dashed outline. Its ink is mixed like
+   `.bob-agent-machine-tag`: bright hues are hard to read on a light page, and
+   deep ones on a dark page. */
 .bob-task-card-agent-machine {
-  color: var(--bob-task-card-agent-machine-color, var(--text-muted));
+  --bob-agent-machine-share: 48%;
+  color: color-mix(in srgb, var(--bob-task-card-agent-machine-color, var(--text-muted)) var(--bob-agent-machine-share), var(--text-normal));
   border: 1px solid currentColor;
   border-radius: 999px;
   padding-inline: 0.55em;
   font-family: var(--font-interface);
   font-weight: 500;
   white-space: nowrap;
+}
+
+.theme-light .bob-task-card-agent-machine:is([data-bob-machine-color="blue"], [data-bob-machine-color="purple"], [data-bob-machine-color="pink"], [data-bob-machine-color="red"]) {
+  --bob-agent-machine-share: 75%;
+}
+
+.theme-dark .bob-task-card-agent-machine {
+  --bob-agent-machine-share: 100%;
+}
+
+.theme-dark .bob-task-card-agent-machine:is([data-bob-machine-color="blue"], [data-bob-machine-color="purple"], [data-bob-machine-color="red"]) {
+  --bob-agent-machine-share: 65%;
 }
 
 .bob-task-card-agent-machine.is-default {
@@ -3877,7 +3907,7 @@ button.bob-cnp-send-chip.is-hidden,
 
 .bob-task-card-agent-machine.is-unknown {
   border-style: dashed;
-  color: var(--text-warning, var(--color-orange));
+  color: var(--bob-agent-warning-ink);
 }
 
 .bob-task-card-agent-writes {
@@ -3914,7 +3944,7 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-tag {
-  color: var(--tag-color, var(--text-accent));
+  color: color-mix(in srgb, var(--tag-color, var(--text-accent)) var(--bob-agent-ink-share), var(--text-normal));
 }
 
 .bob-task-card-agent-recipe {
@@ -3935,6 +3965,16 @@ button.bob-cnp-send-chip.is-hidden,
   white-space: pre;
 }
 
+/* The note's own token hues. Yellow macros on a light page need the most ink. */
+.theme-light .bob-task-card-agent-part .bob-sase-token {
+  color: color-mix(in srgb, var(--bob-sase-ink, var(--code-normal)) 42%, var(--text-normal));
+}
+
+/* New text right after what it replaces. */
+del.bob-task-card-agent-part + ins.bob-task-card-agent-part {
+  margin-inline-start: 0.5ch;
+}
+
 .bob-task-card-agent-writes ins {
   text-decoration: underline;
   text-decoration-thickness: 2px;
@@ -3949,7 +3989,7 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-empty {
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-family: var(--font-interface);
 }
 
@@ -3979,22 +4019,29 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-message.is-warning {
-  color: var(--text-warning, var(--color-orange));
+  color: var(--bob-agent-warning-ink);
 }
 
 .bob-task-card-agent-message.is-queued {
-  color: var(--text-accent);
+  color: var(--bob-agent-accent-ink);
   font-weight: 600;
 }
 
 .bob-task-card-agent-issues {
-  color: var(--text-warning, var(--color-orange));
+  color: var(--bob-agent-warning-ink);
   font-size: var(--font-ui-smaller);
 }
 
+/* The keys stay in view when a short window makes the stage scroll. The footer
+   takes over the card's bottom padding, so nothing shows below it. */
 .bob-task-card-agent > .bob-task-card-agent-footer {
+  position: sticky;
+  z-index: 1;
+  bottom: -10px;
   gap: 2px 4px;
-  padding: 6px 0 0;
+  margin-bottom: -10px;
+  padding: 6px 0 10px;
+  background-color: var(--modal-background, var(--background-primary));
 }
 
 /* The run face: a panel for each agent, with a thin left edge in the tone of
@@ -4019,6 +4066,7 @@ button.bob-cnp-send-chip.is-hidden,
 
 .bob-task-card-agent-run {
   --bob-agent-tone: var(--text-muted);
+  --bob-agent-tone-ink: color-mix(in srgb, var(--bob-agent-tone) var(--bob-agent-ink-share), var(--text-normal));
   display: flex;
   gap: 10px;
   padding: 8px 12px 8px 10px;
@@ -4102,8 +4150,18 @@ button.bob-cnp-send-chip.is-hidden,
   font-weight: 600;
 }
 
+/* One width, so the words line up under each other. */
 .bob-task-card-agent-run-shape {
-  color: var(--bob-agent-tone);
+  display: inline-flex;
+  flex: 0 0 1.1em;
+  /* A wide glyph such as ⊘ must not push the state's name out of line. */
+  min-width: 0;
+  justify-content: center;
+  color: var(--bob-agent-tone-ink);
+}
+
+.bob-task-card-agent-run.is-neutral .bob-task-card-agent-run-shape {
+  color: var(--text-muted);
 }
 
 .bob-task-card-agent-run-name {
@@ -4117,7 +4175,7 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-run-mark.is-blocked {
-  color: var(--text-warning, var(--color-orange));
+  color: var(--bob-agent-warning-ink);
 }
 
 .bob-task-card-agent-run-facts {
@@ -4166,8 +4224,8 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-bar-cell.is-done {
-  border-color: var(--bob-agent-tone);
-  background-color: var(--bob-agent-tone);
+  border-color: var(--bob-agent-tone-ink);
+  background-color: var(--bob-agent-tone-ink);
 }
 
 .bob-task-card-agent-acts {
@@ -4232,6 +4290,15 @@ button.bob-cnp-send-chip.is-hidden,
   /* The card is short here. The selected row keeps its hint, and a row that
      can't be used keeps its reason. */
   .bob-task-card-agent-row:not(.is-selected) > .bob-task-card-agent-hint:not(.is-reason) {
+    display: none;
+  }
+
+  /* Two lines here, and Back is already in the header. */
+  .bob-task-card-agent-writes-body {
+    height: 3.5em;
+  }
+
+  .bob-task-card-agent button.bob-task-card-agent-action[data-bob-agent="back"] {
     display: none;
   }
 
@@ -4589,8 +4656,13 @@ button.bob-cnp-send-chip.is-hidden,
   overflow-wrap: anywhere;
 }
 
+/* Wide enough for Alt+N, so every label starts at the same place. */
+.bob-task-card-row > .bob-key-card-key {
+  min-width: 52px;
+}
+
 .bob-task-card-key-spacer {
-  flex: 0 0 44px;
+  flex: 0 0 52px;
 }
 
 .bob-task-card-divider {

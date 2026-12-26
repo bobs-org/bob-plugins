@@ -60,7 +60,7 @@ const HELP = [
   "Verify the requirement gestures in an isolated real Obsidian vault through CDP.",
   "Never opens the live vault. Starts Obsidian in its own xvfb-run display.",
   "",
-  "  -e, --executable PATH   Obsidian executable (default: /snap/bin/obsidian)",
+  "  -e, --executable PATH   Obsidian executable (default: /snap/obsidian/current/app/obsidian)",
   "  -h, --help              Print help",
   "      --only NAME         Run only a named group (" + GROUPS.join(", ") + ")",
   "  -r, --report PATH       Write the structured JSON report",
@@ -562,11 +562,16 @@ function fail(message, code) {
   throw error;
 }
 
+// The app itself comes before snap's launcher. The launcher copies the X cookie
+// of every start to one file per user, so two runs that start together can lose
+// each other's display.
+const SNAP_APP = "/snap/obsidian/current/app/obsidian";
+
 function findExecutable(override) {
-  for (const candidate of [override, process.env.OBSIDIAN_BIN, "/snap/bin/obsidian"].filter(Boolean)) {
+  for (const candidate of [override, process.env.OBSIDIAN_BIN, SNAP_APP, "/snap/bin/obsidian"].filter(Boolean)) {
     try { fs.accessSync(candidate, fs.constants.X_OK); return candidate; } catch (_) {}
   }
-  return override || "/snap/bin/obsidian";
+  return override || SNAP_APP;
 }
 
 // Environment for every Obsidian launch. The scratch app never talks to a

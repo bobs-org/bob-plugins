@@ -103,7 +103,7 @@ function drawTaskCardAgentPill(el, pill, tag = "span") {
   const pillEl = el.createEl(tag, {
     cls: `bob-task-card-agent-machine${pill.kind === "named" ? "" : ` is-${pill.kind}`}`,
     text: `${pill.kind === "unknown" ? "⚠ " : ""}@${pill.name}`,
-    attr: { title: taskSaseMachineTitle(pill) || "" },
+    attr: { title: taskSaseMachineTitle(pill) || "", ...(pill.color ? { "data-bob-machine-color": pill.color } : {}) },
   });
   const hue = TASK_SASE_MACHINE_HUE_COLORS[pill.color];
   if (hue) pillEl.setAttribute("style", `--bob-task-card-agent-machine-color: var(--color-${hue})`);

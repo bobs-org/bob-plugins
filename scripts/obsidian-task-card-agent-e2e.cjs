@@ -2,7 +2,7 @@
 // Real Obsidian, isolated scratch vault/profile. Never opens the live vault.
 // `sase` is a stand-in on PATH that answers `sase bob preview` from the saved
 // note, so the stage still saves, starts a process and reads its reply.
-// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked]
+// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked|speed]
 // BOB_TODO_CARD_SHOTS=DIR also saves the TODO card in light, dark and forced colors.
 "use strict";
 
@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const base = require("./obsidian-task-reqs-e2e.cjs");
-const { CONFIG, MACHINES, agentNote, fence, previewReport, refuse } = require("./task-card-agent-harness.cjs");
+const { CONFIG, MACHINES, agentNote, fence, previewReport, refuse, row } = require("./task-card-agent-harness.cjs");
 const { key, waitFor, readEditor } = base;
 const task = "- [ ] #task Compare parsers ^parser";
 const armed = task.replace(" ^", " #agent ^");
@@ -25,8 +25,17 @@ const todo = "\n\t- TODO: pick a host";
 const todoCard = ".bob-agent-todo-modal";
 const at = { key: "@", modifiers: base.SHIFT };
 const retired = refuse("retired_agent_tag", "#agent_research is retired · use #agent");
+// The preview on a desktop that doesn't dispatch for @apollo. `arming` is the
+// answer without that reason. Versions of sase-bob before it have none.
+const elsewhere = (arming) => {
+  const mode = row({ allowed: false, refusal: { code: "wrong_machine", message: "this host does not dispatch for apollo" }, arming });
+  return { machine: { name: "apollo", source: "block", known: true, owner: "apollo", owned: false },
+    modes: { direct: mode, plan: mode, research: mode } };
+};
+const apollo = task + fence("#plan", "apollo") + req;
+const refusal = "\n\t- ⚠️ AGENT: unknown machine apolo · use one of: athena, apollo";
 // `check` is how the check ends, and `shows` is text on the stage before the
-// last key. `disarm` also takes the tag off with Tags.
+// last key. `stays` means that key does nothing. `disarm` also takes the tag off with Tags.
 const cases = [
   { name: "An empty task launches with an extra, a model and a machine", input: task + link + linked,
     keys: ["b", "m", at, at, "Enter"], shows: ["%m:opus #beau #plan"],
@@ -47,6 +56,17 @@ const cases = [
     check: "Checked", shows: ["Waiting for @apollo"], keys: ["x"], output: task + fence("#plan", "apollo") + req },
   { name: "Update sends a changed request", input: armed + fence("#plan") + req, check: "Checked",
     keys: ["g", "Enter"], output: armed + fence("#grill #plan") + req },
+  { name: "A desktop that doesn't dispatch launches for the machine that does", input: apollo,
+    preview: elsewhere({ allowed: true, refusal: null }), keys: ["Enter"],
+    output: armed + fence("#plan", "apollo") + req, notice: "Armed for @apollo · Plan" },
+  { name: "There, the refusal behind the wrong machine still blocks", input: apollo, check: "Blocked",
+    preview: elsewhere({ allowed: false, refusal: { code: "blocked", message: "Task is blocked · finish its prerequisites" } }),
+    shows: ["Task is blocked · finish its prerequisites"], keys: ["Enter"], stays: true, output: apollo },
+  { name: "There, an older sase-bob blocks and says what to update", input: apollo, check: "Blocked", preview: elsewhere(),
+    shows: ["This task runs on apollo. Update sase-bob to launch it from here"], keys: ["Enter"], stays: true, output: apollo },
+  { name: "A refused request shows why, and a new machine repairs it", input: armed + fence("#plan", "apolo") + refusal + req,
+    check: "Blocked", shows: ["Refused · unknown machine apolo", "use one of: athena, apollo"], keys: [at, at, "Enter"],
+    output: armed + fence("#plan", "athena") + refusal + req },
 ];
 
 // `title` is the card's question. `keep` declines it first, then the same
@@ -77,8 +97,9 @@ const todoCases = [
     rows: ["TODO: pick a host"], edit: ["pick a host", "pick two hosts"], output: task + todo.replace("a host", "two hosts") + req },
 ];
 
-// A task that already has an agent. `state` is its note, and `then` a later one
-// that arrives while the stage is open.
+// A task that already has an agent. `state` is its note's state, `note` more of
+// it, and `then` a later state and `thenNote` that arrive while the stage is
+// open. `line` is the Agent row on the card's first screen.
 const bound = task.replace(" ^", " [[agents/2026/abc-12|🤖 abc-12]] ^");
 const boundArmed = bound.replace(" ^", " #agent ^");
 const agentCard = ".bob-agent-card-modal";
@@ -88,6 +109,12 @@ const runCases = [
   { name: "The run face follows the agent, then Run again keeps the link", state: "running", then: "failed",
     input: bound + fence("#plan") + req, shows: [/Running *abc-12/, /After this run ends/], thenShows: /Failed/,
     keys: ["n"], launch: true, output: boundArmed + fence("#plan") + req },
+  { name: "A running epic counts its phases, and Run again waits", state: "running", note: { mode: "plan", size: "large", progress: "Epic · 4/6" },
+    then: "running", thenNote: { mode: "plan", size: "large", progress: "Epic · 5/6" }, line: "● Running · Epic · 4/6 · @apollo",
+    input: bound + req, shows: [/Running *abc-12/, /Epic *4 of 6/, /After this run ends/], thenShows: /Epic *5 of 6/, keys: ["n"], output: bound + req },
+  { name: "A research swarm shows its epic once it has one", state: "running", note: { mode: "research", size: "large" },
+    then: "running", thenNote: { mode: "research", size: "large", progress: "Epic · 1/3" }, line: "● Running · Research · @apollo",
+    input: bound + req, shows: [/Running *abc-12/, /Research *large/], thenShows: /Epic *1 of 3 *Research · large/, keys: [], output: bound + req },
   { name: "Take back leaves the last run on the task", state: "failed", input: boundArmed + fence("#plan") + req,
     shows: [/Armed again/, /Already armed/], keys: ["x"], output: bound + fence("#plan") + req },
   { name: "A closed task shows its agent and writes nothing", state: "accepted",
@@ -95,10 +122,14 @@ const runCases = [
     output: bound.replace("[ ]", "[x]") + fence("#plan") + req },
 ];
 
-async function openCard(client, stage) {
+async function openCard(client, stage, line = "") {
   await client.evaluate('window.app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")');
   await waitFor(client, 'document.querySelector(".bob-task-card-title")?.textContent',
     (title) => title?.includes("Compare parsers"), "Task Card");
+  if (line) {
+    await waitFor(client, `[...document.querySelectorAll(".bob-task-card-row-detail")].map((el) => el.textContent)`,
+      (details) => details.includes(line), `Agent row "${line}"`);
+  }
   await key(client, stage);
 }
 
@@ -113,6 +144,7 @@ const args = process.argv.slice(2);
 if (args.slice(0, 3).join(" ") !== "bob preview --task") process.exit(2);
 const { previewReport } = require(${JSON.stringify(path.join(__dirname, "task-card-agent-harness.cjs"))});
 const { delay = 0, preview = {} } = JSON.parse(fs.readFileSync(path.join(__dirname, "reply.json"), "utf8"));
+fs.appendFileSync(path.join(__dirname, "started"), Math.round(Date.now() - process.uptime() * 1000) + "\\n");
 const [note, id] = args[3].split("#^");
 const contents = fs.readFileSync(path.join(process.env.BOB_DIR, note), "utf8");
 const line = contents.split("\\n").findIndex((text) => text.endsWith(" ^" + id));
@@ -154,6 +186,12 @@ async function run(client, entry) {
   if (entry.queued) {
     assert.match(await readStage(client), /Launches when the check passes · Esc cancels/);
     assert.equal((await readEditor(client)).doc, entry.input, "The launch waits for the check");
+  }
+  if (entry.stays) {
+    assert.ok(await readStage(client), "The stage stays open");
+    assert.equal((await readEditor(client)).doc, entry.input, "Nothing was written");
+    await base.closeStrayModals(client);
+    return;
   }
   await base.waitForGone(client, ".bob-cnp-modal", "Agent");
   const result = await readEditor(client);
@@ -276,8 +314,8 @@ async function runTodos(client, entry) {
 }
 
 // Write the agent's note through Obsidian and wait until it is indexed.
-async function setAgent(client, state) {
-  const lines = Object.entries(agentNote(state)).map(([name, value]) => `${name}: ${JSON.stringify(value)}`);
+async function setAgent(client, state, note = {}) {
+  const lines = Object.entries(agentNote(state, note)).map(([name, value]) => `${name}: ${JSON.stringify(value)}`);
   const contents = ["---", ...lines, "---", ""].join("\n");
   await client.evaluate(`(async () => {
     const { vault } = window.app;
@@ -288,17 +326,18 @@ async function setAgent(client, state) {
   })()`);
   await waitFor(client, `(() => {
     const file = window.app.vault.getAbstractFileByPath("agents/2026/abc-12.md");
-    return file && window.app.metadataCache.getFileCache(file)?.frontmatter?.state;
-  })()`, (found) => found === state, "agent note");
+    const read = file && window.app.metadataCache.getFileCache(file)?.frontmatter;
+    return read ? [read.state, read.progress ?? null] : null;
+  })()`, (found) => found?.[0] === state && found[1] === (note.progress ?? null), "agent note");
 }
 
 const showsRun = (client, pattern) => waitFor(client,
   'document.querySelector(".bob-task-card-agent")?.textContent || ""', (text) => pattern.test(text), String(pattern));
 
 async function runRuns(client, entry) {
-  await setAgent(client, entry.state);
+  await setAgent(client, entry.state, entry.note);
   await start(client, entry);
-  await openCard(client, "a");
+  await openCard(client, "a", entry.line);
   for (const pattern of entry.shows) await showsRun(client, pattern);
   if (entry.card) {
     await key(client, "Enter");
@@ -310,7 +349,7 @@ async function runRuns(client, entry) {
     await showsRun(client, entry.shows[0]);
   }
   if (entry.then) {
-    await setAgent(client, entry.then);
+    await setAgent(client, entry.then, entry.thenNote);
     await showsRun(client, entry.thenShows);
   }
   for (const pressed of entry.keys) await key(client, pressed);
@@ -467,16 +506,69 @@ async function runLinked(client, entry) {
   }
 }
 
+// As large as the biggest task notes in use: about 1,650 tasks, 4,000 lines
+// and 350 kB. The task is in the middle.
+function largeNote() {
+  const lines = Array.from({ length: 1650 }, (_, i) =>
+    `- [${i % 3 ? " " : "x"}] #task Tidy area ${i + 1} and write down what changed, so the next pass can start there [created:: 2026-11-${String(1 + (i % 28)).padStart(2, "0")}] ^t${i + 1}` +
+    `\n\t- Notes for area ${i + 1}: keep the old names until the last link to them is gone.${i % 5 < 2 ? "\n" : ""}`);
+  lines.splice(825, 0, task);
+  return lines.join("\n");
+}
+const speedCases = [{ name: "`a` paints in under 50 ms on a large note, before any check starts", opens: 32 }];
+
+// From the key event to the end of the frame that shows the stage.
+async function runSpeed(client, entry) {
+  const input = largeNote();
+  const started = path.join(saseDir, "started");
+  await start(client, { input });
+  await client.evaluate(`window.app.workspace.activeLeaf.view.editor.setCursor({ line: ${input.split("\n").indexOf(task)}, ch: 12 })`);
+  await client.evaluate(`(() => {
+    window.agentPaints = [];
+    window.addEventListener("keydown", (event) => {
+      if (event.key !== "a") return;
+      requestAnimationFrame(() => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => window.agentPaints.push({
+          ms: performance.now() - event.timeStamp, at: performance.timeOrigin + performance.now(),
+          shown: document.querySelector(".bob-task-card-agent-list .is-selected")?.textContent || "",
+        });
+        port2.postMessage(null);
+      });
+    }, true);
+  })()`);
+  fs.rmSync(started, { force: true });
+  const checks = [];
+  for (let i = 0; i < entry.opens; i += 1) {
+    await openAgent(client);
+    checks.push(Number(fs.readFileSync(started, "utf8").trim().split("\n").at(-1)));
+    await key(client, "Escape");
+    await key(client, "Escape");
+    await base.waitForGone(client, ".bob-cnp-modal", "Task Card");
+  }
+  const paints = await client.evaluate("window.agentPaints");
+  assert.equal(paints.length, entry.opens);
+  assert.ok(paints.every(({ shown }) => shown.includes("Plan")), "The first frame shows the composer");
+  const lead = Math.min(...paints.map(({ at }, i) => checks[i] - at));
+  const times = paints.map(({ ms }) => ms).sort((a, b) => a - b);
+  const rank = (share) => times[Math.ceil(share * times.length) - 1].toFixed(1);
+  const detail = `${entry.opens} opens, ${input.split("\n").length} lines, ${Math.round(input.length / 1000)} kB: median ${rank(0.5)} ms, ` +
+    `p95 ${rank(0.95)} ms, max ${rank(1)} ms. The check starts ${Math.round(lead)} ms after the paint or later`;
+  console.log(detail);
+  assert.ok(Number(rank(0.5)) < 50 && lead > 0, detail);
+  return detail;
+}
+
 async function main() {
   const args = base.parseArgs(process.argv.slice(2));
-  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked]");
+  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked|speed]");
   if (args.selfTest) return base.selfTest();
   saseDir = installSase();
   try {
     await base.runE2e(args, {
-      defaultGroups: ["agent", "todos", "runs", "linked"],
+      defaultGroups: ["agent", "todos", "runs", "linked", "speed"],
       groups: { agent: { cases, run }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns },
-        linked: { cases: linkedCases, run: runLinked } },
+        linked: { cases: linkedCases, run: runLinked }, speed: { cases: speedCases, run: runSpeed } },
       // JSON is YAML too, and one line each keeps the fixture's list form.
       configLines: [`agent_card: ${JSON.stringify(CONFIG)}`, `agents: ${JSON.stringify(MACHINES.agents)}`],
     });

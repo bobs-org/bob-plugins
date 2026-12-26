@@ -104,4 +104,5 @@ The count needs nav `api.walkMode` v10. An older Bob Navigation Hotkeys shows no
 ## Related
 
 - [Agent chips](agent-chips.md) — agent states and the Agent Card.
+- [Task agents on the Task Card](task-card-agent-runs.md) — open one task's agent with `a`.
 - [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) — the other walks.

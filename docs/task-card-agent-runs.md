@@ -1,6 +1,6 @@
 ---
 title: "Task agents on the Task Card"
-description: "See how a task's agent is doing from the Task Card, open its Agent Card, and run it again."
+description: "See how a task's agent is doing from the Task Card, take back a request, open the Agent Card, and run it again."
 ---
 
 On a task with a 🤖 link, press `a` on the [Task Card](task-card.md#agent) to see how its
@@ -49,6 +49,20 @@ The old 🤖 links stay until a new agent picks up the task. Its link then repla
 all. In between, the stage says `◌ Armed again · @apollo`, or shows why dispatch refused
 the task. Pressing `e` then takes the request back first, so nothing starts while you
 type.
+
+## Waiting for an agent {#waiting}
+
+When `#agent` is on the task and no agent has picked it up, the stage shows the
+[recipe](task-card.md#agent) with a line on top, such as `◌ Waiting for @apollo`.
+**Update** stays dimmed until you change a choice.
+
+- **Take back** (`x`) removes `#agent` and keeps the recipe.
+- **Take back and edit** (`e`) does the same and puts the caret in the recipe, so
+  dispatch can't pick it up while you type.
+
+An agent that already picked up the task keeps running, even if its 🤖 link hasn't
+appeared yet. When the link arrives, the stage switches to the agent. When dispatch
+refused the task, its reason and fix replace the waiting line.
 
 ## Several agents
 

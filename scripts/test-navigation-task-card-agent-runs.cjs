@@ -168,6 +168,22 @@ test("progress needs real counts, and a swarm reads Research until it reports so
   assert.deepEqual(await detail({ mode: "research", progress: "Epic · 2/5" }), ["Epic 2 of 5 Research", "2/5"]);
 });
 
+test("a size alone sits beside the time, and a machine carries its configured color", async () => {
+  const parts = async (extra) => {
+    const root = (await open({ "abc-12": agentNote("running", { observed_at: ago(3), ...extra }) })).picker.contentEl;
+    return {
+      facts: text(find(root, "bob-task-card-agent-run-facts")[0]),
+      detail: text(find(root, "bob-task-card-agent-run-detail")[0]),
+      color: find(root, "bob-task-card-agent-machine")[0].getAttribute("data-bob-machine-color"),
+    };
+  };
+  const alone = await parts({ size: "medium" });
+  assert.deepEqual([alone.facts, alone.detail], ["@apollo 2h 5m medium", ""]);
+  const beside = await parts({ size: "large", progress: "Epic · 4/6" });
+  assert.deepEqual([beside.facts, beside.detail], ["@apollo 2h 5m", "Epic 4 of 6 large"]);
+  assert.equal(alone.color, "orange");
+});
+
 test("Enter opens the Agent Card once, and it alone has the keys until it closes", async () => {
   const stage = await open({ "abc-12": agentNote("review") });
   const list = find(stage.picker.contentEl, "bob-task-card-agent-runs")[0];

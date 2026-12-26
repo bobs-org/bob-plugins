@@ -449,10 +449,11 @@ part of the input. No machines are configured, except in TM, where `athena` (the
 
 A dispatch run's chip (its agent note has `origin: dispatch`) opens the
 **Agent Card**: click the chip, or focus it and press Enter or Space.
+The Task Card's [Agent stage](task-card-agent-runs.md) opens it too.
 **Open agent card** opens the card for the agent link under the caret, or
 the line's first one, and works for a manual bind too. On a line without one, it
 falls back to a [task-link agent mark](#task-link-agent-marks). A manual bind's chip
-stays a plain label that opens nothing.
+opens nothing.
 
 The card reads top to bottom:
 

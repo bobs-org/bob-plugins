@@ -61,6 +61,9 @@ An opener may name a machine after `sase` (` ```sase @apollo `); any other
 trailing text is an invalid SASE block, never an ordinary fence.
 Opening a recipe never launches an agent.
 
+You can also pick a recipe without typing it. The Task Card's
+[Agent stage](task-card.md#agent) (`a`) writes the block and launches it.
+
 ## Read a recipe
 
 Reading View and Live Preview show a compact card for each task recipe.

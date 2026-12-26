@@ -77,6 +77,11 @@ test("the common saved shapes keep everything the choices do not own", () => {
     ["Mulch the beds", { workflow: "plan" }, "Mulch the beds #plan"],
     ["Mulch the beds", { workflow: "fix" }, `Mulch the beds\n${FIX}`],
     ["```\n#plan\n```", { workflow: "plan" }, "```\n#plan\n```\n#plan"],
+    ["#planning #epic2 `#tale` foo#plan", { workflow: "plan" }, "#planning #epic2 `#tale` foo#plan #plan"],
+    ["+garden  %dispatch:remote\r\n#tale\t%m:@big  ", { workflow: "research" }, `+garden  %dispatch:remote\r\n${SWARM}\t%m:@big  `],
+    ["%e:local #research_swarm(gemini=true, plan=true):: Mulch", { workflow: "plan" }, "%e:local #plan:: Mulch"],
+    ["+garden #tale\n  Focus {{ bead_id }}  ", { workflow: "plan" }, "+garden #plan\n  Focus {{ bead_id }}  "],
+    ["#research_swarm(x=true):: Mulch", { workflow: "research" }, "#research_swarm(x=true):: Mulch"],
     ["##plan `#epic` {{ #tale }}", { workflow: "plan" }, "##plan `#epic` {{ #tale }} #plan"],
     ["Mulch #plan %q(2)", { workflow: "do" }, "Mulch %q(2)"],
     // Configured prose goes when it is there word for word.

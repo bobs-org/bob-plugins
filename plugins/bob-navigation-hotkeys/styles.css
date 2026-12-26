@@ -456,8 +456,7 @@
   }
 }
 
-.bob-task-card-tags-consequence.is-todo,
-.bob-task-card-delegate-todos {
+.bob-task-card-tags-consequence.is-todo {
   color: var(--text-warning, var(--color-orange));
   font-size: var(--font-ui-smaller);
   font-weight: 600;
@@ -3685,129 +3684,360 @@ button.bob-cnp-send-chip.is-hidden,
   font-family: var(--font-ui);
 }
 
-.bob-task-card-delegate-banner {
+/* The Agent stage. Its skeleton never changes, and each region that can be
+   empty keeps its height, so nothing moves when a check comes back. */
+.bob-task-card-agent {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 0 0 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-s);
-  background: var(--background-secondary);
+  gap: 10px;
+  min-width: 0;
 }
 
-.bob-task-card-delegate-banner.is-private {
-  border-color: color-mix(in srgb, var(--color-green) 42%, var(--background-modifier-border));
+.bob-task-card-agent > .bob-cnp-header {
+  padding: 0;
 }
 
-.bob-task-card-delegate-banner.is-public {
-  border-color: color-mix(in srgb, var(--color-orange) 48%, var(--background-modifier-border));
+.bob-task-card-agent > .bob-cnp-header .bob-task-card-back {
+  cursor: pointer;
 }
 
-.bob-task-card-delegate-banner.is-error,
-.bob-task-card-delegate-banner.is-refused,
-.bob-task-card-delegate-banner.is-unknown {
-  border-color: color-mix(in srgb, var(--text-error) 42%, var(--background-modifier-border));
+/* A thin left edge in the state's tone, beside the shape and the word. */
+.bob-task-card-agent-status,
+.bob-task-card-agent-check {
+  --bob-agent-tone: var(--text-faint);
+  padding: 4px 10px;
+  border-left: 3px solid var(--bob-agent-tone);
 }
 
-.bob-task-card-delegate-destination {
+.bob-task-card-agent-status.is-off,
+.bob-task-card-agent-issues:empty,
+.bob-task-card-agent-options:empty {
+  display: none;
+}
+
+.bob-task-card-agent-status.is-waiting {
+  --bob-agent-tone: var(--color-cyan);
+}
+
+.bob-task-card-agent-status.is-refused,
+.bob-task-card-agent-check.is-blocked,
+.bob-task-card-agent-check.is-failed {
+  --bob-agent-tone: var(--text-warning, var(--color-orange));
+}
+
+.bob-task-card-agent-check.is-ready {
+  --bob-agent-tone: var(--color-green);
+}
+
+.bob-task-card-agent-status-text {
   font-weight: 600;
-  color: var(--text-normal);
-  overflow-wrap: anywhere;
 }
 
-.bob-task-card-delegate-detail {
-  font-size: var(--font-ui-smaller);
+.bob-task-card-agent-status.is-refused .bob-task-card-agent-status-text {
+  color: var(--bob-agent-tone);
+}
+
+.bob-task-card-agent-status-detail {
+  min-height: 1.5em;
   color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.bob-task-card-agent-list {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-m);
+}
+
+.bob-task-card-agent-list:focus {
+  outline: none;
+}
+
+.bob-task-card-agent-row {
+  display: grid;
+  grid-template-columns: 1em auto minmax(7.5em, max-content) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 10px 6px 7px;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+
+.bob-task-card-agent-row.is-selected {
+  border-left-color: var(--interactive-accent);
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+}
+
+.bob-task-card-agent-pointer,
+.bob-task-card-agent-mark {
+  color: var(--text-accent);
+  font-weight: 700;
+}
+
+.bob-task-card-agent-mark {
+  min-width: 0.9em;
+}
+
+.bob-task-card-agent-name {
+  font-weight: 600;
+}
+
+.bob-task-card-agent-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
   overflow-wrap: anywhere;
 }
 
-.bob-task-card-delegate-recipe-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 4px;
-  font-size: var(--font-ui-small);
+.bob-task-card-agent-hint.is-reason {
+  color: var(--text-warning, var(--color-orange));
 }
 
-/* Machine pill: `@name` in the machine's configured hue. The default ghost
- * is dim and borderless; an unknown name warns with a dashed outline. */
-.bob-task-card-delegate-machine {
-  color: var(--bob-task-card-delegate-machine-color, var(--text-muted));
+.bob-task-card-agent .is-dimmed .bob-task-card-agent-name,
+.bob-task-card-agent .is-dimmed .bob-task-card-agent-option-name,
+.bob-task-card-agent .is-dimmed .bob-cnp-hint-label,
+.bob-task-card-agent .is-dimmed .bob-cnp-kbd {
+  color: var(--text-faint);
+}
+
+.bob-task-card-agent-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bob-task-card-agent-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+/* Obsidian styles every button. These are quiet key chips. */
+.bob-task-card-agent button.bob-task-card-agent-option,
+.bob-task-card-agent button.bob-task-card-agent-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: auto;
+  min-height: 30px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-m);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-normal);
+  font-size: inherit;
+  font-weight: inherit;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.bob-task-card-agent button.bob-task-card-agent-option {
+  border-color: var(--background-modifier-border);
+}
+
+.bob-task-card-agent button.bob-task-card-agent-option.is-on {
+  border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border));
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+}
+
+.bob-task-card-agent button.bob-task-card-agent-option:hover,
+.bob-task-card-agent button.bob-task-card-agent-action:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.bob-task-card-agent button:focus-visible {
+  outline: 2px solid var(--text-accent);
+  outline-offset: 1px;
+}
+
+.bob-task-card-agent-value {
+  color: var(--text-muted);
+}
+
+/* Machine pill: `@name` in the machine's configured hue. The default has no
+   outline; an unknown name warns with a dashed outline. */
+.bob-task-card-agent-machine {
+  color: var(--bob-task-card-agent-machine-color, var(--text-muted));
   border: 1px solid currentColor;
   border-radius: 999px;
   padding-inline: 0.55em;
+  font-family: var(--font-interface);
   font-weight: 500;
   white-space: nowrap;
 }
-.bob-task-card-delegate-machine.is-default {
-  border-color: transparent;
-  opacity: 0.7;
+
+.bob-task-card-agent-machine.is-default {
+  border: 0;
+  padding-inline: 0;
 }
-.bob-task-card-delegate-machine.is-unknown {
+
+.bob-task-card-agent-machine.is-unknown {
   border-style: dashed;
   color: var(--text-warning, var(--color-orange));
 }
 
-.bob-task-card-delegate-recipe {
-  margin: 2px 0 4px;
-  padding: 4px 8px;
-  font: 0.9em/1.4 var(--font-monospace);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 16vh;
+.bob-task-card-agent-writes {
+  padding: 6px 10px 8px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background-color: var(--background-secondary);
+}
+
+.bob-task-card-agent-writes-label {
+  margin-bottom: 2px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+/* Room for three lines. A longer recipe scrolls inside. */
+.bob-task-card-agent-writes-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px 14px;
+  height: 5.1em;
   overflow: auto;
-  background: var(--background-primary);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  line-height: 1.6;
   user-select: text;
 }
 
-.bob-task-card-delegate-option {
+.bob-task-card-agent-tags {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-start;
 }
 
-.bob-task-card-delegate-option.is-disabled {
-  opacity: 0.65;
+.bob-task-card-agent-tag {
+  color: var(--tag-color, var(--text-accent));
 }
 
-.bob-task-card-delegate-option.is-flash {
-  outline: 2px solid var(--text-accent);
-  outline-offset: -2px;
-}
-
-.bob-task-card-delegate-label {
-  font-weight: 600;
-}
-
-.bob-task-card-delegate-tag {
-  font-family: var(--font-monospace);
-}
-
-.bob-task-card-delegate-size,
-.bob-task-card-delegate-current {
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-}
-
-.bob-task-card-delegate-meta {
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
+.bob-task-card-agent-recipe {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.bob-task-card-delegate-meta.is-refusal {
+/* bob-sase paints a block for each line. These pieces share lines. */
+.bob-task-card-agent-part .bob-sase-row {
+  display: inline;
+  min-height: 0;
+}
+
+.bob-task-card-agent-part .bob-sase-row + .bob-sase-row::before {
+  content: "\A";
+  white-space: pre;
+}
+
+.bob-task-card-agent-writes ins {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--color-green);
+  text-underline-offset: 3px;
+}
+
+.bob-task-card-agent-writes del {
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+  opacity: 0.65;
+}
+
+.bob-task-card-agent-empty {
+  color: var(--text-faint);
+  font-family: var(--font-interface);
+}
+
+.bob-task-card-agent-check-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-height: 1.5em;
+}
+
+.bob-task-card-agent-destination {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bob-task-card-agent-state {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.bob-task-card-agent-message {
+  min-height: 1.5em;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.bob-task-card-agent-message.is-warning {
   color: var(--text-warning, var(--color-orange));
 }
 
+.bob-task-card-agent-message.is-queued {
+  color: var(--text-accent);
+  font-weight: 600;
+}
+
+.bob-task-card-agent-issues {
+  color: var(--text-warning, var(--color-orange));
+  font-size: var(--font-ui-smaller);
+}
+
+.bob-task-card-agent > .bob-task-card-agent-footer {
+  gap: 2px 4px;
+  padding: 6px 0 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bob-task-card-agent-check.is-fresh {
+    animation: bob-task-card-agent-fade 160ms ease-out;
+  }
+}
+
+@keyframes bob-task-card-agent-fade {
+  from { opacity: 0.35; }
+}
+
+@media (max-width: 480px) {
+  .bob-task-card-agent-row {
+    grid-template-columns: 1em auto minmax(0, 1fr);
+  }
+
+  .bob-task-card-agent-row > .bob-task-card-agent-hint {
+    grid-column: 3;
+  }
+
+  /* The card is short here. The selected row keeps its hint, and a row that
+     can't be used keeps its reason. */
+  .bob-task-card-agent-row:not(.is-selected) > .bob-task-card-agent-hint:not(.is-reason) {
+    display: none;
+  }
+
+  /* The pill with no outline already reads as the default. */
+  .bob-task-card-agent-value.is-default {
+    display: none;
+  }
+}
+
 @media (forced-colors: active) {
-  .bob-task-card-delegate-banner {
-    border: 1px solid CanvasText;
-    background: Canvas;
-    color: CanvasText;
+  /* A transparent border is drawn in forced colors. */
+  .bob-task-card-agent-row:not(.is-selected) {
+    border-left-color: Canvas;
+  }
+
+  .bob-task-card-agent-row.is-selected,
+  .bob-task-card-agent button.bob-task-card-agent-option.is-on {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .bob-task-card-agent-writes {
+    border-color: CanvasText;
   }
 }
 

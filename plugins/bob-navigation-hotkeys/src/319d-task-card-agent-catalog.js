@@ -181,7 +181,7 @@ function taskCardAgentRecipeCatalog(options = {}) {
     const opts = options && typeof options === "object" ? options : {};
     const snapshot = sharedConfigSnapshot(opts);
     const parsed = snapshot && snapshot.status === "ok" ? snapshot.parsed : null;
-    card = parsed && typeof parsed === "object" ? parsed[TASK_CARD_DELEGATE_CONFIG_SECTION] : null;
+    card = parsed && typeof parsed === "object" ? parsed[TASK_CARD_AGENT_CONFIG_SECTION] : null;
   } catch (_error) {
     card = null;
   }

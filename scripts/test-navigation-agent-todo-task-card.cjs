@@ -1,8 +1,9 @@
-// The Task Card's two ways to arm a task, Tags and Delegate, over the real
+// The Task Card's two ways to arm a task, Tags and Agent, over the real
 // Ledger Tools detector (bob-cli-13p.6): when the TODO card opens, what it
 // replaces, and what a note that changed underneath it does.
 "use strict";
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const Module = require("node:module");
 const test = require("node:test");
 const { ModalStub, defer, flushDeferred, pressKey } = require("./modal-harness.cjs");
@@ -105,7 +106,7 @@ function openCard({ text, files = {}, linked = null, ledgerApi, preview = null, 
     getVaultBasePath: () => "/vault",
     getOpenMarkdownEditorForPath: (path) => (path === HERE ? editor : null),
     continueReviewWalkAfter: async (_origin, outcome) => { log.push(["walk", outcome]); return { ok: true }; },
-    taskCardDelegateTestOptions: {
+    taskCardAgentTestOptions: {
       configPath: "/tmp/agent-todo-card.yml",
       fsModule: { statSync: () => ({ mtimeMs: 1, size: 10 }), readFileSync: () => "agent_card:\n  delegate: true\n" },
     },
@@ -124,15 +125,15 @@ function openCard({ text, files = {}, linked = null, ledgerApi, preview = null, 
     ] }),
     { filePath: HERE, propertyContext: { isObsidianTask: true }, baseDate: new Date(2026, 11, 22), taskSession, linkSession });
   picker.taskCardTagsReport = TAGS;
-  picker.taskCardDelegatePreviewRunner = async (target) => {
+  picker.taskCardAgentPreviewRunner = async (target) => {
     const allowed = { allowed: true, visibility: "private", refusal: null };
-    return helpers.runTaskCardDelegatePreview(target, {
-      vaultBasePath: "/vault", saseBin: "fixture-sase",
-      execFile: (_bin, _args, _options, done) => done(null, JSON.stringify({
-        schema_version: 1, ok: true, route: { project: "dev" }, visibility: "private",
-        modes: { direct: allowed, plan: allowed, research: allowed },
-        sase_block: { present: Boolean(preview), mode: preview || "direct" },
-      }), ""),
+    const { payload } = helpers.taskCardAgentSavedRecipe(editor.text, target);
+    const digest = payload ? `sha256:${crypto.createHash("sha256").update(payload).digest("hex")}` : null;
+    return helpers.parseTaskCardAgentPreview({
+      schema_version: 1, ok: true, route: { project: "dev" }, visibility: "private",
+      modes: { direct: allowed, plan: allowed, research: allowed },
+      sase_block: { present: Boolean(payload), digest, mode: preview || "direct" },
+      machine: { name: null, source: "default", known: true, owner: null, owned: true },
     });
   };
   if (review) picker.reviewOrigin = { tier: "ready" };
@@ -316,86 +317,98 @@ test("without Ledger Tools the card warns about possible TODOs", async () => {
 });
 
 const block = (body) => `\n\t\`\`\`sase\n\t${body}\n\t\`\`\``;
-const banner = (picker) => texts(picker.taskCardDelegateBannerEl).join("\n");
-async function delegateStage(options) {
+const stageText = (picker) => texts(picker.contentEl).join("\n");
+async function agentStage(options) {
   const opened = openCard(options);
-  await opened.key("d");
+  await opened.key("a");
   return opened;
 }
 
-test("only the key that opened the Delegate card counts as still held", async () => {
-  for (const [opener, inert, keeps] of [["1", "1", "Enter"], ["Enter", "Enter", "1"]]) {
-    const { picker, editor, key, card } = await delegateStage({ text: TASK + TODO });
-    await key(opener);
-    await key(inert);
-    assert.ok(card(), `${inert} is still down`);
-    await key(keeps);
-    assert.equal(card(), null, `${keeps} keeps the task untagged at once`);
-    assert.equal(editor.text, TASK + TODO);
-    assert.equal(picker.pickerOpen, true);
-  }
+test("the Enter that opened the TODO card counts as still held", async () => {
+  const { picker, editor, key, card } = await agentStage({ text: TASK + TODO });
+  await key("Enter");
+  await key("Enter");
+  assert.ok(card(), "Enter is still down");
+  await key("1");
+  assert.equal(card(), null, "any other key keeps the task untagged at once");
+  assert.equal(editor.text, TASK + TODO);
+  assert.equal(picker.pickerOpen, true);
 });
 
-test("Delegate shows the count and asks before it arms", async () => {
-  const { picker, editor, log, key, card } = await delegateStage({ text: TASK + TODO, review: true });
-  assert.match(banner(picker), /⚠ 1 TODO in this task/);
+test("Agent shows the count and asks before it arms", async () => {
+  const { picker, editor, log, key, card } = await agentStage({ text: TASK + TODO, review: true });
+  assert.match(stageText(picker), /⚠ 1 TODO in this task/);
   await key("1");
+  assert.equal(card(), null, "a digit only selects");
+  await key("Enter");
   assert.ok(card());
   await key("Escape");
   assert.equal(editor.text, TASK + TODO);
   assert.deepEqual(log, []);
-  assert.ok(picker.taskCardDelegateStageState, "back on the Delegate stage");
-  await key("1");
+  assert.equal(picker.stage, "task-card-agent", "back on the Agent stage");
+  assert.equal(picker.taskCardAgent.els.listEl.focused, true, "its keys work again");
+  await key("Enter");
   await key("y");
   assert.equal(editor.text, ARMED + TODO);
   assert.equal(editor.undo.length, 1);
-  assert.deepEqual(log, [["route", "delegate task"], ["review", "tags"]]);
+  assert.deepEqual(log, [["route", "launch agent"], ["review", "tags"]]);
 });
 
-test("Delegate counts the recipe it is about to write", async () => {
-  // The preset keeps the prose, so its TODO goes live with the tag.
-  const kept = await delegateStage({ text: TASK + block("TODO: say which parser") });
+test("Agent counts the recipe it is about to write", async () => {
+  // Switching the workflow keeps the prose, so its TODO goes live with the tag.
+  const kept = await agentStage({ text: TASK + block("TODO: say which parser") });
   await kept.key("2");
-  assert.deepEqual(shown(kept.card().contentEl, "bob-agent-todo-row"), ["TODO: say which parser"]);
+  assert.match(stageText(kept.picker), /⚠ 1 TODO in this task/);
+  await kept.key("Enter");
+  assert.deepEqual(shown(kept.card().contentEl, "bob-agent-todo-row"), ["TODO: say which parser #plan"]);
   await kept.key("y");
-  assert.equal(kept.editor.text, ARMED + block("#plan TODO: say which parser"));
+  assert.equal(kept.editor.text, ARMED + block("TODO: say which parser #plan"));
   // A TODO inside the arguments a swap drops is not in the final recipe.
-  const dropped = await delegateStage({
-    text: TASK + block("#research_swarm(TODO: how many) go"), preview: "research",
-  });
+  const dropped = await agentStage({ text: TASK + block("#research_swarm(TODO: how many) go"), preview: "research" });
+  assert.match(stageText(dropped.picker), /⚠ 1 TODO in this task/);
   await dropped.key("2");
+  assert.doesNotMatch(stageText(dropped.picker), /TODO in this task/);
+  await dropped.key("Enter");
   assert.equal(dropped.card(), null);
-  assert.ok(dropped.picker.taskCardDelegatePending, "only the recipe review remains");
+  assert.equal(dropped.editor.text, ARMED + block("#plan go"));
 });
 
-test("the TODO card includes a recipe change that needs review", async () => {
-  const before = "#research_swarm(image=true):: compare";
-  const text = TASK + TODO + block(before);
-  const { picker, editor, key, card } = await delegateStage({ text, preview: "research" });
-  await key("2");
-  assert.deepEqual(shown(card().contentEl, "bob-agent-todo-recipe-text"), [before, "#plan:: compare"]);
-  assert.equal(picker.taskCardDelegatePending, null);
+test("one answer covers a launch that is queued, cancelled and pressed again", async () => {
+  const { picker, editor, key, card } = await agentStage({ text: TASK + TODO });
+  const run = picker.taskCardAgentPreviewRunner;
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  picker.taskCardAgentPreviewRunner = (target) => held.then(() => run(target));
+  await key("r");
+  await key("Enter");
   await key("y");
-  assert.equal(editor.text, ARMED + TODO + block("#plan:: compare"), "one approval, one write");
+  assert.match(stageText(picker), /Launches when the check passes/);
+  await key("Escape");
+  await key("Enter");
+  assert.equal(card(), null, "the same TODOs are not asked about twice");
+  assert.match(stageText(picker), /Launches when the check passes/);
+  assert.equal(editor.text, TASK + TODO);
+  release();
+  await settle();
+  assert.equal(editor.text, ARMED + TODO);
   assert.equal(editor.undo.length, 1);
 });
 
-test("an armed task keeps the plain recipe review", async () => {
-  const text = ARMED + TODO + block("#research_swarm(image=true):: compare");
-  const { picker, editor, key, card } = await delegateStage({ text, preview: "research" });
-  assert.match(banner(picker), /⚠ 1 TODO in this task/);
+test("an armed task's Update is not a new arm, so nothing is asked", async () => {
+  const text = ARMED + TODO + block("#research_swarm(image=true) compare");
+  const { picker, editor, key, card } = await agentStage({ text, preview: "research" });
+  assert.match(stageText(picker), /⚠ 1 TODO in this task/);
   await key("2");
-  assert.equal(card(), null);
-  assert.ok(picker.taskCardDelegatePending);
   await key("Enter");
-  assert.equal(editor.text, ARMED + TODO + block("#plan:: compare"));
+  assert.equal(card(), null);
+  assert.equal(editor.text, ARMED + TODO + block("#plan compare"));
 });
 
-test("any edit while Delegate's card is open stops the write", async () => {
-  const { editor, key } = await delegateStage({ text: TASK + TODO });
-  await key("1");
+test("any edit while Agent's TODO card is open stops the write", async () => {
+  const { picker, editor, key } = await agentStage({ text: TASK + TODO });
+  await key("Enter");
   editor.text += " or two";
   await key("y");
   assert.equal(editor.text, `${TASK + TODO} or two`);
-  assert.match(notices.at(-1), /Note changed/);
+  assert.match(stageText(picker), /This note changed\. Check and press Enter again\./);
 });

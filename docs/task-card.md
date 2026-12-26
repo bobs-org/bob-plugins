@@ -69,7 +69,7 @@ consequence copy.
 | `f` | Open Review every (Refresh). |
 | `t` | Open Type; `Enter` on the Type row opens the same stage. Live typing expands claimed accelerators (`c` → CHORE, `l` → CLEAN) and unique configured-type prefixes, rewriting the filter to the canonical name with a one-key Backspace peel. `#l` is the same as `l`. Underlined pill letters mark shortcuts. Use default stays first on an empty filter (`Use default · BUILD from dev`, `Use default · CHORE default type`), then Today, Recent, and a validated New type when the vault has no configured `types:` vocabulary. Configured vaults never offer an unconfigured New type. Any configured type is choosable, including PLAN and other exempt types. Type rows use Bob's reported hue in a tinted pill with a swatch; uncolored types (exempt or unconfigured), such as PLAN, are grey. The inherited type's row is marked Default. Paste and mid-caret edits rank literally without expanding. A consequence line under the selected row states the live-link outcome before Enter (`link moves FIX → BUILD`, `running FIX becomes BUILD`, `FIX placeholder becomes BUILD`, `new BUILD Pomodoro below FIX`, `no live link · ledger unchanged`, `already under BUILD`, or, for a counted/Task Link batch, `2 live links relocate` / `all live links already match`). Enter, Ctrl+Enter, and Cmd+Enter commit; typing never writes. `q` types in the Type filter; Escape and `Ctrl+[` close without writing. |
 | `g` | Open Tags; `Enter` on the Tags row opens the same stage. The stage toggles the `%o:` catalog on the card's tasks with one `Enter` commit. See Tags. |
-| `d` | Open [Delegate](#delegate) to edit a task's `sase` block or arm `#agent` with **Do** (`1`), **Plan** (`2`), or **Research** (`3`). Requires `agent_card.delegate: true`. |
+| `a` | Open [Agent](#agent) to pick a recipe and launch an agent on the task, or to change or take back a request. Requires `agent_card.delegate: true`. |
 | `z` | Open the Snooze Card for the card's task, or for every target of a counted or Task Link batch. Ineligible targets are skipped. Schedule stays the default selected row. |
 | `r` | Open Repeat for one open task: presets (daily, weekdays, weekly on today's weekday, monthly on today's date, yearly) plus free shorthand or full Tasks English with a live next-three preview. A `when done` row flips the toggle for preset rows; `Enter` writes `[repeat:: …]` (and `[scheduled::]` as the first run on an undated task). `Ctrl+D` stops repeating: the rule goes, the task stays a one-off, and a Schedule Log entry records it. An overdue fixed-cadence row offers Skip missed runs, which shifts the dates with `firstOnOrAfter(today)` and logs the skipped dates without cancelled rows. `q` types in the rule field; Escape and `Ctrl+[` keep the rule. Counted and Task Link batches stay disabled. |
 | `x` | Open the cancel-reason stage; the key alone never cancels. On a single open recurring task, `x` opens **Skip or stop**: Skip this occurrence is the default (Enter) and Stop repeating is an explicit choice; both take an optional reason and go through `commitClose`. `q` types in the reason field; Escape and `Ctrl+[` keep repeating. A counted or Task Link batch that includes a recurring row stays disabled and names `Space x`. The written Cancel Log entry uses the local write stamp (`YYYY-MM-DD HH:MM`); `[cancelled::]` stays a date. When an agent still works on the task, a line under the title says [which one stops](agent-stops.md): `Also stops 🤖 sase-249 · running 12m`. On a lone `^prj`, the stage is **Cancel project**: it shows bob's cascade preview and how many agents stop with it, needs a second ↵ when the cascade crosses sub-project notes or takes more than 15 open tasks, applies through `bob projects cancel`, and the notice offers guarded Undo. Other nav `^prj` cancels keep their JS write then settle; without bob, today's JS path runs and open tasks follow on the next projects sync. |
@@ -305,60 +305,152 @@ suffix. That keeps the compact freshness mark with its keep dots and the
 `created_at` minute beside `created`, instead of splitting them into repair
 pills.
 
-## Delegate
+<a id="delegate"></a>
 
-Delegate is gated behind `agent_card.delegate: true` in
-`~/.config/bob/config.yml` (default `false`). When off, the Task Card omits the
-Delegate row and `d` stays unbound. When on, Delegate is enabled for a single
-open task without a bound agent link (`[[agents/…]]`) and disabled with its
-reason on closed tasks, counted or Task Link batches, non-task lines, and
-tasks that already carry an agent link.
+## Agent
 
-Press `e` with an empty filter or click **Edit sase block** to put the
-caret at the start of the recipe. If the task has no recipe, Delegate inserts
-an empty, indented `sase` fence after the Cancel Log and managed links, before
-requirements. Editing works while the preview loads and offline. It leaves
-the task's tags alone.
+`a` opens the Agent stage. It picks a recipe for an agent, shows exactly what will be
+written, and launches it by adding `#agent`. It replaced Delegate and its `d` key.
 
-If the task has [TODOs](https://bobs-org.github.io/task-todos/), the banner says
-so, for example `⚠ 2 TODOs in this task`. Arming it then opens the
-[TODO card](#todo-card).
+The stage is off until you set `agent_card.delegate: true` in
+`~/.config/bob/config.yml`. While it is off, the Task Card has no Agent row and `a`
+does nothing.
 
-Delegate shows the first three lines of the recipe. Desktop `sase bob preview
---note <path> --line <line1> -f json` (or `--task <path>#^<id>` for a block ID)
-supplies the derived mode, destination and visibility. While the banner says
-`Checking destination…`, arming is disabled. Check for `Private stores` or
-`Public bead store` before choosing a preset. Refused presets show the
-reason. Errors, missing desktop `sase` and unknown visibility prevent arming.
-A preset swap keeps the fence's machine: the banner names it as `@apollo`
-in its configured hue, or ghosts `@athena` when an armed task names none.
+The row works on one open task that has no agent yet. On a closed task, a task with
+an agent link, or several tasks at once, it is dimmed and says why. Its detail tells
+you what the task already has:
 
-| Key | Preset | What happens to the recipe |
+| Detail | Meaning |
+| --- | --- |
+| `Launch an agent` | No recipe yet |
+| `Recipe ready · #beau #plan` | A recipe is saved, but `#agent` is not on the task |
+| `◌ Waiting · @apollo` | `#agent` is on the task, and no agent has picked it up |
+| `⚠ Refused · …` | Dispatch refused the task, with its reason |
+
+### Compose and launch
+
+```text
+Agent                                                       Back
+Fix login redirect
+
+   1  Do                Work on the task as written
+ ❯ 2  Plan              Plan first, then build
+   3  Research          Research swarm, then a plan
+
+   b  Beautiful  ✓      g  Grill
+   m  Model  default    @  Machine  default @athena
+
+   Writes
+   #agent    #beau #plan
+
+   🔒 dev · private · large · estimate                    ✓ Ready
+
+   ⏎ Launch     e Edit in note     Esc Back
+```
+
+| Key | What it does |
+| --- | --- |
+| A row's digit, `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | Select a workflow. Selecting never launches |
+| An extra's own letter | Add or remove that extra |
+| `m` | Cycle through the default model and the configured ones |
+| `@` | Cycle through the default machine and each configured one |
+| `Enter` | **Launch**, or **Update** when `#agent` is already on the task |
+| `e` | **Edit in note**: save this recipe without launching, with the caret in it |
+| `x` | **Take back** the request, when `#agent` is on the task |
+| `r` | Check again, when a check failed or refused |
+| `Esc`, `q`, `Ctrl+[`, **Back** | Return to the card without writing |
+
+**Writes** is the exact tag and recipe. Against a saved recipe, removed text is struck
+through and added text is underlined. The tag and the recipe are written together, and
+one undo takes both back.
+
+The stage always starts from the task, never from your last choices. A new task starts
+on the default workflow. A saved recipe that is more than your configured parts gets a
+first row, `0` **As written**, which keeps it word for word. Changing the workflow
+replaces its macro and arguments. Your prose, `+project`, and other macros stay.
+
+Some recipes can't be changed safely, for example one with two workflows. Their other
+rows are dimmed with the reason. You can still launch them **As written** or press `e`.
+
+The retired tags `#agent_plan` and `#agent_research` are never offered. If the task
+line still has one, the stage asks you to press `e`, which removes it. Then launch.
+
+If the task has [TODOs](https://bobs-org.github.io/task-todos/), the stage says so, for
+example `⚠ 2 TODOs in this task`. Launching then opens the [TODO card](#todo-card).
+
+### What the check says {#agent-check}
+
+The stage opens at once and checks the task behind it. It saves the note, then runs
+`sase bob preview` once. That reads your saved recipe, never your unsaved choices.
+Those get a separate macro check through Bob SASE.
+
+You don't have to wait. Press `Enter` during the check and the stage says
+`Launches when the check passes · Esc cancels`. Changing a choice, editing, or going
+back cancels that launch too.
+
+| Shown | Meaning |
+| --- | --- |
+| `◌ Checking…` | The check is still running |
+| `✓ Ready` | `Enter` launches |
+| `✓ Checked` | The request is already on the task, and nothing has changed |
+| `◇ Macros unchecked` | Bob SASE could not check the macros. You can launch, and dispatch still checks them |
+| `⚠ Blocked` | It can't launch. The line below gives the reason and the fix |
+| `✕ Not checked` | The check failed. `r` tries again, and `e` and `x` still work |
+
+The line also names the project, whether its plans and beads are private (`🔒`) or
+public (`🌐`), and the size. `estimate` means the choices are not saved yet, so the
+size and destination come from the workflow's configured `mode`. Dispatch has the last
+word on every launch.
+
+If the note changes while the stage is open, nothing is written. The stage shows the
+task as it is now and says `This note changed. Check and press Enter again.`
+
+Launching needs the desktop app. On mobile, add `#agent` with [Tags](#tags) instead.
+
+### Waiting for an agent
+
+When `#agent` is on the task and no agent has picked it up, the stage adds a line on
+top, such as `◌ Waiting for @apollo`. **Update** stays dimmed until you change a choice.
+
+- **Take back** (`x`) removes `#agent` and keeps the recipe.
+- **Take back and edit** (`e`) does the same and puts the caret in the recipe, so
+  dispatch can't pick it up while you type.
+
+An agent that already picked up the task keeps running, even if its 🤖 link hasn't
+appeared yet. When dispatch refused the task, its reason and fix replace the waiting
+line.
+
+### Configure recipes {#agent-recipes}
+
+Set the choices in `~/.config/bob/config.yml`:
+
+```yaml
+agent_card:
+  delegate: true
+  recipes:
+    - { id: do, name: Do, hint: Work on the task as written, mode: direct }
+    - { id: plan, name: Plan, hint: "Plan first, then build", text: "#plan", mode: plan, default: true }
+    - { id: research, name: Research, text: "#research_swarm(plan=true)", mode: research, requires_plan: true }
+  extras:
+    - { key: b, name: Beautiful, text: "#beau" }
+  models: [opus]
+```
+
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `1` | **Do** | Keep the recipe as written, even when it requests planning or research. |
-| `2` | **Plan** | Add `#plan` or switch the existing mode marker to `#plan`. |
-| `3` | **Research** | Add `#research_swarm` or switch the existing mode marker to `#research_swarm`. |
+| `agent_card.recipes` | Do, Plan (`#plan`) and Research (`#research_swarm`) | The workflows, in digit order. At most 9 |
+| `agent_card.extras` | None | Macros that toggle on their own letter: any letter except `a e m n q r x`. At most 6 |
+| `agent_card.models` | None | Models that `m` cycles through, written as `%m:opus` |
 
-All three arm `#agent` and remove legacy `#agent_plan` and `#agent_research`
-from the task line. The tag and recipe change together in one undo. To disarm
-without losing the recipe, open Tags with `g`, toggle `#agent` with `g` and
-press `Enter`. The catalog shortcut also works. If another shortcut starts
-with `g`, use the shortcut shown for `#agent` or click its row.
-
-Plan and Research keep the leading project, directives and prose. They can
-switch `#plan`, `#tale`, `#epic`, `#if_so_plan` or `#research_swarm`. Choosing
-the same marker keeps its arguments. When switching a marker with arguments
-or framing text, review **Before** and **After**. `Enter` confirms the change,
-including removal of the old marker's arguments. `Esc` returns to the presets
-without writing. Use **Edit sase block** for ambiguous recipes.
-
-Use `↑`/`↓` or `Ctrl+N`/`Ctrl+P` and `Enter` to choose a preset. `Esc`, `q`,
-`Ctrl+[`, `Backspace` on an empty filter, or **Back** returns to the card
-without writing.
+Each recipe has an `id`, a `name`, and a `mode`: `direct`, `plan` or `research`. `mode`
+tells the check which rules apply, and `requires_plan: true` adds the plan rules for a
+swarm that also plans. The first macro in `text` identifies the recipe, so each needs
+its own. `hint` and `default` are optional. A row that can't be used is skipped and
+named at the bottom of the stage.
 
 ## Arming a task that has TODOs {#todo-card}
 
-Tags and Delegate ask before they add `#agent` to an open task that still has
+Tags and Agent ask before they add `#agent` to an open task that still has
 a TODO. The card names each task, how many TODOs it has, and what they say:
 
 ```text
@@ -386,15 +478,16 @@ that repeat or that you still hold from opening the card don't count.
 - **Tags** says it will ask before you press `Enter`: the footer reads `⚠ 2 TODOs
   in this task · Bob asks before arming`. A batch gets one card for all its tasks,
   and your `y` replaces the second `Enter`.
-- **Delegate** checks the task as the preset would leave it, recipe included. When
-  the preset also needs the **Before** and **After** review, the card shows both, so
-  you answer once.
+- **Agent** checks the task as the launch would leave it, recipe included. **Writes**
+  already shows the recipe, so the card lists only the TODOs. If a launch then waits
+  for its check, Bob doesn't ask again.
 - A task that is already armed never asks. Neither does removing the tag.
 
 Bob checks again at the moment it writes. If a TODO or anything else you were
 asked about changed while the card was open, Bob skips that note and tells you to
 reopen the card. Other notes in the batch are still written, and the notice names
-what was skipped.
+what was skipped. The Agent stage stays open instead and shows the task as it is
+now.
 
 Without Bob Ledger Tools, Bob can't count TODOs. It then looks for the word
 `TODO` in capitals and says `possible TODOs`, without a number.

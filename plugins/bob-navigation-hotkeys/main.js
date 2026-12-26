@@ -84030,16 +84030,11 @@ function planTaskCard(context = {}) {
           : "Repeat needs a task"
     : session.error || "Task context is unavailable";
   const repeatAvailable = repeatUnavailableReason === null;
-  const delegateEnabled =
-    typeof context.delegateEnabled === "boolean"
-      ? context.delegateEnabled
-      : typeof taskCardDelegateEnabled === "function"
-        ? taskCardDelegateEnabled(context.delegateConfigOptions)
-        : false;
-  const delegateInfo =
-    delegateEnabled && typeof taskCardDelegateAvailability === "function"
-      ? taskCardDelegateAvailability(session)
-      : null;
+  const agentEnabled =
+    typeof context.agentEnabled === "boolean"
+      ? context.agentEnabled
+      : taskCardAgentEnabled(context.agentConfigOptions);
+  const agentInfo = agentEnabled ? taskCardAgentAvailability(session) : null;
   const baseRows = [
     row({
       id: "schedule",
@@ -84229,18 +84224,22 @@ function planTaskCard(context = {}) {
       targetCount: session.targetCount,
     }),
   ];
-  if (delegateEnabled && delegateInfo) {
+  if (agentInfo) {
     baseRows.push(
       row({
-        id: "delegate",
+        id: "agent",
         kind: "action",
-        action: "delegate",
-        label: "Delegate",
-        enabled: Boolean(delegateInfo.available),
-        unavailableReason: delegateInfo.available
-          ? null
-          : delegateInfo.unavailableReason || "Delegate is unavailable",
-        detail: delegateInfo.detail || "",
+        action: "agent",
+        label: "Agent",
+        enabled: agentInfo.available,
+        unavailableReason: agentInfo.unavailableReason,
+        detail: agentInfo.available
+          ? taskCardAgentRowDetail(
+              session.content,
+              agentInfo.target,
+              taskSaseMachinesRead(context.saseMachineOptions),
+            )
+          : "",
         targetCount: session.targetCount,
         deletable: false,
       }),
@@ -84337,7 +84336,7 @@ function planTaskCard(context = {}) {
       cancel: cancelAvailable,
       lane: laneAvailable,
       tags: tagsProjection.available,
-      ...(delegateEnabled ? { delegate: Boolean(delegateInfo && delegateInfo.available) } : {}),
+      ...(agentInfo ? { agent: agentInfo.available } : {}),
     }),
   });
 }
@@ -85400,14 +85399,14 @@ function resolveTaskCardKey(model, event) {
   const rows = Array.isArray(model.rows) ? model.rows : [];
   const selected = rows.find((row) => row.id === model.selectedRowId) || null;
   const rowById = (id) => rows.find((row) => row.id === id) || null;
-  const delegateRow = rowById("delegate");
+  const agentRow = rowById("agent");
   const unavailable = (action, reason) =>
     Object.freeze({ type: "unavailable", action, reason });
   const movement = (direction) =>
     Object.freeze({ type: "move-selection", direction, fromRowId: model.selectedRowId });
   const actionKey =
     (!modified && /^[0-9bflxtzgr]$/i.test(key)) ||
-    (!modified && Boolean(delegateRow) && lower === "d") ||
+    (!modified && Boolean(agentRow) && lower === "a") ||
     (shift && !ctrl && !meta && !alt && (event.code === "KeyB" || event.code === "KeyL" || key === "B" || key === "L")) ||
     (ctrl && !meta && !shift && !alt && ["Enter", "r", "d"].includes(key)) ||
     (meta && !ctrl && !shift && !alt && key === "Enter") ||
@@ -85580,8 +85579,8 @@ function resolveTaskCardKey(model, event) {
   if (!modified && lower === "g") {
     return taskCardIntentForRow(rowById("tags"));
   }
-  if (!modified && lower === "d" && delegateRow) {
-    return taskCardIntentForRow(delegateRow);
+  if (!modified && lower === "a" && agentRow) {
+    return taskCardIntentForRow(agentRow);
   }
   if (!modified && lower === "x") {
     return taskCardIntentForRow(rowById("cancel"));
@@ -85616,7 +85615,7 @@ const TASK_CARD_ROW_ORDER = Object.freeze([
   "lane",
   "theme",
   "tags",
-  "delegate",
+  "agent",
   "cancel",
 ]);
 
@@ -85626,7 +85625,7 @@ const TASK_CARD_ROW_SHORTCUTS = Object.freeze({
   repeat: "r",
   theme: "t",
   tags: "g",
-  delegate: "d",
+  agent: "a",
   "depends-on": "b",
   blocks: "⇧B",
   "links-to": "l",
@@ -88241,56 +88240,27 @@ function taskCardTagsStageItem(row) {
   });
 }
 
-// ---- src/319-task-card-delegate-model.js ----
-// Pure model, config gate, eligibility, preview CLI runner, and tag commit
-// planner for Task Card Delegate (bob-navigation-hotkeys). Kept separate from
-// Obsidian modal/DOM state so every rule runs under plain Node unit tests.
+// ---- src/319-task-card-agent-model.js ----
+// The Task Card's Agent row: the config gate, which task it may act on, the
+// `#agent` tag edits, and the `sase bob preview` subprocess. Kept apart from
+// the modal and its DOM so every rule runs under plain Node unit tests.
 
-const TASK_CARD_DELEGATE_CONFIG_SECTION = "agent_card";
-const TASK_CARD_DELEGATE_CONFIG_KEY = "delegate";
-const TASK_CARD_DELEGATE_PREVIEW_TIMEOUT_MS = 15000;
-const TASK_CARD_DELEGATE_PREVIEW_MAX_BUFFER = 1024 * 1024;
-const TASK_CARD_DELEGATE_SASE_CANDIDATES = Object.freeze([
+const TASK_CARD_AGENT_CONFIG_SECTION = "agent_card";
+const TASK_CARD_AGENT_CONFIG_KEY = "delegate";
+const TASK_CARD_AGENT_PREVIEW_TIMEOUT_MS = 15000;
+const TASK_CARD_AGENT_PREVIEW_MAX_BUFFER = 1024 * 1024;
+const TASK_CARD_AGENT_SASE_CANDIDATES = Object.freeze([
   ".local/bin/sase",
   ".cargo/bin/sase",
   "/opt/homebrew/bin/sase",
   "/usr/local/bin/sase",
 ]);
 
-const TASK_CARD_DELEGATE_MODE_SPECS = Object.freeze([
-  Object.freeze({
-    mode: "direct",
-    shortcut: "1",
-    label: "Do",
-    tagName: "agent",
-    tag: "#agent",
-    macro: "",
-    description: "Arm the task and keep its recipe",
-  }),
-  Object.freeze({
-    mode: "plan",
-    shortcut: "2",
-    label: "Plan",
-    tagName: "agent",
-    tag: "#agent",
-    macro: "#plan",
-    description: "Plan steps before coding",
-  }),
-  Object.freeze({
-    mode: "research",
-    shortcut: "3",
-    label: "Research",
-    tagName: "agent",
-    tag: "#agent",
-    macro: "#research_swarm",
-    description: "Investigate and write a report",
-  }),
-]);
-
-// Read shared Bob config `agent_card.delegate` via the shared-config snapshot
+// The switch keeps its first name, so a config that turned Delegate on turns
+// this on. Read shared Bob config `agent_card.delegate` via the shared-config snapshot
 // twin. Defaults false so existing Task Card layout/shortcuts are unchanged
 // unless explicitly enabled. Never throws.
-function taskCardDelegateEnabled(options = {}) {
+function taskCardAgentEnabled(options = {}) {
   try {
     const opts = options && typeof options === "object" ? options : {};
     const fsModule =
@@ -88320,8 +88290,8 @@ function taskCardDelegateEnabled(options = {}) {
       },
       (parsed) =>
         parsed &&
-        parsed[TASK_CARD_DELEGATE_CONFIG_SECTION] &&
-        parsed[TASK_CARD_DELEGATE_CONFIG_SECTION][TASK_CARD_DELEGATE_CONFIG_KEY],
+        parsed[TASK_CARD_AGENT_CONFIG_SECTION] &&
+        parsed[TASK_CARD_AGENT_CONFIG_SECTION][TASK_CARD_AGENT_CONFIG_KEY],
       false,
     );
     return Boolean(result && result.handled && result.value === true);
@@ -88330,7 +88300,7 @@ function taskCardDelegateEnabled(options = {}) {
   }
 }
 
-function taskCardDelegateHasAgentLink(line) {
+function taskCardAgentHasAgentLink(line) {
   const raw = String(line || "");
   if (!raw) {
     return false;
@@ -88341,7 +88311,7 @@ function taskCardDelegateHasAgentLink(line) {
   return /\[\[agents\//i.test(raw);
 }
 
-function taskCardDelegateCurrentTag(line) {
+function taskCardAgentCurrentTag(line) {
   const raw = String(line || "");
   if (!raw || typeof taskLineTagsRead !== "function") {
     return "";
@@ -88361,7 +88331,7 @@ function taskCardDelegateCurrentTag(line) {
   return "";
 }
 
-function taskCardDelegateAvailability(session) {
+function taskCardAgentAvailability(session) {
   if (!session || !session.valid) {
     return Object.freeze({
       available: false,
@@ -88379,7 +88349,7 @@ function taskCardDelegateAvailability(session) {
     return Object.freeze({
       available: false,
       unavailableReason:
-        "Delegate edits one open task — open the card on a single task",
+        "Agent works on one open task — open the card on a single task",
       detail: "",
       target: null,
     });
@@ -88389,7 +88359,7 @@ function taskCardDelegateAvailability(session) {
   if (!rawLine || !isObsidianTaskLine(rawLine)) {
     return Object.freeze({
       available: false,
-      unavailableReason: "Delegate needs a task",
+      unavailableReason: "Agent needs a task",
       detail: "",
       target: null,
     });
@@ -88398,12 +88368,12 @@ function taskCardDelegateAvailability(session) {
   if (!OPEN_OBSIDIAN_TASK_STATUSES.has(status)) {
     return Object.freeze({
       available: false,
-      unavailableReason: "Delegate needs an open task",
+      unavailableReason: "Agent needs an open task",
       detail: "",
       target: null,
     });
   }
-  if (taskCardDelegateHasAgentLink(rawLine)) {
+  if (taskCardAgentHasAgentLink(rawLine)) {
     return Object.freeze({
       available: false,
       unavailableReason: "Task already has a bound agent",
@@ -88411,21 +88381,20 @@ function taskCardDelegateAvailability(session) {
       target: null,
     });
   }
-  const currentTag = taskCardDelegateCurrentTag(rawLine);
   return Object.freeze({
     available: true,
     unavailableReason: null,
-    detail: currentTag || "Run with agent",
+    detail: "",
     target,
   });
 }
 
-function taskCardDelegateTargetFromSession(session, fallback = {}) {
-  const availability = taskCardDelegateAvailability(session);
+function taskCardAgentTargetFromSession(session, fallback = {}) {
+  const availability = taskCardAgentAvailability(session);
   if (!availability.available || !availability.target) {
     return Object.freeze({
       ok: false,
-      reason: availability.unavailableReason || "Delegate is unavailable",
+      reason: availability.unavailableReason || "Agent is unavailable",
       target: null,
     });
   }
@@ -88446,7 +88415,7 @@ function taskCardDelegateTargetFromSession(session, fallback = {}) {
   if (!path) {
     return Object.freeze({
       ok: false,
-      reason: "Could not resolve note path for delegate preview",
+      reason: "Could not find the task's note",
       target: null,
     });
   }
@@ -88458,12 +88427,12 @@ function taskCardDelegateTargetFromSession(session, fallback = {}) {
       line,
       rawLine,
       blockId: blockId || null,
-      currentTag: taskCardDelegateCurrentTag(rawLine),
+      currentTag: taskCardAgentCurrentTag(rawLine),
     }),
   });
 }
 
-function taskCardDelegatePreviewArgs(target) {
+function taskCardAgentPreviewArgs(target) {
   const info = target && typeof target === "object" ? target : {};
   const path = String(info.path || "").trim();
   if (!path) {
@@ -88481,7 +88450,7 @@ function taskCardDelegatePreviewArgs(target) {
   return ["bob", "preview", "--note", path, "--line", String(lineNumber), "-f", "json"];
 }
 
-function taskCardDelegateSafeProject(project) {
+function taskCardAgentSafeProject(project) {
   const value = String(project || "").trim().slice(0, 80);
   if (!value) {
     return "";
@@ -88492,7 +88461,7 @@ function taskCardDelegateSafeProject(project) {
   return value;
 }
 
-function taskCardDelegateIsMobile(options = {}) {
+function taskCardAgentIsMobile(options = {}) {
   const opts = options && typeof options === "object" ? options : {};
   if (typeof opts.isMobile === "boolean") {
     return opts.isMobile;
@@ -88508,7 +88477,7 @@ function taskCardDelegateIsMobile(options = {}) {
   }
 }
 
-function taskCardDelegateFindSaseExecutable(options = {}) {
+function taskCardAgentFindSaseExecutable(options = {}) {
   const opts = options && typeof options === "object" ? options : {};
   if (typeof opts.saseBin === "string" && opts.saseBin.trim()) {
     return opts.saseBin.trim();
@@ -88562,7 +88531,7 @@ function taskCardDelegateFindSaseExecutable(options = {}) {
     if (!home && env && typeof env.HOME === "string") {
       home = env.HOME;
     }
-    for (const entry of TASK_CARD_DELEGATE_SASE_CANDIDATES) {
+    for (const entry of TASK_CARD_AGENT_SASE_CANDIDATES) {
       if (entry.startsWith("/")) {
         candidates.push(entry);
       } else if (home) {
@@ -88599,7 +88568,7 @@ function taskCardDelegateFindSaseExecutable(options = {}) {
   return null;
 }
 
-function taskCardDelegateSpawnEnv(options = {}) {
+function taskCardAgentSpawnEnv(options = {}) {
   const opts = options && typeof options === "object" ? options : {};
   const baseEnv =
     opts.env !== undefined
@@ -88619,322 +88588,82 @@ function taskCardDelegateSpawnEnv(options = {}) {
   return env;
 }
 
-function parseTaskCardDelegatePreviewResponse(rawOutput, fallbackError = null, currentTag = "") {
-  let payload = null;
-  if (typeof rawOutput === "string") {
-    const trimmed = rawOutput.trim();
-    if (trimmed) {
-      try {
-        payload = JSON.parse(trimmed);
-      } catch (_parseError) {
-        payload = null;
-      }
-    }
-  } else if (rawOutput && typeof rawOutput === "object") {
-    payload = rawOutput;
-  }
+const TASK_CARD_AGENT_MODES = Object.freeze(["direct", "plan", "research"]);
 
-  if (!payload || typeof payload !== "object" || payload.schema_version !== 1) {
-    return Object.freeze({
-      ok: false,
-      code: (fallbackError && fallbackError.code) || "preview_unavailable",
-      message:
-        (fallbackError && fallbackError.message) ||
-        "Could not preview delegate destination.",
-      project: "",
-      rawKeyRejected: false,
-      routeDetail: "",
-      topVisibility: "",
-      rows: Object.freeze([]),
-    });
-  }
-
-  if (payload.ok !== true || !payload.modes || typeof payload.modes !== "object") {
-    const err = payload.error && typeof payload.error === "object" ? payload.error : {};
-    return Object.freeze({
-      ok: false,
-      code: String(err.code || (fallbackError && fallbackError.code) || "preview_unavailable"),
-      message: String(
-        err.message ||
-          (fallbackError && fallbackError.message) ||
-          "Could not preview delegate destination.",
-      ),
-      project: "",
-      rawKeyRejected: false,
-      routeDetail: "",
-      topVisibility: "",
-      rows: Object.freeze([]),
-    });
-  }
-
-  const route = payload.route && typeof payload.route === "object" ? payload.route : null;
-  const rawProject = route ? route.project : "";
-  const project = taskCardDelegateSafeProject(rawProject);
-  const rawKeyRejected = Boolean(rawProject && !project);
-  const via = route && typeof route.via === "string" ? route.via.trim() : "";
-  const note = route && typeof route.note === "string" ? route.note.trim() : "";
-  const routeDetail = via && note ? `via ${via} from ${note}` : note || via || "";
-  const topVisibility = String(payload.visibility || "").trim().toLowerCase();
-
-  const block = payload.sase_block;
-  const recipeMode = block?.present && TASK_CARD_DELEGATE_MODE_SPECS.some((spec) => spec.mode === block.mode)
-    ? block.mode : "";
-  const rows = TASK_CARD_DELEGATE_MODE_SPECS.map((spec) => {
-    // Do keeps the authored recipe, so its actual store and permission
-    // checks come from the derived decision, not a hypothetical plain task.
-    const decision = spec.mode === "direct" && block?.present && payload.modes.direct?.allowed
-      ? recipeMode : spec.mode;
-    const rawMode =
-      payload.modes &&
-      Object.prototype.hasOwnProperty.call(payload.modes, decision) &&
-      payload.modes[decision] &&
-      typeof payload.modes[decision] === "object"
-        ? payload.modes[decision]
-        : null;
-    const rawVisibility = rawMode
-      ? String(rawMode.visibility || topVisibility || "").trim().toLowerCase()
-      : "";
-    const visibilityKnown =
-      rawVisibility === "private" || rawVisibility === "public";
-    const refusalObj =
-      rawMode && rawMode.refusal && typeof rawMode.refusal === "object"
-        ? rawMode.refusal
-        : null;
-    let refusalCode = refusalObj && refusalObj.code ? String(refusalObj.code) : "";
-    let refusalMessage =
-      refusalObj && refusalObj.message ? String(refusalObj.message) : "";
-    if (!rawMode) {
-      refusalCode = "mode_unavailable";
-      refusalMessage = "Mode unavailable in preview";
-    } else if (!project) {
-      refusalCode = refusalCode || (rawKeyRejected ? "project_label_unavailable" : "no_route");
-      refusalMessage =
-        refusalMessage ||
-        (rawKeyRejected ? "Project display label unavailable" : "Task does not route to a project");
-    } else if (!visibilityKnown) {
-      refusalCode = refusalCode || "visibility_unknown";
-      refusalMessage = refusalMessage || "Store visibility unknown";
-    }
-    const allowed = Boolean(
-      rawMode &&
-        rawMode.allowed === true &&
-        project &&
-        visibilityKnown &&
-        !refusalObj,
-    );
-    const size =
-      rawMode && typeof rawMode.size === "string" ? rawMode.size.trim().toLowerCase() : "";
-    return Object.freeze({
-      key: spec.mode,
-      mode: spec.mode,
-      shortcut: spec.shortcut,
-      label: spec.label,
-      tagName: spec.tagName,
-      tag: spec.tag,
-      macro: spec.macro,
-      size,
-      visibility: visibilityKnown ? rawVisibility : rawVisibility || "",
-      allowed,
-      refusalCode,
-      refusalMessage,
-      description: spec.description,
-      isCurrentTag: taskCardDelegateCurrentMode(currentTag, recipeMode) === spec.mode,
-    });
+function taskCardAgentRefusal(value) {
+  if (!value || typeof value !== "object") return null;
+  return Object.freeze({
+    code: String(value.code || "refused"),
+    message: String(value.message || "").trim() || "Dispatch refuses this task",
   });
+}
 
+function taskCardAgentVisibility(value) {
+  const text = String(value || "").trim().toLowerCase();
+  return text === "private" || text === "public" ? text : "";
+}
+
+// One `modes` row. A row that is missing or damaged is null, and a null row
+// never allows anything.
+function taskCardAgentPreviewRow(row) {
+  if (!row || typeof row !== "object") return null;
+  const { arming } = row;
+  return Object.freeze({
+    allowed: row.allowed === true && !row.refusal,
+    size: typeof row.size === "string" ? row.size.trim().toLowerCase() : "",
+    visibility: taskCardAgentVisibility(row.visibility),
+    refusal: taskCardAgentRefusal(row.refusal),
+    // Older sase-bob versions have no `arming`.
+    arming: arming && typeof arming === "object" ? Object.freeze({
+      allowed: arming.allowed === true && !arming.refusal,
+      refusal: taskCardAgentRefusal(arming.refusal),
+    }) : null,
+  });
+}
+
+// `sase bob preview -f json` as `{ ok: true, project, modes, … }`, or
+// `{ ok: false, code, message }`. Text that is not a schema 1 report is
+// reported with `fallback`, the reason the process itself failed.
+function parseTaskCardAgentPreview(output, fallback = null) {
+  const failed = (error) => Object.freeze({
+    ok: false,
+    code: String((error && error.code) || (fallback && fallback.code) || "preview_unavailable"),
+    message: String((error && error.message) || (fallback && fallback.message) || "Could not check this task."),
+  });
+  let payload = output;
+  if (typeof output === "string") {
+    try {
+      payload = JSON.parse(output);
+    } catch (_error) {
+      payload = null;
+    }
+  }
+  if (!payload || typeof payload !== "object" || payload.schema_version !== 1) return failed(null);
+  if (payload.ok !== true || !payload.modes || typeof payload.modes !== "object") {
+    return failed(payload.error && typeof payload.error === "object" ? payload.error : null);
+  }
+  const { route, sase_block: block, machine } = payload;
+  const projectKey = route && typeof route.project === "string" ? route.project.trim() : "";
+  const modes = {};
+  for (const mode of TASK_CARD_AGENT_MODES) modes[mode] = taskCardAgentPreviewRow(payload.modes[mode]);
   return Object.freeze({
     ok: true,
-    code: "",
-    message: "",
-    project,
-    rawKeyRejected,
-    routeDetail,
-    topVisibility,
-    recipeMode,
-    rows: Object.freeze(rows),
+    // The raw key is for the recipe check only. `project` is the name to show.
+    projectKey,
+    project: taskCardAgentSafeProject(projectKey),
+    block: block && typeof block === "object" ? Object.freeze({
+      present: block.present === true,
+      digest: typeof block.digest === "string" ? block.digest : "",
+      mode: TASK_CARD_AGENT_MODES.includes(block.mode) ? block.mode : "",
+    }) : null,
+    machine: machine && typeof machine === "object" ? Object.freeze({
+      name: String(machine.name || "").toLowerCase(),
+      named: machine.source === "block",
+      known: machine.known === true,
+      owner: String(machine.owner || ""),
+    }) : null,
+    modes: Object.freeze(modes),
   });
-}
-
-function taskCardDelegateCurrentMode(tag, recipeMode = "") {
-  if (tag === "#agent_plan") return "plan";
-  if (tag === "#agent_research") return "research";
-  return tag === "#agent" ? recipeMode || "direct" : "";
-}
-
-function taskCardDelegateLoadingRows(currentTag = "", disabledReason = "Checking destination…") {
-  return Object.freeze(
-    TASK_CARD_DELEGATE_MODE_SPECS.map((spec) =>
-      Object.freeze({
-        key: spec.mode,
-        mode: spec.mode,
-        shortcut: spec.shortcut,
-        label: spec.label,
-        tagName: spec.tagName,
-        tag: spec.tag,
-        macro: spec.macro,
-        size: "",
-        visibility: "",
-        allowed: false,
-        refusalCode: "pending",
-        refusalMessage: disabledReason,
-        description: spec.description,
-        isCurrentTag: taskCardDelegateCurrentMode(currentTag) === spec.mode,
-      }),
-    ),
-  );
-}
-
-function buildTaskCardDelegateLoadingState(target) {
-  const currentTag = (target && target.currentTag) || "";
-  return Object.freeze({
-    status: "loading",
-    target: target || null,
-    currentTag,
-    errorCode: "",
-    errorMessage: "",
-    project: "",
-    rawKeyRejected: false,
-    routeDetail: "",
-    topVisibility: "",
-    rows: taskCardDelegateLoadingRows(currentTag, "Checking destination…"),
-  });
-}
-
-function buildTaskCardDelegateErrorState(target, errorCode, errorMessage) {
-  const currentTag = (target && target.currentTag) || "";
-  const message =
-    String(errorMessage || "").trim() || "Could not preview delegate destination.";
-  return Object.freeze({
-    status: "error",
-    target: target || null,
-    currentTag,
-    errorCode: String(errorCode || "preview_unavailable"),
-    errorMessage: message,
-    project: "",
-    rawKeyRejected: false,
-    routeDetail: "",
-    topVisibility: "",
-    rows: taskCardDelegateLoadingRows(currentTag, message),
-  });
-}
-
-function buildTaskCardDelegateReadyState(target, parsed) {
-  const currentTag = (target && target.currentTag) || "";
-  if (!parsed || parsed.ok !== true) {
-    return buildTaskCardDelegateErrorState(
-      target,
-      parsed && parsed.code,
-      parsed && parsed.message,
-    );
-  }
-  return Object.freeze({
-    status: "ready",
-    target: target || null,
-    currentTag,
-    errorCode: "",
-    errorMessage: "",
-    project: parsed.project,
-    rawKeyRejected: parsed.rawKeyRejected === true,
-    routeDetail: parsed.routeDetail || "",
-    topVisibility: parsed.topVisibility || "",
-    recipeMode: parsed.recipeMode,
-    rows: parsed.rows,
-  });
-}
-
-function taskCardDelegateBanner(state, highlightedMode = "") {
-  if (!state || state.status === "loading") {
-    return Object.freeze({
-      text: "Checking destination…",
-      detail: "",
-      tone: "loading",
-      known: false,
-    });
-  }
-  if (state.status === "error") {
-    return Object.freeze({
-      text: "Delegate preview unavailable",
-      detail: state.errorMessage || "Could not preview delegate destination.",
-      tone: "error",
-      known: false,
-    });
-  }
-  const rows = Array.isArray(state.rows) ? state.rows : [];
-  const active =
-    rows.find((row) => row.mode === highlightedMode) ||
-    rows.find((row) => row.allowed) ||
-    rows[0] ||
-    null;
-  if (!state.project) {
-    return Object.freeze({
-      text: state.rawKeyRejected ? "Destination unavailable" : "No route",
-      detail:
-        (active && active.refusalMessage) ||
-        "Task does not route to a project",
-      tone: "refused",
-      known: false,
-    });
-  }
-  const visibility = (active && active.visibility) || state.topVisibility || "";
-  if (visibility === "private") {
-    return Object.freeze({
-      text: `→ ${state.project} 🔒 · Private stores`,
-      detail: state.routeDetail || "",
-      tone: "private",
-      known: true,
-    });
-  }
-  if (visibility === "public") {
-    return Object.freeze({
-      text: `→ ${state.project} 🌐 · Public bead store`,
-      detail: state.routeDetail || "",
-      tone: "public",
-      known: true,
-    });
-  }
-  return Object.freeze({
-    text: `→ ${state.project} ? · Visibility unknown`,
-    detail: "Confirm disabled until store visibility is known",
-    tone: "unknown",
-    known: false,
-  });
-}
-
-function taskCardDelegateFilterRows(rows, query) {
-  const list = Array.isArray(rows) ? rows : [];
-  const q = String(query == null ? "" : query).trim().toLowerCase();
-  if (!q) {
-    return list;
-  }
-  return list.filter((row) => {
-    if (!row) return false;
-    const haystack = [row.shortcut, row.label, row.tag, row.macro, row.mode, row.description]
-      .join(" ")
-      .toLowerCase();
-    return haystack.includes(q);
-  });
-}
-
-function taskCardDelegateMergeAgentReport(baseReport) {
-  const base =
-    baseReport && typeof baseReport === "object" && Array.isArray(baseReport.tags)
-      ? baseReport.tags.map((entry) => ({ ...entry }))
-      : [];
-  const seen = new Set(base.map((entry) => String((entry && entry.name) || "").toLowerCase()));
-  const builtin =
-    typeof taskCardTagsBuiltinReport === "function"
-      ? taskCardTagsBuiltinReport()
-      : { tags: [] };
-  for (const entry of (builtin && builtin.tags) || []) {
-    const key = String((entry && entry.name) || "").toLowerCase();
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    base.push({ ...entry });
-  }
-  return {
-    ...(baseReport && typeof baseReport === "object" ? baseReport : {}),
-    tags: base,
-  };
 }
 
 // Retired agent request spellings arming must clean up. They are foreign to
@@ -88942,19 +88671,19 @@ function taskCardDelegateMergeAgentReport(baseReport) {
 // line beside `#agent` (a mixed request the bridge refuses). Strip their
 // unprotected occurrences first; code spans, links, and inline fields stay
 // intact because only `foreign` occurrences are removed.
-const TASK_CARD_DELEGATE_LEGACY_AGENT_TAG_NAMES = Object.freeze([
+const TASK_CARD_AGENT_LEGACY_AGENT_TAG_NAMES = Object.freeze([
   "agent_plan",
   "agent_research",
 ]);
 
-function taskCardDelegateIsLegacyAgentTagName(name) {
+function taskCardAgentIsLegacyAgentTagName(name) {
   const key = String(name == null ? "" : name).toLowerCase();
-  return TASK_CARD_DELEGATE_LEGACY_AGENT_TAG_NAMES.some(
+  return TASK_CARD_AGENT_LEGACY_AGENT_TAG_NAMES.some(
     (candidate) => candidate === key,
   );
 }
 
-function taskCardDelegateStripLegacyAgentTags(line, catalog) {
+function taskCardAgentStripLegacyAgentTags(line, catalog) {
   const text = String(line == null ? "" : line);
   if (
     !text ||
@@ -88973,7 +88702,7 @@ function taskCardDelegateStripLegacyAgentTags(line, catalog) {
     (entry) =>
       entry &&
       entry.span &&
-      taskCardDelegateIsLegacyAgentTagName(entry.name),
+      taskCardAgentIsLegacyAgentTagName(entry.name),
   );
   let next = text;
   for (let index = doomed.length - 1; index >= 0; index -= 1) {
@@ -88986,193 +88715,75 @@ function taskCardDelegateStripLegacyAgentTags(line, catalog) {
   return next;
 }
 
-function taskCardDelegatePlanTagEdit({ report, target, mode, review = {}, effectiveClock } = {}) {
-  const spec = TASK_CARD_DELEGATE_MODE_SPECS.find((item) => item.mode === mode);
-  if (!spec) {
-    return Object.freeze({
-      ok: false,
-      alreadyPresent: false,
-      reason: "Unknown delegate mode",
-      model: null,
-      plan: Object.freeze([]),
-    });
-  }
-  if (!target || typeof buildTaskCardTagsStageModel !== "function") {
-    return Object.freeze({
-      ok: false,
-      alreadyPresent: false,
-      reason: "Task tag writer is unavailable",
-      model: null,
-      plan: Object.freeze([]),
-    });
-  }
-  const mergedReport = taskCardDelegateMergeAgentReport(report);
-  const baseModel = buildTaskCardTagsStageModel({
-    report: mergedReport,
-    targets: [target],
-    review,
-    effectiveClock,
-  });
-  if (!baseModel || baseModel.available !== true) {
-    return Object.freeze({
-      ok: false,
-      alreadyPresent: false,
-      reason:
-        (baseModel && baseModel.unavailableReason) || "Delegate is unavailable",
-      model: baseModel || null,
-      plan: Object.freeze([]),
-    });
-  }
-  const row = (baseModel.rows || []).find(
-    (candidate) => String(candidate.name || "").toLowerCase() === spec.tagName,
-  );
-  if (!row || row.state === "disabled") {
-    return Object.freeze({
-      ok: false,
-      alreadyPresent: false,
-      reason:
-        (row && row.disabledReason) || `Cannot apply ${spec.tag} to this task`,
-      model: baseModel,
-      plan: Object.freeze([]),
-    });
-  }
-  // An idempotent group add arms #agent; the strip above already removed
-  // retired spellings so the add cannot leave a mixed request behind.
-  // A toggle would either disarm the task or leave that conflict intact.
-  const catalog = typeof taskLineTagsBuiltinCatalog === "function"
-    ? taskLineTagsBuiltinCatalog()
-    : { entries: [] };
-  const stripped = taskCardDelegateStripLegacyAgentTags(target.rawLine, catalog);
-  const result = taskLineTagsApply(stripped, catalog, [
-    { add: spec.tagName },
-  ]);
-  const unchanged = result.ok && result.line === target.rawLine;
-  return Object.freeze({
-    ok: result.ok,
-    alreadyPresent: unchanged,
-    reason: result.message || null,
-    model: baseModel,
-    plan: Object.freeze(!result.ok || unchanged ? [] : [{
-      path: target.path, line: target.line, before: target.rawLine, after: result.line,
-    }]),
-  });
+// A live `#agent_plan` or `#agent_research`, or "". Bob refuses both.
+function taskCardAgentRetiredTag(line) {
+  const catalog = taskLineTagsBuiltinCatalog();
+  const found = taskLineTagsRead(String(line || ""), catalog).foreign
+    .find((entry) => taskCardAgentIsLegacyAgentTagName(entry.name));
+  return found ? `#${String(found.name).toLowerCase()}` : "";
 }
 
-function runTaskCardDelegatePreview(target, options = {}) {
-  const opts = options && typeof options === "object" ? options : {};
-  if (taskCardDelegateIsMobile(opts)) {
-    return Promise.resolve(
-      buildTaskCardDelegateErrorState(
-        target,
-        "desktop_required",
-        "Delegate preview requires the desktop app.",
-      ),
-    );
-  }
-  const args = taskCardDelegatePreviewArgs(target);
-  if (!args) {
-    return Promise.resolve(
-      buildTaskCardDelegateErrorState(
-        target,
-        "invalid_target",
-        "Could not resolve task for delegate preview.",
-      ),
-    );
-  }
-  let execFile = opts.execFile;
-  if (execFile === undefined) {
-    try {
-      const childProcess = requireOptionalNodeModule("child_process");
-      execFile =
-        childProcess && typeof childProcess.execFile === "function"
-          ? childProcess.execFile
-          : null;
-    } catch (_error) {
-      execFile = null;
-    }
-  }
-  if (typeof execFile !== "function") {
-    return Promise.resolve(
-      buildTaskCardDelegateErrorState(
-        target,
-        "desktop_required",
-        "Delegate preview requires the desktop app.",
-      ),
-    );
-  }
-  const command =
-    taskCardDelegateFindSaseExecutable(opts) ||
-    (typeof opts.saseBin === "string" && opts.saseBin.trim()) ||
-    "sase";
-  const env = taskCardDelegateSpawnEnv(opts);
-  const timeout =
-    Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
-      ? opts.timeoutMs
-      : TASK_CARD_DELEGATE_PREVIEW_TIMEOUT_MS;
-  const maxBuffer =
-    Number.isFinite(opts.maxBuffer) && opts.maxBuffer > 0
-      ? opts.maxBuffer
-      : TASK_CARD_DELEGATE_PREVIEW_MAX_BUFFER;
-  const cwd = String(opts.vaultBasePath || "").trim() || undefined;
-  const currentTag = (target && target.currentTag) || "";
+// The task line with its request added or taken away. Both directions drop
+// the retired spellings, and neither toggles: arming an armed line keeps it.
+function taskCardAgentTagEdit(rawLine, arm) {
+  const catalog = taskLineTagsBuiltinCatalog();
+  const stripped = taskCardAgentStripLegacyAgentTags(rawLine, catalog);
+  if (!arm && !taskCardAgentCurrentTag(stripped)) return { ok: true, line: stripped };
+  const result = taskLineTagsApply(stripped, catalog, [arm ? { add: "agent" } : { remove: "agent" }]);
+  if (!result.ok) return { ok: false, message: result.message || "Could not change the task's tags" };
+  return { ok: true, line: result.line };
+}
 
+// Run `sase bob preview` for the saved task. Resolves to the parsed report and
+// never rejects. `signal` stops the process.
+function runTaskCardAgentPreview(target, options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const fail = (code, message) => Promise.resolve(parseTaskCardAgentPreview(null, { code, message }));
+  const desktop = () => fail("desktop_required", "Launching needs the desktop app. Tags (g) can still add #agent.");
+  if (taskCardAgentIsMobile(opts)) return desktop();
+  const args = taskCardAgentPreviewArgs(target);
+  if (!args) return fail("invalid_target", "Could not find the task's note.");
+  let { execFile } = opts;
+  if (execFile === undefined) {
+    const childProcess = requireOptionalNodeModule("child_process");
+    execFile = childProcess && childProcess.execFile;
+  }
+  if (typeof execFile !== "function") return desktop();
+  const settings = {
+    env: taskCardAgentSpawnEnv(opts),
+    cwd: String(opts.vaultBasePath || "").trim() || undefined,
+    timeout: opts.timeoutMs > 0 ? opts.timeoutMs : TASK_CARD_AGENT_PREVIEW_TIMEOUT_MS,
+    maxBuffer: TASK_CARD_AGENT_PREVIEW_MAX_BUFFER,
+    ...(opts.signal ? { signal: opts.signal } : {}),
+  };
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (state) => {
-      if (settled) return;
-      settled = true;
-      resolve(state);
+    const started = (error, stdout, stderr) => {
+      let fallback = null;
+      if (error && error.code === "ENOENT") {
+        fallback = { code: "sase_not_found", message: "Could not find the sase command on this computer." };
+      } else if (error && (error.killed || error.signal === "SIGTERM" || error.code === "ETIMEDOUT")) {
+        fallback = { code: "preview_timeout", message: "Checking this task took too long." };
+      } else if (error) {
+        fallback = { code: "preview_unavailable", message: String(stderr || "").trim().split("\n")[0].slice(0, 200) };
+      }
+      resolve(parseTaskCardAgentPreview(String(stdout || ""), fallback));
     };
     try {
-      execFile(
-        command,
-        args,
-        { env, cwd, timeout, maxBuffer },
-        (error, stdout, stderr) => {
-          const text = typeof stdout === "string" ? stdout : String(stdout || "");
-          let fallbackError = null;
-          if (error) {
-            if (error.killed || error.signal === "SIGTERM" || error.code === "ETIMEDOUT") {
-              fallbackError = {
-                code: "preview_timeout",
-                message: "Timed out checking delegate destination.",
-              };
-            } else if (error.code === "ENOENT") {
-              fallbackError = {
-                code: "sase_not_found",
-                message: "Desktop `sase` CLI was not found.",
-              };
-            } else {
-              const errText = typeof stderr === "string" ? stderr.trim() : "";
-              fallbackError = {
-                code: "preview_unavailable",
-                message: errText || "Could not preview delegate destination.",
-              };
-            }
-          }
-          const parsed = parseTaskCardDelegatePreviewResponse(
-            text,
-            fallbackError,
-            currentTag,
-          );
-          finish(buildTaskCardDelegateReadyState(target, parsed));
-        },
-      );
-    } catch (_spawnError) {
-      finish(
-        buildTaskCardDelegateErrorState(
-          target,
-          "preview_unavailable",
-          "Could not start delegate preview.",
-        ),
-      );
+      execFile(taskCardAgentFindSaseExecutable(opts) || "sase", args, settings, started);
+    } catch (_error) {
+      resolve(parseTaskCardAgentPreview(null, {
+        code: "preview_unavailable", message: "Could not start the sase command.",
+      }));
     }
   });
 }
-// ---- src/319a-task-card-delegate-recipes.js ----
-// Delegate edits just one local, open task. Keep its editor snapshot through
-// destination lookup, merge review and any deferred inbox routing prompt.
-function taskCardDelegateRecipe(contents, target) {
+// ---- src/319a-task-card-agent-note.js ----
+// What the note says about the task the Agent stage opened on, and the one
+// guarded write that changes it.
+
+// The task's own `sase` block: its exact payload, its machine, and where the
+// caret goes to edit it.
+function taskCardAgentSavedRecipe(contents, target) {
   const spans = taskReqLineSpans(contents);
   const owner = spans[target.line];
   if (!owner || owner.text !== target.rawLine) {
@@ -89207,7 +88818,7 @@ function taskCardDelegateRecipe(contents, target) {
   return { ok: true, start, payload, machine: fence.machine || null, cursor: { line: first, ch: fence.payloadOffsets[0] } };
 }
 
-function taskCardDelegateEditRecipe(contents, recipe) {
+function taskCardAgentCaret(contents, recipe) {
   if (!recipe.ok) return recipe;
   const { slot, cursor } = recipe;
   if (!slot) return { ok: true, updated: contents, cursor };
@@ -89215,75 +88826,89 @@ function taskCardDelegateEditRecipe(contents, recipe) {
   return { ok: true, updated, cursor: positionFromTextOffset(updated, slot.caret) };
 }
 
-// The bridge supplies mode and permission decisions. Limit text changes
-// to a single literal preset marker and its optional argument list.
-// Never guess the end of a nested argument or choose among competing markers.
-function taskCardDelegateMergeRecipe(before, macro, recipeMode = "") {
-  const unchanged = { ok: true, before, after: before, confirm: false };
-  if (!macro) return unchanged;
-  const ambiguous = { ok: false, message: "Cannot safely change this recipe. Use Edit sase block." };
-  const markers = [...before.matchAll(/(?:^|\s)(#(?:plan|tale|epic|if_so_plan|research_swarm))(?=\s|$|\(|:)/gu)];
-  if (markers.length > 1) return ambiguous;
-  const marker = markers[0];
-  if (!marker) {
-    if (recipeMode === "plan" || recipeMode === "research") return ambiguous;
-    // Insert before the prompt while keeping the leading project first.
-    const prefix = /^\s*(?:\+\S+\s*)?/u.exec(before)[0];
-    const tail = before.slice(prefix.length);
-    const space = prefix && !/\s$/u.test(prefix) ? " " : "";
-    const after = prefix + space + macro + (tail ? " " + tail : "");
-    return { ok: true, before, after, confirm: false };
-  }
-  const name = marker[1];
-  const mode = name === "#research_swarm" ? "research" : "plan";
-  if (recipeMode && recipeMode !== mode) return ambiguous;
-  if (name === macro) return unchanged;
-  const end = marker.index + marker[0].length;
-  const head = before.slice(0, end - name.length);
-  let tail = before.slice(end);
-  let hasArgs = false;
-  if (tail.startsWith("(")) {
-    const args = /^\([^()]*\)(?=\s|$|:)/u.exec(tail);
-    if (!args) return ambiguous;
-    hasArgs = true;
-    tail = tail.slice(args[0].length);
-  }
-  // Preserve framing (including ::), whitespace and all other text. Only
-  // simple project/directive tokens can accompany a one-gesture swap.
-  const framed = (head + " " + tail).split(/\s+/u)
-    .some((word) => word && !/^[+%]\S+$/u.test(word));
-  return { ok: true, before, after: head + macro + tail, confirm: hasArgs || framed };
+// The reason and fix of the task's own `⚠️ AGENT:` row, or null. Dispatch
+// writes that row when it refuses a request. One in code, or under a child
+// task, belongs to something else.
+function taskCardAgentRefusalRow(contents, line) {
+  const task = taskBlockFindTask(contents, line);
+  if (!task) return null;
+  const child = taskBlockRead(contents, task).children
+    .find(({ kind }) => kind.type === "warning" && kind.warning === "agent");
+  if (!child) return null;
+  const row = contents.split(/\r?\n/)[child.lineIndex];
+  const text = row.slice(row.indexOf("AGENT:") + 6).trim().replace(/\\([!-\/:-@[-`{-~])/g, "$1");
+  const at = text.indexOf(TASK_WARNING_REASON_FIX_SEPARATOR);
+  return Object.freeze(at < 0
+    ? { reason: text || "Dispatch refused this task", fix: "" }
+    : { reason: text.slice(0, at).trim(), fix: text.slice(at + TASK_WARNING_REASON_FIX_SEPARATOR.length).trim() });
 }
 
-function taskCardDelegatePlanPreset({ contents, target, recipe, mode, recipeMode, report }) {
-  if (!recipe.ok) return recipe;
-  const tags = taskCardDelegatePlanTagEdit({
-    report, target: { ...target, noteText: contents, closed: false }, mode,
+// The machine a task runs on when its fence names none, or "".
+function taskCardAgentMachineName(machine, machines) {
+  return machine || (machines && machines.defaultName) || "";
+}
+
+// The note cut down to one unindented task and what is under it. The card
+// opens on every kind of note, and a long one is slow to read whole.
+function taskCardAgentOwnLines(note, target) {
+  const lines = note.split("\n");
+  if (!/^\S/.test(target.rawLine) || !String(lines[target.line]).startsWith(target.rawLine)) return { note, target };
+  let end = target.line + 1;
+  while (end < lines.length && !/^\S/.test(lines[end])) end += 1;
+  return { note: lines.slice(target.line, end).join("\n"), target: { ...target, line: 0 } };
+}
+
+// The Agent row's detail on the card's first screen. Most tasks have neither
+// a request nor a recipe, so they are answered without reading the note.
+function taskCardAgentRowDetail(note, opened, machines) {
+  const fresh = "Launch an agent";
+  const armed = taskSaseOwnerArmed(opened.rawLine);
+  if (!armed && !/(?:`{3}|~{3})[ \t]*sase/i.test(note)) return fresh;
+  const { note: contents, target } = taskCardAgentOwnLines(note, opened);
+  const saved = taskCardAgentSavedRecipe(contents, target);
+  if (armed) {
+    const refusal = taskCardAgentRefusalRow(contents, target.line);
+    if (refusal) return `⚠ Refused · ${refusal.reason}`;
+    const machine = taskCardAgentMachineName(saved.ok ? saved.machine : null, machines);
+    return machine ? `◌ Waiting · @${machine}` : "◌ Waiting";
+  }
+  if (!saved.ok) return saved.code === "sase_invalid" ? "⚠ The sase block needs fixing" : fresh;
+  const [first, ...rest] = saved.payload.trim().split(/\r?\n/);
+  if (first) return `Recipe ready · ${first.length > 60 || rest.length ? `${first.slice(0, 59).trimEnd()}…` : first}`;
+  return saved.machine ? `Recipe ready · @${saved.machine}` : fresh;
+}
+
+// Find the task again after its note changed. A block ID that names one line
+// is certain. Without one, only a single line with the very same text is. Never
+// trust the old line number: it can hold a different task now.
+function taskCardAgentRelocate(contents, target) {
+  const lines = contents.split(/\r?\n/);
+  const hits = [];
+  lines.forEach((line, index) => {
+    if (target.blockId ? getTrailingBlockId(line) === target.blockId : line === target.rawLine) hits.push(index);
   });
-  if (!tags.ok) return { ok: false, message: tags.reason };
-  const spec = TASK_CARD_DELEGATE_MODE_SPECS.find((item) => item.mode === mode);
-  const merge = taskCardDelegateMergeRecipe(recipe.payload, spec.macro, recipeMode);
-  if (!merge.ok) return merge;
-  let updated = contents;
-  if (!tags.alreadyPresent) {
-    const { before, after } = tags.plan[0];
-    updated = contents.slice(0, recipe.start) + after + contents.slice(recipe.start + before.length);
-  }
-  // Leave a matching fence byte-for-byte intact, including tolerant syntax.
-  // A preset swap keeps the fence's machine: the Delegate arms the task, it
-  // never re-addresses it.
-  if (merge.before !== merge.after) {
-    const write = taskSaseBlockSet(updated, target.line, merge.after, { machine: recipe.machine });
-    if (!write.ok) return write;
-    updated = write.updated;
-  }
-  return { ...merge, updated };
+  if (hits.length !== 1) return null;
+  const [line] = hits;
+  if (!taskBlockFindTask(contents, line)) return null;
+  return Object.freeze({ ...target, line, rawLine: lines[line] });
 }
 
-// Obsidian can group two adjacent editor.transaction() calls, e.g. a
-// preset immediately followed by Tags → disarm. Isolate both boundaries
+// Only the characters that differ. Obsidian rewrites a note's first character
+// after its first code fence of a session, outside the undo history. Undoing a
+// change that covered that character would leave a copy of it behind.
+function taskCardAgentTrimChange(before, { from, to, insert }) {
+  let start = 0;
+  let end = 0;
+  const shortest = Math.min(before.length, insert.length);
+  while (start < shortest && before[start] === insert[start]) start += 1;
+  while (end < shortest - start && before.at(-1 - end) === insert.at(-1 - end)) end += 1;
+  return { from: from + start, to: to - end, insert: insert.slice(start, insert.length - end) };
+}
+
+// Obsidian can group two adjacent editor.transaction() calls, e.g. a launch
+// immediately followed by Tags → disarm. Isolate both boundaries
 // of this one operation when the editor exposes its CodeMirror view.
-function taskCardDelegateWrite(editor, contents, { updated, cursor }) {
+function taskCardAgentWrite(editor, contents, { updated, cursor }) {
   if (contents === updated) return true;
   const view = editor.cm;
   const doc = view?.state?.doc;
@@ -89298,9 +88923,12 @@ function taskCardDelegateWrite(editor, contents, { updated, cursor }) {
     const caret = cursor || mapEditorPositionThroughLineAlignment(editor.getCursor(), before, after, pairs);
     const anchor = dependencyMirrorOffsetOfLine(updated, caret.line) + caret.ch;
     view.dispatch({
-      changes: changes.map(({ from, to, text }) => ({ from: offset(from), to: offset(to), insert: text })),
+      changes: changes.map(({ from, to, text }) => {
+        const change = { from: offset(from), to: offset(to), insert: text };
+        return taskCardAgentTrimChange(contents.slice(change.from, change.to), change);
+      }),
       selection: { anchor },
-      userEvent: "bob.delegate",
+      userEvent: "bob.agent",
       annotations: isolate ? [isolate.of("full")] : [],
     });
     return true;
@@ -90001,7 +89629,7 @@ function taskCardAgentRecipeCatalog(options = {}) {
     const opts = options && typeof options === "object" ? options : {};
     const snapshot = sharedConfigSnapshot(opts);
     const parsed = snapshot && snapshot.status === "ok" ? snapshot.parsed : null;
-    card = parsed && typeof parsed === "object" ? parsed[TASK_CARD_DELEGATE_CONFIG_SECTION] : null;
+    card = parsed && typeof parsed === "object" ? parsed[TASK_CARD_AGENT_CONFIG_SECTION] : null;
   } catch (_error) {
     card = null;
   }
@@ -90363,7 +89991,7 @@ function composeAgentRecipe(base, choices, catalog, options = {}) {
 // note alone. `target` is `{ line, rawLine }` for the task the stage opened.
 
 function taskCardAgentBlockPlan(contents, target, { text = "", machine = null } = {}) {
-  const saved = taskCardDelegateRecipe(contents, target);
+  const saved = taskCardAgentSavedRecipe(contents, target);
   if (!saved.ok) return saved;
   const named = taskSaseResolveMachine(machine);
   if (!named.ok) return { ok: false, message: "That machine name can't go on a sase block" };
@@ -90386,15 +90014,480 @@ function taskCardAgentBlockWrite(contents, target, { text = "", machine = null }
 function taskCardAgentBlockEdit(contents, target, { text = "", machine = null } = {}) {
   const plan = taskCardAgentBlockPlan(contents, target, { text, machine });
   if (!plan.ok) return plan;
-  if (plan.same) return taskCardDelegateEditRecipe(contents, plan.saved);
+  if (plan.same) return taskCardAgentCaret(contents, plan.saved);
   if (text) {
     const write = taskSaseBlockSet(contents, target.line, text, { machine: plan.machine });
-    return write.ok ? taskCardDelegateEditRecipe(write.updated, taskCardDelegateRecipe(write.updated, target)) : write;
+    return write.ok ? taskCardAgentCaret(write.updated, taskCardAgentSavedRecipe(write.updated, target)) : write;
   }
   const cleared = taskSaseBlockSet(contents, target.line, "");
   if (!cleared.ok) return cleared;
   const slot = taskSaseBlockSlot(cleared.updated, target.line, { machine: plan.machine });
-  return slot.ok ? taskCardDelegateEditRecipe(cleared.updated, { ok: true, slot }) : slot;
+  return slot.ok ? taskCardAgentCaret(cleared.updated, { ok: true, slot }) : slot;
+}
+// ---- src/319g-task-card-agent-check.js ----
+// May this draft launch? Pure rules over a `sase bob preview` report and the
+// recipe checker's replies. They are an early warning: dispatch reads the saved
+// recipe again and has the last word. Anything unknown says no.
+
+// The preview hashes the saved bytes, and an editor may have turned CRLF
+// into LF.
+function taskCardAgentDigestMatches(text, digest) {
+  const crypto = requireOptionalNodeModule("crypto");
+  if (!crypto || !digest) return false;
+  const matches = (value) => `sha256:${crypto.createHash("sha256").update(value).digest("hex")}` === digest;
+  return matches(text) || (text.includes("\n") && matches(text.replace(/\r?\n/g, "\r\n")));
+}
+
+// Whether the preview read the recipe and machine this stage was opened on.
+// They are compared with the saved block, never with the draft.
+function taskCardAgentPreviewIsCurrent(preview, saved) {
+  const { block, machine } = preview;
+  if (!block) return false;
+  const recipe = block.present
+    ? Boolean(saved.payload) && taskCardAgentDigestMatches(saved.payload, block.digest)
+    : !saved.payload.trim();
+  const named = machine && machine.named ? machine.name : null;
+  return recipe && named === saved.machine;
+}
+
+// One `modes` row as `{ ok, code, message }`.
+function taskCardAgentRowVerdict(preview, mode, { machineKnown }) {
+  const no = (code, message) => ({ ok: false, code, message });
+  const row = preview.modes[mode];
+  if (!row) return no("mode_unavailable", "The check did not cover this workflow");
+  const { refusal, arming } = row;
+  if (refusal && refusal.code !== "wrong_machine") return no(refusal.code, refusal.message);
+  if (!preview.project) {
+    return no("no_project", preview.projectKey ? "This project has no name to show" : "This task has no project");
+  }
+  if (!row.visibility) return no("visibility_unknown", "Can't tell if the project is public or private");
+  if (row.allowed) return { ok: true, code: "", message: "" };
+  // Another machine dispatches this task. `arming` is the answer without that
+  // one reason, so it counts only when we know whose task it is.
+  if (refusal && machineKnown && preview.machine && preview.machine.known && preview.machine.owner) {
+    if (!arming) {
+      return no(refusal.code, `This task runs on ${preview.machine.owner}. Update sase-bob to launch it from here`);
+    }
+    if (arming.allowed) return { ok: true, code: "", message: "" };
+    if (arming.refusal) return no(arming.refusal.code, arming.refusal.message);
+  }
+  return refusal ? no(refusal.code, refusal.message) : no("refused", "Dispatch refuses this task");
+}
+
+// Which preview rows a draft needs. The saved workflow has a mode the preview
+// worked out itself. A new one has only what the config says about it.
+function taskCardAgentDraftModes(preview, { recipe, keepsWorkflow }) {
+  if (keepsWorkflow && preview.block && preview.block.mode) return [preview.block.mode];
+  const mode = recipe ? recipe.mode : "direct";
+  return recipe && recipe.requiresPlan && mode !== "plan" ? [mode, "plan"] : [mode];
+}
+
+// `draft` is `{ recipe, keepsWorkflow, changed, machineKnown }`. `estimate`
+// says the preview has not seen this exact text.
+function taskCardAgentEligibility(preview, draft) {
+  const modes = taskCardAgentDraftModes(preview, draft);
+  const verdicts = modes.map((mode) => taskCardAgentRowVerdict(preview, mode, draft));
+  const refused = verdicts.find((verdict) => !verdict.ok);
+  const rows = modes.map((mode) => preview.modes[mode]).filter(Boolean);
+  const visibilities = rows.map((row) => row.visibility);
+  return Object.freeze({
+    ok: !refused,
+    code: refused ? refused.code : "",
+    message: refused ? refused.message : "",
+    project: preview.project,
+    visibility: visibilities.includes("public") ? "public"
+      : visibilities.length && visibilities.every((value) => value === "private") ? "private" : "",
+    size: modes.length > 1 ? "large" : (rows[0] && rows[0].size) || "",
+    swarm: modes.includes("research"),
+    estimate: draft.changed,
+  });
+}
+
+// What a recipe check says about a launch. A macro SASE does not know is only
+// a warning in the editor, but an agent would read it as plain text.
+function taskCardAgentRecipeProblem(text, check) {
+  const issues = (check && check.issues) || [];
+  const unknown = issues.find((issue) => issue.code === "unknown_macro");
+  if (unknown) {
+    const name = /#!?[\w/]+/.exec(text.slice(unknown.from)) || [text.slice(unknown.from, unknown.to)];
+    return `SASE doesn't know ${name[0].replace("#!", "#")}`;
+  }
+  const error = issues.find((issue) => issue.severity === "error");
+  return error ? error.message || "SASE can't read this recipe" : "";
+}
+// ---- src/319h-task-card-agent-session.js ----
+// The Agent stage's state and what it shows. A session is one task as its note
+// was when the stage last read it, plus the choices made since. Everything on
+// screen, and every write, is worked out from it here, without a modal.
+
+const TASK_CARD_AGENT_AS_WRITTEN = "as-written";
+// Refusals that are about the saved recipe or its machine, not the task.
+const TASK_CARD_AGENT_SAVED_RECIPE_CODES = /^(?:sase_block|unknown_sase_machine|old_client_machine|dispatch_directive|invalid)/;
+
+// `input` is `{ contents, target, catalog, machines }`. The session starts
+// from the task's own state and never from an earlier choice.
+function taskCardAgentSession({ contents, target, catalog, machines }) {
+  const block = taskCardAgentSavedRecipe(contents, target);
+  if (!block.ok && block.code !== "sase_invalid") return block;
+  const armed = taskSaseOwnerArmed(target.rawLine);
+  const saved = Object.freeze({
+    payload: block.ok ? block.payload : "", machine: block.ok ? block.machine : null,
+  });
+  const read = readAgentRecipe(saved.payload, catalog);
+  // Only a task without a recipe, a machine or a request takes the default.
+  const fresh = block.ok && !armed && !saved.payload.trim() && !saved.machine;
+  const asWritten = block.ok && !fresh && !read.plain;
+  return {
+    ok: true,
+    contents,
+    target,
+    catalog,
+    machines,
+    saved,
+    read,
+    armed,
+    fresh,
+    asWritten,
+    broken: block.ok ? "" : block.message,
+    retired: taskCardAgentRetiredTag(target.rawLine),
+    refusal: armed ? taskCardAgentRefusalRow(contents, target.line) : null,
+    choices: {
+      // Null keeps the workflow as the recipe has it.
+      workflow: fresh ? catalog.defaultId : asWritten ? null : read.choices.workflow,
+      extras: read.choices.extras,
+      model: read.choices.model,
+      machine: saved.machine,
+    },
+  };
+}
+
+function taskCardAgentCompose(session, choices = session.choices) {
+  const { workflow, extras, model } = choices;
+  return composeAgentRecipe(session.saved.payload, { workflow, extras, model }, session.catalog, {
+    eol: session.contents.includes("\r\n") ? "\r\n" : "\n",
+  });
+}
+
+function taskCardAgentRecipeOf(session, choices = session.choices) {
+  const id = choices.workflow || session.read.choices.workflow;
+  return session.catalog.recipes.find((recipe) => recipe.id === id) || null;
+}
+
+// Without a machines list in the config, only the preview knows the names.
+function taskCardAgentMachineKnown({ choices, machines }) {
+  const { machine } = choices;
+  return !machine || !machines || machines.machines.some(({ name }) => name === machine);
+}
+
+// The draft as it would be saved. `changed` is about the recipe and machine;
+// `newlyArmed` is about the tag.
+function taskCardAgentDraft(session) {
+  const composed = taskCardAgentCompose(session);
+  const { workflow, machine } = session.choices;
+  return {
+    text: composed.text,
+    edits: composed.edits,
+    machine,
+    recipe: taskCardAgentRecipeOf(session),
+    keepsWorkflow: !session.fresh && (workflow === null || workflow === session.read.choices.workflow),
+    machineKnown: taskCardAgentMachineKnown(session),
+    changed: composed.text !== session.saved.payload || machine !== session.saved.machine,
+    newlyArmed: !session.armed,
+  };
+}
+
+// Try a change on the current choices. Returns the new choices, or the reason
+// this recipe can't take it. The caller keeps the old choices then.
+function taskCardAgentChoose(session, change) {
+  const choices = { ...session.choices, ...change };
+  const composed = taskCardAgentCompose(session, choices);
+  return composed.ok ? { ok: true, choices } : { ok: false, message: composed.message };
+}
+
+function taskCardAgentToggleExtra(session, key) {
+  const { extras } = session.choices;
+  return taskCardAgentChoose(session, {
+    extras: extras.includes(key) ? extras.filter((item) => item !== key) : [...extras, key],
+  });
+}
+
+function taskCardAgentNext(list, value) {
+  return list[(list.indexOf(value) + 1) % list.length];
+}
+
+// Default, the configured models, and a saved one that isn't configured.
+function taskCardAgentModels(session) {
+  const saved = session.read.choices.model;
+  const listed = [null, ...session.catalog.models];
+  return saved && !listed.includes(saved) ? [...listed, saved] : listed;
+}
+
+// Default, then each machine. An unknown saved name is not in the list, so the
+// first press repairs it to the default.
+function taskCardAgentMachines(session) {
+  return [null, ...((session.machines && session.machines.machines) || []).map(({ name }) => name)];
+}
+
+function taskCardAgentCanCycleMachine(session) {
+  return taskCardAgentMachines(session).length > 1 || Boolean(session.saved.machine);
+}
+
+// The workflow rows, As written first when there is something to keep.
+function taskCardAgentRows(session, problems = new Map()) {
+  const selected = session.choices.workflow;
+  const rows = session.catalog.recipes.map((recipe, index) => {
+    const choice = taskCardAgentChoose(session, { workflow: recipe.id });
+    const problem = problems.get(recipe.text) || "";
+    return {
+      id: recipe.id, key: String(index + 1), name: recipe.name, hint: recipe.hint,
+      selected: selected === recipe.id, enabled: choice.ok,
+      reason: choice.ok ? problem : choice.message,
+    };
+  });
+  if (session.asWritten) {
+    rows.unshift({
+      id: TASK_CARD_AGENT_AS_WRITTEN, key: "0", name: "As written",
+      hint: session.read.locked || "Keep the recipe's own words",
+      selected: selected === null, enabled: true, reason: "",
+    });
+  }
+  return rows;
+}
+
+// Pieces of the saved text and its edits: `{ kind: keep | add | remove, text }`.
+// A new recipe has nothing to compare with, so all of it is plain.
+function taskCardAgentSegments(saved, text, edits, marked = true) {
+  if (!marked) return text ? [{ kind: "keep", text }] : [];
+  const segments = [];
+  const push = (kind, value) => { if (value) segments.push({ kind, text: value }); };
+  let at = 0;
+  for (const { from, to, insert } of edits) {
+    push("keep", saved.slice(at, from));
+    push("remove", saved.slice(from, to));
+    push("add", insert);
+    at = to;
+  }
+  push("keep", saved.slice(at));
+  return segments;
+}
+
+// What the Writes box shows: the tag, the machine and the recipe.
+function taskCardAgentWrites(session, draft) {
+  const { saved, armed, fresh, retired } = session;
+  const tags = [];
+  if (retired) tags.push({ kind: "remove", text: retired });
+  tags.push({ kind: armed || fresh ? "keep" : "add", text: "#agent" });
+  const machines = [];
+  if (saved.machine && saved.machine !== draft.machine) machines.push({ kind: "remove", name: saved.machine });
+  if (draft.machine) {
+    machines.push({ kind: fresh || saved.machine === draft.machine ? "keep" : "add", name: draft.machine });
+  }
+  return { tags, machines, recipe: taskCardAgentSegments(saved.payload, draft.text, draft.edits, !fresh) };
+}
+
+// The recipe checks a launch waits for: the draft's own text. An empty recipe
+// has nothing to check.
+function taskCardAgentRecipeState(draft, checks) {
+  if (!draft.text.trim()) return { state: "ok", problem: "" };
+  const check = checks.get(draft.text);
+  if (!check || check.state === "pending") return { state: "pending", problem: "" };
+  return { state: check.state, problem: taskCardAgentRecipeProblem(draft.text, check) };
+}
+
+// `check` is `{ phase: pending | ready | failed, preview, message, recipes }`.
+// The verdict is one of: `idle` (a waiting task with nothing to update),
+// `pending`, `ready` and `blocked`.
+function taskCardAgentVerdict(session, draft, check) {
+  const done = (state, message = "", extra = {}) => ({
+    state, message, eligibility: null, retry: false, unchecked: false, ...extra,
+  });
+  if (session.broken) return done("blocked", session.broken);
+  if (session.fresh && !session.catalog.recipes.length) {
+    return done("blocked", "No recipe is configured. Edit in the note instead");
+  }
+  if (session.machines && session.machines.invalid) {
+    return done("blocked", "The machines in Bob's config need fixing");
+  }
+  if (draft.machine && !draft.machineKnown) {
+    return done("blocked", `@${draft.machine} isn't a configured machine. Press @ to change it`);
+  }
+  if (check.phase === "failed") return done("blocked", check.message, { retry: true });
+  const idle = session.armed && !draft.changed && !session.retired;
+  if (check.phase !== "ready") return done(idle ? "idle" : "pending", "", { checking: true });
+
+  const eligibility = taskCardAgentEligibility(check.preview, draft);
+  if (!eligibility.ok) {
+    // The preview only read the saved recipe. A changed one may be fine, but
+    // it has to be in the note before anyone can tell.
+    const fix = eligibility.code === "retired_agent_tag"
+      ? ". Press e to remove the old tag, then launch"
+      : draft.changed && TASK_CARD_AGENT_SAVED_RECIPE_CODES.test(eligibility.code)
+        ? ". Press e to save this change, then launch" : "";
+    return done("blocked", `${eligibility.message.replace(/\.$/, "")}${fix}`, { eligibility, retry: true });
+  }
+  const { machine } = check.preview;
+  if (draft.machine && draft.machine === session.saved.machine && !(machine && machine.known)) {
+    return done("blocked", `Bob doesn't know the machine @${draft.machine}`, { eligibility });
+  }
+  const recipe = taskCardAgentRecipeState(draft, check.recipes);
+  if (recipe.problem) return done("blocked", recipe.problem, { eligibility, retry: true });
+  if (recipe.state === "pending") return done(idle ? "idle" : "pending", "", { eligibility, checking: true });
+  return done(idle ? "idle" : "ready", "", { eligibility, unchecked: recipe.state === "unavailable" });
+}
+
+// The task's tagged line, and the note with that line in it.
+function taskCardAgentTagged({ contents, target }, arm) {
+  const tag = taskCardAgentTagEdit(target.rawLine, arm);
+  if (!tag.ok) return tag;
+  const { start } = taskReqLineSpans(contents)[target.line];
+  return {
+    ok: true,
+    updated: contents.slice(0, start) + tag.line + contents.slice(start + target.rawLine.length),
+    target: { ...target, rawLine: tag.line },
+  };
+}
+
+// Launch or Update: the tag and the draft, together.
+function taskCardAgentLaunchPlan(session, draft) {
+  const tagged = taskCardAgentTagged(session, true);
+  if (!tagged.ok) return tagged;
+  return taskCardAgentBlockWrite(tagged.updated, tagged.target, draft);
+}
+
+// Edit in note: the same recipe on a task that asks for nothing yet. A block
+// that can't be read is left alone, with the caret on it.
+function taskCardAgentEditPlan(session, draft) {
+  const tagged = taskCardAgentTagged(session, false);
+  if (!tagged.ok) return tagged;
+  if (!session.broken) return taskCardAgentBlockEdit(tagged.updated, tagged.target, draft);
+  const task = taskBlockFindTask(tagged.updated, tagged.target.line);
+  const block = task && taskBlockRead(tagged.updated, task).children.find(({ kind }) => kind.type === "sase-block");
+  return { ok: true, updated: tagged.updated, cursor: { line: block ? block.lineIndex : tagged.target.line, ch: 0 } };
+}
+
+// The names a Notice lists after the machine: the workflow, extras and model.
+function taskCardAgentSummary(session) {
+  const { workflow, extras, model } = session.choices;
+  const recipe = workflow && taskCardAgentRecipeOf(session);
+  return [
+    recipe ? recipe.name : "As written",
+    ...session.catalog.extras.filter(({ key }) => extras.includes(key)).map(({ name }) => name),
+    ...(model ? [model] : []),
+  ].join(" · ");
+}
+// ---- src/319i-task-card-agent-view.js ----
+// What the Agent stage shows, as plain data. The DOM code only draws it, and
+// tests read it without a modal. Every state is a shape and a word.
+
+// The one line under the destination. The most pressing thing wins.
+function taskCardAgentMessage(session, stage, verdict, todos) {
+  if (stage.queued) {
+    return { tone: "queued", text: `${session.armed ? "Updates" : "Launches"} when the check passes · Esc cancels` };
+  }
+  if (stage.note) return { tone: "warning", text: stage.note };
+  if (verdict.state === "blocked") return { tone: "warning", text: verdict.message };
+  const parts = [];
+  if (todos === null) parts.push("⚠ This task may have TODOs");
+  else if (todos > 0) parts.push(`⚠ ${agentTodoCountLabel(todos)} in this task`);
+  if (verdict.unchecked) parts.push("Macros not checked. Dispatch still checks them");
+  if (verdict.eligibility && verdict.eligibility.swarm) parts.push("The swarm picks its own models");
+  return { tone: parts.length && todos !== 0 ? "warning" : "muted", text: parts.join(" · ") };
+}
+
+function taskCardAgentCheckState(verdict) {
+  if (verdict.state === "blocked") return verdict.retry && !verdict.eligibility
+    ? { tone: "failed", text: "✕ Not checked" } : { tone: "blocked", text: "⚠ Blocked" };
+  if (verdict.checking) return { tone: "pending", text: "◌ Checking…" };
+  if (verdict.unchecked) return { tone: "unchecked", text: "◇ Macros unchecked" };
+  return { tone: "ready", text: verdict.state === "idle" ? "✓ Checked" : "✓ Ready" };
+}
+
+function taskCardAgentDestination({ eligibility }) {
+  if (!eligibility || !eligibility.project) return "";
+  const { project, visibility, size, estimate } = eligibility;
+  const mark = visibility === "public" ? "🌐" : visibility === "private" ? "🔒" : "?";
+  return [
+    `${mark} ${project}`, visibility || "visibility unknown", size, estimate ? "estimate" : "",
+  ].filter(Boolean).join(" · ");
+}
+
+function taskCardAgentStatus(session) {
+  if (!session.armed) return null;
+  if (session.refusal) {
+    return { tone: "refused", text: `⚠ Refused · ${session.refusal.reason}`, detail: session.refusal.fix };
+  }
+  const machine = taskCardAgentMachineName(session.saved.machine, session.machines);
+  return {
+    tone: "waiting",
+    text: machine ? `◌ Waiting for @${machine}` : "◌ Waiting",
+    detail: "The 🤖 link appears after pickup.",
+  };
+}
+
+// `stage` holds what is on screen but not in the note: `{ check, queued, note,
+// busy, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
+function taskCardAgentView(session, stage, todos = 0) {
+  const { catalog, choices, armed, fresh, broken, machines } = session;
+  const draft = taskCardAgentDraft(session);
+  const { check } = stage;
+  const verdict = taskCardAgentVerdict(session, draft, check);
+  const problems = new Map();
+  for (const [text, reply] of check.recipes) {
+    const problem = taskCardAgentRecipeProblem(text, reply);
+    if (problem) problems.set(text, problem);
+  }
+  const extras = broken ? [] : catalog.extras.map((extra) => {
+    const choice = taskCardAgentToggleExtra(session, extra.key);
+    return {
+      key: extra.key, name: extra.name, on: choices.extras.includes(extra.key),
+      enabled: choice.ok, reason: choice.ok ? problems.get(extra.text) || "" : choice.message,
+    };
+  });
+  const models = taskCardAgentModels(session);
+  const model = !broken && models.length > 1 ? (() => {
+    const choice = taskCardAgentChoose(session, { model: taskCardAgentNext(models, choices.model) });
+    return { value: choices.model || "default", enabled: choice.ok, reason: choice.ok ? "" : choice.message };
+  })() : null;
+  const machine = !broken && taskCardAgentCanCycleMachine(session) ? {
+    pill: taskSaseMachinePillFor(choices.machine, true, machines) ||
+      (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null),
+  } : null;
+  const usable = fresh ? catalog.recipes.length > 0 : !broken;
+  const verb = armed ? "Update" : "Launch";
+  return {
+    draft,
+    verdict,
+    status: taskCardAgentStatus(session),
+    rows: broken ? [] : taskCardAgentRows(session, problems),
+    extras,
+    model,
+    machine,
+    writes: usable ? taskCardAgentWrites(session, draft) : null,
+    destination: taskCardAgentDestination(verdict),
+    state: taskCardAgentCheckState(verdict),
+    message: taskCardAgentMessage(session, stage, verdict, todos),
+    issues: catalog.issues,
+    actions: [
+      {
+        id: "launch", key: "⏎", label: verb,
+        enabled: !stage.queued && (verdict.state === "ready" || verdict.state === "pending"),
+      },
+      ...(armed ? [{ id: "take-back", key: "x", label: "Take back", enabled: true }] : []),
+      { id: "edit", key: "e", label: armed ? "Take back and edit" : "Edit in note", enabled: true },
+      ...(verdict.retry ? [{ id: "retry", key: "r", label: "Retry", enabled: true }] : []),
+      { id: "back", key: "Esc", label: stage.queued ? `Cancel ${verb.toLowerCase()}` : "Back", enabled: true },
+    ],
+  };
+}
+
+// The task can't be found any more, so only going back is safe.
+function taskCardAgentLostView(message) {
+  return {
+    draft: null, verdict: { state: "blocked", message }, status: null, rows: [], extras: [], model: null,
+    machine: null, writes: null, destination: "", state: { tone: "blocked", text: "⚠ Changed" },
+    message: { tone: "warning", text: message }, issues: [],
+    actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],
+  };
 }
 // ---- src/320-task-card-header.js ----
 function buildTaskCardHeader(details = {}) {
@@ -90663,8 +90756,8 @@ function presentTaskCardRow(row) {
     label = "Review every…";
   } else if (row.id === "repeat") {
     label = "Repeat…";
-  } else if (row.id === "delegate") {
-    label = "Delegate…";
+  } else if (row.id === "agent") {
+    label = "Agent…";
   } else if (row.id === "cancel" && label && !label.endsWith("…")) {
     label = `${label}…`;
   }
@@ -92192,12 +92285,8 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
   // or USED BEFORE band backs out first, one layer per press; otherwise the
   // card closes exactly as Modal does.
   onEscapeKey(event) {
-    if (
-      this.stage === "value" &&
-      this.taskCardDelegateStageState &&
-      typeof this.handleTaskCardDelegateEscape === "function" &&
-      this.handleTaskCardDelegateEscape(event)
-    ) {
+    if (this.stage === TASK_CARD_AGENT_STAGE) {
+      this.handleTaskCardAgentEscape(event);
       return false;
     }
     // The keydown also reaches the field unless it is stopped here, and would
@@ -92284,10 +92373,8 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       taskTagsReport: typeof this.taskCardTagsCommitReport === "function"
         ? this.taskCardTagsCommitReport()
         : null,
-      delegateConfigOptions:
-        this.taskCardDelegateTestOptions ||
-        (this.plugin && this.plugin.taskCardDelegateTestOptions) ||
-        undefined,
+      agentConfigOptions: this.taskCardAgentConfigOptions(),
+      saseMachineOptions: this.plugin && this.plugin.saseMachineOptions,
       content: this.getEditorContent(),
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
@@ -92521,7 +92608,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   returnToTaskCard(options = {}) {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
-    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
+    this.clearTaskCardAgentStage();
     this.revealQuickRollCard();
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
@@ -92674,9 +92761,8 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       this.openTaskCardStage(() => this.openTaskCardTagsStage());
       return false;
     }
-    if (action === "delegate" || rowId === "delegate") {
-      this.openTaskCardStage(() => this.openTaskCardDelegateStage());
-      return false;
+    if (action === "agent" || rowId === "agent") {
+      return this.openTaskCardAgentStage();
     }
     if (action === "schedule" || rowId === "schedule") {
       const scheduleRow = (this.taskCardModel && this.taskCardModel.rows || []).find((row) => row.id === "schedule");
@@ -92960,12 +93046,9 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (!this.taskCardKeyRouterBound && this.contentEl) {
       this.taskCardKeyRouterBound = true;
       this.contentEl.addEventListener("keydown", (event) => {
-        if (
-          this.stage === "task-card" &&
-          !(event && event.defaultPrevented)
-        ) {
-          this.handleTaskCardKeydown(event);
-        }
+        if (event && event.defaultPrevented) return;
+        if (this.stage === "task-card") this.handleTaskCardKeydown(event);
+        else if (this.stage === TASK_CARD_AGENT_STAGE) this.handleTaskCardAgentKeydown(event);
       });
     }
     this.modalEl.addEventListener("keydown", (event) => {
@@ -92975,6 +93058,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
         event.keyCode === 229 ||
         !isCtrlLeftBracketKeydown(event)
       ) {
+        return;
+      }
+      if (this.stage === TASK_CARD_AGENT_STAGE) {
+        this.handleTaskCardAgentEscape(event);
         return;
       }
       event.preventDefault();
@@ -93020,7 +93107,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   onClose() {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
-    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
+    this.clearTaskCardAgentStage();
     this.clearRelationLabelSubscriptions();
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;
@@ -93157,6 +93244,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   renderAll(options = {}) {
     if (this.stage === "task-card") {
       this.renderTaskCard();
+      return;
+    }
+    if (this.stage === TASK_CARD_AGENT_STAGE) {
+      this.paintTaskCardAgentStage();
       return;
     }
     if (this.stage === "schedule-review") {
@@ -96072,744 +96163,885 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
     return false;
   }
 }
-// ---- src/355-picker-task-card-delegate-stage.js ----
-// Delegate arms #agent with an optional recipe preset. Only arming needs
-// a successful preview. Editing a local fence also works offline.
+// ---- src/355-picker-task-card-agent-stage.js ----
+// The Task Card's Agent stage: compose a recipe, see exactly what it writes,
+// and launch. `a` paints from the note in memory. The checks run behind that,
+// and Enter waits for them instead of failing.
 
-class BulletPropertyPickerTaskCardDelegateStageMixin extends FilteredPickerModal {
-  taskCardDelegateStageIsActive(
-    generation = this.taskCardDelegateStageGeneration,
-  ) {
+const TASK_CARD_AGENT_STAGE = "task-card-agent";
+const TASK_CARD_AGENT_RETRY_MS = 400;
+const TASK_CARD_AGENT_CHANGED = "This note changed. Check and press Enter again.";
+const TASK_CARD_AGENT_LOST = "This task moved or changed. Reopen the card";
+
+class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
+  // `this.taskCardAgent` is null unless the stage is on screen. A new `check`
+  // object replaces the old one, so a late reply finds that it is too late.
+  taskCardAgentIsOpen(stage = this.taskCardAgent) {
     return Boolean(
-      this.pickerOpen &&
-        this.stage === "value" &&
-        this.taskCardDelegateStageState &&
-        generation === this.taskCardDelegateStageGeneration,
+      stage && stage === this.taskCardAgent && this.pickerOpen && this.stage === TASK_CARD_AGENT_STAGE &&
+        !(this.plugin && this.plugin.taskCardPluginUnloading),
     );
   }
 
-  openTaskCardDelegateStage() {
-    const context = this.buildTaskCardContext();
-    const card =
-      this.taskCardModel ||
-      (typeof planTaskCard === "function" ? planTaskCard(context) : null);
-    const delegateRow =
-      card && Array.isArray(card.rows)
-        ? card.rows.find((row) => row && row.id === "delegate")
-        : null;
-    if (delegateRow && !delegateRow.enabled) {
-      new Notice(
-        delegateRow.unavailableReason || "Delegate is unavailable here",
-      );
-      return false;
-    }
+  taskCardAgentConfigOptions() {
+    return this.taskCardAgentTestOptions || (this.plugin && this.plugin.taskCardAgentTestOptions) || undefined;
+  }
 
-    const session =
-      card && card.session && card.session.targets
-        ? card.session
-        : typeof taskCardSessionContext === "function"
-          ? taskCardSessionContext(context)
-          : null;
-    const resolved = taskCardDelegateTargetFromSession(session, {
-      filePath: this.filePath,
-      lineText: this.lineText,
-      cursorLine: this.cursor ? this.cursor.line : 0,
+  readTaskCardAgentSession(contents, target) {
+    return taskCardAgentSession({
+      contents, target,
+      catalog: taskCardAgentRecipeCatalog(this.taskCardAgentConfigOptions()),
+      machines: taskSaseMachinesRead(this.plugin && this.plugin.saseMachineOptions),
     });
-    if (!resolved.ok || !resolved.target) {
-      new Notice(resolved.reason || "Delegate is unavailable here");
+  }
+
+  openTaskCardAgentStage() {
+    const context = this.buildTaskCardContext();
+    const card = this.taskCardModel || planTaskCard(context);
+    const row = (card.rows || []).find(({ id }) => id === "agent");
+    const resolved = taskCardAgentTargetFromSession(taskCardSessionContext(context), {
+      filePath: this.filePath, lineText: this.lineText, cursorLine: this.cursor ? this.cursor.line : 0,
+    });
+    if ((row && !row.enabled) || !resolved.ok) {
+      new Notice((row && row.unavailableReason) || resolved.reason || "Agent is unavailable here");
       return false;
     }
-
-    const contents = this.getEditorContent();
-    const recipe = taskCardDelegateRecipe(contents, resolved.target);
-    if (!recipe.ok) {
-      new Notice(recipe.message);
+    const session = this.readTaskCardAgentSession(this.getEditorContent(), resolved.target);
+    if (!session.ok) {
+      new Notice(session.message);
       return false;
     }
-    this.taskCardDelegateSource = {
-      contents, recipe, target: resolved.target,
-      todos: this.taskCardDelegateTodoText(contents, resolved.target),
+    this.taskCardAgent = {
+      session, els: null, check: null, queued: null, note: "", lost: false, approval: null,
+      committed: false, cardStale: false, timer: null, watch: [], todos: new Map(),
     };
-    this.taskCardDelegatePending = null;
-    const generation = (this.taskCardDelegateStageGeneration || 0) + 1;
-    this.taskCardDelegateStageGeneration = generation;
-    this.taskCardDelegateFlashKey = null;
-    this.taskCardDelegateSelectionTouched = false;
-    this.taskCardDelegateStageState = buildTaskCardDelegateLoadingState(
-      resolved.target,
-    );
-    const initialIndex = TASK_CARD_DELEGATE_MODE_SPECS.findIndex(
-      (spec) => spec.mode === taskCardDelegateCurrentMode(resolved.target.currentTag),
-    );
-    this.selectedIndex = initialIndex >= 0 ? initialIndex : 0;
-    this.showTaskCardDelegateStage();
-
-    const plugin = this.plugin;
-    const vaultBasePath =
-      plugin && typeof plugin.getVaultBasePath === "function"
-        ? plugin.getVaultBasePath()
-        : "";
-    const runner =
-      this.taskCardDelegatePreviewRunner || runTaskCardDelegatePreview;
-    const runnerOptions = {
-      vaultBasePath,
-      ...(plugin && plugin.taskCardDelegateTestOptions
-        ? plugin.taskCardDelegateTestOptions
-        : {}),
-      ...(this.taskCardDelegateTestOptions || {}),
-    };
-    void Promise.resolve(runner(resolved.target, runnerOptions))
-      .then((nextState) => {
-        if (!this.taskCardDelegateStageIsActive(generation)) {
-          return;
-        }
-        this.refreshTaskCardDelegateState(
-          nextState ||
-            buildTaskCardDelegateErrorState(
-              resolved.target,
-              "preview_unavailable",
-              "Could not preview delegate destination.",
-            ),
-        );
-      })
-      .catch(() => {
-        if (!this.taskCardDelegateStageIsActive(generation)) {
-          return;
-        }
-        this.refreshTaskCardDelegateState(
-          buildTaskCardDelegateErrorState(
-            resolved.target,
-            "preview_unavailable",
-            "Could not preview delegate destination.",
-          ),
-        );
-      });
+    this.stage = TASK_CARD_AGENT_STAGE;
+    this.renderTaskCardAgentStage((card.header && card.header.title) || resolved.target.rawLine);
+    this.watchTaskCardAgentNote();
+    this.startTaskCardAgentCheck();
+    this.focusTaskCardAgentStage();
     return false;
   }
 
-  // The task's TODOs as it stands, armed or not. Unknown shows nothing.
-  taskCardDelegateTodoText(contents, target) {
-    try {
-      const task = this.taskCardTodoReader()(contents).find(({ line }) => line === target.line + 1);
-      if (!task || task.count === 0) return "";
-      return task.count === null
-        ? "⚠ This task may have TODOs"
-        : `⚠ ${agentTodoCountLabel(task.count)} in this task`;
-    } catch (_error) {
-      return "";
-    }
-  }
-
-  // Asks about the whole block the preset would leave, recipe included. The
-  // task's line keeps its number: a recipe only ever goes beneath it.
-  // `openingKey` is the key that is still down, or null after a click.
-  async confirmTaskCardDelegateTodos(plan, openingKey) {
-    const { contents, target } = this.taskCardDelegateSource;
-    const path = target.path || this.filePath || "";
-    const at = { path, line: target.line + 1 };
-    const todos = await agentTodoConfirm(this.app, {
-      gesture: "arm",
-      before: { [path]: contents },
-      after: { [path]: plan.updated },
-      targets: [{ before: at, after: at }],
-    }, {
-      openingKeys: openingKey ? [openingKey] : [],
-      recipe: plan.confirm ? { before: plan.before, after: plan.after } : null,
-      read: this.taskCardTodoReader(),
-    });
-    if (!todos.confirmed) this.focusTaskCardDraft();
-    return todos;
-  }
-
-  taskCardDelegateHighlightedMode() {
-    const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
-    const highlighted = visible[this.selectedIndex] || null;
-    return highlighted ? highlighted.mode : "";
-  }
-
-  taskCardDelegateFooterHints(state = this.taskCardDelegateStageState) {
-    if (this.taskCardDelegatePending) {
-      return [
-        { keys: ["↵"], label: "confirm recipe" },
-        { keys: ["Esc"], label: "cancel" },
-      ];
-    }
-    if (!state || state.status === "loading") {
-      return [
-        { keys: ["e"], label: "edit sase block" },
-        { keys: ["Esc"], label: "back" },
-      ];
-    }
-    const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
-    const selected = visible[this.selectedIndex] || null;
-    const hints = [];
-    if (state.status === "ready" && selected && selected.allowed === true) {
-      hints.push({
-        keys: ["↵"],
-        label: `delegate (${selected.label})`,
-      });
-    }
-    hints.push({ keys: ["1–3"], label: "choose mode" });
-    hints.push({ keys: ["e"], label: "edit sase block" });
-    hints.push({ keys: ["Esc"], label: "back" });
-    return hints;
-  }
-
-  showTaskCardDelegateStage() {
-    const state = this.taskCardDelegateStageState;
-    if (!state) {
-      return;
-    }
-    const pending = this.taskCardDelegatePending;
-    this.items = pending ? [pending.item] : state.rows;
-    this.stage = "value";
-    this.selectedPropertyItem = null;
-    this.pendingTask = null;
-    const proto = FilteredPickerModal.prototype;
-    this.renderResults = () => {
-      proto.renderResults.call(this);
-      this.refreshTaskCardDelegateBanner();
-      this.footerHints = this.taskCardDelegateFooterHints();
-      this.renderFooter();
-    };
-    this.applyOptions({
-      items: this.items,
-      title: pending ? "Review recipe change" : "Delegate",
-      headerIcon: "send",
-      inputLabel: "Filter delegate modes",
-      placeholder: pending ? "Enter to confirm or Esc to cancel" : "Filter Do, Plan, or Research",
-      resultsLabel: "delegate modes",
-      emptyText: "No matching delegate mode",
-      footerHints: this.taskCardDelegateFooterHints(state),
-      getSubtitle: () =>
-        state.status === "loading" ? "Checking destination…" : "",
-      filterItem: (item, query) =>
-        Boolean(pending) || taskCardDelegateFilterRows([item], query).length > 0,
-      renderItem: (item, rowEl, query) =>
-        this.renderTaskCardDelegateStageItem(item, rowEl, query),
-      openItem: (item) => this.confirmTaskCardDelegateItem(item),
-    });
-    if (this.resultsEl) {
-      this.renderAll({ clearQuery: true });
-    }
-    this.ensureTaskCardDelegateBanner();
-    this.refreshTaskCardDelegateBanner();
-  }
-
-  refreshTaskCardDelegateState(nextState) {
-    this.taskCardDelegateStageState = nextState;
-    this.items = nextState ? nextState.rows : [];
-    const currentMode = this.taskCardDelegateHighlightedMode();
-    const current = this.items.find((row) => row.isCurrentTag);
-    if (this.resultsEl) {
-      this.applyOptions({
-        items: this.items,
-        footerHints: this.taskCardDelegateFooterHints(nextState),
-        getSubtitle: () => "",
-      });
-      const visible = taskCardDelegateFilterRows(
-        this.items,
-        typeof this.getQuery === "function" ? this.getQuery() : "",
-      );
-      if (visible.length > 0) {
-        const keep = currentMode
-          ? visible.findIndex((item) => item && item.mode === currentMode)
-          : -1;
-        const keepRow = keep >= 0 ? visible[keep] : null;
-        const firstAllowed = visible.findIndex((item) => item && item.allowed);
-        if (
-          this.taskCardDelegateSelectionTouched &&
-          keep >= 0
-        ) {
-          this.selectedIndex = keep;
-        } else if (current && visible.includes(current)) {
-          this.selectedIndex = visible.indexOf(current);
-        } else if (keepRow && keepRow.allowed) {
-          this.selectedIndex = keep;
-        } else if (firstAllowed >= 0) {
-          this.selectedIndex = firstAllowed;
-        } else if (keep >= 0) {
-          this.selectedIndex = keep;
-        } else {
-          this.selectedIndex = 0;
-        }
-      }
-      this.renderResults();
-    } else {
-      this.applyOptions({
-        items: this.items,
-        footerHints: this.taskCardDelegateFooterHints(nextState),
-        getSubtitle: () => "",
-      });
-    }
-  }
-
-  clearTaskCardDelegateStage() {
-    this.taskCardDelegateStageGeneration =
-      (this.taskCardDelegateStageGeneration || 0) + 1;
-    this.taskCardDelegateStageState = null;
-    this.taskCardDelegatePending = null;
-    this.taskCardDelegateSource = null;
-    this.taskCardDelegateFlashKey = null;
-    this.taskCardDelegateSelectionTouched = false;
-    delete this.renderResults;
-    const bannerEl = this.taskCardDelegateBannerEl;
-    if (bannerEl) {
+  clearTaskCardAgentStage() {
+    const stage = this.taskCardAgent;
+    if (!stage) return;
+    this.taskCardAgent = null;
+    stage.queued = null;
+    this.stopTaskCardAgentCheck(stage.check);
+    if (stage.timer !== null) window.clearTimeout?.(stage.timer);
+    for (const stop of stage.watch) {
       try {
-        const parent = bannerEl.parentElement || bannerEl.parent;
-        if (parent && typeof parent.removeChild === "function") {
-          parent.removeChild(bannerEl);
-        } else if (parent && Array.isArray(parent.children)) {
-          parent.children = parent.children.filter(
-            (child) => child !== bannerEl,
-          );
-          bannerEl.parent = null;
-        }
+        stop();
       } catch (_error) {
-        // Banner cleanup never blocks stage teardown.
+        // The note's events are gone with their owner.
       }
     }
-    this.taskCardDelegateBannerEl = null;
   }
 
-  ensureTaskCardDelegateBanner() {
-    if (!this.contentEl) {
-      return null;
-    }
-    if (
-      this.taskCardDelegateBannerEl &&
-      (this.taskCardDelegateBannerEl.parentElement === this.contentEl ||
-        this.taskCardDelegateBannerEl.parent === this.contentEl)
-    ) {
-      return this.taskCardDelegateBannerEl;
-    }
-    const bannerEl = this.contentEl.createDiv({
-      cls: "bob-task-card-delegate-banner",
-      attr: { role: "status", "aria-live": "polite" },
+  renderTaskCardAgentStage(title) {
+    if (!this.contentEl) return;
+    this.contentEl.empty();
+    this.contentEl.addClass("bob-task-card-root");
+    this.modalEl.setAttribute("aria-labelledby", "bob-task-card-agent-title");
+    this.applyTaskCardChrome({ wide: false });
+    for (const name of [
+      "inputEl", "resultsEl", "headerEl", "headerIconEl", "titleEl", "subtitleEl", "footerEl", "taskCardListEl",
+    ]) this[name] = null;
+    const els = renderTaskCardAgentSkeleton(this.contentEl, {
+      title, act: (action, value) => this.actOnTaskCardAgent(action, value),
     });
-    bannerEl.setAttribute("role", "status");
-    bannerEl.setAttribute("aria-live", "polite");
+    this.taskCardAgent.els = els;
+    this.taskCardBackHeaderEl = null;
+    this.taskCardBackButtonEl = els.backEl;
+  }
+
+  // What is on screen now. The TODO count is about the note as this draft
+  // would leave it, which is also what the TODO question asks about.
+  taskCardAgentNow() {
+    const stage = this.taskCardAgent;
+    const { session } = stage;
+    if (stage.lost) return taskCardAgentLostView(TASK_CARD_AGENT_LOST);
+    const key = session.choices;
+    if (!stage.todos.has(key)) stage.todos.set(key, this.countTaskCardAgentTodos(session));
+    return taskCardAgentView(session, stage, stage.todos.get(key));
+  }
+
+  countTaskCardAgentTodos(session) {
     try {
-      const resultsParent =
-        this.resultsEl &&
-        (this.resultsEl.parentElement || this.resultsEl.parent);
-      if (
-        resultsParent === this.contentEl &&
-        typeof this.contentEl.insertBefore === "function"
-      ) {
-        this.contentEl.insertBefore(bannerEl, this.resultsEl);
-      }
+      const plan = session.broken ? null : taskCardAgentLaunchPlan(session, taskCardAgentDraft(session));
+      const contents = plan && plan.ok ? plan.updated : session.contents;
+      const task = this.taskCardTodoReader()(contents).find(({ line }) => line === session.target.line + 1);
+      return task ? task.count : 0;
     } catch (_error) {
-      // Fallback leaves banner appended in contentEl.
-    }
-    this.taskCardDelegateBannerEl = bannerEl;
-    return bannerEl;
-  }
-
-  refreshTaskCardDelegateBanner() {
-    const bannerEl = this.ensureTaskCardDelegateBanner();
-    const state = this.taskCardDelegateStageState;
-    if (!bannerEl || !state) {
-      return;
-    }
-    const banner = taskCardDelegateBanner(
-      state,
-      this.taskCardDelegateHighlightedMode(),
-    );
-    bannerEl.empty();
-    bannerEl.className = `bob-task-card-delegate-banner is-${banner.tone || "loading"}`;
-    bannerEl.setAttribute("data-bob-delegate-tone", banner.tone || "loading");
-    bannerEl.createDiv({
-      cls: "bob-task-card-delegate-destination",
-      text: banner.text,
-    });
-    if (banner.detail) {
-      bannerEl.createDiv({
-        cls: "bob-task-card-delegate-detail",
-        text: banner.detail,
-      });
-    }
-    if (this.taskCardDelegateSource.todos) {
-      bannerEl.createDiv({
-        cls: "bob-task-card-delegate-todos",
-        text: this.taskCardDelegateSource.todos,
-      });
-    }
-    const pending = this.taskCardDelegatePending;
-    if (pending) {
-      for (const [label, text] of [["Before", pending.plan.before], ["After", pending.plan.after]]) {
-        bannerEl.createDiv({ cls: "bob-task-card-delegate-detail", text: label });
-        bannerEl.createEl("pre", { cls: "bob-task-card-delegate-recipe", text });
-      }
-      return;
-    }
-    const { payload, machine } = this.taskCardDelegateSource.recipe;
-    const header = bannerEl.createDiv({ cls: "bob-task-card-delegate-recipe-header" });
-    header.createSpan({
-      text: [payload ? "Current recipe" : "No recipe", state.recipeMode].filter(Boolean).join(" · "),
-    });
-    // Where will this run: the fence's machine, or the dim default ghost on
-    // an armed task. Inert drafts show a pill only when the machine is named.
-    const pill = taskSaseMachinePill(machine || null,
-      this.taskCardDelegateSource.target.rawLine, this.plugin?.saseMachineOptions);
-    if (pill) {
-      const badge = header.createSpan({
-        cls: "bob-task-card-delegate-machine" + (pill.kind === "named" ? "" : " is-" + pill.kind),
-        text: "@" + pill.name,
-      });
-      if (pill.color && TASK_SASE_MACHINE_HUE_COLORS[pill.color]) {
-        badge.setAttribute("style", "--bob-task-card-delegate-machine-color: var(--color-"
-          + TASK_SASE_MACHINE_HUE_COLORS[pill.color] + ")");
-      }
-      const title = taskSaseMachineTitle(pill);
-      if (title) {
-        badge.title = title;
-        badge.setAttribute("aria-label", title);
-      }
-    }
-    const edit = header.createEl("button", {
-      cls: "bob-task-card-delegate-edit",
-      text: "Edit sase block",
-      attr: { type: "button", "aria-keyshortcuts": "e" },
-    });
-    edit.addEventListener("click", () => this.editTaskCardDelegateRecipe());
-    if (payload) {
-      const lines = payload.split(/\r?\n/);
-      bannerEl.createEl("pre", {
-        cls: "bob-task-card-delegate-recipe",
-        text: lines.slice(0, 3).join("\n") + (lines.length > 3 ? " …" : ""),
-      });
+      return 0;
     }
   }
 
-  renderTaskCardDelegateStageItem(item, rowEl, _query) {
-    if (!item || !rowEl || typeof rowEl.createDiv !== "function") {
-      return;
-    }
-    rowEl.empty();
-    if (this.taskCardDelegatePending) {
-      rowEl.createDiv({
-        cls: "bob-task-card-delegate-confirm",
-        text: `Confirm ${item.label} and arm #agent`,
-      });
-      return;
-    }
-    const state = this.taskCardDelegateStageState;
-    const isReady = Boolean(state && state.status === "ready");
-    const enabled = isReady && item.allowed === true;
-    addElementClasses(
-      rowEl,
-      "bob-cnp-row",
-      "bob-task-card-delegate-option",
-      enabled ? "is-allowed" : "is-disabled",
-    );
-    if (item.isCurrentTag) {
-      addElementClasses(rowEl, "is-current");
-    }
-    if (
-      this.taskCardDelegateFlashKey &&
-      item.key === this.taskCardDelegateFlashKey
-    ) {
-      addElementClasses(rowEl, "is-flash");
-    }
-    rowEl.setAttribute("id", `bob-task-card-delegate-row-${item.key}`);
-    rowEl.setAttribute("aria-disabled", enabled ? "false" : "true");
-
-    const titleEl = rowEl.createDiv({ cls: "bob-cnp-row-title" });
-    titleEl.createEl("kbd", {
-      cls: "bob-cnp-kbd bob-task-card-delegate-shortcut",
-      text: item.shortcut,
-    });
-    titleEl.createSpan({
-      cls: "bob-task-card-delegate-label",
-      text: item.label,
-    });
-    titleEl.createSpan({
-      cls: "bob-cnp-pill bob-task-card-delegate-tag",
-      text: [item.tag, item.macro].filter(Boolean).join(" · "),
-    });
-    if (item.size) {
-      titleEl.createSpan({
-        cls: "bob-task-card-delegate-size",
-        text: item.size,
-      });
-    }
-    if (item.isCurrentTag) {
-      titleEl.createSpan({
-        cls: "bob-task-card-delegate-current",
-        text: "current",
-      });
-    }
-
-    const metaText = !isReady
-      ? state && state.status === "loading"
-        ? "Checking destination…"
-        : item.refusalMessage || state?.errorMessage || "Preview unavailable"
-      : enabled
-        ? item.description
-        : item.refusalMessage || "Unavailable";
-    rowEl.createDiv({
-      cls: `bob-task-card-delegate-meta${enabled ? "" : " is-refusal"}`,
-      text: metaText,
-    });
+  taskCardAgentRecipesApi() {
+    const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+    const api = plugins && plugins["bob-sase"] && plugins["bob-sase"].api;
+    return api && api.recipes && api.recipes.version >= 1 ? api.recipes : null;
   }
 
-  confirmTaskCardDelegateItem(item, openingKey = null) {
-    return runPickerLatchedGesture(
-      this,
-      () => this.commitTaskCardDelegateSelection(item, openingKey),
-      {
-        onError: () =>
-          new Notice("Could not delegate the task — see the console"),
-      },
-    );
+  paintTaskCardAgentStage({ settled = false } = {}) {
+    const stage = this.taskCardAgent;
+    if (!stage || !stage.check) return null;
+    const view = this.taskCardAgentNow();
+    // Ask about this draft before drawing it, so it never shows as checked.
+    if (view.draft && stage.check.phase === "ready" && this.checkTaskCardAgentRecipe(view.draft.text)) {
+      return this.paintTaskCardAgentStage({ settled });
+    }
+    const reply = view.draft && stage.check.recipes.get(view.draft.text);
+    paintTaskCardAgentView(stage.els, view, {
+      recipes: this.taskCardAgentRecipesApi(), machines: stage.session.machines, issues: reply ? reply.issues : [],
+    });
+    const { checkEl } = stage.els;
+    checkEl.classList.remove("is-fresh");
+    if (settled) {
+      void checkEl.offsetWidth;
+      checkEl.classList.add("is-fresh");
+    }
+    return view;
   }
 
-  async commitTaskCardDelegateSelection(item, openingKey = null) {
-    const state = this.taskCardDelegateStageState;
-    if (!state || this.stage !== "value") {
-      return false;
-    }
-    if (state.status !== "ready") {
-      const reason =
-        state.status === "loading"
-          ? "Checking destination…"
-          : state.errorMessage || "Delegate preview is unavailable";
-      new Notice(reason);
-      return false;
-    }
-    const targetItem =
-      item && typeof item === "object"
-        ? state.rows.find((row) => row.mode === item.mode)
-        : null;
-    if (!targetItem) {
-      new Notice("Choose Do, Plan, or Research");
-      return false;
-    }
-    if (targetItem.allowed !== true) {
-      this.taskCardDelegateFlashKey = targetItem.key;
-      new Notice(
-        targetItem.refusalMessage || "That delegate mode is unavailable here",
-      );
-      if (typeof this.renderResults === "function" && this.resultsEl) {
-        this.renderResults();
+  // --- Checks ---------------------------------------------------------------
+
+  stopTaskCardAgentCheck(check) {
+    if (check && check.abort) check.abort.abort();
+  }
+
+  startTaskCardAgentCheck() {
+    const stage = this.taskCardAgent;
+    this.stopTaskCardAgentCheck(stage.check);
+    const check = {
+      phase: "pending", message: "", preview: null, recipes: new Map(),
+      abort: typeof AbortController === "function" ? new AbortController() : null,
+    };
+    stage.check = check;
+    this.paintTaskCardAgentStage();
+    // The first paint comes before the first subprocess.
+    window.setTimeout(() => {
+      if (!this.taskCardAgentCheckIsOpen(check)) return;
+      void this.runTaskCardAgentCheck(check).catch((error) => {
+        console.error("[bob-navigation-hotkeys] Agent check failed", error);
+        this.failTaskCardAgentCheck(check, "Could not check this task. Press r to try again");
+      });
+    }, 0);
+  }
+
+  taskCardAgentCheckIsOpen(check) {
+    return this.taskCardAgentIsOpen() && this.taskCardAgent.check === check;
+  }
+
+  failTaskCardAgentCheck(check, message) {
+    if (!this.taskCardAgentCheckIsOpen(check)) return;
+    check.phase = "failed";
+    check.message = message;
+    this.settleTaskCardAgentCheck();
+  }
+
+  // The preview reads the note on disk, so save first. It never sees a draft.
+  async runTaskCardAgentCheck(check) {
+    const { session, lost } = this.taskCardAgent;
+    // Nothing here could launch, whatever the preview says.
+    if (lost || session.broken || (session.fresh && !session.catalog.recipes.length)) return;
+    let message = "";
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (attempt > 0) await new Promise((resolve) => window.setTimeout(resolve, TASK_CARD_AGENT_RETRY_MS));
+      if (!this.taskCardAgentCheckIsOpen(check)) return;
+      const saved = await this.saveTaskCardAgentNote(session);
+      if (!this.taskCardAgentCheckIsOpen(check)) return;
+      if (!saved) {
+        message = "Could not save this note to check it. Press r to try again";
+        continue;
       }
-      return false;
+      const run = this.taskCardAgentPreviewRunner || runTaskCardAgentPreview;
+      const preview = await run(session.target, {
+        vaultBasePath: this.plugin && this.plugin.getVaultBasePath ? this.plugin.getVaultBasePath() : "",
+        ...(check.abort ? { signal: check.abort.signal } : {}),
+      });
+      if (!this.taskCardAgentCheckIsOpen(check)) return;
+      if (!preview.ok) {
+        const reason = preview.message.replace(/\.$/, "");
+        this.failTaskCardAgentCheck(check,
+          preview.code === "desktop_required" ? reason : `${reason}. Press r to try again`);
+        return;
+      }
+      if (taskCardAgentPreviewIsCurrent(preview, session.saved)) {
+        check.phase = "ready";
+        check.preview = preview;
+        this.settleTaskCardAgentCheck();
+        this.checkTaskCardAgentCatalog();
+        return;
+      }
+      message = "The check read an older copy of this note. Press r to try again";
     }
-    const pending = this.taskCardDelegatePending;
-    if (pending && pending.item !== item) return false;
-    const plan = pending ? pending.plan : taskCardDelegatePlanPreset({
-      ...this.taskCardDelegateSource,
-      mode: targetItem.mode,
-      recipeMode: state.recipeMode,
-      report: this.taskCardTagsCommitReport(),
-    });
-    if (!plan.ok) {
-      new Notice(plan.message);
-      return false;
+    this.failTaskCardAgentCheck(check, message);
+  }
+
+  async saveTaskCardAgentNote({ contents, target }) {
+    const { vault, workspace } = this.app || {};
+    const file = vault && vault.getAbstractFileByPath(target.path);
+    if (!file) return false;
+    // The editor may hold CRLF as LF.
+    const plain = (text) => String(text).replace(/\r\n/g, "\n");
+    const isSaved = async () => plain(await vault.read(file)) === plain(contents);
+    if (await isSaved()) return true;
+    const leaves = workspace && workspace.getLeavesOfType ? workspace.getLeavesOfType("markdown") : [];
+    const leaf = leaves.find(({ view }) => view && view.editor === this.editor);
+    if (!leaf || typeof leaf.view.save !== "function") return false;
+    await leaf.view.save();
+    return isSaved();
+  }
+
+  // Ask SASE about one text, once per check. Returns whether it asked. Without
+  // bob-sase, or with its server off, the macros stay unchecked.
+  checkTaskCardAgentRecipe(text) {
+    const { check } = this.taskCardAgent;
+    if (check.phase !== "ready" || !text.trim() || check.recipes.has(text)) return false;
+    const reply = { state: "unavailable", issues: [] };
+    check.recipes.set(text, reply);
+    const api = this.taskCardAgentRecipesApi();
+    if (!api) return true;
+    reply.state = "pending";
+    const settle = (result) => {
+      const known = result && result.state === "ok" && Array.isArray(result.issues);
+      reply.state = known ? "ok" : "unavailable";
+      reply.issues = known ? result.issues : [];
+      if (this.taskCardAgentCheckIsOpen(check)) this.settleTaskCardAgentCheck();
+    };
+    try {
+      Promise.resolve(api.check(text, {
+        project: check.preview.projectKey, ...(check.abort ? { signal: check.abort.signal } : {}),
+      })).then(settle, () => settle(null));
+    } catch (_error) {
+      reply.state = "unavailable";
     }
-    const generation = this.taskCardDelegateStageGeneration;
-    const todos = await this.confirmTaskCardDelegateTodos(plan, openingKey);
-    if (!todos.confirmed || !this.taskCardDelegateStageIsActive(generation) ||
-        this.taskCardDelegatePending !== pending) return false;
-    // The TODO card showed the recipe change too, so it is reviewed.
-    if (plan.confirm && !pending && !todos.asked) {
-      this.taskCardDelegatePending = { item: targetItem, plan };
-      this.showTaskCardDelegateStage();
-      return false;
-    }
-    const write = () => this.taskCardDelegatePending === pending &&
-      this.applyTaskCardDelegatePlan(plan, generation);
-    const unchanged = plan.updated === this.taskCardDelegateSource.contents;
-    const applied = unchanged ? write() :
-      await this.runInboxRoutedCommit({ label: "delegate task" }, write);
-    if (!applied || !this.taskCardDelegateStageIsActive(generation)) return false;
-    new Notice(unchanged ? "#agent already set" : `Armed #agent · ${targetItem.label}`);
-    if (this.reviewOrigin) await this.settleReviewOrigin("tags", { hideAdded: false });
     return true;
   }
 
-  applyTaskCardDelegatePlan(plan, generation) {
-    if (!this.taskCardDelegateStageIsActive(generation)) return false;
-    const { contents } = this.taskCardDelegateSource;
-    const editor = this.editor;
-    // The TODO check and the recipe review both read `contents`. Any edit
-    // since then, a new TODO included, needs a fresh look.
-    if (editor.getValue() !== contents) {
-      new Notice("Note changed. Reopen the card.");
-      return false;
-    }
-    const applied = taskCardDelegateWrite(editor, contents, plan);
-    if (!applied) new Notice("Could not update the task");
-    return applied;
+  // The configured texts too, so a row that SASE can't run is dim before it
+  // is picked. The draft goes first, because a launch waits only for that.
+  checkTaskCardAgentCatalog() {
+    const { recipes, extras } = this.taskCardAgent.session.catalog;
+    const asked = [...recipes, ...extras].filter(({ text }) => this.checkTaskCardAgentRecipe(text));
+    if (asked.length) this.paintTaskCardAgentStage();
   }
 
-  editTaskCardDelegateRecipe() {
-    if (this.opening || this.taskCardDelegatePending) return;
-    const generation = this.taskCardDelegateStageGeneration;
-    void runPickerLatchedGesture(this, () => {
-      if (!this.taskCardDelegateStageIsActive(generation)) return false;
-      const { contents, recipe } = this.taskCardDelegateSource;
-      const plan = taskCardDelegateEditRecipe(contents, recipe);
-      if (!this.applyTaskCardDelegatePlan(plan, generation)) return false;
+  // A check or a reply came in. A queued launch runs once nothing is pending.
+  settleTaskCardAgentCheck() {
+    const stage = this.taskCardAgent;
+    const { queued } = stage;
+    const { state, message } = this.paintTaskCardAgentStage({ settled: true }).verdict;
+    if (!queued || state === "pending") return;
+    stage.queued = null;
+    if (state === "blocked") {
+      this.paintTaskCardAgentStage();
+      new Notice(message);
+      return;
+    }
+    void this.runTaskCardAgentGesture(() => this.commitTaskCardAgentLaunch(queued));
+  }
+
+  // --- The note underneath --------------------------------------------------
+
+  watchTaskCardAgentNote() {
+    const stage = this.taskCardAgent;
+    const { workspace, vault, metadataCache } = this.app || {};
+    // A sync writes in bursts, and the editor hears of a file change late.
+    const changed = () => {
+      if (stage.timer !== null || !this.taskCardAgentIsOpen(stage)) return;
+      stage.timer = window.setTimeout(() => {
+        stage.timer = null;
+        if (this.taskCardAgentIsOpen(stage) && !this.opening) this.refreshTaskCardAgentNote();
+      }, 100);
+    };
+    const listen = (owner, name, handler) => {
+      if (!owner || typeof owner.on !== "function") return;
+      const ref = owner.on(name, handler);
+      stage.watch.push(() => owner.offref && owner.offref(ref));
+    };
+    const { path } = stage.session.target;
+    listen(workspace, "editor-change", (editor) => { if (editor === this.editor) changed(); });
+    listen(vault, "modify", (file) => { if (file && file.path === path) changed(); });
+    listen(metadataCache, "changed", (file) => { if (file && file.path === path) changed(); });
+  }
+
+  // Read the note again. Returns true when it is still the one on screen.
+  // Otherwise the stage repaints from the new text and nothing is written.
+  refreshTaskCardAgentNote({ pressed = false } = {}) {
+    const stage = this.taskCardAgent;
+    const { session } = stage;
+    const contents = this.getEditorContent();
+    if (contents === session.contents) return !stage.lost;
+    const waited = pressed || Boolean(stage.queued);
+    stage.queued = null;
+    const target = taskCardAgentRelocate(contents, session.target);
+    if (target) this.moveTaskCardAgentCard(session.target, target, contents);
+    if (target && (taskCardAgentHasAgentLink(target.rawLine) ||
+        !OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(target.rawLine)))) {
+      new Notice(taskCardAgentHasAgentLink(target.rawLine) ? "An agent picked up this task" : "This task is closed now");
+      this.leaveTaskCardAgentStage();
+      return false;
+    }
+    const next = target ? this.readTaskCardAgentSession(contents, target) : null;
+    stage.lost = !next || !next.ok;
+    if (stage.lost) {
+      stage.session = { ...session, contents };
+    } else {
+      // An edit elsewhere in the note leaves the choices alone.
+      const same = target.rawLine === session.target.rawLine && next.broken === session.broken &&
+        next.saved.payload === session.saved.payload && next.saved.machine === session.saved.machine;
+      stage.session = same ? { ...next, choices: session.choices } : next;
+      stage.note = waited || !same ? TASK_CARD_AGENT_CHANGED : "";
+    }
+    stage.todos.clear();
+    this.startTaskCardAgentCheck();
+    return false;
+  }
+
+  // The card under this stage describes the same task. Keep it on that line.
+  moveTaskCardAgentCard(from, to, contents) {
+    if (this.reviewLineIndex === from.line) {
+      this.reviewLineIndex = to.line;
+      this.reviewBeforeLine = to.rawLine;
+      if (this.reviewOriginContent !== null) this.reviewOriginContent = contents;
+    }
+    if (this.cursor && this.cursor.line === from.line) this.cursor = { ...this.cursor, line: to.line };
+    this.lineText = to.rawLine;
+    this.taskCardAgent.cardStale = true;
+  }
+
+  // --- Choices --------------------------------------------------------------
+
+  focusTaskCardAgentStage() {
+    const listEl = this.taskCardAgent && this.taskCardAgent.els && this.taskCardAgent.els.listEl;
+    if (listEl && typeof listEl.focus === "function") listEl.focus({ preventScroll: true });
+  }
+
+  actOnTaskCardAgent(action, value, openingKey = null) {
+    const stage = this.taskCardAgent;
+    if (!this.taskCardAgentIsOpen() || this.opening) return;
+    if (action === "back") {
+      this.backOutOfTaskCardAgent();
+      return;
+    }
+    if (stage.lost) return;
+    const { session } = stage;
+    if (action === "launch") this.submitTaskCardAgent(openingKey);
+    else if (action === "take-back") this.takeBackTaskCardAgent();
+    else if (action === "edit") this.editTaskCardAgentRecipe();
+    else if (action === "retry") {
+      stage.queued = null;
+      stage.note = "";
+      if (this.refreshTaskCardAgentNote()) this.startTaskCardAgentCheck();
+    } else if (session.broken) {
+      return;
+    } else if (action === "select") {
+      this.changeTaskCardAgent(taskCardAgentChoose(session, {
+        workflow: value === TASK_CARD_AGENT_AS_WRITTEN ? null : value,
+      }));
+    } else if (action === "extra") {
+      this.changeTaskCardAgent(taskCardAgentToggleExtra(session, value));
+    } else if (action === "model") {
+      this.changeTaskCardAgent(taskCardAgentChoose(session, {
+        model: taskCardAgentNext(taskCardAgentModels(session), session.choices.model),
+      }));
+    } else if (action === "machine") {
+      this.changeTaskCardAgent(taskCardAgentChoose(session, {
+        machine: taskCardAgentNext(taskCardAgentMachines(session), session.choices.machine),
+      }));
+    }
+  }
+
+  // A choice this recipe can't take changes nothing and says why.
+  changeTaskCardAgent(result) {
+    const stage = this.taskCardAgent;
+    stage.queued = null;
+    stage.note = result.ok ? "" : result.message;
+    if (result.ok) stage.session = { ...stage.session, choices: result.choices };
+    this.paintTaskCardAgentStage();
+  }
+
+  moveTaskCardAgentRow(delta) {
+    const rows = this.taskCardAgentNow().rows.filter((row) => row.enabled);
+    if (!rows.length) return;
+    const at = rows.findIndex((row) => row.selected);
+    const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : (at + delta + rows.length) % rows.length;
+    this.actOnTaskCardAgent("select", rows[next].id);
+  }
+
+  // --- Writes ---------------------------------------------------------------
+
+  runTaskCardAgentGesture(run) {
+    return runPickerLatchedGesture(this, run, {
+      onError: () => new Notice("Could not change the task — see the console"),
+    });
+  }
+
+  submitTaskCardAgent(openingKey = null) {
+    const stage = this.taskCardAgent;
+    if (stage.queued) return;
+    const { state, message } = this.taskCardAgentNow().verdict;
+    if (state === "idle") {
+      stage.note = "Nothing to update. Change a choice first";
+      this.paintTaskCardAgentStage();
+      return;
+    }
+    void this.runTaskCardAgentGesture(async () => {
+      if (!this.refreshTaskCardAgentNote({ pressed: true })) return false;
+      stage.note = "";
+      if (state === "blocked") {
+        new Notice(message);
+        return false;
+      }
+      const { session } = stage;
+      const plan = taskCardAgentLaunchPlan(session, taskCardAgentDraft(session));
+      if (!plan.ok) {
+        new Notice(plan.message);
+        return false;
+      }
+      const launch = { session, plan, approval: null };
+      if (!session.armed) {
+        launch.approval = await this.approveTaskCardAgentTodos(launch, openingKey);
+        if (!launch.approval) return false;
+      }
+      if (!this.taskCardAgentLaunchHolds(launch)) return false;
+      const { verdict } = this.taskCardAgentNow();
+      if (verdict.state === "pending") {
+        stage.queued = launch;
+        this.paintTaskCardAgentStage();
+        return false;
+      }
+      if (verdict.state === "blocked") {
+        new Notice(verdict.message);
+        return false;
+      }
+      return this.commitTaskCardAgentLaunch(launch);
+    });
+  }
+
+  // The whole note with the draft in it, so the recipe's own TODOs count. An
+  // answer is asked for once and holds until the markers change.
+  taskCardAgentTodoRequest({ session, plan }) {
+    const { path, line } = session.target;
+    const at = { path, line: line + 1 };
+    return {
+      gesture: "arm", before: { [path]: session.contents }, after: { [path]: plan.updated },
+      targets: [{ before: at, after: at }],
+    };
+  }
+
+  taskCardAgentTodosHold(launch, approval = launch.approval) {
+    return agentTodoVerify(this.app, approval, this.taskCardAgentTodoRequest(launch), {
+      read: this.taskCardTodoReader(),
+    });
+  }
+
+  async approveTaskCardAgentTodos(launch, openingKey) {
+    const stage = this.taskCardAgent;
+    if (stage.approval && this.taskCardAgentTodosHold(launch, stage.approval)) return stage.approval;
+    const { confirmed, approval } = await agentTodoConfirm(this.app, this.taskCardAgentTodoRequest(launch), {
+      openingKeys: openingKey ? [openingKey] : [], read: this.taskCardTodoReader(),
+    });
+    if (!this.taskCardAgentIsOpen(stage)) return null;
+    this.focusTaskCardAgentStage();
+    if (!confirmed) {
+      this.refreshTaskCardAgentNote();
+      return null;
+    }
+    stage.approval = approval;
+    return approval;
+  }
+
+  // A launch belongs to one task, note text and set of choices.
+  taskCardAgentLaunchHolds({ session }) {
+    return this.taskCardAgentIsOpen() && this.taskCardAgent.session === session &&
+      this.refreshTaskCardAgentNote({ pressed: true });
+  }
+
+  async commitTaskCardAgentLaunch(launch) {
+    const { session, plan } = launch;
+    const applied = await this.commitTaskCardAgent(
+      session.armed ? "update agent" : "launch agent", session, plan,
+      () => session.armed || this.taskCardAgentTodosHold(launch),
+    );
+    if (!applied) return false;
+    const machine = taskCardAgentMachineName(session.choices.machine, session.machines);
+    new Notice([
+      `${session.armed ? "Updated" : "Armed"}${machine ? ` for @${machine}` : ""}`, taskCardAgentSummary(session),
+    ].join(" · "));
+    await this.settleTaskCardAgentWalk();
+    return true;
+  }
+
+  async settleTaskCardAgentWalk() {
+    if (this.reviewOrigin) await this.settleReviewOrigin("tags", { hideAdded: false });
+  }
+
+  // One undo step, and at most one write for each press.
+  async commitTaskCardAgent(label, session, plan, allowed = () => true) {
+    const stage = this.taskCardAgent;
+    const write = () => {
+      if (stage.committed || !this.taskCardAgentIsOpen(stage) || stage.session !== session) return false;
+      if (!this.refreshTaskCardAgentNote({ pressed: true })) return false;
+      if (!allowed()) {
+        stage.note = TASK_CARD_AGENT_CHANGED;
+        this.paintTaskCardAgentStage();
+        return false;
+      }
+      stage.committed = taskCardAgentWrite(this.editor, session.contents, plan);
+      if (!stage.committed) new Notice("Could not update the task");
+      return stage.committed;
+    };
+    const applied = label ? await this.runInboxRoutedCommit({ label }, write) : write();
+    if (applied && stage.committed) return true;
+    // Still here, so show the note as it is now.
+    stage.committed = false;
+    if (this.taskCardAgentIsOpen(stage) && this.refreshTaskCardAgentNote()) this.paintTaskCardAgentStage();
+    return false;
+  }
+
+  takeBackTaskCardAgent() {
+    const { session } = this.taskCardAgent;
+    if (!session.armed) return;
+    this.taskCardAgent.queued = null;
+    void this.runTaskCardAgentGesture(async () => {
+      const plan = taskCardAgentTagged(session, false);
+      if (!plan.ok) {
+        new Notice(plan.message);
+        return false;
+      }
+      if (!(await this.commitTaskCardAgent("take back agent", session, plan))) return false;
+      new Notice("Request taken back · An agent that already picked it up keeps running");
+      await this.settleTaskCardAgentWalk();
+      return true;
+    });
+  }
+
+  editTaskCardAgentRecipe() {
+    const { session } = this.taskCardAgent;
+    this.taskCardAgent.queued = null;
+    void this.runTaskCardAgentGesture(async () => {
+      const plan = taskCardAgentEditPlan(session, taskCardAgentDraft(session));
+      if (!plan.ok) {
+        new Notice(plan.message);
+        return false;
+      }
+      if (!(await this.commitTaskCardAgent("", session, plan))) return false;
+      // The caret goes to the recipe now, so a review walk stays on this task.
+      const origin = this.reviewOrigin;
+      this.reviewOrigin = null;
+      if (origin && this.plugin && this.plugin.continueReviewWalkAfter) {
+        void this.plugin.continueReviewWalkAfter(origin, { kind: "noop" });
+      }
       this.close();
-      this.editor.focus?.();
+      if (this.editor.focus) this.editor.focus();
       setEditorCursorSafely(this.editor, plan.cursor.line, plan.cursor.ch);
       return true;
     });
   }
 
-  handleTaskCardDelegateEscape(event) {
-    if (
-      this.stage !== "value" ||
-      !this.taskCardDelegateStageState
-    ) {
-      return false;
+  // --- Leaving and keys -----------------------------------------------------
+
+  // One layer for each press: a queued launch first, then the stage.
+  backOutOfTaskCardAgent() {
+    const stage = this.taskCardAgent;
+    if (this.opening) return;
+    if (stage.queued) {
+      stage.queued = null;
+      this.paintTaskCardAgentStage();
+      return;
     }
-    if (event) {
-      if (typeof event.preventDefault === "function") event.preventDefault();
-      if (typeof event.stopPropagation === "function") event.stopPropagation();
-      if (event.repeat === true) return true;
-    }
-    if (this.taskCardDelegatePending) {
-      this.selectedIndex = this.taskCardDelegateStageState.rows.indexOf(this.taskCardDelegatePending.item);
-      this.taskCardDelegatePending = null;
-      this.showTaskCardDelegateStage();
-      return true;
-    }
-    const query =
-      this.inputEl && typeof this.inputEl.value === "string"
-        ? this.inputEl.value
-        : "";
-    if (query) {
-      this.taskCardDelegateFlashKey = null;
-      this.inputEl.value = "";
-      this.selectedIndex = 0;
-      if (typeof this.renderResults === "function" && this.resultsEl) {
-        this.renderResults();
-      }
-      return true;
-    }
-    this.clearTaskCardDelegateStage();
-    this.returnToTaskCard();
-    return true;
+    this.leaveTaskCardAgentStage();
   }
 
-  handleTaskCardDelegateKeydown(event) {
-    if (
-      !event ||
-      this.stage !== "value" ||
-      !this.taskCardDelegateStageState ||
-      event.isComposing === true ||
-      event.keyCode === 229
-    ) {
-      return false;
-    }
-    const key = String(event.key || "");
-    const stop = () => {
-      if (typeof event.preventDefault === "function") event.preventDefault();
-      if (typeof event.stopPropagation === "function") event.stopPropagation();
-    };
-    if (
-      key === "Escape" ||
-      (typeof isTaskCardCloseKeydown === "function" &&
-        isTaskCardCloseKeydown(event))
-    ) {
-      return this.handleTaskCardDelegateEscape(event);
-    }
-    if (this.taskCardDelegatePending && key !== "Enter") {
-      if (key === "Backspace") return this.handleTaskCardDelegateEscape(event);
-      if (!event.ctrlKey && !event.metaKey && !event.altKey && key.length === 1) {
-        stop();
-        return true;
-      }
-    }
-    if (key === "e" && !event.ctrlKey && !event.metaKey && !event.altKey && !this.getQuery()) {
-      stop();
-      if (!event.repeat) this.editTaskCardDelegateRecipe();
-      return true;
-    }
-    if (key === "Backspace" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      const query =
-        this.inputEl && typeof this.inputEl.value === "string"
-          ? this.inputEl.value
-          : "";
-      if (!query) {
-        stop();
-        if (event.repeat === true) return true;
-        this.clearTaskCardDelegateStage();
-        this.returnToTaskCard();
-        return true;
-      }
-      return false;
-    }
-    if (
-      key === "ArrowDown" ||
-      key === "ArrowUp" ||
-      isCtrlKey(event, "n") ||
-      isCtrlKey(event, "p")
-    ) {
-      stop();
-      const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
-      if (visible.length === 0) {
-        return true;
-      }
-      const delta = key === "ArrowDown" || isCtrlKey(event, "n") ? 1 : -1;
-      this.taskCardDelegateSelectionTouched = true;
-      this.selectedIndex =
-        this.selectedIndex < 0
-          ? delta > 0
-            ? 0
-            : visible.length - 1
-          : (this.selectedIndex + delta + visible.length) % visible.length;
-      if (typeof this.renderResults === "function") {
-        this.renderResults();
-      }
-      return true;
-    }
-    if (!event.ctrlKey && !event.metaKey && !event.altKey && key === "Enter") {
-      stop();
-      if (event.repeat === true || this.opening) {
-        return true;
-      }
-      const selected =
-        (this.visibleItems && this.visibleItems[this.selectedIndex]) || null;
-      void this.confirmTaskCardDelegateItem(selected, key);
-      return true;
-    }
-    if (
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey &&
-      !event.shiftKey &&
-      (key === "1" || key === "2" || key === "3")
-    ) {
-      stop();
-      if (event.repeat === true || this.opening) {
-        return true;
-      }
-      const state = this.taskCardDelegateStageState;
-      const modeRow =
-        state && Array.isArray(state.rows)
-          ? state.rows.find((row) => row.shortcut === key)
-          : null;
-      if (modeRow) {
-        const visible = Array.isArray(this.visibleItems) ? this.visibleItems : [];
-        const visibleIndex = visible.findIndex(
-          (row) => row && row.mode === modeRow.mode,
-        );
-        if (visibleIndex >= 0) {
-          this.selectedIndex = visibleIndex;
-          if (typeof this.renderResults === "function" && this.resultsEl) {
-            this.renderResults();
-          }
-        }
-        void this.confirmTaskCardDelegateItem(modeRow, key);
-      }
-      return true;
-    }
-    return false;
+  leaveTaskCardAgentStage() {
+    const { cardStale } = this.taskCardAgent;
+    this.returnToTaskCard();
+    if (!cardStale) return;
+    this.refreshPropertyItems();
+    this.refreshTaskCardPreviews();
   }
+
+  handleTaskCardAgentEscape(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat !== true) this.backOutOfTaskCardAgent();
+  }
+
+  handleTaskCardAgentKeydown(event) {
+    const stop = () => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    if (event.isComposing === true || event.keyCode === 229) {
+      stop();
+      return;
+    }
+    const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    const key = String(event.key || "");
+    if (isTaskCardCloseKeydown(event) || (plain && key === "Backspace")) {
+      this.handleTaskCardAgentEscape(event);
+      return;
+    }
+    // A button reached with Tab does its own thing.
+    const pressed = event.target && String(event.target.tagName || "").toUpperCase() === "BUTTON";
+    if (pressed && (key === "Enter" || key === " ")) return;
+    const down = (plain && key === "ArrowDown") || isCtrlKey(event, "n");
+    if (down || (plain && key === "ArrowUp") || isCtrlKey(event, "p")) {
+      stop();
+      if (!this.opening) this.moveTaskCardAgentRow(down ? 1 : -1);
+      return;
+    }
+    if (!plain) return;
+    const action = this.taskCardAgentKeyAction(key, event.shiftKey === true);
+    if (!action) return;
+    stop();
+    // A key held from the card, or held here, never launches twice.
+    if (event.repeat !== true) this.actOnTaskCardAgent(action[0], action[1], key);
+  }
+
+  taskCardAgentKeyAction(key, shift) {
+    if (key === "@") return ["machine"];
+    if (shift) return null;
+    const { session } = this.taskCardAgent;
+    if (key === "Enter") return ["launch"];
+    if (key === "0") return session.asWritten ? ["select", TASK_CARD_AGENT_AS_WRITTEN] : null;
+    if (/^[1-9]$/.test(key)) {
+      const recipe = session.catalog.recipes[Number(key) - 1];
+      return recipe ? ["select", recipe.id] : null;
+    }
+    const letter = key.toLowerCase();
+    if (letter === "e") return ["edit"];
+    if (letter === "r") return ["retry"];
+    if (letter === "x") return session.armed ? ["take-back"] : null;
+    if (letter === "m") return taskCardAgentModels(session).length > 1 ? ["model"] : null;
+    return session.catalog.extras.some((extra) => extra.key === letter) ? ["extra", letter] : null;
+  }
+}
+// ---- src/355a-picker-task-card-agent-view.js ----
+// The Agent stage's DOM. The skeleton is built once, and a repaint replaces
+// only the regions whose content changed, so focus, scroll and height stay put.
+
+const TASK_CARD_AGENT_RECIPE_TAGS = Object.freeze({ keep: "span", add: "ins", remove: "del" });
+
+function taskCardAgentControl(el, act) {
+  // The list keeps the focus, so every letter stays a key after a click.
+  el.addEventListener("mousedown", (event) => event.preventDefault());
+  el.addEventListener("click", (event) => {
+    event.preventDefault();
+    act();
+  });
+  return el;
+}
+
+// `act(action, value)` runs `select`, `extra`, `model`, `machine`, `launch`,
+// `take-back`, `edit`, `retry` and `back`.
+function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
+  const rootEl = contentEl.createDiv({ cls: "bob-task-card-agent" });
+  const headerEl = rootEl.createDiv({ cls: "bob-cnp-header" });
+  applyIcon(headerEl.createDiv({ cls: "bob-cnp-header-icon", attr: { "aria-hidden": "true" } }), "bot");
+  const textEl = headerEl.createDiv({ cls: "bob-cnp-header-text" });
+  textEl.createDiv({ cls: "bob-cnp-title", text: "Agent", attr: { id: "bob-task-card-agent-title" } });
+  textEl.createDiv({ cls: "bob-cnp-subtitle", text: title, attr: { title } });
+  const backEl = headerEl.createEl("button", {
+    cls: "bob-task-card-back bob-key-card-key", text: "Back",
+    attr: { type: "button", "aria-label": "Back to Task Card" },
+  });
+  taskCardAgentControl(backEl, () => act("back"));
+
+  const statusEl = rootEl.createDiv({ cls: "bob-task-card-agent-status", attr: { role: "status" } });
+  const listEl = rootEl.createDiv({
+    cls: "bob-task-card-agent-list",
+    attr: { role: "listbox", tabindex: "0", "aria-label": "Workflow" },
+  });
+  const optionsEl = rootEl.createDiv({
+    cls: "bob-task-card-agent-options", attr: { role: "group", "aria-label": "Extras, model and machine" },
+  });
+  const boxEl = rootEl.createDiv({
+    cls: "bob-task-card-agent-writes", attr: { role: "group", "aria-label": "Writes" },
+  });
+  boxEl.createDiv({ cls: "bob-task-card-agent-writes-label", text: "Writes", attr: { "aria-hidden": "true" } });
+  const writesEl = boxEl.createDiv({ cls: "bob-task-card-agent-writes-body" });
+  const checkEl = rootEl.createDiv({ cls: "bob-task-card-agent-check", attr: { role: "status" } });
+  const issuesEl = rootEl.createDiv({ cls: "bob-task-card-agent-issues" });
+  const footerEl = rootEl.createDiv({ cls: "bob-cnp-footer bob-task-card-agent-footer" });
+  return { rootEl, backEl, statusEl, listEl, optionsEl, writesEl, checkEl, issuesEl, footerEl, act, painted: {} };
+}
+
+function taskCardAgentRegion(els, name, value, draw) {
+  const el = els[`${name}El`];
+  const key = JSON.stringify(value);
+  if (els.painted[name] === key) return;
+  els.painted[name] = key;
+  // A button reached with Tab keeps the focus when its region is redrawn.
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  const held = active && active !== el && typeof el.contains === "function" && el.contains(active)
+    ? active.getAttribute("data-bob-agent") : null;
+  el.empty();
+  draw(el);
+  if (held !== null) (el.querySelector(`[data-bob-agent="${held}"]`) || els.listEl).focus();
+}
+
+function drawTaskCardAgentRows(el, rows, act) {
+  for (const row of rows) {
+    const rowEl = el.createDiv({
+      cls: `bob-key-card-row bob-task-card-agent-row${row.selected ? " is-selected" : ""}${row.enabled && !row.reason ? "" : " is-dimmed"}`,
+      attr: {
+        id: `bob-task-card-agent-row-${row.id}`, role: "option",
+        "aria-selected": String(row.selected), "aria-disabled": String(!row.enabled),
+      },
+    });
+    rowEl.createSpan({ cls: "bob-task-card-agent-pointer", text: row.selected ? "❯" : "", attr: { "aria-hidden": "true" } });
+    rowEl.createEl("kbd", { cls: "bob-cnp-kbd", text: row.key });
+    rowEl.createSpan({ cls: "bob-task-card-agent-name", text: row.name });
+    rowEl.createSpan({
+      cls: `bob-task-card-agent-hint${row.reason ? " is-reason" : ""}`, text: row.reason ? `⚠ ${row.reason}` : row.hint,
+    });
+    taskCardAgentControl(rowEl, () => act("select", row.id));
+  }
+  const selected = rows.find((row) => row.selected);
+  if (selected) el.setAttribute("aria-activedescendant", `bob-task-card-agent-row-${selected.id}`);
+  else el.removeAttribute("aria-activedescendant");
+}
+
+function drawTaskCardAgentPill(el, pill, tag = "span") {
+  const pillEl = el.createEl(tag, {
+    cls: `bob-task-card-agent-machine${pill.kind === "named" ? "" : ` is-${pill.kind}`}`,
+    text: `${pill.kind === "unknown" ? "⚠ " : ""}@${pill.name}`,
+    attr: { title: taskSaseMachineTitle(pill) || "" },
+  });
+  const hue = TASK_SASE_MACHINE_HUE_COLORS[pill.color];
+  if (hue) pillEl.setAttribute("style", `--bob-task-card-agent-machine-color: var(--color-${hue})`);
+}
+
+// Extras get one line, model and machine the next, so a longer value never
+// pushes a chip onto a new line.
+function drawTaskCardAgentOptions(el, { extras, model, machine }, act) {
+  const group = () => el.createDiv({ cls: "bob-task-card-agent-group" });
+  const extrasEl = extras.length ? group() : null;
+  const choicesEl = model || machine ? group() : null;
+  const option = (parentEl, id, key, label, { on, enabled = true, reason = "" } = {}) => {
+    const buttonEl = parentEl.createEl("button", {
+      cls: `bob-task-card-agent-option${on ? " is-on" : ""}${enabled && !reason ? "" : " is-dimmed"}`,
+      attr: {
+        type: "button", "data-bob-agent": id, "aria-disabled": String(!enabled),
+        ...(on === undefined ? {} : { "aria-pressed": String(on) }), ...(reason ? { title: reason } : {}),
+      },
+    });
+    buttonEl.createEl("kbd", { cls: "bob-cnp-kbd", text: key });
+    buttonEl.createSpan({ cls: "bob-task-card-agent-option-name", text: label });
+    return buttonEl;
+  };
+  for (const extra of extras) {
+    const buttonEl = option(extrasEl, `extra-${extra.key}`, extra.key, extra.name, extra);
+    // An unknown macro says so here too: a tooltip alone is easy to miss. A
+    // chip that is off has its reason on every row above.
+    buttonEl.createSpan({
+      cls: "bob-task-card-agent-mark", text: extra.on ? "✓" : "", attr: { "aria-hidden": "true" },
+    });
+    if (extra.enabled && extra.reason) buttonEl.createSpan({ cls: "bob-task-card-agent-hint is-reason", text: `⚠ ${extra.reason}` });
+    taskCardAgentControl(buttonEl, () => act("extra", extra.key));
+  }
+  if (model) {
+    const buttonEl = option(choicesEl, "model", "m", "Model", model);
+    buttonEl.createSpan({ cls: "bob-task-card-agent-value", text: model.value });
+    taskCardAgentControl(buttonEl, () => act("model"));
+  }
+  if (machine) {
+    const buttonEl = option(choicesEl, "machine", "@", "Machine");
+    const { pill } = machine;
+    if (!pill || pill.kind === "default") {
+      buttonEl.createSpan({ cls: `bob-task-card-agent-value${pill ? " is-default" : ""}`, text: "default" });
+    }
+    if (pill) drawTaskCardAgentPill(buttonEl, pill);
+    taskCardAgentControl(buttonEl, () => act("machine"));
+  }
+}
+
+// Issues are ranges in the draft. `at` is where this piece starts in it.
+function taskCardAgentSegmentIssues(issues, at, length) {
+  return issues.filter(({ from, to }) => from < at + length && to > at).map((issue) => ({
+    ...issue, from: Math.max(0, issue.from - at), to: Math.min(length, issue.to - at),
+  }));
+}
+
+// `recipes` is the bob-sase painter. Without it the text is plain, never less.
+function drawTaskCardAgentWrites(el, { writes, pills, issues }, recipes) {
+  if (!writes) {
+    el.createSpan({ cls: "bob-task-card-agent-empty", text: "Nothing" });
+    return;
+  }
+  const lineEl = el.createDiv({ cls: "bob-task-card-agent-tags" });
+  for (const { kind, text } of writes.tags) {
+    lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind], { cls: "bob-task-card-agent-tag", text });
+  }
+  writes.machines.forEach(({ kind }, index) => {
+    drawTaskCardAgentPill(lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind]), pills[index]);
+  });
+  const recipeEl = el.createDiv({ cls: "bob-task-card-agent-recipe" });
+  let at = 0;
+  for (const { kind, text } of writes.recipe) {
+    const partEl = recipeEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind], { cls: "bob-task-card-agent-part" });
+    try {
+      if (!recipes) throw new Error("no painter");
+      recipes.paint(partEl, text, kind === "remove" ? [] : taskCardAgentSegmentIssues(issues, at, text.length));
+    } catch (_error) {
+      partEl.empty();
+      partEl.setText(text);
+    }
+    if (kind !== "remove") at += text.length;
+  }
+  if (!writes.recipe.length) recipeEl.createSpan({ cls: "bob-task-card-agent-empty", text: "No recipe" });
+}
+
+function drawTaskCardAgentCheck(el, { destination, state, message }) {
+  el.className = `bob-task-card-agent-check is-${state.tone}`;
+  const lineEl = el.createDiv({ cls: "bob-task-card-agent-check-line" });
+  lineEl.createSpan({ cls: "bob-task-card-agent-destination", text: destination });
+  lineEl.createSpan({ cls: "bob-task-card-agent-state", text: state.text });
+  el.createDiv({ cls: `bob-task-card-agent-message is-${message.tone}`, text: message.text });
+}
+
+function drawTaskCardAgentFooter(el, actions, act) {
+  for (const { id, key, label, enabled } of actions) {
+    const buttonEl = el.createEl("button", {
+      cls: `bob-cnp-hint bob-task-card-agent-action${enabled ? "" : " is-dimmed"}`,
+      attr: { type: "button", "data-bob-agent": id, "aria-disabled": String(!enabled) },
+    });
+    buttonEl.createEl("kbd", { cls: "bob-cnp-kbd", text: key });
+    buttonEl.createSpan({ cls: "bob-cnp-hint-label", text: label });
+    taskCardAgentControl(buttonEl, () => act(id));
+  }
+}
+
+// `extra` is `{ recipes, machines, issues }`: the painter, the machine list for
+// pill colors, and the recipe checker's issues on this draft.
+function paintTaskCardAgentView(els, view, { recipes = null, machines = null, issues = [] } = {}) {
+  const { act } = els;
+  taskCardAgentRegion(els, "status", view.status, (el) => {
+    el.className = `bob-task-card-agent-status${view.status ? ` is-${view.status.tone}` : " is-off"}`;
+    if (!view.status) return;
+    el.createDiv({ cls: "bob-task-card-agent-status-text", text: view.status.text });
+    el.createDiv({ cls: "bob-task-card-agent-status-detail", text: view.status.detail });
+  });
+  taskCardAgentRegion(els, "list", view.rows, (el) => drawTaskCardAgentRows(el, view.rows, act));
+  const options = { extras: view.extras, model: view.model, machine: view.machine };
+  taskCardAgentRegion(els, "options", options, (el) => drawTaskCardAgentOptions(el, options, act));
+  const { writes } = view;
+  const pills = writes ? writes.machines.map(({ name }) =>
+    taskSaseMachinePillFor(name, true, machines) || { kind: "unknown", name, color: null }) : [];
+  const box = { writes, pills, issues };
+  taskCardAgentRegion(els, "writes", { ...box, painted: Boolean(recipes) },
+    (el) => drawTaskCardAgentWrites(el, box, recipes));
+  const check = { destination: view.destination, state: view.state, message: view.message };
+  taskCardAgentRegion(els, "check", check, (el) => drawTaskCardAgentCheck(el, check));
+  taskCardAgentRegion(els, "issues", view.issues, (el) => {
+    for (const issue of view.issues) el.createDiv({ text: `⚠ ${issue}` });
+  });
+  taskCardAgentRegion(els, "footer", view.actions, (el) => drawTaskCardAgentFooter(el, view.actions, act));
 }
 // ---- src/360-picker-schedule-review.js ----
 class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
@@ -113904,6 +114136,10 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       this.handleTaskCardKeydown(event);
       return;
     }
+    if (this.stage === TASK_CARD_AGENT_STAGE) {
+      this.handleTaskCardAgentKeydown(event);
+      return;
+    }
     // Ctrl+D stops repeating from the Repeat stage; every other key keeps
     // the generic stage handling (Enter commits, Esc / Ctrl+[ close).
     if (this.stage === "repeat" && typeof this.handleRepeatStageKeydown === "function") {
@@ -113918,11 +114154,6 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
     }
     if (this.stage === "value" && this.taskCardTagsStageModel && typeof this.handleTaskCardTagsKeydown === "function") {
       if (this.handleTaskCardTagsKeydown(event) === true) {
-        return;
-      }
-    }
-    if (this.stage === "value" && this.taskCardDelegateStageState && typeof this.handleTaskCardDelegateKeydown === "function") {
-      if (this.handleTaskCardDelegateKeydown(event) === true) {
         return;
       }
     }
@@ -115442,7 +115673,11 @@ class BulletPropertyPickerInboxRouteGateMixin extends FilteredPickerModal {
     let focusTarget = null;
     try {
       focusTarget =
-        this.stage === "task-card" ? this.taskCardListEl : this.inputEl;
+        this.stage === "task-card"
+          ? this.taskCardListEl
+          : this.taskCardAgent
+            ? this.taskCardAgent.els.listEl
+            : this.inputEl;
     } catch (error) {
       focusTarget = null;
     }
@@ -116218,7 +116453,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardThemeExpansionMixin,
   BulletPropertyPickerTaskCardTagsCommitMixin,
   BulletPropertyPickerTaskCardTagsStageMixin,
-  BulletPropertyPickerTaskCardDelegateStageMixin,
+  BulletPropertyPickerTaskCardAgentStageMixin,
   BulletPropertyPickerQuickRollMixin,
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,
@@ -187225,42 +187460,40 @@ Object.assign(module.exports.helpers, {
   getRepeatHints,
   repeatStageSingleTarget,
 });
-// ---- src/760-task-card-delegate-exports.js ----
-// Task Card Delegate exports for unit and stage-UI tests. Sibling fragment so
+// ---- src/760-task-card-agent-exports.js ----
+// Task Card Agent exports for unit and stage tests. Sibling fragment so
 // src/700-exports.js stays under the 1000-line cap.
 try {
   if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
-      TASK_CARD_DELEGATE_CONFIG_SECTION,
-      TASK_CARD_DELEGATE_CONFIG_KEY,
-      TASK_CARD_DELEGATE_PREVIEW_TIMEOUT_MS,
-      TASK_CARD_DELEGATE_MODE_SPECS,
-      TASK_CARD_DELEGATE_SASE_CANDIDATES,
-      taskCardDelegateEnabled,
-      taskCardDelegateHasAgentLink,
-      taskCardDelegateCurrentTag,
-      taskCardDelegateAvailability,
-      taskCardDelegateTargetFromSession,
-      taskCardDelegatePreviewArgs,
-      taskCardDelegateSafeProject,
-      taskCardDelegateIsMobile,
-      taskCardDelegateFindSaseExecutable,
-      taskCardDelegateSpawnEnv,
-      parseTaskCardDelegatePreviewResponse,
-      taskCardDelegateLoadingRows,
-      buildTaskCardDelegateLoadingState,
-      buildTaskCardDelegateErrorState,
-      buildTaskCardDelegateReadyState,
-      taskCardDelegateBanner,
-      taskCardDelegateFilterRows,
-      taskCardDelegateMergeAgentReport,
-      taskCardDelegatePlanTagEdit,
-      taskCardDelegateRecipe,
-      taskCardDelegateEditRecipe,
-      taskCardDelegateMergeRecipe,
-      taskCardDelegatePlanPreset,
-      runTaskCardDelegatePreview,
-      BulletPropertyPickerTaskCardDelegateStageMixin,
+      TASK_CARD_AGENT_STAGE,
+      taskCardAgentEnabled,
+      taskCardAgentAvailability,
+      taskCardAgentTargetFromSession,
+      taskCardAgentPreviewArgs,
+      taskCardAgentSafeProject,
+      taskCardAgentFindSaseExecutable,
+      parseTaskCardAgentPreview,
+      runTaskCardAgentPreview,
+      taskCardAgentRetiredTag,
+      taskCardAgentTagEdit,
+      taskCardAgentSavedRecipe,
+      taskCardAgentCaret,
+      taskCardAgentRefusalRow,
+      taskCardAgentRowDetail,
+      taskCardAgentRelocate,
+      taskCardAgentDigestMatches,
+      taskCardAgentPreviewIsCurrent,
+      taskCardAgentEligibility,
+      taskCardAgentRecipeProblem,
+      taskCardAgentSession,
+      taskCardAgentDraft,
+      taskCardAgentChoose,
+      taskCardAgentToggleExtra,
+      taskCardAgentLaunchPlan,
+      taskCardAgentEditPlan,
+      taskCardAgentView,
+      BulletPropertyPickerTaskCardAgentStageMixin,
     });
   }
 } catch (_error) {}

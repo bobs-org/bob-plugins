@@ -3,7 +3,7 @@
 // note alone. `target` is `{ line, rawLine }` for the task the stage opened.
 
 function taskCardAgentBlockPlan(contents, target, { text = "", machine = null } = {}) {
-  const saved = taskCardDelegateRecipe(contents, target);
+  const saved = taskCardAgentSavedRecipe(contents, target);
   if (!saved.ok) return saved;
   const named = taskSaseResolveMachine(machine);
   if (!named.ok) return { ok: false, message: "That machine name can't go on a sase block" };
@@ -26,13 +26,13 @@ function taskCardAgentBlockWrite(contents, target, { text = "", machine = null }
 function taskCardAgentBlockEdit(contents, target, { text = "", machine = null } = {}) {
   const plan = taskCardAgentBlockPlan(contents, target, { text, machine });
   if (!plan.ok) return plan;
-  if (plan.same) return taskCardDelegateEditRecipe(contents, plan.saved);
+  if (plan.same) return taskCardAgentCaret(contents, plan.saved);
   if (text) {
     const write = taskSaseBlockSet(contents, target.line, text, { machine: plan.machine });
-    return write.ok ? taskCardDelegateEditRecipe(write.updated, taskCardDelegateRecipe(write.updated, target)) : write;
+    return write.ok ? taskCardAgentCaret(write.updated, taskCardAgentSavedRecipe(write.updated, target)) : write;
   }
   const cleared = taskSaseBlockSet(contents, target.line, "");
   if (!cleared.ok) return cleared;
   const slot = taskSaseBlockSlot(cleared.updated, target.line, { machine: plan.machine });
-  return slot.ok ? taskCardDelegateEditRecipe(cleared.updated, { ok: true, slot }) : slot;
+  return slot.ok ? taskCardAgentCaret(cleared.updated, { ok: true, slot }) : slot;
 }

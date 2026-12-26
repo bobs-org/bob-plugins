@@ -264,8 +264,8 @@ function presentTaskCardRow(row) {
     label = "Review every…";
   } else if (row.id === "repeat") {
     label = "Repeat…";
-  } else if (row.id === "delegate") {
-    label = "Delegate…";
+  } else if (row.id === "agent") {
+    label = "Agent…";
   } else if (row.id === "cancel" && label && !label.endsWith("…")) {
     label = `${label}…`;
   }

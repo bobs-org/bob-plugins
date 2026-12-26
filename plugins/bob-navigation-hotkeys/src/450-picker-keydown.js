@@ -57,6 +57,10 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
       this.handleTaskCardKeydown(event);
       return;
     }
+    if (this.stage === TASK_CARD_AGENT_STAGE) {
+      this.handleTaskCardAgentKeydown(event);
+      return;
+    }
     // Ctrl+D stops repeating from the Repeat stage; every other key keeps
     // the generic stage handling (Enter commits, Esc / Ctrl+[ close).
     if (this.stage === "repeat" && typeof this.handleRepeatStageKeydown === "function") {
@@ -71,11 +75,6 @@ class BulletPropertyPickerKeydownMixin extends FilteredPickerModal {
     }
     if (this.stage === "value" && this.taskCardTagsStageModel && typeof this.handleTaskCardTagsKeydown === "function") {
       if (this.handleTaskCardTagsKeydown(event) === true) {
-        return;
-      }
-    }
-    if (this.stage === "value" && this.taskCardDelegateStageState && typeof this.handleTaskCardDelegateKeydown === "function") {
-      if (this.handleTaskCardDelegateKeydown(event) === true) {
         return;
       }
     }

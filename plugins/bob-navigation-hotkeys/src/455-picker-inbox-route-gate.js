@@ -48,7 +48,11 @@ class BulletPropertyPickerInboxRouteGateMixin extends FilteredPickerModal {
     let focusTarget = null;
     try {
       focusTarget =
-        this.stage === "task-card" ? this.taskCardListEl : this.inputEl;
+        this.stage === "task-card"
+          ? this.taskCardListEl
+          : this.taskCardAgent
+            ? this.taskCardAgent.els.listEl
+            : this.inputEl;
     } catch (error) {
       focusTarget = null;
     }

@@ -572,16 +572,11 @@ function planTaskCard(context = {}) {
           : "Repeat needs a task"
     : session.error || "Task context is unavailable";
   const repeatAvailable = repeatUnavailableReason === null;
-  const delegateEnabled =
-    typeof context.delegateEnabled === "boolean"
-      ? context.delegateEnabled
-      : typeof taskCardDelegateEnabled === "function"
-        ? taskCardDelegateEnabled(context.delegateConfigOptions)
-        : false;
-  const delegateInfo =
-    delegateEnabled && typeof taskCardDelegateAvailability === "function"
-      ? taskCardDelegateAvailability(session)
-      : null;
+  const agentEnabled =
+    typeof context.agentEnabled === "boolean"
+      ? context.agentEnabled
+      : taskCardAgentEnabled(context.agentConfigOptions);
+  const agentInfo = agentEnabled ? taskCardAgentAvailability(session) : null;
   const baseRows = [
     row({
       id: "schedule",
@@ -771,18 +766,22 @@ function planTaskCard(context = {}) {
       targetCount: session.targetCount,
     }),
   ];
-  if (delegateEnabled && delegateInfo) {
+  if (agentInfo) {
     baseRows.push(
       row({
-        id: "delegate",
+        id: "agent",
         kind: "action",
-        action: "delegate",
-        label: "Delegate",
-        enabled: Boolean(delegateInfo.available),
-        unavailableReason: delegateInfo.available
-          ? null
-          : delegateInfo.unavailableReason || "Delegate is unavailable",
-        detail: delegateInfo.detail || "",
+        action: "agent",
+        label: "Agent",
+        enabled: agentInfo.available,
+        unavailableReason: agentInfo.unavailableReason,
+        detail: agentInfo.available
+          ? taskCardAgentRowDetail(
+              session.content,
+              agentInfo.target,
+              taskSaseMachinesRead(context.saseMachineOptions),
+            )
+          : "",
         targetCount: session.targetCount,
         deletable: false,
       }),
@@ -879,7 +878,7 @@ function planTaskCard(context = {}) {
       cancel: cancelAvailable,
       lane: laneAvailable,
       tags: tagsProjection.available,
-      ...(delegateEnabled ? { delegate: Boolean(delegateInfo && delegateInfo.available) } : {}),
+      ...(agentInfo ? { agent: agentInfo.available } : {}),
     }),
   });
 }

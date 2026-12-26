@@ -63,10 +63,8 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       taskTagsReport: typeof this.taskCardTagsCommitReport === "function"
         ? this.taskCardTagsCommitReport()
         : null,
-      delegateConfigOptions:
-        this.taskCardDelegateTestOptions ||
-        (this.plugin && this.plugin.taskCardDelegateTestOptions) ||
-        undefined,
+      agentConfigOptions: this.taskCardAgentConfigOptions(),
+      saseMachineOptions: this.plugin && this.plugin.saseMachineOptions,
       content: this.getEditorContent(),
       lineText: this.lineText,
       cursorLine: this.cursor ? this.cursor.line : 0,
@@ -300,7 +298,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   returnToTaskCard(options = {}) {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
-    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
+    this.clearTaskCardAgentStage();
     this.revealQuickRollCard();
     this.pendingScheduleReason = null;
     this.pendingScheduleReview = null;
@@ -453,9 +451,8 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
       this.openTaskCardStage(() => this.openTaskCardTagsStage());
       return false;
     }
-    if (action === "delegate" || rowId === "delegate") {
-      this.openTaskCardStage(() => this.openTaskCardDelegateStage());
-      return false;
+    if (action === "agent" || rowId === "agent") {
+      return this.openTaskCardAgentStage();
     }
     if (action === "schedule" || rowId === "schedule") {
       const scheduleRow = (this.taskCardModel && this.taskCardModel.rows || []).find((row) => row.id === "schedule");
@@ -739,12 +736,9 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (!this.taskCardKeyRouterBound && this.contentEl) {
       this.taskCardKeyRouterBound = true;
       this.contentEl.addEventListener("keydown", (event) => {
-        if (
-          this.stage === "task-card" &&
-          !(event && event.defaultPrevented)
-        ) {
-          this.handleTaskCardKeydown(event);
-        }
+        if (event && event.defaultPrevented) return;
+        if (this.stage === "task-card") this.handleTaskCardKeydown(event);
+        else if (this.stage === TASK_CARD_AGENT_STAGE) this.handleTaskCardAgentKeydown(event);
       });
     }
     this.modalEl.addEventListener("keydown", (event) => {
@@ -754,6 +748,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
         event.keyCode === 229 ||
         !isCtrlLeftBracketKeydown(event)
       ) {
+        return;
+      }
+      if (this.stage === TASK_CARD_AGENT_STAGE) {
+        this.handleTaskCardAgentEscape(event);
         return;
       }
       event.preventDefault();
@@ -799,7 +797,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   onClose() {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
-    if (typeof this.clearTaskCardDelegateStage === "function") this.clearTaskCardDelegateStage();
+    this.clearTaskCardAgentStage();
     this.clearRelationLabelSubscriptions();
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;
@@ -936,6 +934,10 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
   renderAll(options = {}) {
     if (this.stage === "task-card") {
       this.renderTaskCard();
+      return;
+    }
+    if (this.stage === TASK_CARD_AGENT_STAGE) {
+      this.paintTaskCardAgentStage();
       return;
     }
     if (this.stage === "schedule-review") {

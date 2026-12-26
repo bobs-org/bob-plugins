@@ -1,0 +1,113 @@
+// What the Agent stage shows, as plain data. The DOM code only draws it, and
+// tests read it without a modal. Every state is a shape and a word.
+
+// The one line under the destination. The most pressing thing wins.
+function taskCardAgentMessage(session, stage, verdict, todos) {
+  if (stage.queued) {
+    return { tone: "queued", text: `${session.armed ? "Updates" : "Launches"} when the check passes · Esc cancels` };
+  }
+  if (stage.note) return { tone: "warning", text: stage.note };
+  if (verdict.state === "blocked") return { tone: "warning", text: verdict.message };
+  const parts = [];
+  if (todos === null) parts.push("⚠ This task may have TODOs");
+  else if (todos > 0) parts.push(`⚠ ${agentTodoCountLabel(todos)} in this task`);
+  if (verdict.unchecked) parts.push("Macros not checked. Dispatch still checks them");
+  if (verdict.eligibility && verdict.eligibility.swarm) parts.push("The swarm picks its own models");
+  return { tone: parts.length && todos !== 0 ? "warning" : "muted", text: parts.join(" · ") };
+}
+
+function taskCardAgentCheckState(verdict) {
+  if (verdict.state === "blocked") return verdict.retry && !verdict.eligibility
+    ? { tone: "failed", text: "✕ Not checked" } : { tone: "blocked", text: "⚠ Blocked" };
+  if (verdict.checking) return { tone: "pending", text: "◌ Checking…" };
+  if (verdict.unchecked) return { tone: "unchecked", text: "◇ Macros unchecked" };
+  return { tone: "ready", text: verdict.state === "idle" ? "✓ Checked" : "✓ Ready" };
+}
+
+function taskCardAgentDestination({ eligibility }) {
+  if (!eligibility || !eligibility.project) return "";
+  const { project, visibility, size, estimate } = eligibility;
+  const mark = visibility === "public" ? "🌐" : visibility === "private" ? "🔒" : "?";
+  return [
+    `${mark} ${project}`, visibility || "visibility unknown", size, estimate ? "estimate" : "",
+  ].filter(Boolean).join(" · ");
+}
+
+function taskCardAgentStatus(session) {
+  if (!session.armed) return null;
+  if (session.refusal) {
+    return { tone: "refused", text: `⚠ Refused · ${session.refusal.reason}`, detail: session.refusal.fix };
+  }
+  const machine = taskCardAgentMachineName(session.saved.machine, session.machines);
+  return {
+    tone: "waiting",
+    text: machine ? `◌ Waiting for @${machine}` : "◌ Waiting",
+    detail: "The 🤖 link appears after pickup.",
+  };
+}
+
+// `stage` holds what is on screen but not in the note: `{ check, queued, note,
+// busy, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
+function taskCardAgentView(session, stage, todos = 0) {
+  const { catalog, choices, armed, fresh, broken, machines } = session;
+  const draft = taskCardAgentDraft(session);
+  const { check } = stage;
+  const verdict = taskCardAgentVerdict(session, draft, check);
+  const problems = new Map();
+  for (const [text, reply] of check.recipes) {
+    const problem = taskCardAgentRecipeProblem(text, reply);
+    if (problem) problems.set(text, problem);
+  }
+  const extras = broken ? [] : catalog.extras.map((extra) => {
+    const choice = taskCardAgentToggleExtra(session, extra.key);
+    return {
+      key: extra.key, name: extra.name, on: choices.extras.includes(extra.key),
+      enabled: choice.ok, reason: choice.ok ? problems.get(extra.text) || "" : choice.message,
+    };
+  });
+  const models = taskCardAgentModels(session);
+  const model = !broken && models.length > 1 ? (() => {
+    const choice = taskCardAgentChoose(session, { model: taskCardAgentNext(models, choices.model) });
+    return { value: choices.model || "default", enabled: choice.ok, reason: choice.ok ? "" : choice.message };
+  })() : null;
+  const machine = !broken && taskCardAgentCanCycleMachine(session) ? {
+    pill: taskSaseMachinePillFor(choices.machine, true, machines) ||
+      (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null),
+  } : null;
+  const usable = fresh ? catalog.recipes.length > 0 : !broken;
+  const verb = armed ? "Update" : "Launch";
+  return {
+    draft,
+    verdict,
+    status: taskCardAgentStatus(session),
+    rows: broken ? [] : taskCardAgentRows(session, problems),
+    extras,
+    model,
+    machine,
+    writes: usable ? taskCardAgentWrites(session, draft) : null,
+    destination: taskCardAgentDestination(verdict),
+    state: taskCardAgentCheckState(verdict),
+    message: taskCardAgentMessage(session, stage, verdict, todos),
+    issues: catalog.issues,
+    actions: [
+      {
+        id: "launch", key: "⏎", label: verb,
+        enabled: !stage.queued && (verdict.state === "ready" || verdict.state === "pending"),
+      },
+      ...(armed ? [{ id: "take-back", key: "x", label: "Take back", enabled: true }] : []),
+      { id: "edit", key: "e", label: armed ? "Take back and edit" : "Edit in note", enabled: true },
+      ...(verdict.retry ? [{ id: "retry", key: "r", label: "Retry", enabled: true }] : []),
+      { id: "back", key: "Esc", label: stage.queued ? `Cancel ${verb.toLowerCase()}` : "Back", enabled: true },
+    ],
+  };
+}
+
+// The task can't be found any more, so only going back is safe.
+function taskCardAgentLostView(message) {
+  return {
+    draft: null, verdict: { state: "blocked", message }, status: null, rows: [], extras: [], model: null,
+    machine: null, writes: null, destination: "", state: { tone: "blocked", text: "⚠ Changed" },
+    message: { tone: "warning", text: message }, issues: [],
+    actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],
+  };
+}

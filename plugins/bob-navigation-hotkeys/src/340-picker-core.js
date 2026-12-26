@@ -131,12 +131,8 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
   // or USED BEFORE band backs out first, one layer per press; otherwise the
   // card closes exactly as Modal does.
   onEscapeKey(event) {
-    if (
-      this.stage === "value" &&
-      this.taskCardDelegateStageState &&
-      typeof this.handleTaskCardDelegateEscape === "function" &&
-      this.handleTaskCardDelegateEscape(event)
-    ) {
+    if (this.stage === TASK_CARD_AGENT_STAGE) {
+      this.handleTaskCardAgentEscape(event);
       return false;
     }
     // The keydown also reaches the field unless it is stopped here, and would

@@ -181,6 +181,6 @@ async function openCard(server, plugin = null) {
 const everything = (node) => [JSON.stringify(node.attrs || {}), node.nodeType === 3 ? node.textContent : "", ...(node.childNodes || []).map(everything)].join("\n");
 
 module.exports = {
-  h, notices, platform, tick, NOTIFICATION, URL_BASE, BEARER, CREDENTIAL, DECISIONS, TALE_BRANCHES,
+  LedgerToolsPlugin, h, notices, platform, tick, NOTIFICATION, URL_BASE, BEARER, CREDENTIAL, DECISIONS, TALE_BRANCHES,
   planText, planFile, option, gateBody, bytesOf, fileReply, errorReply, gateway, makePlugin, viewOf, planOf, choiceOf, openCard, everything,
 };

@@ -1208,8 +1208,8 @@ test("the startup storm is linear", () => {
   const snapshot = plugin.api.noteReady.snapshot();
   assert.equal(
     walks.scans,
-    3,
-    "one scan each for note-ready eligibility, relation-index prefilter, and Areas relevance",
+    4,
+    "one scan each for note-ready eligibility, relation-index prefilter, Areas relevance, and the tasks agent edit sync watches",
   );
   assert.equal(snapshot.available, true);
   for (const path of typed) {

@@ -1,13 +1,41 @@
 ---
 title: "Changing a task while its agent works"
-description: "What the agent chip and the Agent Card show when you edit a task during its agent's run, and what to do when a change does not reach the agent."
+description: "How an edit of a task reaches its working agent early, what the agent chip and the Agent Card show about it, and what to do when it does not arrive."
 ---
 
 The machine that runs an agent sends your later changes to the task to the agent's
-bead, and the agent is reminded once to read them. Obsidian only shows how far a change
-got. It reads the sparse
+bead, and the agent is reminded once to read them. Obsidian has two parts in this. It
+[syncs the vault](#early-sync) soon after your edit, and it shows how far a change got.
+For the second it reads the sparse
 [`task_changes_*` keys](https://bobs-org.github.io/agents/#task-changes) of the agent
 note and writes nothing.
+
+## Sync right after an edit {#early-sync}
+
+Five seconds after your last edit of an agent's task, the desktop app runs
+[`bob vault-sync`](https://bobs-org.github.io/vault-git-sync/), so the edit does not wait
+for the computer's regular sync. An agent's task is one of these:
+
+- An open task with `#agent` on its own line. Adding or removing the tag, ticking the
+  task off and canceling it count too.
+- A task that links an agent which SASE started and which has not finished: Queued, Held,
+  Running or Needs you.
+
+Everything under the task belongs to it: requirements, notes, subtasks and the `sase`
+block. An edit of any other task starts nothing, and neither does one in the `done/`
+archive or in a copy under `_conflicts/`.
+
+- The five seconds start again with each save of an edit, and Obsidian saves every two
+  seconds while you type. An edit that is not saved yet puts the sync off.
+- There is never more than one such sync at a time, and at most one every 10 seconds.
+- When another sync is at work, or `bob` fails, nothing is shown and nothing is tried
+  again. The regular sync, every minute on the Mac, sends the edit.
+- It does not matter who writes the note: you, a command or `bob`. So a change that a sync
+  brings in can cause one more sync, which finds nothing to do.
+
+**Sync agent tasks after edits** in the settings of Bob Ledger Tools turns this
+off. It is on by default, and each computer has its own setting. Phones and tablets cannot
+run `bob`, so they do nothing here and do not show the setting.
 
 ## On the chip {#chip}
 

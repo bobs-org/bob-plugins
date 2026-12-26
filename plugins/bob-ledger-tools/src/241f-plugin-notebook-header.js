@@ -154,6 +154,17 @@ class BobLedgerToolsNotebookHeaderMixin {
                   }));
               }
             }
+            // Only the desktop app can run bob, so nothing else sets this up.
+            if (plugin.agentEditSync) {
+              new Setting(containerEl)
+                .setName("Sync agent tasks after edits")
+                .setDesc(
+                  "Run bob vault-sync 5 seconds after you edit a task that has #agent or a working agent, so the agent gets the edit sooner. When this is off, the edit goes out with this computer's regular sync.",
+                )
+                .addToggle((toggle) => toggle
+                  .setValue(plugin.agentEditSync.enabled)
+                  .onChange((value) => plugin.saveAgentEditSyncSetting(value)));
+            }
           } catch (error) {
             // Settings display is best-effort.
           }

@@ -460,6 +460,18 @@ node --experimental-websocket scripts/obsidian-task-anatomy-e2e.cjs \
   --only question -r /tmp/anatomy-look/report.json
 ```
 
+## Agent edit sync e2e
+
+`scripts/obsidian-agent-edit-sync-e2e.cjs` types into tasks of a scratch Git vault and
+waits for the text on its remote. It checks that
+[the early sync](https://bobs-org.github.io/reference/plugins/agent-task-changes/#early-sync)
+runs once after the last key, that an edit of another task starts none, that a write to a
+closed note counts, and that the setting turns it off. Obsidian and `bob` are real.
+
+```bash
+BOB_BIN=/path/to/bob npm run test:e2e:agent-edit-sync
+```
+
 ## Answer Card e2e
 
 `scripts/obsidian-answer-card-e2e.cjs` drives the [Answer Card](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)

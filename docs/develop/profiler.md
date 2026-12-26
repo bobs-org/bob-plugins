@@ -30,7 +30,7 @@ npm run profile:obsidian -- \
 Public options (`-h` for the full list, alphabetical with short aliases):
 `-g/--background-only`, `-b/--bob-binary`, `-e/--executable`,
 `-f/--fixture-date`, `-h/--help`, `-i/--idle-ms` (default 1000 ms, finite positive
-values up to 300000 ms), `-l/--lane-trace` (see below), `-o/--output`,
+values up to 300000 ms), `-l/--lane-trace` and `-n/--landings` (see below), `-o/--output`,
 `-p/--plugin-root` (install managed builds from another bob-plugins checkout;
 default is this repository),
 `-r/--runs`
@@ -202,8 +202,56 @@ markdown editor is presented. A public walk is successful only after the navigat
 plugin settles on the expected focused editor and task. The profiler operates only in
 its network-disabled scratch vault, not in the live desktop session.
 
-Offline coverage is `node --test scripts/test-obsidian-perf.cjs` (part of
-`test:unit`). Repeat-driver checks are in
+`--landings N` times one thing: how fast the review walk opens the next note after an
+answer. It runs only the `all-enabled` scenario and skips the census and the gestures.
+
+- It adds N + 2 due rows to the private copy, each in its own area or active project note
+  with nothing else due. The rows are P2, scheduled for January 2020, so the walk takes
+  them in order and Alt+P rolls each one with no question asked.
+- It opens five tabs: one that walks and four that stay hidden, the last in Reading view.
+- It presses Alt+P N times and waits 3 seconds after each landing, so a landing is charged
+  for the report checks its write starts.
+
+The report gives the median and the worst landing. "Next note" is the frame after the one
+that drew the next row. The clock starts at the roll's notice, which appears 0.1 s or so
+after the key. The rows for the key and the write show the same landing from other starts.
+Editor updates count as hidden when their tab is. The report also carries the plugin's own
+`reviewWalk.timings()`. Its paint is the same or a little later, because it waits for the
+cursor to settle.
+
+To compare two builds, copy the vault once to a private directory and pass that copy as
+`-v` to both runs, with `-p` naming each checkout. Put the copy and `TMPDIR` on a disk:
+athena's `/tmp` is memory. A run takes about four minutes, most of it indexing.
+
+```bash
+TMPDIR=<private-dir> npm run profile:obsidian -- \
+  --landings 10 \
+  --plugin-root <checkout> \
+  --vault <private-copy> \
+  --executable /snap/obsidian/current/app/obsidian \
+  --output <private-dir>/landings.json
+```
+
+Two runs of ten landings per build on athena on 2026-12-26, with 9,547 notes, Obsidian
+1.16.2, and other work using about a third of the machine:
+
+| Per landing | `fb6fde07`, median / worst | Finished build, median / worst |
+| --- | ---: | ---: |
+| Notice to next note | 3.01 s / 3.84 s | 0.51 s / 0.73 s |
+| Key to next note | 3.13 s / 4.06 s | 0.67 s / 0.89 s |
+| `bob` processes | 14 / 15 | 4 / 6 |
+| Updates to the shown editor | 138 / 146 | 54 / 63 |
+| Updates to hidden editors | 476 / 516 | 96 / 116 |
+| Repaints of the hidden Reading view | 15 / 17 | 2 / 2 |
+
+The target is a median under 0.5 s and a worst landing under 1 s, from the notice. The
+median still misses by about 0.01 s. A CPU profile of ten more landings shows the largest
+cost left: one vault-wide freshness rebuild, about 0.14 s of each landing. The opening
+note's card and its Ready headings ask for counts, and that forces the rebuild before the
+note shows.
+
+Offline coverage is `node --test scripts/test-obsidian-perf.cjs` and
+`scripts/test-obsidian-perf-landings.cjs` (both part of `test:unit`). Repeat-driver checks are in
 `scripts/test-obsidian-perf-repeat.cjs` (`test:unit`). The synthetic-vault smoke
 (`node scripts/test-obsidian-perf-smoke.cjs`) is a real Obsidian run
 with `--runs 1 --warmups 0`; it is not the live-vault baseline.

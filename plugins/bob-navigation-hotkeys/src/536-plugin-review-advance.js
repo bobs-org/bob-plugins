@@ -45,7 +45,7 @@ function reviewWalkRecordAnswer(plugin, origin, input, todayText) {
 // locked, otherwise a frozen origin that took the gesture lock); async
 // `continue` never throws and resolves `{ ok, advanced, stopped }` (v2
 // adds `parked`/`landed` when `outcome.follow` is set; v3 adds read-only
-// `answers()`). With a null plugin (after unload) capture returns null
+// `answers()`, v4 `timings()`). With a null plugin (after unload) capture returns null
 // and continue shows `outcome.notice`, if any, resolving
 // `{ ok: false, advanced: false }`.
 function createReviewWalkApi(plugin) {
@@ -63,7 +63,14 @@ function createReviewWalkApi(plugin) {
     }
   };
   return Object.freeze({
-    version: 3,
+    version: 4,
+    timings() {
+      try {
+        return plugin.reviewWalkTimings();
+      } catch (error) {
+        return Object.freeze([]);
+      }
+    },
     answers() {
       try {
         if (plugin && typeof plugin.reviewWalkAnswers === "function") {
@@ -383,14 +390,15 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   // between the answer and the next note.
   async continueReviewWalkAfter(origin, outcome) {
     const releaseHold = this.takeWalkRefreshHold();
+    const timing = this.startReviewTiming(true);
     try {
-      return await this.continueHeldReviewWalk(origin, outcome);
+      return await this.continueHeldReviewWalk(origin, outcome, timing);
     } finally {
       releaseHold();
     }
   }
 
-  async continueHeldReviewWalk(origin, outcome) {
+  async continueHeldReviewWalk(origin, outcome, timing) {
     let notice = "";
     let shown = false;
     const showNotice = (text) => {
@@ -511,6 +519,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         stopBeforeChecklist: kind === "complete",
         closeOnPostWrap: tier === "post",
         remaining,
+        timing,
       });
       return Object.freeze({
         ok: true,
@@ -593,7 +602,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         ? settings.preamble
         : "";
     const releaseHold = this.takeWalkRefreshHold();
-    const landing = this.beginReviewWalkLanding(preamble);
+    const landing = this.beginReviewWalkLanding(preamble, settings.timing);
     try {
       const result = await this.landReviewWalkAdvance(settings, preamble, landing);
       await landing.settled;
@@ -744,6 +753,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   // the caller changes nothing and says nothing.
   async landOnReviewQueueEntry(entry, options = {}) {
     const token = options && options.landing ? options.landing : null;
+    const timing = token ? token.timing : this.startReviewTiming(false);
     const landed = await this.landOnWalkEntry(entry, {
       ...reviewLandingOptions(entry, options),
       ...(token ? { isCurrent: () => this.isReviewWalkLandingLive(token) } : null),
@@ -755,6 +765,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         ...(landed && landed.expired ? { expired: true } : null),
       };
     }
+    this.recordReviewTiming(timing, landed);
     if (token) {
       token.landed = true;
       token.settled = landed.settled;

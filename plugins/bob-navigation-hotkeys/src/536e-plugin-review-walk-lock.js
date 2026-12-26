@@ -88,14 +88,16 @@ class BobNavigationHotkeysReviewWalkLockMixin {
   // Start a landing and return its token. `answered` is the toast text for the
   // answer that led here. The landing sets `landed` once the walk has moved,
   // and `settled` to the promise that the cursor is in place. A newer landing
-  // replaces an older one, which gives up.
-  beginReviewWalkLanding(answered) {
+  // replaces an older one, which gives up. `timing` is the landing timer's
+  // start, when the caller took it at the answer's write.
+  beginReviewWalkLanding(answered, timing) {
     this.giveUpReviewWalkLanding(this.reviewWalkLandingToken);
     const token = {
       answered: String(answered || ""),
       until: this.reviewAdvanceNow() + REVIEW_LANDING_LIMIT_MS,
       landed: false,
       settled: null,
+      timing: timing || this.startReviewTiming(true),
       timer: null,
     };
     token.timer = setTimeout(

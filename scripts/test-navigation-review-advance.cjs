@@ -1212,12 +1212,12 @@ test("jump history: a manual ]s also records its landing", async () => {
   ]);
 });
 
-test("api: reviewWalk v3 is frozen with version 3, degrades null, never throws", async () => {
+test("api: reviewWalk is frozen with version 4, degrades null, never throws", async () => {
   const fixture = makePlugin({ rows: nextQueue(["One"]), activePath: "walk.md" });
   const { plugin, editor } = fixture;
   assert.equal(plugin.api.version, 3);
   assert.ok(Object.isFrozen(plugin.api));
-  assert.equal(plugin.api.reviewWalk.version, 3);
+  assert.equal(plugin.api.reviewWalk.version, 4);
   assert.ok(Object.isFrozen(plugin.api.reviewWalk));
   assert.equal(typeof plugin.api.reviewWalk.capture, "function");
   assert.equal(typeof plugin.api.reviewWalk.continue, "function");
@@ -1230,7 +1230,7 @@ test("api: reviewWalk v3 is frozen with version 3, degrades null, never throws",
 
   const nullApi = helpers.createDependencyNavApi(null);
   assert.equal(nullApi.version, 3);
-  assert.equal(nullApi.reviewWalk.version, 3);
+  assert.equal(nullApi.reviewWalk.version, 4);
   assert.equal(nullApi.reviewWalk.capture({}), null);
   clearNotices();
   assert.deepEqual(await nullApi.reviewWalk.continue({}, { notice: "Linked · done" }), {
@@ -1838,7 +1838,7 @@ test("Ctrl+Alt+F after a Rotten Log insertion lands on the shifted successor exa
 test("api: reviewWalk answers() shape, freezing, day rollover, and inFlight", async () => {
   const fixture = makePlugin({ rows: nextQueue(["One", "Two"]), activePath: "walk.md" });
   const { plugin, editor } = fixture;
-  assert.equal(plugin.api.reviewWalk.version, 3);
+  assert.equal(plugin.api.reviewWalk.version, 4);
   let answers = plugin.api.reviewWalk.answers();
   assert.equal(answers.day, DATE);
   assert.equal(answers.inFlight, false);

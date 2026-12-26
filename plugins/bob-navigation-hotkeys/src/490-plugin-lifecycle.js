@@ -764,6 +764,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
     } catch (error) {
       // The doorbell never blocks setup.
     }
+    this.registerReviewTimingInputListeners();
     this.registerOpenTaskJumpInputListeners();
     this.registerReviewRefreshInputListeners();
     this.registerCountedBulletPropertyInputListeners();

@@ -484,3 +484,115 @@ test("a checklist answer holds, locks, and gives up the same way", async () => {
   assert.equal(notices.length, 1);
   assert.equal(stuck.live.size, 0);
 });
+
+// --- Landing timer (`reviewWalk.timings()`) ---
+
+function timedWorld(options) {
+  const world = makeWorld(options);
+  world.perf = 1_000;
+  world.tabs = 5;
+  world.plugin.reviewTimingNow = () => world.perf;
+  world.plugin.app.workspace.iterateRootLeaves = (visit) => { for (let i = 0; i < world.tabs; i += 1) visit({}); };
+  world.press = (at) => world.plugin.noteReviewTimingInput({ key: "p", view: window, timeStamp: at });
+  world.timings = () => world.plugin.api.reviewWalk.timings();
+  return world;
+}
+
+test("an answer's landing is timed from the key to the answer, the open, and the paint", async () => {
+  const world = timedWorld();
+  await world.land();
+  assert.equal(world.plugin.api.reviewWalk.version, 4);
+  world.press(1_000);
+  world.perf = 1_120;
+  world.openGate = deferred();
+  const done = world.answer();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  world.press(1_200);
+  world.perf = 1_400;
+  world.openGate.resolve();
+  assert.equal((await done).advanced, true);
+  await microtasks();
+  const { at, ...opened } = world.timings().at(-1);
+  assert.match(at, /^\d{2}:\d{2}:\d{2}$/);
+  assert.deepEqual(opened, { noteChanged: true, openTabs: 5, answerMs: 120, openMs: 400, paintMs: null },
+    "a key pressed during the landing does not restart its clock");
+  await frame();
+  world.perf = 1_433;
+  await frame();
+  assert.equal(world.timings().at(-1).paintMs, 433);
+  assert.equal(world.timings().length, 2, "the landing that began the walk, then the answer's");
+});
+
+test("a walk key without an answer is timed too, and a hidden window's paint stays unknown", async () => {
+  const world = timedWorld();
+  world.press(990);
+  assert.equal(await world.plugin.jumpToDueTask(1, { endpoint: "first" }), true);
+  await microtasks();
+  world.perf += 60_000;
+  await frame();
+  await frame();
+  const [{ at, ...step }] = world.timings();
+  assert.deepEqual(step, { noteChanged: false, openTabs: 5, answerMs: null, openMs: 10, paintMs: null });
+});
+
+test("the timer keeps 50 frozen landings that name no note and hold no text", async () => {
+  const world = timedWorld();
+  for (let index = 0; index < 55; index += 1) {
+    world.tabs = index;
+    await world.plugin.jumpToDueTask(1, { endpoint: "first" });
+  }
+  const timings = world.timings();
+  assert.deepEqual([timings.length, timings[0].openTabs, timings.at(-1).openTabs], [50, 5, 54]);
+  assert.ok(Object.isFrozen(timings) && timings.every(Object.isFrozen));
+  assert.doesNotMatch(JSON.stringify(timings), /here|next|One/);
+  assert.deepEqual(helpers.createDependencyNavApi(null).reviewWalk.timings(), []);
+});
+
+test("only a real key or click starts the clock", () => {
+  const world = timedWorld();
+  const { plugin } = world;
+  const note = (event) => { plugin.noteReviewTimingInput({ view: window, ...event }); return plugin.reviewTimingInputAt; };
+  assert.equal(note({ key: "p", timeStamp: 400 }), 400, "waiting for a busy window counts");
+  assert.equal(note({ key: "Alt", timeStamp: 500 }), 400);
+  assert.equal(note({ key: "p", timeStamp: 600, repeat: true }), 400);
+  assert.equal(note({ type: "pointerdown", timeStamp: 700 }), 700);
+  assert.equal(note({ key: "p", timeStamp: 20, view: {} }), 1_000, "a pop-out counts from its own start");
+  assert.equal(note({ key: "p", timeStamp: 9_999 }), 1_000);
+});
+
+test("the key listeners cover the main window and later pop-outs", () => {
+  const { plugin } = timedWorld();
+  const heard = [];
+  let openPopout = null;
+  plugin.registerDomEvent = (win, type, _handler, options) => heard.push([win, type, options]);
+  plugin.registerEvent = () => {};
+  plugin.app.workspace.on = (name, handler) => { assert.equal(name, "window-open"); openPopout = handler; };
+  plugin.registerReviewTimingInputListeners();
+  const popout = {};
+  openPopout({}, popout);
+  const passive = { capture: true, passive: true };
+  assert.deepEqual(heard, [window, popout].flatMap((win) => [[win, "keydown", passive], [win, "pointerdown", passive]]));
+});
+
+test("a broken timer never affects a landing", async () => {
+  const broken = () => { throw new Error("no clock"); };
+  const breaks = {
+    clock: (plugin) => { plugin.reviewTimingNow = broken; },
+    tabs: (plugin) => { plugin.app.workspace.iterateRootLeaves = broken; },
+    store: (plugin) => { plugin.reviewTimings = 7; },
+    input: (plugin) => { plugin.reviewTimingInputAt = "soon"; },
+  };
+  for (const [name, damage] of Object.entries(breaks)) {
+    const world = timedWorld();
+    await world.land();
+    damage(world.plugin);
+    world.press(1_000);
+    assert.equal((await world.answer()).advanced, true, name);
+    assert.equal(world.path, NEXT, name);
+    assert.equal(notices.length, 1, name);
+    await frame();
+    await frame();
+    assert.equal(world.live.size, 0, name);
+    assert.doesNotThrow(() => world.timings(), name);
+  }
+});

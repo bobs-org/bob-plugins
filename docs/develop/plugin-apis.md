@@ -880,7 +880,7 @@ The root `bob-navigation-hotkeys.api` is version 3:
 
 | Namespace or method | Version | Purpose |
 | --- | ---: | --- |
-| `reviewWalk` | 3 | Capture a review landing with `capture(editor)`, then continue it after a gesture with `continue(origin, outcome)`. v2 parks and lands on `outcome.follow`. v3 adds read-only `answers()` returning frozen `{ day, inFlight, refs: [{ key, text, at }] }`. |
+| `reviewWalk` | 4 | Capture a review landing with `capture(editor)`, then continue it after a gesture with `continue(origin, outcome)`. v2 parks and lands on `outcome.follow`. v3 adds read-only `answers()` returning frozen `{ day, inFlight, refs: [{ key, text, at }] }`. v4 adds read-only `timings()`: how long each of the last 50 landings took. |
 | `inboxRoute` | 1 | Test an inbox path and prompt or commit a route. |
 | `quickRoll` | 1 | Preview the `Alt+P` roll for a review row. |
 | `taskLinkLane` | 1 | Match a Pomodoro Task Link and toggle its Next/In Progress lane. |
@@ -1022,7 +1022,12 @@ transaction.
 Navigation methods settle to result objects or `null`, not rejected promises.
 `reviewWalk.capture(editor)` returns `null` without a current landing;
 `continue(origin, outcome)` resolves the advance result, with v2 parking then
-landing on `outcome.follow`. The additive `walkMode` namespace persists the
+landing on `outcome.follow`. `reviewWalk.timings()` returns frozen rows, oldest
+first: `{ at, noteChanged, openTabs, answerMs, openMs, paintMs }`. `at` is the
+local time of day, and the milliseconds count from the key or click. `answerMs`
+is `null` when the walk moved without an answer, and `paintMs` is `null` until
+the paint or when the window was hidden. The rows live in memory until a reload
+and hold no note names or text. The additive `walkMode` namespace persists the
 selected family and attention: v4 adds bank walk, v5 lane walk, and v6 paints
 selected-family attention as letter ink and other attention as a dot. v7
 `links({path, content})` stays v7: it already returns `prevGroup`,

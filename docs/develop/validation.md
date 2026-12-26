@@ -95,6 +95,9 @@ siblings. It includes the synthetic editor-update CPU gate
 CPU gate (`scripts/test-plugin-background-cpu-performance.cjs`), plus the
 existing plugin performance budgets. The real-Obsidian profiler is the
 separate `npm run profile:obsidian` command.
+`scripts/test-walk-landing-performance.cjs` counts work instead of timing it: it
+loads the built navigation and ledger-tools plugins with five tabs open and checks
+that a review answer opens the next note before any `bob` process or repaint.
 
 `npm run benchmark:dependency-gestures -- --samples 10 --output <file>.json` writes a
 sanitized JSON report and a sibling Markdown table for a deterministic synthetic

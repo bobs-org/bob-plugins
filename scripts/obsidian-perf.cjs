@@ -9,6 +9,7 @@ const path = require("node:path");
 const { CdpClient, freePort, seedProfileVault } = require("./obsidian-startup-smoke.cjs");
 const support = require("./obsidian-perf-support.cjs");
 const { earlyInjectionScript, indexMilestoneCollectScript, indexMilestoneInstallScript, laneTraceCollectScript, laneTraceInstallScript } = require("./obsidian-perf-instrumentation.cjs");
+const landingMode = require("./obsidian-perf-landings.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
 let activePluginRoot = repoRoot;
@@ -61,6 +62,7 @@ const HELP_TEXT = [
   "  -f, --fixture-date DATE     Freeze the daily-note date (YYYY-MM-DD; default: today)",
   "  -h, --help                  Print this help and exit",
   "  -i, --idle-ms MS            Requested idle window in milliseconds (default: 1000; max: 300000)",
+  "  -n, --landings N            Only time N review answers that lead to another note, with five open tabs",
   "  -l, --lane-trace            Time every bob-ledger-tools burst lane run and attribute idle Long Tasks to lanes",
   "  -o, --output PATH           Sanitized JSON report (Markdown summary uses the same stem)",
   "  -p, --plugin-root PATH      Install managed plugin builds from this checkout (default: this repository)",
@@ -93,7 +95,7 @@ function setActivePluginRoot(root) {
 }
 
 function parseArgs(argv) {
-  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, laneTrace: false, output: null, pluginRoot: null, runs: 10, scenario: null, vault: null, warmups: 3 };
+  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, landings: 0, laneTrace: false, output: null, pluginRoot: null, runs: 10, scenario: null, vault: null, warmups: 3 };
   const list = Array.isArray(argv) ? argv : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -113,6 +115,7 @@ function parseArgs(argv) {
       args.idleMs = parseIdleDuration(value);
     }
     else if (token === "-l" || token === "--lane-trace") args.laneTrace = true;
+    else if (token === "-n" || token === "--landings") args.landings = parsePositiveInteger(readValue("--landings"), "--landings");
     else if (token === "-o" || token === "--output") args.output = readValue("--output");
     else if (token === "-p" || token === "--plugin-root") args.pluginRoot = readValue("--plugin-root");
     else if (token === "-r" || token === "--runs") args.runs = parsePositiveInteger(readValue("--runs"), "--runs");
@@ -123,6 +126,8 @@ function parseArgs(argv) {
   }
   if (args.scenario && !support.SCENARIO_NAMES.includes(args.scenario)) throw new Error("--scenario must be one of the listed scenario names");
   if (args.backgroundOnly && args.scenario && args.scenario !== "all-enabled") throw new Error("--background-only only supports the all-enabled scenario");
+  if (args.landings > landingMode.MAX_LANDINGS) throw new Error(`--landings must be ${landingMode.MAX_LANDINGS} or fewer`);
+  if (args.landings && (args.backgroundOnly || args.laneTrace || (args.scenario && args.scenario !== "all-enabled"))) throw new Error("--landings runs alone, in the all-enabled scenario");
   if (args.fixtureDate && !isValidDateStamp(args.fixtureDate)) throw new Error("--fixture-date must be a real date in YYYY-MM-DD format");
   if (!args.help && !args.vault) throw new Error("--vault is required");
   return args;
@@ -2518,7 +2523,7 @@ function requestStop(signal) {
   }
 }
 
-async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false, backgroundOnly = false, idleMs = IDLE_WINDOW_MS, laneTrace = false) {
+async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false, backgroundOnly = false, idleMs = IDLE_WINDOW_MS, laneTrace = false, landings = 0) {
   assertEffectiveDay(effectiveDay, explicitFixtureDate ? new Date(`${effectiveDay}T12:00:00`) : new Date());
   const scenarioRoot = path.join(root, "scenarios", scenarioDirName(scenarioId));
   const vault = path.join(scenarioRoot, "vault");
@@ -2528,7 +2533,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(vault, ".obsidian", "plugins"), { recursive: true, mode: 0o700 });
   const copiedNotes = support.copyMarkdownTree(sourceVault, vault);
-  const config = support.copyObsidianConfig(sourceVault, vault, { gestureFixtures: !backgroundOnly });
+  const config = support.copyObsidianConfig(sourceVault, vault, { gestureFixtures: !backgroundOnly && !landings });
   const { scenario, managed, managedIds } = readPluginScenario(vault, config, scenarioId);
   const fixture = support.fixtureSummary(vault);
   const installed = scenario.installedPlugins;
@@ -2542,7 +2547,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   fs.writeFileSync(configProbe, JSON.stringify(settings, null, 2), { mode: 0o600 });
   const profileVaultPath = fs.realpathSync(vault);
   seedProfileVault(profile, profileVaultPath);
-  const env = safeChildEnvironment(scenarioRoot, vault, backgroundOnly ? support.SCRATCH_BOB_CONFIG : support.SCRATCH_GESTURE_BOB_CONFIG);
+  const env = safeChildEnvironment(scenarioRoot, vault, landings ? landingMode.LANDING_BOB_CONFIG : backgroundOnly ? support.SCRATCH_BOB_CONFIG : support.SCRATCH_GESTURE_BOB_CONFIG);
   const app = await startObsidian({ executable: process.env.BOB_OBSIDIAN_PERF_EXECUTABLE, vault: profileVaultPath, profile, env });
   let client = null;
   const profiles = [];
@@ -2579,6 +2584,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
       scriptOwners,
     });
     profiles.push(startupProfile);
+    if (landings) return await launchLandings(client, { id: scenario.id, notes, landings, coldProcessMs, loadedPluginIds });
 
     const injection = earlyInjectionScript([...new Set([...managedIds, ...scenario.expectedPluginIds])]);
     await client.call("Page.addScriptToEvaluateOnNewDocument", { source: injection }, CDP_TIMEOUT_MS);
@@ -2751,6 +2757,20 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   }
 }
 
+// The landing run needs no census, so it skips the instrumented reload and
+// measures the first renderer once the vault is indexed.
+async function launchLandings(client, { id, notes, landings, coldProcessMs, loadedPluginIds }) {
+  const obsidianVersion = await evaluate(client, `(() => { try { return window.app.getVersion ? window.app.getVersion() : window.app.version||null; } catch { return null; } })()`)
+    || readInstalledObsidianVersion(process.env.BOB_OBSIDIAN_PERF_EXECUTABLE);
+  const metadataIndexWaitMs = await waitForMetadataIndex(client);
+  await waitForReviewQueue(client);
+  const measured = await landingMode.measureLandings(client, {
+    notes, landings, evaluate, waitFor, sendKey, modifiers,
+    prepare: dismissOverlays,
+  });
+  return { id, enablement: { loadedPluginIds }, startup: { coldProcessLaunchMs: coldProcessMs, metadataIndexWaitMs, obsidianVersion }, landings: measured };
+}
+
 function roundSum(values) { return Number((values || []).reduce((sum, value) => sum + value, 0).toFixed(3)); }
 
 async function collectLaneTrace(client) {
@@ -2807,8 +2827,12 @@ async function runProfile(args, root) {
   if (!dirtyProbe.ok) throw new Error("plugin source dirtiness could not be verified; refusing to start an unproven comparison");
   const started = Date.now();
   const scenarios = [];
-  const selected = args.backgroundOnly ? ["all-enabled"] : (args.scenario ? [args.scenario] : support.SCENARIO_NAMES);
-  const frozen = prepareFrozenInput(sourceVault, root, effectiveDay, !args.backgroundOnly);
+  const selected = args.backgroundOnly || args.landings ? ["all-enabled"] : (args.scenario ? [args.scenario] : support.SCENARIO_NAMES);
+  const frozen = prepareFrozenInput(sourceVault, root, effectiveDay, !args.backgroundOnly && !args.landings);
+  if (args.landings) {
+    Object.assign(frozen.notes, landingMode.addLandingRows(frozen.vault, args.landings, effectiveDay), { rowsAdded: args.landings + 2 });
+    frozen.fixture = support.fixtureSummary(frozen.vault);
+  }
   const profileInputBefore = inputFingerprint(frozen.vault);
   process.env.BOB_OBSIDIAN_PERF_EXECUTABLE = executableFor(args.executable);
   process.env.BOB_OBSIDIAN_PERF_RUNS = String(args.runs);
@@ -2816,7 +2840,7 @@ async function runProfile(args, root) {
   for (const scenarioId of selected) {
     assertProfileDay();
     console.log(`Profiling scenario ${scenarioId}`);
-    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate, args.backgroundOnly, args.idleMs, args.laneTrace);
+    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate, args.backgroundOnly, args.idleMs, args.laneTrace, args.landings);
     scenarios.push(scenario);
   }
   assertProfileDay();
@@ -2833,8 +2857,8 @@ async function runProfile(args, root) {
   const report = support.sanitizeReport({
     schemaVersion: 1,
     tool: "obsidian-perf",
-    profileMode: args.backgroundOnly ? "background-only" : "full",
-    gestureCoverage: { requested: !args.backgroundOnly, status: args.backgroundOnly ? "not-requested" : "completed" },
+    profileMode: args.landings ? "landings" : args.backgroundOnly ? "background-only" : "full",
+    gestureCoverage: { requested: !args.backgroundOnly && !args.landings, status: args.backgroundOnly || args.landings ? "not-requested" : "completed" },
     generatedAt: new Date().toISOString(),
     provenance: {
       host: os.hostname(),
@@ -2847,7 +2871,7 @@ async function runProfile(args, root) {
       pluginSourceDirty: dirtyProbe.dirty,
       pluginCheckout: path.resolve(activePluginRoot) === path.resolve(repoRoot) ? "tool-repo" : "alternate-checkout",
       pluginSourceStatusProbe: "git status --porcelain with GIT_OPTIONAL_LOCKS=0 and the caller's git configuration, before sandbox entry",
-      toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs", "scripts/obsidian-startup-smoke.cjs", "scripts/run-obsidian-perf-repeat.cjs"].includes(relative)).sha256,
+      toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs", "scripts/obsidian-perf-landings.cjs", "scripts/obsidian-startup-smoke.cjs", "scripts/run-obsidian-perf-repeat.cjs"].includes(relative)).sha256,
       managedBuildHashes: Object.fromEntries(managed.map((plugin) => [plugin.id, plugin.sourceHashes])),
     },
     input: {
@@ -2873,8 +2897,9 @@ async function runProfile(args, root) {
       sourceChangedDuringProfile: sourceIntegrity.sourceChangedDuringProfile,
     },
     configuration: {
-      measurementRuns: args.backgroundOnly ? null : args.runs,
-      warmups: args.backgroundOnly ? null : args.warmups,
+      measurementRuns: args.backgroundOnly || args.landings ? null : args.runs,
+      warmups: args.backgroundOnly || args.landings ? null : args.warmups,
+      ...(args.landings ? { landings: args.landings } : {}),
       idleWindowMs: args.idleMs,
       idleWindowRequestedMs: args.idleMs,
       laneTrace: args.laneTrace === true,
@@ -2888,7 +2913,7 @@ async function runProfile(args, root) {
     elapsedMs: Date.now() - started,
     privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
   }, [root, sourceVault, os.homedir()]);
-  const markdown = makeMarkdown(report);
+  const markdown = args.landings ? landingMode.landingsMarkdown(report) : makeMarkdown(report);
   fs.writeFileSync(process.env.BOB_OBSIDIAN_PERF_JSON_TMP, JSON.stringify(report, null, 2), { mode: 0o600 });
   fs.writeFileSync(process.env.BOB_OBSIDIAN_PERF_MARKDOWN_TMP, markdown, { mode: 0o600 });
   return report;

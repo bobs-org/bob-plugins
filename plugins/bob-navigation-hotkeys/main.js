@@ -121026,6 +121026,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
     } catch (error) {
       // The doorbell never blocks setup.
     }
+    this.registerReviewTimingInputListeners();
     this.registerOpenTaskJumpInputListeners();
     this.registerReviewRefreshInputListeners();
     this.registerCountedBulletPropertyInputListeners();
@@ -126466,7 +126467,7 @@ function reviewWalkRecordAnswer(plugin, origin, input, todayText) {
 // locked, otherwise a frozen origin that took the gesture lock); async
 // `continue` never throws and resolves `{ ok, advanced, stopped }` (v2
 // adds `parked`/`landed` when `outcome.follow` is set; v3 adds read-only
-// `answers()`). With a null plugin (after unload) capture returns null
+// `answers()`, v4 `timings()`). With a null plugin (after unload) capture returns null
 // and continue shows `outcome.notice`, if any, resolving
 // `{ ok: false, advanced: false }`.
 function createReviewWalkApi(plugin) {
@@ -126484,7 +126485,14 @@ function createReviewWalkApi(plugin) {
     }
   };
   return Object.freeze({
-    version: 3,
+    version: 4,
+    timings() {
+      try {
+        return plugin.reviewWalkTimings();
+      } catch (error) {
+        return Object.freeze([]);
+      }
+    },
     answers() {
       try {
         if (plugin && typeof plugin.reviewWalkAnswers === "function") {
@@ -126804,14 +126812,15 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   // between the answer and the next note.
   async continueReviewWalkAfter(origin, outcome) {
     const releaseHold = this.takeWalkRefreshHold();
+    const timing = this.startReviewTiming(true);
     try {
-      return await this.continueHeldReviewWalk(origin, outcome);
+      return await this.continueHeldReviewWalk(origin, outcome, timing);
     } finally {
       releaseHold();
     }
   }
 
-  async continueHeldReviewWalk(origin, outcome) {
+  async continueHeldReviewWalk(origin, outcome, timing) {
     let notice = "";
     let shown = false;
     const showNotice = (text) => {
@@ -126932,6 +126941,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         stopBeforeChecklist: kind === "complete",
         closeOnPostWrap: tier === "post",
         remaining,
+        timing,
       });
       return Object.freeze({
         ok: true,
@@ -127014,7 +127024,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         ? settings.preamble
         : "";
     const releaseHold = this.takeWalkRefreshHold();
-    const landing = this.beginReviewWalkLanding(preamble);
+    const landing = this.beginReviewWalkLanding(preamble, settings.timing);
     try {
       const result = await this.landReviewWalkAdvance(settings, preamble, landing);
       await landing.settled;
@@ -127165,6 +127175,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
   // the caller changes nothing and says nothing.
   async landOnReviewQueueEntry(entry, options = {}) {
     const token = options && options.landing ? options.landing : null;
+    const timing = token ? token.timing : this.startReviewTiming(false);
     const landed = await this.landOnWalkEntry(entry, {
       ...reviewLandingOptions(entry, options),
       ...(token ? { isCurrent: () => this.isReviewWalkLandingLive(token) } : null),
@@ -127176,6 +127187,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         ...(landed && landed.expired ? { expired: true } : null),
       };
     }
+    this.recordReviewTiming(timing, landed);
     if (token) {
       token.landed = true;
       token.settled = landed.settled;
@@ -127840,14 +127852,16 @@ class BobNavigationHotkeysReviewWalkLockMixin {
   // Start a landing and return its token. `answered` is the toast text for the
   // answer that led here. The landing sets `landed` once the walk has moved,
   // and `settled` to the promise that the cursor is in place. A newer landing
-  // replaces an older one, which gives up.
-  beginReviewWalkLanding(answered) {
+  // replaces an older one, which gives up. `timing` is the landing timer's
+  // start, when the caller took it at the answer's write.
+  beginReviewWalkLanding(answered, timing) {
     this.giveUpReviewWalkLanding(this.reviewWalkLandingToken);
     const token = {
       answered: String(answered || ""),
       until: this.reviewAdvanceNow() + REVIEW_LANDING_LIMIT_MS,
       landed: false,
       settled: null,
+      timing: timing || this.startReviewTiming(true),
       timer: null,
     };
     token.timer = setTimeout(
@@ -127900,6 +127914,122 @@ class BobNavigationHotkeysReviewWalkLockMixin {
     if (token) {
       clearTimeout(token.timer);
     }
+  }
+}
+// ---- src/536f-plugin-review-walk-timings.js ----
+// Landing timer (nav api v4 `reviewWalk.timings()`): how long each review
+// landing took, from the key to the answer, the open note, and the paint.
+//
+// It keeps the last 50 landings in memory only. Nothing is written to disk, a
+// reload clears it, and it holds no note names or text. Every method swallows
+// its own errors, so timing can never affect a landing.
+const REVIEW_TIMING_LIMIT = 50;
+// A window that is hidden or minimized gets no frames until it is shown again.
+// A paint later than this says nothing about the landing, so it stays unknown.
+const REVIEW_TIMING_PAINT_LIMIT_MS = 5000;
+const REVIEW_TIMING_MODIFIER_KEYS = new Set(["Alt", "AltGraph", "Control", "Meta", "Shift"]);
+
+class BobNavigationHotkeysReviewTimingsMixin {
+  reviewTimingNow() {
+    return performance.now();
+  }
+
+  // The clock starts at the last key or click, not at the command it runs, so
+  // time spent waiting for a busy window counts too.
+  registerReviewTimingInputListeners() {
+    const onInput = (event) => this.noteReviewTimingInput(event);
+    const listen = (win) => {
+      try {
+        for (const type of ["keydown", "pointerdown"]) {
+          this.registerDomEvent(win, type, onInput, { capture: true, passive: true });
+        }
+      } catch (_error) {
+        // Without the listener, the clock starts when the gesture does.
+      }
+    };
+    try {
+      listen(window);
+      this.registerEvent(
+        this.app.workspace.on("window-open", (_workspaceWindow, win) => listen(win)),
+      );
+    } catch (_error) {
+      // Best effort: pop-out windows are not timed from the key.
+    }
+  }
+
+  noteReviewTimingInput(event) {
+    try {
+      if (event.repeat === true || REVIEW_TIMING_MODIFIER_KEYS.has(event.key)) {
+        return;
+      }
+      const now = this.reviewTimingNow();
+      // A pop-out window's timestamps count from its own start.
+      const stamp = event.view === window ? Number(event.timeStamp) : 0;
+      this.reviewTimingInputAt = stamp > 0 && stamp <= now ? stamp : now;
+    } catch (_error) {
+      // Timing is best effort.
+    }
+  }
+
+  // Start timing a landing: when its answer is written, or, with
+  // `answered: false`, when a walk key moves without an answer.
+  startReviewTiming(answered) {
+    try {
+      const now = this.reviewTimingNow();
+      const inputAt = this.reviewTimingInputAt;
+      return {
+        keyAt: Number.isFinite(inputAt) && inputAt <= now ? inputAt : now,
+        answerAt: answered ? now : null,
+      };
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  // Record a landing that just opened its row, then its paint two frames after
+  // the cursor settles.
+  recordReviewTiming(timing, landed) {
+    try {
+      const { keyAt, answerAt } = timing;
+      const openAt = this.reviewTimingNow();
+      const sinceKey = (at) => Math.round(at - keyAt);
+      let openTabs = 0;
+      this.app.workspace.iterateRootLeaves(() => {
+        openTabs += 1;
+      });
+      const row = {
+        at: new Date().toTimeString().slice(0, 8),
+        noteChanged: landed.openedNote === true,
+        openTabs,
+        answerMs: answerAt === null ? null : sinceKey(answerAt),
+        openMs: sinceKey(openAt),
+        paintMs: null,
+      };
+      this.reviewTimings = [...(this.reviewTimings || []), row].slice(-REVIEW_TIMING_LIMIT);
+      const notePaint = () => {
+        try {
+          const paintAt = this.reviewTimingNow();
+          if (paintAt - openAt <= REVIEW_TIMING_PAINT_LIMIT_MS) {
+            row.paintMs = sinceKey(paintAt);
+          }
+        } catch (_error) {
+          // The paint stays unknown.
+        }
+      };
+      Promise.resolve(landed.settled)
+        .then(() => deferToNextFrame(() => deferToNextFrame(notePaint)))
+        .catch(() => {});
+    } catch (_error) {
+      // Timing is best effort.
+    }
+  }
+
+  // Oldest first. `answerMs` is null when the walk moved without an answer;
+  // `paintMs` is null until the paint, and stays null in a hidden window.
+  reviewWalkTimings() {
+    return Object.freeze(
+      (this.reviewTimings || []).map((row) => Object.freeze({ ...row })),
+    );
   }
 }
 // ---- src/537-plugin-review-move-park.js ----
@@ -177603,6 +177733,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysChecklistWalkMixin,
   BobNavigationHotkeysReviewAdvanceMixin,
   BobNavigationHotkeysReviewWalkLockMixin,
+  BobNavigationHotkeysReviewTimingsMixin,
   BobNavigationHotkeysReviewAnswersMixin,
   BobNavigationHotkeysReviewAnswerJumpMixin,
   BobNavigationHotkeysReviewDueRowMixin,

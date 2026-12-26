@@ -1119,7 +1119,7 @@ test("gesture profiles define only the Depends-On bullet property in the private
   assert.equal(support.SCRATCH_BOB_CONFIG, "{}\n");
   assert.equal(support.SCRATCH_GESTURE_BOB_CONFIG, "properties:\n  - name: dependsOn\n    values: local_task_id\n");
   const source = fs.readFileSync(path.join(__dirname, "obsidian-perf.cjs"), "utf8");
-  assert.match(source, /safeChildEnvironment\(scenarioRoot, vault, backgroundOnly \? support\.SCRATCH_BOB_CONFIG : support\.SCRATCH_GESTURE_BOB_CONFIG\)/u);
+  assert.match(source, /safeChildEnvironment\(scenarioRoot, vault, landings \? landingMode\.LANDING_BOB_CONFIG : backgroundOnly \? support\.SCRATCH_BOB_CONFIG : support\.SCRATCH_GESTURE_BOB_CONFIG\)/u);
   assert.match(source, /fs\.writeFileSync\(bobConfig, bobConfigText/u);
 });
 

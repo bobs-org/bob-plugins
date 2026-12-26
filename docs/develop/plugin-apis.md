@@ -1559,6 +1559,43 @@ Bob Chips fragments share this runtime; it is not part of
   `onNodeInserted`. Section info yields `snapshot`; otherwise `checkSource()`
   needs the span somewhere in the note.
 
+## Bob SASE
+
+`bob-sase.api` is version 1. [Its reference](https://bobs-org.github.io/reference/plugins/bob-sase/#plugin-api)
+lists the methods that look up a recipe in a note.
+
+### `recipes` v1
+
+`api.recipes` paints and checks recipe text that is in no note yet. It is
+additive and frozen, and `check` never rejects.
+
+```js
+const recipes = app.plugins.plugins["bob-sase"]?.api?.recipes;
+if (recipes?.version >= 1) {
+  recipes.paint(el, text, []);
+  const { state, issues } = await recipes.check(text, { project: "bob-cli", signal });
+  if (!signal.aborted && state === "ok") recipes.paint(el, text, issues);
+}
+```
+
+- `paint(el, text, issues)` replaces the children of `el` with one
+  `.bob-sase-row` per line, using the token classes of the note's card. It adds
+  the class `bob-sase-recipe`, which carries the styles, and leaves the font size
+  to the caller. It is synchronous and needs no language server. An issue outside
+  `text` is not marked, and an error wins over a warning on the same characters.
+- `check(text, { project, signal } = {})` resolves to `{ state, issues }`.
+  `state` is `"ok"` or `"unavailable"`. Each issue is
+  `{ from, to, code, severity, message }`, with UTF-16 offsets into `text` and a
+  `severity` of `"error"` or `"warning"`.
+- `unavailable` means that nothing was checked, never that the recipe is fine. It
+  covers a server that is off, starting, lost or silent for two seconds, mobile,
+  and an aborted `signal`.
+- An unknown macro is a `"warning"` with the code `unknown_macro`. A caller that
+  must not launch one has to test the code, not the severity.
+- Calls may overlap. Each owns a single-use document and closes it, so an answer
+  always belongs to its own text. Only the caller knows whether that text is still
+  the current one.
+
 ## Bob Snippets
 
 `app.plugins.plugins["bob-snippets"]?.api?.snippets` is namespace version 1
@@ -1601,6 +1638,7 @@ if (snippets?.version >= 1) {
 - [Bob Ledger Tools](https://bobs-org.github.io/reference/plugins/bob-ledger-tools/)
 - [Bob Navigation Hotkeys](https://bobs-org.github.io/reference/plugins/bob-navigation-hotkeys/)
 - [Task Status Cycler](https://bobs-org.github.io/reference/plugins/task-status-cycler/)
+- [Bob SASE](https://bobs-org.github.io/reference/plugins/bob-sase/)
 - [Bob Snippets](https://bobs-org.github.io/reference/plugins/bob-snippets/)
 - [Plugin architecture](architecture.md) — generated sources and module boundaries.
 - [Bob Command Mode](https://bobs-org.github.io/reference/plugins/bob-command-mode/)

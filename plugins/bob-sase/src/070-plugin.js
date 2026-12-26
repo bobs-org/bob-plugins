@@ -44,6 +44,11 @@ class BobSasePlugin extends Plugin {
       isRecipeOpener: (view, line) => !!view?.state?.doc && this.snapshot(view.state.doc).openers.has(line),
       effectiveProject: (path, line) => this.documents?.effectiveProject(path, line) ?? null,
       isCompletionOpen: view => !!view?.state?.field?.(this.editor.popup, false)?.open,
+      recipes: Object.freeze({
+        version: 1,
+        paint: sasePaintRecipe,
+        check: (text, options) => saseCheckRecipe(this, text, options),
+      }),
     });
     this.editor = saseEditorExtensions(this);
     this.registerEditorExtension(this.editor.extension);

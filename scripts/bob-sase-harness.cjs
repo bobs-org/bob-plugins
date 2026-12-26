@@ -88,7 +88,8 @@ class FakeElement extends EventTarget {
     super();
     Object.assign(this, {
       tag, children: [], attributes: {}, className: "", own: "", parent: null, style: {}, hidden: false,
-      scrollTop: 0, clientHeight: 160, offsetHeight: 20, dataset: {}, classList: { toggle() {} },
+      scrollTop: 0, clientHeight: 160, offsetHeight: 20, dataset: {},
+      classList: { toggle() {}, add: name => { this.className = [...new Set(this.className.split(" ").filter(Boolean)).add(name)].join(" "); } },
     });
     this.ownerDocument = { createElement: name => new FakeElement(name), documentElement: { clientHeight: 800 } };
   }

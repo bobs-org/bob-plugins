@@ -12,6 +12,8 @@ class SaseClient {
     this.retryMs = retryMs;
     this.failures = 0;
     this.documents = new Map();
+    this.drafts = new Map();
+    this.draftMs = 2000;
   }
 
   // Only the idle warm start runs without a document.
@@ -64,6 +66,7 @@ class SaseClient {
     clearTimeout(this.stable);
     this.ready = false;
     this.rpc = null;
+    this.dropDrafts();
     if (this.stopped) return;
     for (const document of this.documents.values()) {
       delete document.tokens;
@@ -92,11 +95,42 @@ class SaseClient {
   }
 
   publish(params) {
-    const document = this.documents.get(params?.uri);
+    const document = this.documents.get(params?.uri) ?? this.drafts.get(params?.uri);
     if (!document || !Array.isArray(params.diagnostics) ||
         (params.version != null && document.version !== params.version)) return;
+    if (document.settle) {
+      document.settle(params.diagnostics);
+      return;
+    }
     document.diagnostics = params.diagnostics;
     this.onAnalysis?.();
+  }
+
+  // The diagnostics for text that is in no note, or null without an answer in
+  // time. A draft stays out of `documents`, so a new connection never reopens
+  // it, and it ends with the first reply, an abort or the connection.
+  draft(uri, text, signal) {
+    if (!this.ready || signal?.aborted) return Promise.resolve(null);
+    const { rpc } = this;
+    const version = 1;
+    return new Promise(resolve => {
+      const settle = diagnostics => {
+        if (!this.drafts.delete(uri)) return;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+        rpc.notify("textDocument/didClose", { textDocument: { uri } });
+        resolve(diagnostics);
+      };
+      const cancel = () => settle(null);
+      const timer = setTimeout(cancel, this.draftMs);
+      signal?.addEventListener("abort", cancel);
+      this.drafts.set(uri, { version, settle });
+      rpc.notify("textDocument/didOpen", { textDocument: { uri, text, version, languageId: "sase" } });
+    });
+  }
+
+  dropDrafts() {
+    for (const { settle } of this.drafts.values()) settle(null);
   }
 
   synced(document) {
@@ -156,6 +190,7 @@ class SaseClient {
     clearTimeout(this.retry);
     clearTimeout(this.stable);
     for (const uri of this.documents.keys()) this.close(uri);
+    this.dropDrafts();
     this.ready = false;
     return this.rpc?.shutdown();
   }

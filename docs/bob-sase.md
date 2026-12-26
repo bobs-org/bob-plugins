@@ -12,7 +12,7 @@ Bob SASE connects task-owned SASE blocks to the local language server in Obsidia
 | --- | --- |
 | Name | Bob SASE |
 | ID | `bob-sase` |
-| Version | 0.4.0 |
+| Version | 0.5.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Connect task-owned SASE blocks to the local SASE language server. |
@@ -212,8 +212,9 @@ off and on to retry.
 
 ## Plugin API
 
-`app.plugins.plugins["bob-sase"].api` exposes `version: 1`. All methods
-are synchronous. Line indexes and CodeMirror UTF-16 offsets start at zero.
+`app.plugins.plugins["bob-sase"].api` exposes `version: 1`. Every method
+except `recipes.check` is synchronous. Line indexes and CodeMirror UTF-16
+offsets start at zero.
 
 | Method | Result |
 | --- | --- |
@@ -221,4 +222,32 @@ are synchronous. Line indexes and CodeMirror UTF-16 offsets start at zero.
 | `isRecipeOpener(view, line)` | Whether Bob SASE handles the opening marker on this line of a CM6 view. Ledger Tools uses this to leave the marker editable. |
 | `effectiveProject(path, line)` | Cached display label for a vault-relative path and task or block line, or `null` while unresolved. |
 | `isCompletionOpen(view)` | Whether the CM6 view shows Bob SASE suggestions or quick fixes. `false` during a hidden request and the startup message. |
+| `recipes` | Paint and check recipe text that is in no note yet. It has its own `version: 1`. |
+
+### Recipes outside a note
+
+`api.recipes` is for a plugin that composes a recipe before writing it.
+
+| Method | Result |
+| --- | --- |
+| `paint(el, text, issues)` | Replaces the contents of `el` with the recipe, one row per line, in the same colors as the card. Underlines each of `issues`. |
+| `check(text, { project, signal })` | Resolves to `{ state, issues }` for the text as the language server sees it. |
+
+`paint` uses the local highlighting, so it also works on mobile and while the
+language server is off or unavailable.
+
+`check` asks the server that is already running, through a virtual document of
+its own that closes with the answer. It never starts a server and never touches
+the documents of your notes. `project` is a display label, like the one from
+`effectiveProject`. If the server does not know it, the check asks again without
+a project, as a note does.
+
+| `state` | Meaning |
+| --- | --- |
+| `ok` | The server answered. `issues` lists every error and warning, and is empty for a clean recipe. |
+| `unavailable` | Nothing was checked. The server is off, still starting, lost, on mobile, or silent for two seconds, or `signal` aborted. `issues` is empty. |
+
+Each issue has `from` and `to` as offsets in `text`, a `code` such as
+`unknown_macro` (or `null`), a `severity` of `error` or `warning`, and the
+server's `message`. The server reports an unknown macro as a warning.
 

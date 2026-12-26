@@ -3,7 +3,7 @@
 }
 
 /* Keep the server's project hex values intact in both Obsidian themes. */
-.cm-content .bob-sase-token, .bob-sase-card .bob-sase-token {
+.cm-content .bob-sase-token, :is(.bob-sase-card, .bob-sase-recipe) .bob-sase-token {
   color: var(--bob-sase-ink, var(--code-normal));
 }
 .bob-sase-macro {
@@ -50,7 +50,7 @@
 .bob-sase-warning {
   --bob-sase-severity: var(--color-orange);
 }
-.cm-content .bob-sase-diagnostic {
+:is(.cm-content, .bob-sase-recipe) .bob-sase-diagnostic {
   text-decoration: underline wavy var(--bob-sase-severity);
   text-underline-offset: 0.2em;
   text-decoration-skip-ink: none;
@@ -344,6 +344,10 @@
 }
 .bob-sase-card.is-multiline .bob-sase-body {
   flex-basis: 100%;
+}
+/* A recipe another plugin paints through `api.recipes`. The host sets the size. */
+.bob-sase-recipe {
+  font-family: var(--font-monospace);
 }
 .bob-sase-row {
   min-height: 1.4em;

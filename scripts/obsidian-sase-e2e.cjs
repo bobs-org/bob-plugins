@@ -92,6 +92,46 @@ async function exercise(client, mode) {
   console.log("PASS " + mode + " semantic colors, diagnostics, keyboard and mouse hover");
 }
 
+// Another plugin's panel: a recipe that is in no note, painted and checked.
+async function recipesApi(client) {
+  const recipe = "%m:opus #plan #bad\nShip {{ x }} #nope";
+  const before = await client.evaluate(plugin + ".documents.client.documents.size");
+  for (const theme of ["light", "dark"]) {
+    await shared.setTheme(client, theme);
+    const seen = await client.evaluate(`(async () => {
+      document.querySelector(".recipe-host")?.remove();
+      const el = document.body.createDiv({ cls: "recipe-host" });
+      el.style.cssText = "position:fixed;top:80px;left:400px;z-index:99;padding:12px 16px;font-size:16px;background:var(--background-primary)";
+      const { recipes } = ${plugin}.api;
+      const text = ${JSON.stringify(recipe)};
+      const { state, issues } = await recipes.check(text, { project: "demo" });
+      recipes.paint(el, text, issues);
+      const look = node => ({ text: node.textContent, line: getComputedStyle(node).textDecorationStyle,
+        color: getComputedStyle(node).color });
+      return {
+        state, issues, text: el.innerText, font: getComputedStyle(el).fontFamily, plain: getComputedStyle(el).color,
+        ui: getComputedStyle(document.body).fontFamily, height: el.firstElementChild.offsetHeight,
+        tokens: Array.from(el.querySelectorAll(".bob-sase-token"), look),
+        issueMarks: Array.from(el.querySelectorAll(".bob-sase-diagnostic"), look),
+      };
+    })()`);
+    assert.equal(seen.state, "ok");
+    assert.deepEqual(seen.issues.map(issue => [recipe.slice(issue.from, issue.to), issue.severity, issue.code]),
+      [["#bad", "error", null], ["#nope", "warning", "unknown_macro"]]);
+    assert.equal(seen.text.replaceAll("\u00a0", " ").trim(), recipe);
+    assert.deepEqual(seen.tokens.map(token => token.text), ["%m", "#plan", "#bad", "{{", "x", "}}", "#nope"]);
+    assert.ok(seen.tokens.every(token => token.color !== seen.plain), JSON.stringify(seen.tokens));
+    assert.deepEqual(seen.issueMarks.map(mark => [mark.text, mark.line]), [["#bad", "wavy"], ["#nope", "wavy"]]);
+    assert.notEqual(seen.font, seen.ui);
+    assert.ok(seen.height > 0);
+  }
+  await client.evaluate('document.querySelector(".recipe-host").remove()');
+  assert.equal(await client.evaluate(plugin + ".documents.client.documents.size"), before);
+  assert.equal(await client.evaluate(plugin + ".documents.client.drafts.size"), 0);
+  assert.equal(await client.evaluate(editor + ".getValue()"), text);
+  console.log("PASS recipes API paints and checks a recipe outside a note in both themes");
+}
+
 async function press(client, key, ctrl = false) {
   const codes = { " ": 32, "[": 219, Tab: 9, Enter: 13, Escape: 27, ArrowUp: 38, ArrowDown: 40 };
   const event = {
@@ -732,6 +772,7 @@ async function run() {
     });
     for (const mode of ["reading", "live"]) await stage(mode + " cards", 30000, () => recipeCards(client, mode));
     for (const mode of ["source", "live"]) await stage(mode + " highlights and hover", 25000, () => exercise(client, mode));
+    await stage("recipes API", 15000, () => recipesApi(client));
     await stage("editing", 40000, () => editing(client));
     for (const mode of ["source", "live"]) await stage(mode + " menu", 40000, () => menuLook(client, mode));
     for (const mode of ["source", "live"]) await stage(mode + " new recipes", 60000, () => newRecipes(client, mode));

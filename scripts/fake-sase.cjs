@@ -32,6 +32,9 @@ if (args[0] !== "lsp") process.exit(2);
 //   projects   names a URI project may use, everything else is rejected
 //   wide       offer one macro whatever comes before the caret
 //   many       offer this many made-up macros instead of the usual three
+//   terse      publish like sase 0.19: no version, and an empty list on close
+//   holdIssues keep every publish until test/release
+//   issues     publish these diagnostics as well, whatever the text
 const config = JSON.parse(process.env.FAKE_SASE || "{}");
 const held = [];
 const messages = [];
@@ -112,6 +115,12 @@ function reply(id, result, hold = config.hold) {
   if (hold) held.push(send);
   else send();
 }
+function publish(uri, version, diagnostics) {
+  const params = config.terse ? { uri, diagnostics } : { uri, version, diagnostics };
+  const send = () => process.stdout.write(frame({ method: "textDocument/publishDiagnostics", params }));
+  if (config.holdIssues) held.push(send);
+  else send();
+}
 function analyze(text) {
   const diagnostics = [];
   const data = [];
@@ -134,6 +143,11 @@ function analyze(text) {
       if (token[0] === "#bad" || token[0] === "#warn") {
         diagnostics.push({
           severity: token[0] === "#bad" ? 1 : 2, message: "Check " + token[0],
+          range: { start: { line, character: start }, end: { line, character: end } },
+        });
+      } else if (token[0].startsWith("#nope")) {
+        diagnostics.push({
+          severity: 2, code: "unknown_macro", source: "sase-macro", message: "Unknown macro `" + token[0].slice(1) + "`",
           range: { start: { line, character: start }, end: { line, character: end } },
         });
       }
@@ -169,9 +183,10 @@ function dispatch(message) {
       severity: 1, code: "invalid_virtual_project", source: "sase-macro-lsp", message: "Not a known project.",
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
     });
-    process.stdout.write(frame({ method: "textDocument/publishDiagnostics", params: { uri, version, diagnostics } }));
+    publish(uri, version, diagnostics.concat(config.issues ?? []));
   } else if (method === "textDocument/didClose") {
     documents.delete(params.textDocument.uri);
+    if (config.terse) publish(params.textDocument.uri, null, []);
   } else if (method === "textDocument/semanticTokens/full") {
     const { data } = analyze(documents.get(params.textDocument.uri));
     process.stdout.write(frame({ id, result: { data } }));

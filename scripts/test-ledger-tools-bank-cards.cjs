@@ -971,8 +971,14 @@ test("badge modifier navigation opens a new leaf without saving a bank note", as
 });
 
 // Waits until the service has read every shown command again after a write.
+// Its timer is a real one, so no fixed number of turns is sure to outlast it:
+// wait for 20 turns in a row with no timer and no read.
 async function settleWrite(plugin) {
-  for (let i = 0; i < 20; i += 1) await drain();
+  const giveUpAt = Date.now() + 5000;
+  for (let quiet = 0; quiet < 20 && Date.now() < giveUpAt;) {
+    await drain();
+    quiet = plugin.bankRevalidateTimer === null && plugin.bankFlights.size === 0 ? quiet + 1 : 0;
+  }
   assert.equal(plugin.bankRevalidateTimer, null);
   assert.equal(plugin.bankFlights.size, 0);
 }

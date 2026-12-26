@@ -576,7 +576,7 @@ function planTaskCard(context = {}) {
     typeof context.agentEnabled === "boolean"
       ? context.agentEnabled
       : taskCardAgentEnabled(context.agentConfigOptions);
-  const agentInfo = agentEnabled ? taskCardAgentAvailability(session) : null;
+  const agentInfo = agentEnabled ? taskCardAgentAvailability(session, context.readAgentRuns) : null;
   const baseRows = [
     row({
       id: "schedule",
@@ -780,6 +780,7 @@ function planTaskCard(context = {}) {
               session.content,
               agentInfo.target,
               taskSaseMachinesRead(context.saseMachineOptions),
+              agentInfo.runs,
             )
           : "",
         targetCount: session.targetCount,

@@ -13,9 +13,7 @@ function taskCardAgentControl(el, act) {
   return el;
 }
 
-// `act(action, value)` runs `select`, `extra`, `model`, `machine`, `launch`,
-// `take-back`, `edit`, `retry` and `back`.
-function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
+function renderTaskCardAgentHeader(contentEl, { title, act }) {
   const rootEl = contentEl.createDiv({ cls: "bob-task-card-agent" });
   const headerEl = rootEl.createDiv({ cls: "bob-cnp-header" });
   applyIcon(headerEl.createDiv({ cls: "bob-cnp-header-icon", attr: { "aria-hidden": "true" } }), "bot");
@@ -27,6 +25,13 @@ function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
     attr: { type: "button", "aria-label": "Back to Task Card" },
   });
   taskCardAgentControl(backEl, () => act("back"));
+  return { rootEl, backEl };
+}
+
+// `act(action, value)` runs `select`, `extra`, `model`, `machine`, `launch`,
+// `take-back`, `edit`, `retry` and `back`.
+function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
+  const { rootEl, backEl } = renderTaskCardAgentHeader(contentEl, { title, act });
 
   const statusEl = rootEl.createDiv({ cls: "bob-task-card-agent-status", attr: { role: "status" } });
   const listEl = rootEl.createDiv({
@@ -59,6 +64,13 @@ function taskCardAgentRegion(els, name, value, draw) {
   el.empty();
   draw(el);
   if (held !== null) (el.querySelector(`[data-bob-agent="${held}"]`) || els.listEl).focus();
+}
+
+function drawTaskCardAgentStatus(el, status) {
+  el.className = `bob-task-card-agent-status${status ? ` is-${status.tone}` : " is-off"}`;
+  if (!status) return;
+  el.createDiv({ cls: "bob-task-card-agent-status-text", text: status.text });
+  el.createDiv({ cls: "bob-task-card-agent-status-detail", text: status.detail });
 }
 
 function drawTaskCardAgentRows(el, rows, act) {
@@ -197,12 +209,7 @@ function drawTaskCardAgentFooter(el, actions, act) {
 // pill colors, and the recipe checker's issues on this draft.
 function paintTaskCardAgentView(els, view, { recipes = null, machines = null, issues = [] } = {}) {
   const { act } = els;
-  taskCardAgentRegion(els, "status", view.status, (el) => {
-    el.className = `bob-task-card-agent-status${view.status ? ` is-${view.status.tone}` : " is-off"}`;
-    if (!view.status) return;
-    el.createDiv({ cls: "bob-task-card-agent-status-text", text: view.status.text });
-    el.createDiv({ cls: "bob-task-card-agent-status-detail", text: view.status.detail });
-  });
+  taskCardAgentRegion(els, "status", view.status, (el) => drawTaskCardAgentStatus(el, view.status));
   taskCardAgentRegion(els, "list", view.rows, (el) => drawTaskCardAgentRows(el, view.rows, act));
   const options = { extras: view.extras, model: view.model, machine: view.machine };
   taskCardAgentRegion(els, "options", options, (el) => drawTaskCardAgentOptions(el, options, act));

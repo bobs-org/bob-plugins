@@ -24,6 +24,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardTagsCommitMixin,
   BulletPropertyPickerTaskCardTagsStageMixin,
   BulletPropertyPickerTaskCardAgentStageMixin,
+  BulletPropertyPickerTaskCardAgentRunsMixin,
   BulletPropertyPickerQuickRollMixin,
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,

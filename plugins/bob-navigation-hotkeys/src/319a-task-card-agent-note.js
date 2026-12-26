@@ -79,10 +79,13 @@ function taskCardAgentOwnLines(note, target) {
 }
 
 // The Agent row's detail on the card's first screen. Most tasks have neither
-// a request nor a recipe, so they are answered without reading the note.
-function taskCardAgentRowDetail(note, opened, machines) {
+// a request nor a recipe, so they are answered without reading the note. A
+// request that waits comes before the agents of earlier runs.
+function taskCardAgentRowDetail(note, opened, machines, runs = null) {
   const fresh = "Launch an agent";
   const armed = taskSaseOwnerArmed(opened.rawLine);
+  const linked = Boolean(runs && runs.list.length);
+  if (!armed && linked) return taskCardAgentRunLine(runs);
   if (!armed && !/(?:`{3}|~{3})[ \t]*sase/i.test(note)) return fresh;
   const { note: contents, target } = taskCardAgentOwnLines(note, opened);
   const saved = taskCardAgentSavedRecipe(contents, target);
@@ -90,7 +93,7 @@ function taskCardAgentRowDetail(note, opened, machines) {
     const refusal = taskCardAgentRefusalRow(contents, target.line);
     if (refusal) return `⚠ Refused · ${refusal.reason}`;
     const machine = taskCardAgentMachineName(saved.ok ? saved.machine : null, machines);
-    return machine ? `◌ Waiting · @${machine}` : "◌ Waiting";
+    return `◌ ${linked ? "Armed again" : "Waiting"}${machine ? ` · @${machine}` : ""}`;
   }
   if (!saved.ok) return saved.code === "sase_invalid" ? "⚠ The sase block needs fixing" : fresh;
   const [first, ...rest] = saved.payload.trim().split(/\r?\n/);

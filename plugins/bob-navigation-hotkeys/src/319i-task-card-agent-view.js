@@ -4,7 +4,8 @@
 // The one line under the destination. The most pressing thing wins.
 function taskCardAgentMessage(session, stage, verdict, todos) {
   if (stage.queued) {
-    return { tone: "queued", text: `${session.armed ? "Updates" : "Launches"} when the check passes · Esc cancels` };
+    const verb = session.armed ? "Updates" : session.linked ? "Runs again" : "Launches";
+    return { tone: "queued", text: `${verb} when the check passes · Esc cancels` };
   }
   if (stage.note) return { tone: "warning", text: stage.note };
   if (verdict.state === "blocked") return { tone: "warning", text: verdict.message };
@@ -33,7 +34,9 @@ function taskCardAgentDestination({ eligibility }) {
   ].filter(Boolean).join(" · ");
 }
 
-function taskCardAgentStatus(session) {
+// The line on top. `linked` is how many agents the task has. Without a request
+// on such a task, the stage is composing its next run.
+function taskCardAgentStatus(session, linked = 0) {
   if (!session.armed) return null;
   if (session.refusal) {
     return { tone: "refused", text: `⚠ Refused · ${session.refusal.reason}`, detail: session.refusal.fix };
@@ -41,15 +44,26 @@ function taskCardAgentStatus(session) {
   const machine = taskCardAgentMachineName(session.saved.machine, session.machines);
   return {
     tone: "waiting",
-    text: machine ? `◌ Waiting for @${machine}` : "◌ Waiting",
-    detail: "The 🤖 link appears after pickup.",
+    text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : `◌ Waiting${machine ? ` for @${machine}` : ""}`,
+    detail: !linked ? "The 🤖 link appears after pickup."
+      : `After pickup, its 🤖 link replaces ${linked > 1 ? `these ${linked}` : "this one"}.`,
+  };
+}
+
+// The line on top while the next run of a linked task is composed.
+function taskCardAgentAgainStatus({ list }) {
+  const [{ name }] = list;
+  return {
+    tone: "again",
+    text: `↻ Run again after ${list.length > 1 ? `${list.length} agents` : name}`,
+    detail: list.length > 1 ? `The next 🤖 link replaces these ${list.length}.` : "The next 🤖 link replaces this one.",
   };
 }
 
 // `stage` holds what is on screen but not in the note: `{ check, queued, note,
-// busy, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
+// runs, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
 function taskCardAgentView(session, stage, todos = 0) {
-  const { catalog, choices, armed, fresh, broken, machines } = session;
+  const { catalog, choices, armed, linked, fresh, broken, machines } = session;
   const draft = taskCardAgentDraft(session);
   const { check } = stage;
   const verdict = taskCardAgentVerdict(session, draft, check);
@@ -75,11 +89,11 @@ function taskCardAgentView(session, stage, todos = 0) {
       (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null),
   } : null;
   const usable = fresh ? catalog.recipes.length > 0 : !broken;
-  const verb = armed ? "Update" : "Launch";
+  const verb = armed ? "Update" : linked ? "Run again" : "Launch";
   return {
     draft,
     verdict,
-    status: taskCardAgentStatus(session),
+    status: linked ? taskCardAgentAgainStatus(stage.runs) : taskCardAgentStatus(session),
     rows: broken ? [] : taskCardAgentRows(session, problems),
     extras,
     model,
@@ -97,7 +111,7 @@ function taskCardAgentView(session, stage, todos = 0) {
       ...(armed ? [{ id: "take-back", key: "x", label: "Take back", enabled: true }] : []),
       { id: "edit", key: "e", label: armed ? "Take back and edit" : "Edit in note", enabled: true },
       ...(verdict.retry ? [{ id: "retry", key: "r", label: "Retry", enabled: true }] : []),
-      { id: "back", key: "Esc", label: stage.queued ? `Cancel ${verb.toLowerCase()}` : "Back", enabled: true },
+      { id: "back", key: "Esc", label: !stage.queued ? "Back" : linked ? "Cancel run" : `Cancel ${verb.toLowerCase()}`, enabled: true },
     ],
   };
 }
@@ -105,7 +119,7 @@ function taskCardAgentView(session, stage, todos = 0) {
 // The task can't be found any more, so only going back is safe.
 function taskCardAgentLostView(message) {
   return {
-    draft: null, verdict: { state: "blocked", message }, status: null, rows: [], extras: [], model: null,
+    draft: null, verdict: { state: "blocked", message }, status: null, runs: [], rows: [], extras: [], model: null,
     machine: null, writes: null, destination: "", state: { tone: "blocked", text: "⚠ Changed" },
     message: { tone: "warning", text: message }, issues: [],
     actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],

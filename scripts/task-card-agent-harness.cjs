@@ -33,6 +33,9 @@ const STUBS = {
 };
 Module._load = (request, ...rest) => STUBS[request] || originalLoad(request, ...rest);
 const { helpers } = require("../plugins/bob-navigation-hotkeys/main.js");
+// The agents of a task come from Bob Ledger Tools' own reader.
+STUBS.obsidian = { ...STUBS.obsidian, Platform: { isDesktopApp: true } };
+const ledger = require("../plugins/bob-ledger-tools/main.js").helpers;
 Module._load = originalLoad;
 
 const CONFIG = {
@@ -95,6 +98,59 @@ function previewReport(contents, line, overrides = {}) {
   };
 }
 
+const NOW = Date.UTC(2026, 11, 17, 12);
+const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString();
+const agentLink = (name, folder = "agents") => `[[${folder}/2026/${name}|🤖 ${name}]]`;
+// A task with these agents, armed or not.
+const linked = (names, { armed = false, status = "/", folder } = {}) =>
+  `- [${status}] #task Fix login redirect${armed ? " #agent" : ""} ${names.map((name) => agentLink(name, folder)).join(" ")} ^login`;
+// The frontmatter of a dispatched run.
+const agentNote = (state, overrides = {}) => ({
+  agent: "abc-12", run: "r1", state, state_since: ago(12), launched_at: ago(125), evidence: 1, origin: "dispatch",
+  dispatch_host: "apollo", project: "dev", visibility: "private", ...overrides,
+});
+
+// `api.taskAgents` v1 over a map of agent notes. `null` is a missing note and
+// "unindexed" one that Obsidian has not read yet.
+function createAgents({ notes = {}, folder = "agents", actions = true, gate = true, open, version = 1, forTask } = {}) {
+  const state = {
+    notes: { ...notes }, listeners: new Set(), opened: [],
+    set(name, frontmatter) {
+      state.notes[name] = frontmatter;
+      for (const listener of [...state.listeners]) listener();
+    },
+    // The Agent Card on top closes. `change` is what it did first.
+    close(change = () => {}) {
+      const card = state.opened.at(-1);
+      change();
+      card.onClose();
+    },
+  };
+  const machines = { machines: MACHINES.agents.machines, defaultName: "athena", invalid: false };
+  const noteFor = ({ stem }) => {
+    const note = state.notes[stem];
+    if (!note) return { file: null, facts: null };
+    const facts = note === "unindexed" ? { unindexed: true }
+      : ledger.agentFactsWithMachine(ledger.agentCardFactsFromFrontmatter(note), machines) || { damaged: true };
+    return { file: { path: `${folder}/2026/${stem}.md` }, facts };
+  };
+  state.api = {
+    version,
+    forTask: forTask || (({ text }) => ledger.taskAgentsFromLine(text, {
+      folder, now: NOW, cardActionsEnabled: actions, gateAnswers: () => gate, noteFor,
+    })),
+    open(entry, task) {
+      state.opened.push({ entry, ...task });
+      return open ? open(entry, task) : { close: task.onClose };
+    },
+    subscribe(listener) {
+      state.listeners.add(listener);
+      return () => state.listeners.delete(listener);
+    },
+  };
+  return state;
+}
+
 function createEditor(text) {
   let content = text;
   let cursor = { line: 0, ch: 0 };
@@ -148,7 +204,8 @@ function openCard(options = {}) {
   const file = { path, basename: "login" };
   const disk = { text: options.disk ?? contents };
   const log = [];
-  const emitters = { vault: [], metadata: [] };
+  const emitters = { vault: [], metadata: [], open: [] };
+  const agents = createAgents(options.agents || {});
   const on = (list, wanted) => (name, handler) => {
     const ref = (...args) => handler(...args);
     if (name === wanted) list.push(ref);
@@ -178,10 +235,16 @@ function openCard(options = {}) {
     metadataCache: { getFileCache: () => null, on: on(emitters.metadata, "changed"), offref: off(emitters.metadata) },
     workspace: {
       getLeavesOfType: () => [{ view }],
-      on: on(listeners, "editor-change"), offref: off(listeners),
+      on: (name, handler) => (name === "file-open" ? on(emitters.open, name) : on(listeners, "editor-change"))(name, handler),
+      offref(ref) {
+        off(listeners)(ref);
+        off(emitters.open)(ref);
+      },
+      openLinkText: async (...args) => { log.push(["open", ...args]); },
     },
     plugins: { plugins: {} },
   };
+  if (options.agents !== null) app.plugins.plugins["bob-ledger-tools"] = { api: { taskAgents: agents.api } };
   if (options.check !== null) {
     app.plugins.plugins["bob-sase"] = { api: { recipes: {
       version: 1,
@@ -234,7 +297,7 @@ function openCard(options = {}) {
   picker.open();
   flushDeferred();
   return {
-    picker, plugin, app, editor, writes, log, disk, drift, emitters, listeners,
+    picker, plugin, app, editor, writes, log, disk, drift, emitters, listeners, agents, view,
     key: (name, modifiers) => pressKey(picker, name, modifiers),
     previews: () => log.filter((entry) => entry[0] === "preview").length,
     checked: () => log.filter((entry) => entry[0] === "check").map((entry) => entry[1]),
@@ -271,6 +334,17 @@ function find(node, className) {
 function screen({ picker }) {
   const root = picker.contentEl;
   const one = (name) => text(find(root, `bob-task-card-agent-${name}`)[0]);
+  const dimmed = (el) => (el.classes.includes("is-dimmed") ? " (off)" : "");
+  if (picker.taskCardAgent && picker.taskCardAgent.face === "run") {
+    return {
+      status: one("status"),
+      runs: find(root, "bob-task-card-agent-run").map((el) => text(el)),
+      tones: find(root, "bob-task-card-agent-run").map((el) => el.classes.find((name) => /^is-(?!selected)/.test(name)).slice(3)),
+      acts: find(root, "bob-task-card-agent-act").map((el) => `${text(el)}${dimmed(el)}`),
+      message: one("message"),
+      footer: find(root, "bob-task-card-agent-action").map((el) => `${text(el)}${dimmed(el)}`),
+    };
+  }
   return {
     status: one("status"),
     rows: find(root, "bob-task-card-agent-row").map((el) => text(el)),
@@ -280,7 +354,7 @@ function screen({ picker }) {
     destination: one("destination"),
     state: one("state"),
     message: one("message"),
-    footer: find(root, "bob-task-card-agent-action").map((el) => `${text(el)}${el.classes.includes("is-dimmed") ? " (off)" : ""}`),
+    footer: find(root, "bob-task-card-agent-action").map((el) => `${text(el)}${dimmed(el)}`),
   };
 }
 
@@ -291,6 +365,6 @@ const deferred = () => {
 };
 
 module.exports = {
-  ARMED, CONFIG, MACHINES, PLAIN, deferred, fence, find, helpers, notices, openAgent, openCard, openedModals,
+  ARMED, CONFIG, MACHINES, NOW, PLAIN, ago, agentLink, agentNote, createAgents, deferred, fence, find, helpers, linked, notices, openAgent, openCard, openedModals,
   previewReport, refuse, row, screen, settle, text,
 };

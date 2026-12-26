@@ -7,7 +7,7 @@ const test = require("node:test");
 const { EditorState } = require("@codemirror/state");
 const { click } = require("./modal-harness.cjs");
 const {
-  ARMED, PLAIN, deferred, fence, find, helpers, notices, openAgent, openCard, refuse, row, screen, settle, text,
+  ARMED, PLAIN, agentNote, deferred, fence, find, helpers, notices, openAgent, openCard, refuse, row, screen, settle, text,
 } = require("./task-card-agent-harness.cjs");
 
 const LAUNCHED = ARMED + fence("#plan");
@@ -418,13 +418,13 @@ test("a claim or a refusal that arrives while Waiting is open shows at once", as
   stage.drift(`${ARMED}\n\t- ⚠️ AGENT: task is blocked · unblock it`);
   await settle();
   assert.match(screen(stage).status, /^⚠ Refused · task is blocked/);
-  stage.drift(ARMED.replace(" ^", " [[agents/2026/abc|🤖 abc]] ^"));
+  stage.agents.set("abc", agentNote("queued", { agent: "abc" }));
+  stage.drift(PLAIN.replace(" ^", " [[agents/2026/abc|🤖 abc]] ^"));
   await settle();
-  assert.equal(stage.picker.stage, "task-card");
-  assert.equal(notices.at(-1), "An agent picked up this task");
-  stage.key("a");
-  assert.equal(stage.picker.stage, "task-card");
-  assert.match(notices.at(-1), /bound agent/);
+  assert.equal(stage.picker.stage, "task-card-agent");
+  assert.equal(screen(stage).message, "An agent picked up this task");
+  assert.deepEqual(screen(stage).runs, ["◌ Queued abc @apollo"]);
+  assert.equal(stage.previews(), 2, "a run needs no process");
   assert.deepEqual(stage.writes, []);
 });
 

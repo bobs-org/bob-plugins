@@ -2,7 +2,7 @@
 // Real Obsidian, isolated scratch vault/profile. Never opens the live vault.
 // `sase` is a stand-in on PATH that answers `sase bob preview` from the saved
 // note, so the stage still saves, starts a process and reads its reply.
-// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos]
+// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs]
 // BOB_TODO_CARD_SHOTS=DIR also saves the TODO card in light, dark and forced colors.
 "use strict";
 
@@ -11,7 +11,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const base = require("./obsidian-task-reqs-e2e.cjs");
-const { CONFIG, MACHINES, fence, previewReport, refuse } = require("./task-card-agent-harness.cjs");
+const { CONFIG, MACHINES, agentNote, fence, previewReport, refuse } = require("./task-card-agent-harness.cjs");
 const { key, waitFor, readEditor } = base;
 const task = "- [ ] #task Compare parsers ^parser";
 const armed = task.replace(" ^", " #agent ^");
@@ -75,6 +75,24 @@ const todoCases = [
   { name: "Agent skips a task whose TODO changed while the card was open",
     input: task + todo + req, stage: "a", keys: ["1"], commit: "Enter", title: "Arm #agent with 1 TODO?",
     rows: ["TODO: pick a host"], edit: ["pick a host", "pick two hosts"], output: task + todo.replace("a host", "two hosts") + req },
+];
+
+// A task that already has an agent. `state` is its note, and `then` a later one
+// that arrives while the stage is open.
+const bound = task.replace(" ^", " [[agents/2026/abc-12|🤖 abc-12]] ^");
+const boundArmed = bound.replace(" ^", " #agent ^");
+const agentCard = ".bob-agent-card-modal";
+const runCases = [
+  { name: "The Agent Card opens over the run face and comes back to it", state: "review", input: bound + fence("#plan") + req,
+    shows: [/Review *abc-12/, /@apollo/], card: true, keys: [], output: bound + fence("#plan") + req },
+  { name: "The run face follows the agent, then Run again keeps the link", state: "running", then: "failed",
+    input: bound + fence("#plan") + req, shows: [/Running *abc-12/, /After this run ends/], thenShows: /Failed/,
+    keys: ["n"], launch: true, output: boundArmed + fence("#plan") + req },
+  { name: "Take back leaves the last run on the task", state: "failed", input: boundArmed + fence("#plan") + req,
+    shows: [/Armed again/, /Already armed/], keys: ["x"], output: bound + fence("#plan") + req },
+  { name: "A closed task shows its agent and writes nothing", state: "accepted",
+    input: bound.replace("[ ]", "[x]") + fence("#plan") + req, shows: [/Accepted *abc-12/], keys: ["n", "e", "x"],
+    output: bound.replace("[ ]", "[x]") + fence("#plan") + req },
 ];
 
 async function openCard(client, stage) {
@@ -257,15 +275,70 @@ async function runTodos(client, entry) {
   assert.equal((await readEditor(client)).doc, entry.input, "One undo restores the task");
 }
 
+// Write the agent's note through Obsidian and wait until it is indexed.
+async function setAgent(client, state) {
+  const lines = Object.entries(agentNote(state)).map(([name, value]) => `${name}: ${JSON.stringify(value)}`);
+  const contents = ["---", ...lines, "---", ""].join("\n");
+  await client.evaluate(`(async () => {
+    const { vault } = window.app;
+    const file = vault.getAbstractFileByPath("agents/2026/abc-12.md");
+    if (file) return void await vault.modify(file, ${JSON.stringify(contents)});
+    if (!vault.getAbstractFileByPath("agents/2026")) await vault.createFolder("agents/2026");
+    await vault.create("agents/2026/abc-12.md", ${JSON.stringify(contents)});
+  })()`);
+  await waitFor(client, `(() => {
+    const file = window.app.vault.getAbstractFileByPath("agents/2026/abc-12.md");
+    return file && window.app.metadataCache.getFileCache(file)?.frontmatter?.state;
+  })()`, (found) => found === state, "agent note");
+}
+
+const showsRun = (client, pattern) => waitFor(client,
+  'document.querySelector(".bob-task-card-agent")?.textContent || ""', (text) => pattern.test(text), String(pattern));
+
+async function runRuns(client, entry) {
+  await setAgent(client, entry.state);
+  await start(client, entry);
+  await openCard(client, "a");
+  for (const pattern of entry.shows) await showsRun(client, pattern);
+  if (entry.card) {
+    await key(client, "Enter");
+    await waitFor(client, `Boolean(document.querySelector("${agentCard}"))`, Boolean, "Agent Card");
+    await key(client, "Escape");
+    await base.waitForGone(client, agentCard, "Agent Card");
+    assert.ok(await client.evaluate('Boolean(document.querySelector(".bob-task-card-agent")?.contains(document.activeElement))'),
+      "The keys are back on the run face");
+    await showsRun(client, entry.shows[0]);
+  }
+  if (entry.then) {
+    await setAgent(client, entry.then);
+    await showsRun(client, entry.thenShows);
+  }
+  for (const pressed of entry.keys) await key(client, pressed);
+  if (entry.launch) {
+    await showsRun(client, /Runs? again.*(Ready|Macros unchecked)|(Ready|Macros unchecked).*Runs? again/);
+    assert.equal((await readEditor(client)).doc, entry.input, "Run again writes nothing until Enter");
+    await key(client, "Enter");
+  }
+  if (entry.output === entry.input) {
+    assert.equal((await readEditor(client)).doc, entry.input, "Nothing was written");
+    await base.closeStrayModals(client);
+    return;
+  }
+  await base.waitForGone(client, ".bob-cnp-modal", "Agent");
+  assert.equal((await readEditor(client)).doc, entry.output);
+  await key(client, { key: "z", modifiers: base.CTRL });
+  assert.equal((await readEditor(client)).doc, entry.input, "One undo restores the task");
+}
+
 async function main() {
   const args = base.parseArgs(process.argv.slice(2));
-  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos]");
+  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs]");
   if (args.selfTest) return base.selfTest();
   saseDir = installSase();
   try {
     await base.runE2e(args, {
-      defaultGroups: ["agent", "todos"],
-      groups: { agent: { cases, run }, todos: { cases: todoCases, run: runTodos } },
+      defaultGroups: ["agent", "todos", "runs"],
+      groups: { agent: { cases, run }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns } },
       // JSON is YAML too, and one line each keeps the fixture's list form.
       configLines: [`agent_card: ${JSON.stringify(CONFIG)}`, `agents: ${JSON.stringify(MACHINES.agents)}`],
     });

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Screenshots of the Task Card's Agent stage: the composer and Waiting, drawn
-// by the production modal on an invented task, inside a scratch Obsidian so
+// Screenshots of the Task Card's Agent stage: the composer, Waiting and the run
+// face, drawn by the production modal on an invented task, inside a scratch Obsidian so
 // its own app.css applies. Light, dark, narrow and forced colors.
 "use strict";
 
@@ -12,18 +12,19 @@ const { spawn } = require("node:child_process");
 const { CdpClient, cdpTarget, escapeHtml, freePort, sleep } = require("./preview-property-cards.cjs");
 const harness = require("./task-card-agent-harness.cjs");
 const { ElementStub, flushDeferred } = require("./modal-harness.cjs");
-const { ARMED, PLAIN, fence, openAgent, refuse, row, settle } = harness;
+const { ARMED, PLAIN, ago, agentNote, fence, linked, openAgent, openCard, refuse, row, settle } = harness;
 
 const DEFAULT_OBSIDIAN = "/snap/obsidian/current/app/obsidian";
-const USAGE = "Usage: node scripts/preview-task-card-agent.cjs --out DIRECTORY [-e OBSIDIAN]\n";
+const USAGE = "Usage: node scripts/preview-task-card-agent.cjs --out DIRECTORY [-e OBSIDIAN] [-c CASE-PREFIX]\n";
 const css = (plugin) => fs.readFileSync(path.join(__dirname, `../plugins/${plugin}/styles.css`), "utf8");
 
 function parseArgs(argv) {
-  const args = { executable: DEFAULT_OBSIDIAN, out: null, help: false };
+  const args = { executable: DEFAULT_OBSIDIAN, out: null, cases: "", help: false };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "-h" || argv[i] === "--help") args.help = true;
     else if (argv[i] === "-o" || argv[i] === "--out") args.out = argv[++i];
     else if (argv[i] === "-e" || argv[i] === "--executable") args.executable = argv[++i];
+    else if (argv[i] === "-c" || argv[i] === "--cases") args.cases = argv[++i];
     else throw new Error(`Unknown argument: ${argv[i]}`);
   }
   if (!args.help && (!args.out || !args.executable)) throw new Error("--out is required");
@@ -66,6 +67,54 @@ const BOT = '<svg xmlns="http://www.w3.org/2000/svg" class="svg-icon" viewBox="0
 const never = () => new Promise(() => {});
 const warning = "\n\t- ⚠️ AGENT: unknown machine apolo · use one of: athena, apollo";
 const mixed = "+dev #research_swarm(image=true)\nCompare the two login flows, then list what each one drops.";
+// One run on the task. `names` lists more of them.
+const run = (note, options = {}) => ({
+  contents: linked(["abc-12"], options.task) + (options.recipe || ""), agents: { notes: { "abc-12": note }, ...options.agents },
+});
+const runningEpic = (progress, extra = {}) => agentNote("running", { observed_at: ago(3), progress, mode: "plan", size: "large", ...extra });
+const LONG = "bob-cli-a-very-long-agent-name-that-goes-on-17y.1.4--review-2";
+const three = {
+  contents: linked(["abc-12", "def-3", "ghi-9"]), agents: { notes: {
+    "abc-12": agentNote("accepted", { ended_at: ago(80) }), "def-3": runningEpic("Epic · 4/6", { agent: "def-3" }),
+    "ghi-9": agentNote("needs_you", { agent: "ghi-9", mode: "research", gate_id: "g1", dispatch_host: "athena", reason: "plan" }),
+  } },
+};
+const RUN_CASES = [
+  { name: "run-epic-partial", options: run(runningEpic("Epic · 4/6")) },
+  { name: "run-epic-zero", options: run(runningEpic("Epic · 0/6")) },
+  { name: "run-epic-full", options: run(runningEpic("Epic · 6/6")) },
+  { name: "run-epic-long", options: run(runningEpic("Epic · 17/40")) },
+  { name: "run-swarm", options: run(agentNote("running", { observed_at: ago(3), mode: "research", size: "large" })) },
+  { name: "run-swarm-epic", options: run(runningEpic("Epic · 2/5", { mode: "research" })) },
+  { name: "run-swarm-needs-you", options: run(agentNote("needs_you", { mode: "research", gate_id: "g1", reason: "question" })) },
+  { name: "run-needs-you-elsewhere", options: run(agentNote("needs_you"), { agents: { gate: false } }) },
+  { name: "run-bound", options: run(agentNote("running", { origin: "bind", dispatch_host: null, host: "athena" })) },
+  { name: "run-checking", options: run(agentNote("running", { observed_at: ago(41) })) },
+  { name: "run-claimed", options: run(agentNote("claimed", { launched_at: null })) },
+  { name: "run-queued", options: run(agentNote("queued", { launched_at: null })) },
+  { name: "run-held", options: run(agentNote("held", { reason: "waiting for a free slot", launched_at: null })) },
+  { name: "run-review", options: run(agentNote("review", { ended_at: ago(12), size: "medium" })) },
+  { name: "run-review-thin", options: run(agentNote("review_thin", { evidence: 0, ended_at: ago(12) })) },
+  { name: "run-failed", options: run(agentNote("failed", { reason: "launch failed: the machine was asleep", ended_at: ago(12) })) },
+  { name: "run-declined", options: run(agentNote("declined", { reason: "out of scope" })) },
+  { name: "run-dropped", options: run(agentNote("dropped", { reason: "task closed" })) },
+  { name: "run-accepted", options: run(agentNote("accepted", { ended_at: ago(12) })) },
+  { name: "run-unknown", options: run(agentNote("unknown")) },
+  { name: "run-changes-requested", options: run(agentNote("review", { change_request: "0a1b", ended_at: ago(12) })) },
+  { name: "run-superseded", options: run(agentNote("review", { next: ["[[agents/2026/new]]"] })) },
+  { name: "run-missing-note", options: run(null) },
+  { name: "run-damaged-note", options: run(agentNote("review", { run: null })) },
+  { name: "run-no-ledger-tools", options: { contents: linked(["abc-12"]), agents: null } },
+  { name: "run-long-name", options: run(runningEpic("Epic · 4/6", { agent: LONG }), { task: {} }) },
+  { name: "run-three", options: three, keys: ["2"] },
+  { name: "run-closed", options: run(agentNote("accepted", { ended_at: ago(80) }), { task: { status: "x" } }) },
+  { name: "run-armed-again", options: run(agentNote("review"), { task: { armed: true }, recipe: fence("#plan", "apollo") }) },
+  { name: "run-armed-refused", options: run(agentNote("failed"), { task: { armed: true }, recipe: `\n\t- ⚠️ AGENT: task is blocked · finish its prerequisites, or remove them` }) },
+  { name: "run-again-off", options: run(runningEpic("Epic · 4/6")), keys: ["n"] },
+  { name: "run-again-composer", options: run(agentNote("review"), { recipe: fence("#beau #plan", "apollo") }), keys: ["n", "g"] },
+  { name: "run-card-row", options: run(runningEpic("Epic · 4/6")), card: true },
+  { name: "run-card-row-three", options: three, card: true },
+];
 const CASES = [
   { name: "composer-checking", options: { preview: never } },
   { name: "composer-ready", keys: ["b"] },
@@ -91,6 +140,7 @@ const CASES = [
   { name: "waiting", options: { contents: ARMED + fence("#beau #plan", "apollo") } },
   { name: "waiting-changed", options: { contents: ARMED + fence("#beau #plan", "apollo") }, keys: ["g", "m"] },
   { name: "waiting-refused", options: { contents: ARMED + fence("#plan", "apolo") + warning } },
+  ...RUN_CASES,
 ];
 const MODES = [
   { name: "light", theme: "light", width: 1000 },
@@ -99,10 +149,17 @@ const MODES = [
   { name: "forced", theme: "dark", width: 1000, forced: true },
 ];
 
-async function renderCases() {
+async function renderCases(prefix) {
   const paint = recipePainter();
   const rendered = [];
-  for (const { name, options = {}, keys = [] } of CASES) {
+  for (const { name, options = {}, keys = [], card = false } of CASES.filter((item) => item.name.startsWith(prefix))) {
+    if (card) {
+      // The first screen, for the Agent row's own line.
+      const { picker } = openCard(options);
+      rendered.push({ name, html: html(picker.contentEl) });
+      picker.close();
+      continue;
+    }
     const stage = await openAgent({ ...options, wait: false });
     stage.app.plugins.plugins["bob-sase"].api.recipes.paint = paint;
     // Draw the first Writes box again, now with the real painter.
@@ -114,7 +171,7 @@ async function renderCases() {
       stage.key(key);
       await settle();
     }
-    rendered.push({ name, html: html(stage.picker.contentEl), label: harness.screen(stage).state });
+    rendered.push({ name, html: html(stage.picker.contentEl) });
     stage.picker.close();
   }
   return rendered;
@@ -149,7 +206,10 @@ async function shoot(client, { name, html: content }, mode, outDir) {
     document.body.classList.remove("theme-light", "theme-dark");
     document.body.classList.add("theme-${mode.theme}");
     document.body.innerHTML = ${JSON.stringify(page)};
-    document.querySelector(".bob-cnp-header-icon").innerHTML = ${JSON.stringify(BOT)};
+    const iconEl = document.querySelector(".bob-cnp-header-icon");
+    if (iconEl) iconEl.innerHTML = ${JSON.stringify(BOT)};
+    // The card's first screen is long. Show the Agent row.
+    [...document.querySelectorAll(".bob-task-card-root *")].find((el) => el.textContent === "Agent…")?.scrollIntoView({ block: "center" });
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const modal = document.querySelector(".modal");
     const { x, y, width, height } = modal.getBoundingClientRect();
@@ -170,7 +230,8 @@ async function main() {
     return;
   }
   if (!fs.existsSync(args.executable)) throw new Error(`Obsidian executable not found: ${args.executable}`);
-  const cases = await renderCases();
+  const cases = await renderCases(args.cases);
+  if (!cases.length) throw new Error(`No case starts with ${args.cases}`);
   const outDir = path.resolve(args.out);
   fs.mkdirSync(outDir, { recursive: true });
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "task-card-agent-"));

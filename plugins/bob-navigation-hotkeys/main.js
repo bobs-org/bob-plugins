@@ -84034,7 +84034,7 @@ function planTaskCard(context = {}) {
     typeof context.agentEnabled === "boolean"
       ? context.agentEnabled
       : taskCardAgentEnabled(context.agentConfigOptions);
-  const agentInfo = agentEnabled ? taskCardAgentAvailability(session) : null;
+  const agentInfo = agentEnabled ? taskCardAgentAvailability(session, context.readAgentRuns) : null;
   const baseRows = [
     row({
       id: "schedule",
@@ -84238,6 +84238,7 @@ function planTaskCard(context = {}) {
               session.content,
               agentInfo.target,
               taskSaseMachinesRead(context.saseMachineOptions),
+              agentInfo.runs,
             )
           : "",
         targetCount: session.targetCount,
@@ -88300,17 +88301,6 @@ function taskCardAgentEnabled(options = {}) {
   }
 }
 
-function taskCardAgentHasAgentLink(line) {
-  const raw = String(line || "");
-  if (!raw) {
-    return false;
-  }
-  if (typeof stripAgentLinks === "function") {
-    return stripAgentLinks(raw) !== raw;
-  }
-  return /\[\[agents\//i.test(raw);
-}
-
 function taskCardAgentCurrentTag(line) {
   const raw = String(line || "");
   if (!raw || typeof taskLineTagsRead !== "function") {
@@ -88331,66 +88321,33 @@ function taskCardAgentCurrentTag(line) {
   return "";
 }
 
-function taskCardAgentAvailability(session) {
-  if (!session || !session.valid) {
-    return Object.freeze({
-      available: false,
-      unavailableReason:
-        (session && session.error) || "Task context is unavailable",
-      detail: "",
-      target: null,
-    });
-  }
-  if (
-    session.type !== "single" ||
-    !Array.isArray(session.targets) ||
-    session.targets.length !== 1
-  ) {
-    return Object.freeze({
-      available: false,
-      unavailableReason:
-        "Agent works on one open task — open the card on a single task",
-      detail: "",
-      target: null,
-    });
-  }
-  const target = session.targets[0];
-  const rawLine = String((target && target.rawLine) || "");
-  if (!rawLine || !isObsidianTaskLine(rawLine)) {
-    return Object.freeze({
-      available: false,
-      unavailableReason: "Agent needs a task",
-      detail: "",
-      target: null,
-    });
-  }
-  const status = getObsidianTaskCheckboxStatus(rawLine);
-  if (!OPEN_OBSIDIAN_TASK_STATUSES.has(status)) {
-    return Object.freeze({
-      available: false,
-      unavailableReason: "Agent needs an open task",
-      detail: "",
-      target: null,
-    });
-  }
-  if (taskCardAgentHasAgentLink(rawLine)) {
-    return Object.freeze({
-      available: false,
-      unavailableReason: "Task already has a bound agent",
-      detail: "",
-      target: null,
-    });
-  }
-  return Object.freeze({
-    available: true,
-    unavailableReason: null,
-    detail: "",
-    target,
+// Which task the row may act on, and the agents it already has. A closed task
+// only shows its agents. `readRuns(target)` is the reader behind `runs`.
+function taskCardAgentAvailability(session, readRuns = null) {
+  const unavailable = (unavailableReason) => Object.freeze({
+    available: false, unavailableReason, detail: "", target: null, runs: null,
   });
+  if (!session || !session.valid) {
+    return unavailable((session && session.error) || "Task context is unavailable");
+  }
+  const targets = Array.isArray(session.targets) ? session.targets : [];
+  if (session.type !== "single" || targets.length !== 1) {
+    return unavailable(session.type === "linked" && targets.length === 1
+      ? "Open the card on the task itself to use Agent"
+      : "Pick one task, or press g to tag them all");
+  }
+  const [target] = targets;
+  const rawLine = String((target && target.rawLine) || "");
+  if (!rawLine || !isObsidianTaskLine(rawLine)) return unavailable("Agent needs a task");
+  const runs = readRuns ? readRuns(target) : taskCardAgentRuns(null, target);
+  if (!OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(rawLine)) && !runs.list.length) {
+    return unavailable("Reopen the task to launch an agent");
+  }
+  return Object.freeze({ available: true, unavailableReason: null, detail: "", target, runs });
 }
 
 function taskCardAgentTargetFromSession(session, fallback = {}) {
-  const availability = taskCardAgentAvailability(session);
+  const availability = taskCardAgentAvailability(session, fallback.readRuns);
   if (!availability.available || !availability.target) {
     return Object.freeze({
       ok: false,
@@ -88859,10 +88816,13 @@ function taskCardAgentOwnLines(note, target) {
 }
 
 // The Agent row's detail on the card's first screen. Most tasks have neither
-// a request nor a recipe, so they are answered without reading the note.
-function taskCardAgentRowDetail(note, opened, machines) {
+// a request nor a recipe, so they are answered without reading the note. A
+// request that waits comes before the agents of earlier runs.
+function taskCardAgentRowDetail(note, opened, machines, runs = null) {
   const fresh = "Launch an agent";
   const armed = taskSaseOwnerArmed(opened.rawLine);
+  const linked = Boolean(runs && runs.list.length);
+  if (!armed && linked) return taskCardAgentRunLine(runs);
   if (!armed && !/(?:`{3}|~{3})[ \t]*sase/i.test(note)) return fresh;
   const { note: contents, target } = taskCardAgentOwnLines(note, opened);
   const saved = taskCardAgentSavedRecipe(contents, target);
@@ -88870,7 +88830,7 @@ function taskCardAgentRowDetail(note, opened, machines) {
     const refusal = taskCardAgentRefusalRow(contents, target.line);
     if (refusal) return `⚠ Refused · ${refusal.reason}`;
     const machine = taskCardAgentMachineName(saved.ok ? saved.machine : null, machines);
-    return machine ? `◌ Waiting · @${machine}` : "◌ Waiting";
+    return `◌ ${linked ? "Armed again" : "Waiting"}${machine ? ` · @${machine}` : ""}`;
   }
   if (!saved.ok) return saved.code === "sase_invalid" ? "⚠ The sase block needs fixing" : fresh;
   const [first, ...rest] = saved.payload.trim().split(/\r?\n/);
@@ -90124,9 +90084,14 @@ const TASK_CARD_AGENT_AS_WRITTEN = "as-written";
 // Refusals that are about the saved recipe or its machine, not the task.
 const TASK_CARD_AGENT_SAVED_RECIPE_CODES = /^(?:sase_block|unknown_sase_machine|old_client_machine|dispatch_directive|invalid)/;
 
-// `input` is `{ contents, target, catalog, machines }`. The session starts
-// from the task's own state and never from an earlier choice.
-function taskCardAgentSession({ contents, target, catalog, machines }) {
+// `input` is `{ contents, target, catalog, machines, linked }`. The session
+// starts from the task's own state and never from an earlier choice. `linked`
+// says the task already has an agent.
+function taskCardAgentSession({ contents, target, catalog, machines, linked = false }) {
+  if (!OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(target.rawLine))) {
+    // Only its agents are shown, so nothing in the note is read or written.
+    return { ok: true, contents, target, catalog, machines, linked, closed: true, armed: false };
+  }
   const block = taskCardAgentSavedRecipe(contents, target);
   if (!block.ok && block.code !== "sase_invalid") return block;
   const armed = taskSaseOwnerArmed(target.rawLine);
@@ -90134,8 +90099,10 @@ function taskCardAgentSession({ contents, target, catalog, machines }) {
     payload: block.ok ? block.payload : "", machine: block.ok ? block.machine : null,
   });
   const read = readAgentRecipe(saved.payload, catalog);
-  // Only a task without a recipe, a machine or a request takes the default.
-  const fresh = block.ok && !armed && !saved.payload.trim() && !saved.machine;
+  // Only a task without a recipe, a machine or a request takes the default. An
+  // agent that ran without a recipe did the task as written, so that is what
+  // running it again means.
+  const fresh = block.ok && !armed && !linked && !saved.payload.trim() && !saved.machine;
   const asWritten = block.ok && !fresh && !read.plain;
   return {
     ok: true,
@@ -90145,6 +90112,8 @@ function taskCardAgentSession({ contents, target, catalog, machines }) {
     machines,
     saved,
     read,
+    linked,
+    closed: false,
     armed,
     fresh,
     asWritten,
@@ -90382,7 +90351,8 @@ function taskCardAgentSummary(session) {
 // The one line under the destination. The most pressing thing wins.
 function taskCardAgentMessage(session, stage, verdict, todos) {
   if (stage.queued) {
-    return { tone: "queued", text: `${session.armed ? "Updates" : "Launches"} when the check passes · Esc cancels` };
+    const verb = session.armed ? "Updates" : session.linked ? "Runs again" : "Launches";
+    return { tone: "queued", text: `${verb} when the check passes · Esc cancels` };
   }
   if (stage.note) return { tone: "warning", text: stage.note };
   if (verdict.state === "blocked") return { tone: "warning", text: verdict.message };
@@ -90411,7 +90381,9 @@ function taskCardAgentDestination({ eligibility }) {
   ].filter(Boolean).join(" · ");
 }
 
-function taskCardAgentStatus(session) {
+// The line on top. `linked` is how many agents the task has. Without a request
+// on such a task, the stage is composing its next run.
+function taskCardAgentStatus(session, linked = 0) {
   if (!session.armed) return null;
   if (session.refusal) {
     return { tone: "refused", text: `⚠ Refused · ${session.refusal.reason}`, detail: session.refusal.fix };
@@ -90419,15 +90391,26 @@ function taskCardAgentStatus(session) {
   const machine = taskCardAgentMachineName(session.saved.machine, session.machines);
   return {
     tone: "waiting",
-    text: machine ? `◌ Waiting for @${machine}` : "◌ Waiting",
-    detail: "The 🤖 link appears after pickup.",
+    text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : `◌ Waiting${machine ? ` for @${machine}` : ""}`,
+    detail: !linked ? "The 🤖 link appears after pickup."
+      : `After pickup, its 🤖 link replaces ${linked > 1 ? `these ${linked}` : "this one"}.`,
+  };
+}
+
+// The line on top while the next run of a linked task is composed.
+function taskCardAgentAgainStatus({ list }) {
+  const [{ name }] = list;
+  return {
+    tone: "again",
+    text: `↻ Run again after ${list.length > 1 ? `${list.length} agents` : name}`,
+    detail: list.length > 1 ? `The next 🤖 link replaces these ${list.length}.` : "The next 🤖 link replaces this one.",
   };
 }
 
 // `stage` holds what is on screen but not in the note: `{ check, queued, note,
-// busy, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
+// runs, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
 function taskCardAgentView(session, stage, todos = 0) {
-  const { catalog, choices, armed, fresh, broken, machines } = session;
+  const { catalog, choices, armed, linked, fresh, broken, machines } = session;
   const draft = taskCardAgentDraft(session);
   const { check } = stage;
   const verdict = taskCardAgentVerdict(session, draft, check);
@@ -90453,11 +90436,11 @@ function taskCardAgentView(session, stage, todos = 0) {
       (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null),
   } : null;
   const usable = fresh ? catalog.recipes.length > 0 : !broken;
-  const verb = armed ? "Update" : "Launch";
+  const verb = armed ? "Update" : linked ? "Run again" : "Launch";
   return {
     draft,
     verdict,
-    status: taskCardAgentStatus(session),
+    status: linked ? taskCardAgentAgainStatus(stage.runs) : taskCardAgentStatus(session),
     rows: broken ? [] : taskCardAgentRows(session, problems),
     extras,
     model,
@@ -90475,7 +90458,7 @@ function taskCardAgentView(session, stage, todos = 0) {
       ...(armed ? [{ id: "take-back", key: "x", label: "Take back", enabled: true }] : []),
       { id: "edit", key: "e", label: armed ? "Take back and edit" : "Edit in note", enabled: true },
       ...(verdict.retry ? [{ id: "retry", key: "r", label: "Retry", enabled: true }] : []),
-      { id: "back", key: "Esc", label: stage.queued ? `Cancel ${verb.toLowerCase()}` : "Back", enabled: true },
+      { id: "back", key: "Esc", label: !stage.queued ? "Back" : linked ? "Cancel run" : `Cancel ${verb.toLowerCase()}`, enabled: true },
     ],
   };
 }
@@ -90483,10 +90466,270 @@ function taskCardAgentView(session, stage, todos = 0) {
 // The task can't be found any more, so only going back is safe.
 function taskCardAgentLostView(message) {
   return {
-    draft: null, verdict: { state: "blocked", message }, status: null, rows: [], extras: [], model: null,
+    draft: null, verdict: { state: "blocked", message }, status: null, runs: [], rows: [], extras: [], model: null,
     machine: null, writes: null, destination: "", state: { tone: "blocked", text: "⚠ Changed" },
     message: { tone: "warning", text: message }, issues: [],
     actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],
+  };
+}
+// ---- src/319j-task-card-agent-runs.js ----
+// The agents a task already has, as the Agent row and the run face show them.
+// Bob Ledger Tools reads the agent notes (`api.taskAgents` v1); here are only
+// the words, the links it could not answer for, and when a new run may start.
+// Plain data without a modal. Every state is a shape and a word.
+
+const TASK_CARD_AGENT_RUN_STATES = Object.freeze({
+  claimed: "◌ Queued",
+  queued: "◌ Queued",
+  held: "◌ Held",
+  running: "● Running",
+  needs_you: "? Needs you",
+  review: "✓ Review",
+  review_thin: "✓ Review",
+  declined: "⊘ Declined",
+  failed: "✕ Failed",
+  unknown: "? Unknown",
+  accepted: "✓ Accepted",
+  dropped: "⊘ Dropped",
+});
+const TASK_CARD_AGENT_RUN_TONES = new Set([
+  "asks", "failed", "review", "thin", "live", "pending", "checking", "settled", "neutral",
+]);
+const TASK_CARD_AGENT_BAR_CELLS = 12;
+
+// The configured agents folder, as Ledger Tools reads it. A config it would
+// refuse means the default there too.
+function taskCardAgentFolder(options = {}) {
+  try {
+    const snapshot = sharedConfigSnapshot(options || {});
+    const agents = snapshot && snapshot.status === "ok" && snapshot.parsed && snapshot.parsed.agents;
+    const folder = agents && typeof agents.folder === "string" ? agents.folder.trim().replace(/\/+$/, "") : "";
+    return folder || AGENT_LINK_STRIP_DEFAULT_FOLDER;
+  } catch (_error) {
+    return AGENT_LINK_STRIP_DEFAULT_FOLDER;
+  }
+}
+
+// Every agent link on a task line, by the rule of `stripAgentLinks`: no
+// embeds, nothing in code, and one entry for a note linked twice.
+function taskCardAgentLinks(line, folder = AGENT_LINK_STRIP_DEFAULT_FOLDER) {
+  const text = String(line || "");
+  const links = new Map();
+  if (!text.includes("[[")) return [];
+  const masked = agentLinkStripMaskCode(text);
+  const prefix = `${folder}/`.toLowerCase();
+  for (let open = masked.indexOf("[["); open >= 0;) {
+    const close = masked.indexOf("]]", open + 2);
+    if (close < 0) break;
+    const inner = text.slice(open + 2, close);
+    const pathPart = agentLinkStripTarget(inner).replace(/\.md$/i, "");
+    if (text[open - 1] !== "!" && pathPart.toLowerCase().startsWith(prefix)) {
+      const alias = inner.includes("|") ? inner.slice(inner.indexOf("|") + 1).replace(/^\s*🤖\s*/u, "").trim() : "";
+      links.set(pathPart.toLowerCase(), { pathPart, name: alias || pathPart.split("/").pop() });
+    }
+    open = masked.indexOf("[[", close + 2);
+  }
+  return [...links.values()];
+}
+
+function taskCardAgentsApi(app) {
+  const plugins = app && app.plugins && app.plugins.plugins;
+  const api = plugins && plugins["bob-ledger-tools"] && plugins["bob-ledger-tools"].api;
+  const agents = api && api.taskAgents;
+  return agents && Number(agents.version) >= 1 && typeof agents.forTask === "function" ? agents : null;
+}
+
+// `{ api, list }`: one row for each linked agent, the most urgent first. A
+// link nobody could answer for comes last with a null `entry`, so an agent is
+// never silently missing. `id` is the link, which survives a repaint.
+function taskCardAgentRuns(api, { path, rawLine }, folder) {
+  const links = taskCardAgentLinks(rawLine, folder);
+  let entries = [];
+  let answered = false;
+  if (api && String(rawLine || "").includes("[[")) {
+    try {
+      const reply = api.forTask({ path, text: rawLine });
+      answered = Array.isArray(reply);
+      if (answered) entries = reply.filter((entry) => entry && typeof entry.pathPart === "string" && entry.pathPart);
+    } catch (_error) {
+      answered = false;
+    }
+  }
+  const list = entries.map((entry) => ({
+    id: entry.pathPart.toLowerCase(), pathPart: entry.pathPart, name: String(entry.name || entry.stem || ""), entry,
+  }));
+  const seen = new Set(list.map(({ id }) => id));
+  for (const { pathPart, name } of links) {
+    const id = pathPart.toLowerCase();
+    if (!seen.has(id)) list.push({ id, pathPart, name, entry: null });
+  }
+  return { api: answered, list };
+}
+
+function taskCardAgentCan(entry, action) {
+  return Boolean(entry && Array.isArray(entry.actions) && entry.actions.includes(action));
+}
+
+// The state as `<shape> <word>`. The chip's own words are not enough: a hand
+// bound agent's chip is only `● 12m`.
+function taskCardAgentRunWord(entry) {
+  if (!entry) return "⋯ No status";
+  const text = String(entry.text || "");
+  if (entry.redoPending) return "◌ Changes requested";
+  if (/^◌ stopping\b/i.test(text)) return "◌ Stopping";
+  if (entry.tone === "checking") return "◌ Checking";
+  const word = Object.hasOwn(TASK_CARD_AGENT_RUN_STATES, entry.state) ? TASK_CARD_AGENT_RUN_STATES[entry.state] : "";
+  if (!word) return entry.readable ? "⋯ Unknown state" : "⋯ No status";
+  // Amber on a review means something is missing, so say what.
+  const missing = entry.tone === "thin" ? /(no evidence|(?:\d+ )?changes? missed)/.exec(text) : null;
+  return missing ? `${word}, ${missing[1]}` : word;
+}
+
+// The Agent Card's status line without the progress, which has its own place.
+function taskCardAgentRunStatus(entry) {
+  const status = String((entry && entry.status) || "");
+  const progress = entry && entry.progress ? entry.progress.text : "";
+  if (!progress || !status.includes(progress)) return status;
+  return status.replace(progress, "").split(" · ").map((part) => part.trim()).filter(Boolean).join(" · ");
+}
+
+// What the run is doing: `{ label, count, bar }`. Only real counts get a bar.
+function taskCardAgentRunProgress(entry) {
+  const progress = entry && entry.progress;
+  const mode = String((entry && entry.modeLabel) || "");
+  if (!progress) return { label: mode, count: "", bar: null };
+  const { text, done, total } = progress;
+  if (!(total > 0) || !(done >= 0 && done <= total)) return { label: String(text), count: "", bar: null };
+  const cells = Math.min(total, TASK_CARD_AGENT_BAR_CELLS);
+  const share = Math.round((done / total) * cells);
+  // A long epic is scaled. It still never looks empty or full too early.
+  const filled = done === 0 || done === total ? share : Math.min(cells - 1, Math.max(1, share));
+  return {
+    label: String(text).replace(/\d+\/\d+$/, "").replace(/[\s·:–—-]+$/u, "") || mode || "Progress",
+    count: `${done} of ${total}`,
+    bar: { cells, filled },
+  };
+}
+
+function taskCardAgentClip(text, max = 48) {
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+// The Agent row's detail on the card's first screen, for the first agent.
+function taskCardAgentRunLine({ api, list }) {
+  const [{ name, entry }] = list;
+  const more = list.length > 1 ? ` +${list.length - 1}` : "";
+  if (!api || !entry) return `🤖 ${name}${more}`;
+  const says = !entry.readable || ["held", "failed", "declined", "dropped"].includes(entry.state);
+  return [
+    taskCardAgentRunWord(entry),
+    says && !entry.redoPending ? taskCardAgentClip(taskCardAgentRunStatus(entry)) : "",
+    entry.progress ? taskCardAgentClip(String(entry.progress.text)) : entry.modeLabel,
+    entry.machine ? `@${entry.machine.name}` : "",
+  ].filter(Boolean).join(" · ") + more;
+}
+
+// Whether a new run may start: every link is read, and every run is over for
+// dispatch. `hint` is for the row, `reason` says it after a key press.
+function taskCardAgentRunAgain({ api, list }, { armed = false } = {}) {
+  const no = (hint, reason = hint) => ({ ok: false, hint, reason });
+  if (!list.length) return no("No agent has run yet");
+  if (armed) return no("Already armed", "The next run is already armed. Press x to take it back");
+  if (!api) return no("Needs a current Bob Ledger Tools", "Can't tell if this run is over. Update Bob Ledger Tools");
+  const blocked = list.find(({ entry }) => !entry || entry.canRunAgain !== true);
+  if (!blocked) {
+    const [{ entry }] = list;
+    const reviewed = ["review", "review_thin"].includes(entry.state) && taskCardAgentCan(entry, "request-changes");
+    return {
+      ok: true, reason: "",
+      hint: reviewed ? "Request changes sends feedback with the next run"
+        : list.length > 1 ? `Its link replaces these ${list.length}` : "With the saved recipe",
+    };
+  }
+  const { name, entry } = blocked;
+  if (!entry || !entry.readable || !entry.state) return no(`Can't tell if ${taskCardAgentClip(name, 32)} is over`);
+  if (entry.superseded) return no(`A newer run replaced ${taskCardAgentClip(name, 32)}`);
+  if (entry.redoPending) return no("Changes are already requested");
+  return list.length > 1
+    ? no("After these runs end", `${name} hasn't ended yet`)
+    : no("After this run ends", "This run hasn't ended yet");
+}
+
+// The first row, named for the reason to go there. It promises only what the
+// Agent Card offers for this run, on this device, with the current settings.
+function taskCardAgentOpenRow({ entry }) {
+  const card = (hint) => ({ name: "Open agent card", hint });
+  if (!entry) return { name: "Open agent note", hint: "Its record and history" };
+  if (entry.superseded) return card("A newer run replaced this one");
+  if (entry.redoPending) return card("Your changes go with the next run");
+  if (entry.state === "needs_you") {
+    return entry.gateReady ? { name: "Answer", hint: "It waits for your answer" }
+      : card("It needs you, but can't be answered here");
+  }
+  if (entry.state === "review" || entry.state === "review_thin") {
+    const verbs = [
+      taskCardAgentCan(entry, "accept") ? "accept" : "", taskCardAgentCan(entry, "request-changes") ? "request changes" : "",
+    ].filter(Boolean).join(" or ");
+    return verbs ? { name: "Review", hint: `Read what it did, then ${verbs}` } : card("What it did, history and notes");
+  }
+  if (entry.state === "failed" || entry.state === "declined") {
+    return {
+      name: "See what happened",
+      hint: taskCardAgentCan(entry, "request-changes") ? "Read why, or request changes" : "The reason, history and notes",
+    };
+  }
+  return card("Progress, history and notes");
+}
+
+// `stage` is `{ note, pick, runs, lost }`. The picked agent is kept by its
+// link, and the most urgent one stands in when that link is gone.
+function taskCardAgentPicked({ runs, pick }) {
+  return runs.list.find(({ id }) => id === pick) || runs.list[0] || null;
+}
+
+// The run face: a linked task that is not being composed.
+function taskCardAgentRunView(session, stage) {
+  const { runs } = stage;
+  const { armed, closed } = session;
+  const several = runs.list.length > 1;
+  const picked = taskCardAgentPicked(stage);
+  const again = taskCardAgentRunAgain(runs, session);
+  const open = taskCardAgentOpenRow(picked);
+  const rows = [{ id: "launch", key: "⏎", ...open, enabled: true, main: !several }];
+  if (!closed) {
+    if (armed) rows.push({ id: "take-back", key: "x", name: "Take back", hint: "Removes #agent and keeps the recipe", enabled: true });
+    rows.push({
+      id: "edit", key: "e", name: armed ? "Take back and edit" : "Edit recipe",
+      hint: armed ? "Nothing starts while you type" : "For the next run", enabled: true,
+    });
+    rows.push({ id: "again", key: "n", name: "Run again", hint: again.hint, enabled: again.ok });
+  }
+  return {
+    status: taskCardAgentStatus(session, runs.list.length),
+    runs: runs.list.map((run, index) => {
+      const { entry } = run;
+      const [, shape, word] = /^(\S+) (.*)$/.exec(taskCardAgentRunWord(entry));
+      const progress = taskCardAgentRunProgress(entry);
+      return {
+        id: run.id, key: several && index < 9 ? String(index + 1) : "", selected: run === picked,
+        name: run.name, shape, word,
+        tone: entry && TASK_CARD_AGENT_RUN_TONES.has(entry.tone) ? entry.tone : "neutral",
+        mark: entry && entry.mark ? { kind: String(entry.mark.kind || ""), text: String(entry.mark.text || "") } : null,
+        machine: entry && entry.machine ? { ...entry.machine } : null,
+        duration: String((entry && entry.duration) || ""),
+        ...progress,
+        extra: [progress.label !== (entry && entry.modeLabel) && entry && entry.modeLabel, entry && entry.size]
+          .filter(Boolean).join(" · "),
+        status: taskCardAgentRunStatus(entry), tooltip: String((entry && entry.tooltip) || run.pathPart),
+      };
+    }),
+    rows,
+    message: stage.note ? { tone: "warning", text: stage.note }
+      : { tone: "muted", text: runs.api ? "" : "Update Bob Ledger Tools to see how it's going" },
+    actions: [
+      { id: "launch", key: "⏎", label: open.name, enabled: true },
+      { id: "back", key: "Esc", label: "Back", enabled: true },
+    ],
   };
 }
 // ---- src/320-task-card-header.js ----
@@ -92374,6 +92617,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
         ? this.taskCardTagsCommitReport()
         : null,
       agentConfigOptions: this.taskCardAgentConfigOptions(),
+      readAgentRuns: (target) => this.readTaskCardAgentRuns(target),
       saseMachineOptions: this.plugin && this.plugin.saseMachineOptions,
       content: this.getEditorContent(),
       lineText: this.lineText,
@@ -96187,9 +96431,9 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     return this.taskCardAgentTestOptions || (this.plugin && this.plugin.taskCardAgentTestOptions) || undefined;
   }
 
-  readTaskCardAgentSession(contents, target) {
+  readTaskCardAgentSession(contents, target, runs) {
     return taskCardAgentSession({
-      contents, target,
+      contents, target, linked: runs.list.length > 0,
       catalog: taskCardAgentRecipeCatalog(this.taskCardAgentConfigOptions()),
       machines: taskSaseMachinesRead(this.plugin && this.plugin.saseMachineOptions),
     });
@@ -96201,25 +96445,29 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     const row = (card.rows || []).find(({ id }) => id === "agent");
     const resolved = taskCardAgentTargetFromSession(taskCardSessionContext(context), {
       filePath: this.filePath, lineText: this.lineText, cursorLine: this.cursor ? this.cursor.line : 0,
+      readRuns: context.readAgentRuns,
     });
     if ((row && !row.enabled) || !resolved.ok) {
       new Notice((row && row.unavailableReason) || resolved.reason || "Agent is unavailable here");
       return false;
     }
-    const session = this.readTaskCardAgentSession(this.getEditorContent(), resolved.target);
+    const runs = this.readTaskCardAgentRuns(resolved.target);
+    const session = this.readTaskCardAgentSession(this.getEditorContent(), resolved.target, runs);
     if (!session.ok) {
       new Notice(session.message);
       return false;
     }
     this.taskCardAgent = {
-      session, els: null, check: null, queued: null, note: "", lost: false, approval: null,
+      session, title: (card.header && card.header.title) || resolved.target.rawLine,
+      // The agents: which face is on screen, the picked agent, whether `n`
+      // asked for the next run, and the Agent Card while it is on top.
+      face: "", runs, pick: null, again: false, card: null, cardOpened: false, runsStale: false,
+      els: null, check: null, queued: null, note: "", lost: false, approval: null,
       committed: false, cardStale: false, timer: null, watch: [], todos: new Map(),
     };
     this.stage = TASK_CARD_AGENT_STAGE;
-    this.renderTaskCardAgentStage((card.header && card.header.title) || resolved.target.rawLine);
     this.watchTaskCardAgentNote();
-    this.startTaskCardAgentCheck();
-    this.focusTaskCardAgentStage();
+    this.showTaskCardAgentFace(this.taskCardAgentFaceFor(this.taskCardAgent));
     return false;
   }
 
@@ -96248,9 +96496,8 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     for (const name of [
       "inputEl", "resultsEl", "headerEl", "headerIconEl", "titleEl", "subtitleEl", "footerEl", "taskCardListEl",
     ]) this[name] = null;
-    const els = renderTaskCardAgentSkeleton(this.contentEl, {
-      title, act: (action, value) => this.actOnTaskCardAgent(action, value),
-    });
+    const render = this.taskCardAgent.face === "run" ? renderTaskCardAgentRunSkeleton : renderTaskCardAgentSkeleton;
+    const els = render(this.contentEl, { title, act: (action, value) => this.actOnTaskCardAgent(action, value) });
     this.taskCardAgent.els = els;
     this.taskCardBackHeaderEl = null;
     this.taskCardBackButtonEl = els.backEl;
@@ -96262,6 +96509,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     const stage = this.taskCardAgent;
     const { session } = stage;
     if (stage.lost) return taskCardAgentLostView(TASK_CARD_AGENT_LOST);
+    if (stage.face === "run") return taskCardAgentRunView(session, stage);
     const key = session.choices;
     if (!stage.todos.has(key)) stage.todos.set(key, this.countTaskCardAgentTodos(session));
     return taskCardAgentView(session, stage, stage.todos.get(key));
@@ -96286,6 +96534,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   paintTaskCardAgentStage({ settled = false } = {}) {
     const stage = this.taskCardAgent;
+    if (stage && stage.face === "run") return this.paintTaskCardAgentRuns();
     if (!stage || !stage.check) return null;
     const view = this.taskCardAgentNow();
     // Ask about this draft before drawing it, so it never shows as checked.
@@ -96314,6 +96563,11 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   startTaskCardAgentCheck() {
     const stage = this.taskCardAgent;
     this.stopTaskCardAgentCheck(stage.check);
+    if (stage.face === "run") {
+      // A run is read from memory, so there is nothing to check.
+      this.paintTaskCardAgentStage();
+      return;
+    }
     const check = {
       phase: "pending", message: "", preview: null, recipes: new Map(),
       abort: typeof AbortController === "function" ? new AbortController() : null,
@@ -96454,7 +96708,8 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       if (stage.timer !== null || !this.taskCardAgentIsOpen(stage)) return;
       stage.timer = window.setTimeout(() => {
         stage.timer = null;
-        if (this.taskCardAgentIsOpen(stage) && !this.opening) this.refreshTaskCardAgentNote();
+        // Under the Agent Card this waits for the return.
+        if (this.taskCardAgentIsOpen(stage) && !this.opening && !stage.card) this.refreshTaskCardAgentNote();
       }, 100);
     };
     const listen = (owner, name, handler) => {
@@ -96466,38 +96721,66 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     listen(workspace, "editor-change", (editor) => { if (editor === this.editor) changed(); });
     listen(vault, "modify", (file) => { if (file && file.path === path) changed(); });
     listen(metadataCache, "changed", (file) => { if (file && file.path === path) changed(); });
+    listen(workspace, "file-open", () => {
+      if (stage.cardOpened && this.taskCardAgentIsOpen(stage) && this.taskCardAgentNoteIsGone()) this.leaveTaskCardForNote();
+    });
+    const agents = taskCardAgentsApi(this.app);
+    if (agents && typeof agents.subscribe === "function") {
+      const stop = agents.subscribe(changed);
+      if (typeof stop === "function") stage.watch.push(stop);
+    }
   }
 
-  // Read the note again. Returns true when it is still the one on screen.
-  // Otherwise the stage repaints from the new text and nothing is written.
+  // Read the note and its agents again. Returns true when what is on screen
+  // still holds. Otherwise the stage repaints and nothing is written.
   refreshTaskCardAgentNote({ pressed = false } = {}) {
     const stage = this.taskCardAgent;
     const { session } = stage;
     const contents = this.getEditorContent();
-    if (contents === session.contents) return !stage.lost;
     const waited = pressed || Boolean(stage.queued);
+    if (contents === session.contents) return !stage.lost && this.refreshTaskCardAgentRuns(waited);
     stage.queued = null;
+    if (stage.cardOpened && this.taskCardAgentNoteIsGone()) {
+      this.leaveTaskCardForNote();
+      return false;
+    }
     const target = taskCardAgentRelocate(contents, session.target);
+    const runs = target ? this.readTaskCardAgentRuns(target) : stage.runs;
+    const next = target ? this.readTaskCardAgentSession(contents, target, runs) : null;
+    if (next && next.closed && !session.closed && stage.cardOpened) {
+      // The Agent Card closed the task, so this card is done too. A review
+      // walk moves on from the line as it was.
+      this.close();
+      return false;
+    }
     if (target) this.moveTaskCardAgentCard(session.target, target, contents);
-    if (target && (taskCardAgentHasAgentLink(target.rawLine) ||
-        !OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(target.rawLine)))) {
-      new Notice(taskCardAgentHasAgentLink(target.rawLine) ? "An agent picked up this task" : "This task is closed now");
+    if (next && next.closed && !runs.list.length) {
+      new Notice("This task is closed now");
       this.leaveTaskCardAgentStage();
       return false;
     }
-    const next = target ? this.readTaskCardAgentSession(contents, target) : null;
     stage.lost = !next || !next.ok;
     if (stage.lost) {
       stage.session = { ...session, contents };
+      stage.todos.clear();
+      this.startTaskCardAgentCheck();
+      return false;
+    }
+    const claimed = runs.list.length > 0 && !session.linked;
+    stage.runs = runs;
+    const face = this.taskCardAgentFaceFor({ ...stage, session: next });
+    // An edit elsewhere in the note leaves the choices alone.
+    const same = target.rawLine === session.target.rawLine && !next.closed && next.broken === session.broken &&
+      next.saved.payload === session.saved.payload && next.saved.machine === session.saved.machine;
+    stage.session = same ? { ...next, choices: session.choices } : next;
+    if (face === "run") {
+      stage.note = claimed ? "An agent picked up this task" : waited ? TASK_CARD_AGENT_RUN_CHANGED : "";
     } else {
-      // An edit elsewhere in the note leaves the choices alone.
-      const same = target.rawLine === session.target.rawLine && next.broken === session.broken &&
-        next.saved.payload === session.saved.payload && next.saved.machine === session.saved.machine;
-      stage.session = same ? { ...next, choices: session.choices } : next;
       stage.note = waited || !same ? TASK_CARD_AGENT_CHANGED : "";
     }
     stage.todos.clear();
-    this.startTaskCardAgentCheck();
+    if (face !== stage.face) this.showTaskCardAgentFace(face);
+    else this.startTaskCardAgentCheck();
     return false;
   }
 
@@ -96522,12 +96805,16 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   actOnTaskCardAgent(action, value, openingKey = null) {
     const stage = this.taskCardAgent;
-    if (!this.taskCardAgentIsOpen() || this.opening) return;
+    if (!this.taskCardAgentIsOpen() || this.opening || stage.card) return;
     if (action === "back") {
       this.backOutOfTaskCardAgent();
       return;
     }
     if (stage.lost) return;
+    if (stage.face === "run") {
+      this.actOnTaskCardAgentRun(action, value);
+      return;
+    }
     const { session } = stage;
     if (action === "launch") this.submitTaskCardAgent(openingKey);
     else if (action === "take-back") this.takeBackTaskCardAgent();
@@ -96565,7 +96852,8 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   }
 
   moveTaskCardAgentRow(delta) {
-    const rows = this.taskCardAgentNow().rows.filter((row) => row.enabled);
+    const { runs, rows: workflows } = this.taskCardAgentNow();
+    const rows = runs || workflows.filter((row) => row.enabled);
     if (!rows.length) return;
     const at = rows.findIndex((row) => row.selected);
     const next = at < 0 ? (delta > 0 ? 0 : rows.length - 1) : (at + delta + rows.length) % rows.length;
@@ -96664,7 +96952,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   async commitTaskCardAgentLaunch(launch) {
     const { session, plan } = launch;
     const applied = await this.commitTaskCardAgent(
-      session.armed ? "update agent" : "launch agent", session, plan,
+      session.armed ? "update agent" : session.linked ? "run agent again" : "launch agent", session, plan,
       () => session.armed || this.taskCardAgentTodosHold(launch),
     );
     if (!applied) return false;
@@ -96730,13 +97018,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
         return false;
       }
       if (!(await this.commitTaskCardAgent("", session, plan))) return false;
-      // The caret goes to the recipe now, so a review walk stays on this task.
-      const origin = this.reviewOrigin;
-      this.reviewOrigin = null;
-      if (origin && this.plugin && this.plugin.continueReviewWalkAfter) {
-        void this.plugin.continueReviewWalkAfter(origin, { kind: "noop" });
-      }
-      this.close();
+      this.leaveTaskCardForNote();
       if (this.editor.focus) this.editor.focus();
       setEditorCursorSafely(this.editor, plan.cursor.line, plan.cursor.ch);
       return true;
@@ -96745,7 +97027,8 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   // --- Leaving and keys -----------------------------------------------------
 
-  // One layer for each press: a queued launch first, then the stage.
+  // One layer for each press: a queued launch first, then the next run of a
+  // task with an agent, then the stage.
   backOutOfTaskCardAgent() {
     const stage = this.taskCardAgent;
     if (this.opening) return;
@@ -96754,12 +97037,17 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       this.paintTaskCardAgentStage();
       return;
     }
+    if (stage.face === "compose" && stage.again) {
+      stage.note = "";
+      this.showTaskCardAgentFace("run");
+      return;
+    }
     this.leaveTaskCardAgentStage();
   }
 
   leaveTaskCardAgentStage() {
-    const { cardStale } = this.taskCardAgent;
-    this.returnToTaskCard();
+    const { cardStale, runsStale } = this.taskCardAgent;
+    this.returnToTaskCard({ rebuild: runsStale && !cardStale });
     if (!cardStale) return;
     this.refreshPropertyItems();
     this.refreshTaskCardPreviews();
@@ -96768,7 +97056,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   handleTaskCardAgentEscape(event) {
     event.preventDefault();
     event.stopPropagation();
-    if (event.repeat !== true) this.backOutOfTaskCardAgent();
+    if (event.repeat !== true && !this.taskCardAgent.card) this.backOutOfTaskCardAgent();
   }
 
   handleTaskCardAgentKeydown(event) {
@@ -96806,8 +97094,14 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   taskCardAgentKeyAction(key, shift) {
     if (key === "@") return ["machine"];
     if (shift) return null;
-    const { session } = this.taskCardAgent;
+    const { session, face, runs } = this.taskCardAgent;
     if (key === "Enter") return ["launch"];
+    if (face === "run") {
+      const run = /^[1-9]$/.test(key) && runs.list.length > 1 ? runs.list[Number(key) - 1] : null;
+      if (run) return ["select", run.id];
+      const action = { e: "edit", n: "again", x: "take-back" }[key.toLowerCase()];
+      return action && !session.closed && (action !== "take-back" || session.armed) ? [action] : null;
+    }
     if (key === "0") return session.asWritten ? ["select", TASK_CARD_AGENT_AS_WRITTEN] : null;
     if (/^[1-9]$/.test(key)) {
       const recipe = session.catalog.recipes[Number(key) - 1];
@@ -96837,9 +97131,7 @@ function taskCardAgentControl(el, act) {
   return el;
 }
 
-// `act(action, value)` runs `select`, `extra`, `model`, `machine`, `launch`,
-// `take-back`, `edit`, `retry` and `back`.
-function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
+function renderTaskCardAgentHeader(contentEl, { title, act }) {
   const rootEl = contentEl.createDiv({ cls: "bob-task-card-agent" });
   const headerEl = rootEl.createDiv({ cls: "bob-cnp-header" });
   applyIcon(headerEl.createDiv({ cls: "bob-cnp-header-icon", attr: { "aria-hidden": "true" } }), "bot");
@@ -96851,6 +97143,13 @@ function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
     attr: { type: "button", "aria-label": "Back to Task Card" },
   });
   taskCardAgentControl(backEl, () => act("back"));
+  return { rootEl, backEl };
+}
+
+// `act(action, value)` runs `select`, `extra`, `model`, `machine`, `launch`,
+// `take-back`, `edit`, `retry` and `back`.
+function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
+  const { rootEl, backEl } = renderTaskCardAgentHeader(contentEl, { title, act });
 
   const statusEl = rootEl.createDiv({ cls: "bob-task-card-agent-status", attr: { role: "status" } });
   const listEl = rootEl.createDiv({
@@ -96883,6 +97182,13 @@ function taskCardAgentRegion(els, name, value, draw) {
   el.empty();
   draw(el);
   if (held !== null) (el.querySelector(`[data-bob-agent="${held}"]`) || els.listEl).focus();
+}
+
+function drawTaskCardAgentStatus(el, status) {
+  el.className = `bob-task-card-agent-status${status ? ` is-${status.tone}` : " is-off"}`;
+  if (!status) return;
+  el.createDiv({ cls: "bob-task-card-agent-status-text", text: status.text });
+  el.createDiv({ cls: "bob-task-card-agent-status-detail", text: status.detail });
 }
 
 function drawTaskCardAgentRows(el, rows, act) {
@@ -97021,12 +97327,7 @@ function drawTaskCardAgentFooter(el, actions, act) {
 // pill colors, and the recipe checker's issues on this draft.
 function paintTaskCardAgentView(els, view, { recipes = null, machines = null, issues = [] } = {}) {
   const { act } = els;
-  taskCardAgentRegion(els, "status", view.status, (el) => {
-    el.className = `bob-task-card-agent-status${view.status ? ` is-${view.status.tone}` : " is-off"}`;
-    if (!view.status) return;
-    el.createDiv({ cls: "bob-task-card-agent-status-text", text: view.status.text });
-    el.createDiv({ cls: "bob-task-card-agent-status-detail", text: view.status.detail });
-  });
+  taskCardAgentRegion(els, "status", view.status, (el) => drawTaskCardAgentStatus(el, view.status));
   taskCardAgentRegion(els, "list", view.rows, (el) => drawTaskCardAgentRows(el, view.rows, act));
   const options = { extras: view.extras, model: view.model, machine: view.machine };
   taskCardAgentRegion(els, "options", options, (el) => drawTaskCardAgentOptions(el, options, act));
@@ -97042,6 +97343,250 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
     for (const issue of view.issues) el.createDiv({ text: `⚠ ${issue}` });
   });
   taskCardAgentRegion(els, "footer", view.actions, (el) => drawTaskCardAgentFooter(el, view.actions, act));
+}
+// ---- src/355b-picker-task-card-agent-run-view.js ----
+// The run face's DOM: the agents of a linked task, and what to do about them.
+// It shares the header, the status line, the message and the footer with the
+// composer. Every string from an agent note is set as text.
+
+function renderTaskCardAgentRunSkeleton(contentEl, { title, act }) {
+  const { rootEl, backEl } = renderTaskCardAgentHeader(contentEl, { title, act });
+  const statusEl = rootEl.createDiv({ cls: "bob-task-card-agent-status", attr: { role: "status" } });
+  const listEl = rootEl.createDiv({
+    cls: "bob-task-card-agent-runs", attr: { role: "listbox", tabindex: "0", "aria-label": "Agents" },
+  });
+  const actsEl = rootEl.createDiv({ cls: "bob-task-card-agent-acts", attr: { role: "group", "aria-label": "Actions" } });
+  const messageEl = rootEl.createDiv({ cls: "bob-task-card-agent-message", attr: { role: "status" } });
+  const footerEl = rootEl.createDiv({ cls: "bob-cnp-footer bob-task-card-agent-footer" });
+  return { rootEl, backEl, statusEl, listEl, actsEl, messageEl, footerEl, act, painted: {} };
+}
+
+function drawTaskCardAgentRun(el, run, several, act) {
+  const runEl = el.createDiv({
+    cls: `bob-task-card-agent-run is-${run.tone}${several && run.selected ? " is-selected" : ""}`,
+    attr: { id: `bob-task-card-agent-run-${run.index}`, role: "option", "aria-selected": String(run.selected), title: run.tooltip },
+  });
+  if (several) {
+    const pickEl = runEl.createDiv({ cls: "bob-task-card-agent-run-pick" });
+    pickEl.createSpan({ cls: "bob-task-card-agent-pointer", text: run.selected ? "❯" : "", attr: { "aria-hidden": "true" } });
+    if (run.key) pickEl.createEl("kbd", { cls: "bob-cnp-kbd", text: run.key });
+  }
+  const bodyEl = runEl.createDiv({ cls: "bob-task-card-agent-run-body" });
+  const lineEl = bodyEl.createDiv({ cls: "bob-task-card-agent-run-line" });
+  const stateEl = lineEl.createSpan({ cls: "bob-task-card-agent-run-state" });
+  stateEl.createSpan({ cls: "bob-task-card-agent-run-shape", text: run.shape, attr: { "aria-hidden": "true" } });
+  stateEl.createSpan({ text: run.word });
+  lineEl.createSpan({ cls: "bob-task-card-agent-run-name", text: run.name });
+  if (run.mark) lineEl.createSpan({ cls: `bob-task-card-agent-run-mark${run.mark.kind === "blocked" ? " is-blocked" : ""}`, text: run.mark.text });
+  const factsEl = lineEl.createSpan({ cls: "bob-task-card-agent-run-facts" });
+  if (run.machine) drawTaskCardAgentPill(factsEl, run.machine);
+  if (run.duration) factsEl.createSpan({ text: run.duration });
+
+  const detailEl = bodyEl.createDiv({ cls: "bob-task-card-agent-run-detail" });
+  if (run.label) detailEl.createSpan({ cls: "bob-task-card-agent-run-label", text: run.label });
+  if (run.bar) {
+    // The count beside it says the same in words.
+    const barEl = detailEl.createSpan({ cls: "bob-task-card-agent-bar", attr: { "aria-hidden": "true" } });
+    for (let i = 0; i < run.bar.cells; i += 1) {
+      barEl.createSpan({ cls: `bob-task-card-agent-bar-cell${i < run.bar.filled ? " is-done" : ""}` });
+    }
+  }
+  if (run.count) detailEl.createSpan({ cls: "bob-task-card-agent-run-count", text: run.count });
+  if (run.extra) detailEl.createSpan({ cls: "bob-task-card-agent-run-extra", text: run.extra });
+  if (run.status) bodyEl.createDiv({ cls: "bob-task-card-agent-run-note", text: run.status });
+  // A click on the picked agent opens it, like Enter.
+  taskCardAgentControl(runEl, () => (run.selected ? act("launch") : act("select", run.id)));
+}
+
+function drawTaskCardAgentRuns(el, runs, act) {
+  const several = runs.length > 1;
+  el.className = `bob-task-card-agent-runs${several ? " is-several" : ""}`;
+  runs.forEach((run, index) => drawTaskCardAgentRun(el, { ...run, index }, several, act));
+  const selected = runs.findIndex((run) => run.selected);
+  if (selected >= 0) el.setAttribute("aria-activedescendant", `bob-task-card-agent-run-${selected}`);
+  else el.removeAttribute("aria-activedescendant");
+}
+
+function drawTaskCardAgentActs(el, rows, act) {
+  for (const row of rows) {
+    const rowEl = el.createEl("button", {
+      cls: `bob-task-card-agent-row bob-task-card-agent-act${row.main ? " is-selected" : ""}${row.enabled ? "" : " is-dimmed"}`,
+      attr: { type: "button", "data-bob-agent": `row-${row.id}`, "aria-disabled": String(!row.enabled) },
+    });
+    rowEl.createSpan({ cls: "bob-task-card-agent-pointer", text: row.main ? "❯" : "", attr: { "aria-hidden": "true" } });
+    rowEl.createEl("kbd", { cls: "bob-cnp-kbd", text: row.key });
+    rowEl.createSpan({ cls: "bob-task-card-agent-name", text: row.name });
+    rowEl.createSpan({ cls: "bob-task-card-agent-hint", text: row.hint });
+    taskCardAgentControl(rowEl, () => act(row.id));
+  }
+}
+
+function paintTaskCardAgentRunView(els, view) {
+  const { act } = els;
+  taskCardAgentRegion(els, "status", view.status, (el) => drawTaskCardAgentStatus(el, view.status));
+  taskCardAgentRegion(els, "list", view.runs, (el) => drawTaskCardAgentRuns(el, view.runs, act));
+  taskCardAgentRegion(els, "acts", view.rows, (el) => drawTaskCardAgentActs(el, view.rows, act));
+  taskCardAgentRegion(els, "message", view.message, (el) => {
+    el.className = `bob-task-card-agent-message is-${view.message.tone}`;
+    el.createSpan({ text: view.message.text });
+  });
+  taskCardAgentRegion(els, "footer", view.actions, (el) => drawTaskCardAgentFooter(el, view.actions, act));
+}
+// ---- src/355c-picker-task-card-agent-runs.js ----
+// The Agent stage on a task that already has an agent. It opens on the run
+// face, which reads nothing but memory and starts no process. The Agent Card
+// keeps every verb on a run: this only opens it and comes back. `n` turns the
+// stage into the composer for the next run.
+
+const TASK_CARD_AGENT_RUN_CHANGED = "This note changed. Check it and press the key again.";
+
+class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
+  readTaskCardAgentRuns(target) {
+    const line = { path: String(target.path || this.filePath || ""), rawLine: target.rawLine };
+    return taskCardAgentRuns(
+      taskCardAgentsApi(this.app), line, taskCardAgentFolder(this.taskCardAgentConfigOptions()),
+    );
+  }
+
+  // The composer is for a task without an agent, or for its next run while one
+  // may start. Everything else about a linked task is the run face.
+  taskCardAgentFaceFor({ runs, session, again }) {
+    if (!runs.list.length) return "compose";
+    return again && !session.closed && taskCardAgentRunAgain(runs, session).ok ? "compose" : "run";
+  }
+
+  // Draw a face from the start, and put the keys back on it.
+  showTaskCardAgentFace(face) {
+    const stage = this.taskCardAgent;
+    this.stopTaskCardAgentCheck(stage.check);
+    Object.assign(stage, { face, check: null, queued: null, approval: null });
+    if (face === "run") stage.again = false;
+    this.renderTaskCardAgentStage(stage.title);
+    this.startTaskCardAgentCheck();
+    this.focusTaskCardAgentStage();
+  }
+
+  paintTaskCardAgentRuns() {
+    const stage = this.taskCardAgent;
+    const view = this.taskCardAgentNow();
+    paintTaskCardAgentRunView(stage.els, view);
+    return view;
+  }
+
+  // The agents again, on the same note. Returns false when that took the next
+  // run away from the composer, which nothing may launch from then.
+  refreshTaskCardAgentRuns(waited = false) {
+    const stage = this.taskCardAgent;
+    if (!stage.runs.list.length) return true;
+    const runs = this.readTaskCardAgentRuns(stage.session.target);
+    const changed = JSON.stringify(runs) !== JSON.stringify(stage.runs);
+    stage.runs = runs;
+    if (changed) stage.runsStale = true;
+    if (stage.face === "compose" && this.taskCardAgentFaceFor(stage) === "run") {
+      stage.note = `${waited ? "Not launched. " : ""}${taskCardAgentRunAgain(runs, stage.session).reason}`;
+      this.showTaskCardAgentFace("run");
+      return false;
+    }
+    if (changed) this.paintTaskCardAgentStage();
+    return true;
+  }
+
+  actOnTaskCardAgentRun(action, value) {
+    const stage = this.taskCardAgent;
+    const { closed } = stage.session;
+    if (action === "select") {
+      stage.pick = value;
+      stage.note = "";
+      this.paintTaskCardAgentStage();
+    } else if (action === "launch") this.openTaskCardAgentCard();
+    else if (closed) return;
+    else if (action === "take-back") this.takeBackTaskCardAgent();
+    else if (action === "edit") this.editTaskCardAgentRecipe();
+    else if (action === "again") this.composeTaskCardAgentAgain();
+  }
+
+  composeTaskCardAgentAgain() {
+    const stage = this.taskCardAgent;
+    stage.note = "";
+    // A change since the last paint is shown first. The key then counts for
+    // what is on screen.
+    if (!this.refreshTaskCardAgentNote({ pressed: true })) return;
+    const { session, runs } = stage;
+    const again = taskCardAgentRunAgain(runs, session);
+    if (!again.ok) {
+      stage.note = again.reason;
+      this.paintTaskCardAgentStage();
+      return;
+    }
+    // From the saved recipe, whatever an earlier try had picked.
+    stage.session = this.readTaskCardAgentSession(session.contents, session.target, runs);
+    stage.again = true;
+    this.showTaskCardAgentFace("compose");
+  }
+
+  // --- The Agent Card on top ------------------------------------------------
+
+  openTaskCardAgentCard() {
+    const stage = this.taskCardAgent;
+    this.refreshTaskCardAgentNote();
+    if (!this.taskCardAgentIsOpen(stage) || stage.lost || stage.face !== "run") return;
+    const { target } = stage.session;
+    const { entry, pathPart } = taskCardAgentPicked(stage);
+    if (!entry) {
+      this.leaveTaskCardForNote();
+      void Promise.resolve(this.app.workspace.openLinkText(pathPart, target.path, false)).catch(() => {});
+      return;
+    }
+    const card = {};
+    stage.card = card;
+    let modal = null;
+    try {
+      modal = taskCardAgentsApi(this.app).open(entry, {
+        path: target.path, text: target.rawLine, onClose: () => this.returnFromTaskCardAgentCard(stage, card),
+      });
+    } catch (_error) {
+      modal = null;
+    }
+    if (modal) {
+      stage.cardOpened = true;
+      return;
+    }
+    if (stage.card === card) stage.card = null;
+    new Notice("Could not open the Agent Card");
+    this.focusTaskCardAgentStage();
+  }
+
+  // The Agent Card may have changed this task, its agents, or the open note.
+  returnFromTaskCardAgentCard(stage, card) {
+    if (stage.card !== card) return;
+    stage.card = null;
+    if (!this.taskCardAgentIsOpen(stage)) return;
+    stage.cardOpened = true;
+    stage.note = "";
+    this.refreshTaskCardAgentNote();
+    if (!this.taskCardAgentIsOpen(stage)) return;
+    this.paintTaskCardAgentStage();
+    this.focusTaskCardAgentStage();
+  }
+
+  // "Open note" on the Agent Card puts another note where this task was.
+  taskCardAgentNoteIsGone() {
+    const { workspace } = this.app || {};
+    const leaves = workspace && workspace.getLeavesOfType ? workspace.getLeavesOfType("markdown") : [];
+    const leaf = leaves.find(({ view }) => view && view.editor === this.editor);
+    const file = leaf && leaf.view.file;
+    return Boolean(file && file.path !== this.taskCardAgent.session.target.path);
+  }
+
+  // Close the card for a place in a note. A review walk stays on this task.
+  leaveTaskCardForNote() {
+    const origin = this.reviewOrigin;
+    this.reviewOrigin = null;
+    if (origin && this.plugin && this.plugin.continueReviewWalkAfter) {
+      void this.plugin.continueReviewWalkAfter(origin, { kind: "noop" });
+    }
+    this.close();
+  }
 }
 // ---- src/360-picker-schedule-review.js ----
 class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
@@ -116454,6 +116999,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardTagsCommitMixin,
   BulletPropertyPickerTaskCardTagsStageMixin,
   BulletPropertyPickerTaskCardAgentStageMixin,
+  BulletPropertyPickerTaskCardAgentRunsMixin,
   BulletPropertyPickerQuickRollMixin,
   BulletPropertyPickerScheduleReviewMixin,
   BulletPropertyPickerScheduleWorkLogMixin,
@@ -187493,6 +188039,12 @@ try {
       taskCardAgentLaunchPlan,
       taskCardAgentEditPlan,
       taskCardAgentView,
+      taskCardAgentFolder,
+      taskCardAgentLinks,
+      taskCardAgentRuns,
+      taskCardAgentRunLine,
+      taskCardAgentRunAgain,
+      taskCardAgentRunView,
       BulletPropertyPickerTaskCardAgentStageMixin,
     });
   }

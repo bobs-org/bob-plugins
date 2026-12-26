@@ -43,7 +43,7 @@ test("agent_card.delegate is still the switch, off by default, and d is free eit
   assert.equal(taskCardAgentEnabled({ fsModule: null }), false);
 });
 
-test("the Agent row takes one open task that has no agent yet", () => {
+test("the Agent row takes one open task, or a closed one that has an agent", () => {
   const open = card("- [ ] #task Ship ^ship");
   assert.equal(agentRow(open).enabled, true);
   const shown = orderedTaskCardRows(open).find(({ id }) => id === "agent");
@@ -55,14 +55,19 @@ test("the Agent row takes one open task that has no agent yet", () => {
   assert.equal(agentRow(card("- [ ] #task Mention `[[agents/2026/doc]]` [[notes/ref]]")).enabled, true);
 
   for (const [line, reason] of [
-    ["- [x] #task Done", /open task/],
-    ["- [ ] #task Bug [[agents/2026/sase-1|🤖 sase-1]] ^bug", /bound agent/],
+    ["- [x] #task Done", /^Reopen the task to launch an agent$/],
+    ["- [-] #task Dropped `[[agents/2026/doc]]`", /^Reopen the task/],
     ["- Plain bullet", /needs a task/],
     ["- [ ] Plain checkbox", /needs a task/],
   ]) {
     assert.equal(agentRow(card(line)).enabled, false, line);
     assert.match(agentRow(card(line)).unavailableReason, reason);
     assert.equal(resolveTaskCardKey(card(line), { key: "a" }).type, "unavailable");
+  }
+  for (const status of [" ", "/", "x", "-"]) {
+    const line = `- [${status}] #task Bug [[agents/2026/sase-1|🤖 sase-1]] ^bug`;
+    assert.equal(agentRow(card(line)).enabled, true, line);
+    assert.equal(agentRow(card(line)).detail, "🤖 sase-1", "without Ledger Tools there is only a name");
   }
   const two = "- [ ] #task One\n- [ ] #task Two";
   const counted = agentRow(card("- [ ] #task One", {
@@ -73,7 +78,7 @@ test("the Agent row takes one open task that has no agent yet", () => {
     },
   }));
   assert.equal(counted.enabled, false);
-  assert.match(counted.unavailableReason, /one open task/);
+  assert.equal(counted.unavailableReason, "Pick one task, or press g to tag them all");
 });
 
 test("the row's detail says what the task already has", () => {

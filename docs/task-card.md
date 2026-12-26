@@ -69,7 +69,7 @@ consequence copy.
 | `f` | Open Review every (Refresh). |
 | `t` | Open Type; `Enter` on the Type row opens the same stage. Live typing expands claimed accelerators (`c` → CHORE, `l` → CLEAN) and unique configured-type prefixes, rewriting the filter to the canonical name with a one-key Backspace peel. `#l` is the same as `l`. Underlined pill letters mark shortcuts. Use default stays first on an empty filter (`Use default · BUILD from dev`, `Use default · CHORE default type`), then Today, Recent, and a validated New type when the vault has no configured `types:` vocabulary. Configured vaults never offer an unconfigured New type. Any configured type is choosable, including PLAN and other exempt types. Type rows use Bob's reported hue in a tinted pill with a swatch; uncolored types (exempt or unconfigured), such as PLAN, are grey. The inherited type's row is marked Default. Paste and mid-caret edits rank literally without expanding. A consequence line under the selected row states the live-link outcome before Enter (`link moves FIX → BUILD`, `running FIX becomes BUILD`, `FIX placeholder becomes BUILD`, `new BUILD Pomodoro below FIX`, `no live link · ledger unchanged`, `already under BUILD`, or, for a counted/Task Link batch, `2 live links relocate` / `all live links already match`). Enter, Ctrl+Enter, and Cmd+Enter commit; typing never writes. `q` types in the Type filter; Escape and `Ctrl+[` close without writing. |
 | `g` | Open Tags; `Enter` on the Tags row opens the same stage. The stage toggles the `%o:` catalog on the card's tasks with one `Enter` commit. See Tags. |
-| `a` | Open [Agent](#agent) to pick a recipe and launch an agent on the task, or to change or take back a request. Requires `agent_card.delegate: true`. |
+| `a` | Open [Agent](#agent) to pick a recipe and launch an agent on the task, change or take back a request, or see how its agent is doing. Requires `agent_card.delegate: true`. |
 | `z` | Open the Snooze Card for the card's task, or for every target of a counted or Task Link batch. Ineligible targets are skipped. Schedule stays the default selected row. |
 | `r` | Open Repeat for one open task: presets (daily, weekdays, weekly on today's weekday, monthly on today's date, yearly) plus free shorthand or full Tasks English with a live next-three preview. A `when done` row flips the toggle for preset rows; `Enter` writes `[repeat:: …]` (and `[scheduled::]` as the first run on an undated task). `Ctrl+D` stops repeating: the rule goes, the task stays a one-off, and a Schedule Log entry records it. An overdue fixed-cadence row offers Skip missed runs, which shifts the dates with `firstOnOrAfter(today)` and logs the skipped dates without cancelled rows. `q` types in the rule field; Escape and `Ctrl+[` keep the rule. Counted and Task Link batches stay disabled. |
 | `x` | Open the cancel-reason stage; the key alone never cancels. On a single open recurring task, `x` opens **Skip or stop**: Skip this occurrence is the default (Enter) and Stop repeating is an explicit choice; both take an optional reason and go through `commitClose`. `q` types in the reason field; Escape and `Ctrl+[` keep repeating. A counted or Task Link batch that includes a recurring row stays disabled and names `Space x`. The written Cancel Log entry uses the local write stamp (`YYYY-MM-DD HH:MM`); `[cancelled::]` stays a date. When an agent still works on the task, a line under the title says [which one stops](agent-stops.md): `Also stops 🤖 sase-249 · running 12m`. On a lone `^prj`, the stage is **Cancel project**: it shows bob's cascade preview and how many agents stop with it, needs a second ↵ when the cascade crosses sub-project notes or takes more than 15 open tasks, applies through `bob projects cancel`, and the notice offers guarded Undo. Other nav `^prj` cancels keep their JS write then settle; without bob, today's JS path runs and open tasks follow on the next projects sync. |
@@ -310,15 +310,15 @@ pills.
 ## Agent
 
 `a` opens the Agent stage. It picks a recipe for an agent, shows exactly what will be
-written, and launches it by adding `#agent`. It replaced Delegate and its `d` key.
+written, and launches it by adding `#agent`. Once the task has an agent, the same key
+shows [how it's going](task-card-agent-runs.md). It replaced Delegate and its `d` key.
 
 The stage is off until you set `agent_card.delegate: true` in
 `~/.config/bob/config.yml`. While it is off, the Task Card has no Agent row and `a`
 does nothing.
 
-The row works on one open task that has no agent yet. On a closed task, a task with
-an agent link, or several tasks at once, it is dimmed and says why. Its detail tells
-you what the task already has:
+The row works on one task at a time. On several tasks, or a closed task that never had
+an agent, it is dimmed and says why. Its detail tells you what the task already has:
 
 | Detail | Meaning |
 | --- | --- |
@@ -326,6 +326,7 @@ you what the task already has:
 | `Recipe ready · #beau #plan` | A recipe is saved, but `#agent` is not on the task |
 | `◌ Waiting · @apollo` | `#agent` is on the task, and no agent has picked it up |
 | `⚠ Refused · …` | Dispatch refused the task, with its reason |
+| `● Running · Epic 3/6 · @apollo` | [How its agent is doing](task-card-agent-runs.md) |
 
 ### Compose and launch
 
@@ -417,8 +418,9 @@ top, such as `◌ Waiting for @apollo`. **Update** stays dimmed until you change
   dispatch can't pick it up while you type.
 
 An agent that already picked up the task keeps running, even if its 🤖 link hasn't
-appeared yet. When dispatch refused the task, its reason and fix replace the waiting
-line.
+appeared yet. When the link arrives, the stage switches to
+[the agent](task-card-agent-runs.md). When dispatch refused the task, its reason and fix replace
+the waiting line.
 
 ### Configure recipes {#agent-recipes}
 

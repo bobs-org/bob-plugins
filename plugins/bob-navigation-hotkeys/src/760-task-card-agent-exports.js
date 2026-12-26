@@ -30,6 +30,12 @@ try {
       taskCardAgentLaunchPlan,
       taskCardAgentEditPlan,
       taskCardAgentView,
+      taskCardAgentFolder,
+      taskCardAgentLinks,
+      taskCardAgentRuns,
+      taskCardAgentRunLine,
+      taskCardAgentRunAgain,
+      taskCardAgentRunView,
       BulletPropertyPickerTaskCardAgentStageMixin,
     });
   }

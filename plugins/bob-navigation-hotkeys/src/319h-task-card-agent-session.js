@@ -6,9 +6,14 @@ const TASK_CARD_AGENT_AS_WRITTEN = "as-written";
 // Refusals that are about the saved recipe or its machine, not the task.
 const TASK_CARD_AGENT_SAVED_RECIPE_CODES = /^(?:sase_block|unknown_sase_machine|old_client_machine|dispatch_directive|invalid)/;
 
-// `input` is `{ contents, target, catalog, machines }`. The session starts
-// from the task's own state and never from an earlier choice.
-function taskCardAgentSession({ contents, target, catalog, machines }) {
+// `input` is `{ contents, target, catalog, machines, linked }`. The session
+// starts from the task's own state and never from an earlier choice. `linked`
+// says the task already has an agent.
+function taskCardAgentSession({ contents, target, catalog, machines, linked = false }) {
+  if (!OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(target.rawLine))) {
+    // Only its agents are shown, so nothing in the note is read or written.
+    return { ok: true, contents, target, catalog, machines, linked, closed: true, armed: false };
+  }
   const block = taskCardAgentSavedRecipe(contents, target);
   if (!block.ok && block.code !== "sase_invalid") return block;
   const armed = taskSaseOwnerArmed(target.rawLine);
@@ -16,8 +21,10 @@ function taskCardAgentSession({ contents, target, catalog, machines }) {
     payload: block.ok ? block.payload : "", machine: block.ok ? block.machine : null,
   });
   const read = readAgentRecipe(saved.payload, catalog);
-  // Only a task without a recipe, a machine or a request takes the default.
-  const fresh = block.ok && !armed && !saved.payload.trim() && !saved.machine;
+  // Only a task without a recipe, a machine or a request takes the default. An
+  // agent that ran without a recipe did the task as written, so that is what
+  // running it again means.
+  const fresh = block.ok && !armed && !linked && !saved.payload.trim() && !saved.machine;
   const asWritten = block.ok && !fresh && !read.plain;
   return {
     ok: true,
@@ -27,6 +34,8 @@ function taskCardAgentSession({ contents, target, catalog, machines }) {
     machines,
     saved,
     read,
+    linked,
+    closed: false,
     armed,
     fresh,
     asWritten,

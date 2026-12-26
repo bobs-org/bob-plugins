@@ -57,17 +57,6 @@ function taskCardAgentEnabled(options = {}) {
   }
 }
 
-function taskCardAgentHasAgentLink(line) {
-  const raw = String(line || "");
-  if (!raw) {
-    return false;
-  }
-  if (typeof stripAgentLinks === "function") {
-    return stripAgentLinks(raw) !== raw;
-  }
-  return /\[\[agents\//i.test(raw);
-}
-
 function taskCardAgentCurrentTag(line) {
   const raw = String(line || "");
   if (!raw || typeof taskLineTagsRead !== "function") {
@@ -88,66 +77,33 @@ function taskCardAgentCurrentTag(line) {
   return "";
 }
 
-function taskCardAgentAvailability(session) {
-  if (!session || !session.valid) {
-    return Object.freeze({
-      available: false,
-      unavailableReason:
-        (session && session.error) || "Task context is unavailable",
-      detail: "",
-      target: null,
-    });
-  }
-  if (
-    session.type !== "single" ||
-    !Array.isArray(session.targets) ||
-    session.targets.length !== 1
-  ) {
-    return Object.freeze({
-      available: false,
-      unavailableReason:
-        "Agent works on one open task — open the card on a single task",
-      detail: "",
-      target: null,
-    });
-  }
-  const target = session.targets[0];
-  const rawLine = String((target && target.rawLine) || "");
-  if (!rawLine || !isObsidianTaskLine(rawLine)) {
-    return Object.freeze({
-      available: false,
-      unavailableReason: "Agent needs a task",
-      detail: "",
-      target: null,
-    });
-  }
-  const status = getObsidianTaskCheckboxStatus(rawLine);
-  if (!OPEN_OBSIDIAN_TASK_STATUSES.has(status)) {
-    return Object.freeze({
-      available: false,
-      unavailableReason: "Agent needs an open task",
-      detail: "",
-      target: null,
-    });
-  }
-  if (taskCardAgentHasAgentLink(rawLine)) {
-    return Object.freeze({
-      available: false,
-      unavailableReason: "Task already has a bound agent",
-      detail: "",
-      target: null,
-    });
-  }
-  return Object.freeze({
-    available: true,
-    unavailableReason: null,
-    detail: "",
-    target,
+// Which task the row may act on, and the agents it already has. A closed task
+// only shows its agents. `readRuns(target)` is the reader behind `runs`.
+function taskCardAgentAvailability(session, readRuns = null) {
+  const unavailable = (unavailableReason) => Object.freeze({
+    available: false, unavailableReason, detail: "", target: null, runs: null,
   });
+  if (!session || !session.valid) {
+    return unavailable((session && session.error) || "Task context is unavailable");
+  }
+  const targets = Array.isArray(session.targets) ? session.targets : [];
+  if (session.type !== "single" || targets.length !== 1) {
+    return unavailable(session.type === "linked" && targets.length === 1
+      ? "Open the card on the task itself to use Agent"
+      : "Pick one task, or press g to tag them all");
+  }
+  const [target] = targets;
+  const rawLine = String((target && target.rawLine) || "");
+  if (!rawLine || !isObsidianTaskLine(rawLine)) return unavailable("Agent needs a task");
+  const runs = readRuns ? readRuns(target) : taskCardAgentRuns(null, target);
+  if (!OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(rawLine)) && !runs.list.length) {
+    return unavailable("Reopen the task to launch an agent");
+  }
+  return Object.freeze({ available: true, unavailableReason: null, detail: "", target, runs });
 }
 
 function taskCardAgentTargetFromSession(session, fallback = {}) {
-  const availability = taskCardAgentAvailability(session);
+  const availability = taskCardAgentAvailability(session, fallback.readRuns);
   if (!availability.available || !availability.target) {
     return Object.freeze({
       ok: false,

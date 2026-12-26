@@ -298,6 +298,7 @@ function intentionCardBuildDom(model, plugin, doc, options = {}) {
 
   const title = intentionCardDomTitleBlock(model, plugin, doc, identity);
   if (title) card.appendChild(title);
+  plugin?.paintDayCardSnooze?.(card);
 
   if (model.parentIntentions.length && model.subject.parent) {
     const parent = intentionCardDomEl(doc, "div", "bob-intention-card-parent");

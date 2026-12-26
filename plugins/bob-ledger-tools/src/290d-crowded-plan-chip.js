@@ -2,9 +2,10 @@
 // painted after READY only while it is red (at least one note strictly
 // over its Ready cap). Zero, unavailable, and any failure paint nothing.
 // Repaint-driven like the daily lane badges: never registered in
-// `crowdedWidgets`, so each plan-block repaint decides afresh.
+// `crowdedWidgets`, so each plan-block repaint decides afresh. `summary` is the
+// block whose accessible label lists the counts.
 class BobLedgerToolsCrowdedPlanChipMixin {
-  paintCrowdedPlanChip(container, sourcePath, now) {
+  paintCrowdedPlanChip(container, sourcePath, now, summary = container) {
     try {
       if (!container || typeof container.createEl !== "function") {
         return null;
@@ -37,12 +38,12 @@ class BobLedgerToolsCrowdedPlanChipMixin {
       }
       try {
         if (
-          typeof container.getAttribute === "function" &&
-          typeof container.setAttribute === "function"
+          typeof summary.getAttribute === "function" &&
+          typeof summary.setAttribute === "function"
         ) {
-          const label = container.getAttribute("aria-label");
+          const label = summary.getAttribute("aria-label");
           const chipText = `${model.label} ${model.valueText}`;
-          container.setAttribute(
+          summary.setAttribute(
             "aria-label",
             typeof label === "string" && label ? `${label}, ${chipText}` : chipText,
           );

@@ -568,7 +568,74 @@ const CACHE_PROBE = `(() => { try {
   };
 } catch (e) { return { error: String(e && e.message || e) }; } })()`;
 
-const SCROLL_SNOOZED_EXPR = `(() => {
+// The snoozed meter in the open note: the day card's pill, the chip in the
+// note's own plan block, and the chip in an embedded one.
+const METER_HOME_PROBE = `(() => {
+  const root = document.querySelector(".workspace-leaf.mod-active");
+  const pane = Array.from(root.querySelectorAll(".cm-editor, .markdown-preview-view"))
+    .find((el) => !el.closest(".markdown-embed") && el.getClientRects().length);
+  const shown = (el) => Boolean(el && el.getClientRects().length);
+  const rgb = (value) => {
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    context.fillStyle = value;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const over = (top, under) => [0, 1, 2].map((at) => top[at] * top[3] + under[at] * (1 - top[3])).concat(1);
+  const backdrop = (el) => {
+    const layers = [];
+    for (let node = el; node; node = node.parentElement) layers.push(rgb(getComputedStyle(node).backgroundColor));
+    return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1]);
+  };
+  const light = (color) => color.slice(0, 3).map((value) => value / 255)
+    .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, value, at) => sum + value * [0.2126, 0.7152, 0.0722][at], 0);
+  const contrast = (el) => {
+    const under = backdrop(el);
+    const [low, high] = [light(over(rgb(getComputedStyle(el).color), under)), light(under)].sort((a, b) => a - b);
+    return Math.round(100 * (high + 0.05) / (low + 0.05)) / 100;
+  };
+  const words = (el) => el && { text: el.textContent.replace(/\\s+/g, " ").trim(), title: el.title, aria: el.getAttribute("aria-label") };
+  const chips = Array.from(pane.querySelectorAll(".bob-plan-snoozed"));
+  const own = chips.find((el) => !el.closest(".markdown-embed"));
+  const embedded = chips.find((el) => el.closest(".markdown-embed"));
+  const pills = Array.from(pane.querySelectorAll(".bob-day-card-snooze")).filter(shown);
+  const pill = pills[0];
+  const today = pill && pill.previousElementSibling;
+  const box = (el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+  let height = null;
+  let swap = null;
+  if (pill) {
+    // The title row with and without the pill, and the chip with and without the
+    // card. Nothing repaints before both are back.
+    const row = pill.parentElement;
+    const full = row.getBoundingClientRect().height;
+    pill.style.display = "none";
+    height = [full, row.getBoundingClientRect().height];
+    pill.style.display = "";
+    const card = pill.closest(".bob-intention-card");
+    const next = card.nextSibling;
+    const parent = card.parentNode;
+    const states = [shown(own)];
+    card.remove();
+    states.push(shown(own));
+    parent.insertBefore(card, next);
+    states.push(shown(own));
+    swap = states;
+  }
+  const heading = Array.from(pane.querySelectorAll(".cm-line.HyperMD-header, h2")).find((el) => shown(el) && /^(## )?Snoozed/.test(el.textContent));
+  const view = pane.getBoundingClientRect();
+  const at = heading && heading.getBoundingClientRect();
+  return {
+    pills: pills.length, pill: words(pill), due: Boolean(pill && pill.classList.contains("is-due")),
+    contrast: pill && contrast(pill), box: pill && box(pill), today: today && { text: today.textContent, box: box(today) },
+    own: words(own), ownShown: shown(own), embedded: words(embedded), embeddedShown: shown(embedded), height, swap,
+    headingInView: Boolean(at && at.top >= view.top - 1 && at.bottom <= view.bottom + 1),
+  };
+})()`;
+
+const SCROLL_SNOOZED_EXPR = `(async () => {
   try {
     const leaf = window.app.workspace.activeLeaf;
     const editor = leaf && leaf.view && leaf.view.editor;
@@ -577,6 +644,9 @@ const SCROLL_SNOOZED_EXPR = `(() => {
       for (let index = 0; index < count; index += 1) {
         if (/## Snoozed/.test(editor.getLine(index))) {
           try { editor.setCursor({ line: index, ch: 0 }); } catch {}
+          // The editor only renders the lines near the viewport.
+          editor.scrollIntoView({ from: { line: index, ch: 0 }, to: { line: index, ch: 0 } }, true);
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const scroller = document.querySelector(".workspace-leaf.mod-active .cm-scroller") || document.querySelector(".cm-scroller");
           if (scroller) {
             const line = Array.from(scroller.querySelectorAll(".cm-line")).find((node) => /## Snoozed/.test(String(node.textContent || "")));
@@ -770,6 +840,9 @@ function runSelfTest() {
     }
     if (!daily.includes(`- ~~**${clocks.dueHhmm}** [[job#^sz-woken2]]~~ · woke ${asserts.fmtColonClock(clocks.settledWokeHhmm)}`)) {
       throw new Error("settled history row must target the due clock for a deterministic early tooltip");
+    }
+    if (!daily.includes("```bob-plan") || !daily.includes("![[plan]]")) {
+      throw new Error("daily note must carry its own plan block and an embedded one");
     }
     if (!source.includes("CACHE_PROBE")) throw new Error("self-test must cover cache introspection");
     if (!source.includes("before-")) throw new Error("self-test must cover before/after byte snapshots");
@@ -971,6 +1044,13 @@ async function runE2e(parsed) {
   const fixtureRealPath = fs.realpathSync(vaultDir);
   seedProfileVault(profileDir, fixtureRealPath);
   const stable = clocks.stable === true;
+  const dailyText = asserts.dailyNote(dates, clocks);
+  const lines = {
+    heading: asserts.lineOf(dailyText, "## Snoozed"),
+    asleep: asserts.lineOf(dailyText, "[[job#^sz-asleep]]"),
+    fresh: asserts.lineOf(dailyText, "[[job#^sz-woken]]~~"),
+    settled: asserts.lineOf(dailyText, "[[job#^sz-woken2]]~~"),
+  };
 
   const noteFiles = [fixture.job, fixture.daily, fixture.past, fixture.plan].map((rel) => path.join(vaultDir, rel));
   const hashesBefore = noteFiles.map(sha256File).join(" ");
@@ -1227,12 +1307,12 @@ async function runE2e(parsed) {
     if (expectTimes("lp-woken-fresh")) {
       const fresh = wokenByTime(liveWoken, colonClock(clocks.freshWokeHhmm));
       const expectedFresh = wokeTooltip(clocks.freshWokeHhmm, clocks.dueHhmm);
-      record("lp-woken-fresh", Boolean(fresh) && fresh.pill === "fresh" && fresh.text === "" && fresh.time === colonClock(clocks.freshWokeHhmm) && fresh.line === "26" && fresh.aria === expectedFresh && (fresh.title || "") === "", JSON.stringify((fresh) ?? null).slice(0, 400));
+      record("lp-woken-fresh", Boolean(fresh) && fresh.pill === "fresh" && fresh.text === "" && fresh.time === colonClock(clocks.freshWokeHhmm) && fresh.line === String(lines.fresh) && fresh.aria === expectedFresh && (fresh.title || "") === "", JSON.stringify((fresh) ?? null).slice(0, 400));
     }
     if (expectTimes("lp-woken-settled")) {
       const settled = wokenByTime(liveWoken, colonClock(clocks.settledWokeHhmm));
       const expectedSettled = wokeTooltip(clocks.settledWokeHhmm, clocks.dueHhmm);
-      record("lp-woken-settled", Boolean(settled) && settled.pill === "settled" && settled.time === colonClock(clocks.settledWokeHhmm) && settled.line === "27" && settled.aria === expectedSettled, JSON.stringify((settled) ?? null).slice(0, 400));
+      record("lp-woken-settled", Boolean(settled) && settled.pill === "settled" && settled.time === colonClock(clocks.settledWokeHhmm) && settled.line === String(lines.settled) && settled.aria === expectedSettled, JSON.stringify((settled) ?? null).slice(0, 400));
     }
     const liveChips = (dailyProbe.rowChips || []).filter((chip) => chip.surface === "live" && chip.visible !== false);
     const chipPaint = (paint) => liveChips.filter((chip) => chip.paint === paint);
@@ -1611,7 +1691,7 @@ async function runE2e(parsed) {
     }
     record("mod-click-opens-daily", jumped && jumped.active === fixture.daily, JSON.stringify(jumped && { active: jumped.active, cursor: jumped.cursor }).slice(0, 220));
     if (jumped && jumped.cursor && Number.isFinite(jumped.cursor.line)) {
-      record("mod-click-lands-on-row", Math.abs(jumped.cursor.line - (19 - 1)) <= 3, `cursor=${JSON.stringify(jumped.cursor)}`);
+      record("mod-click-lands-on-row", Math.abs(jumped.cursor.line - (lines.asleep - 1)) <= 3, `cursor=${JSON.stringify(jumped.cursor)}`);
     } else {
       record("mod-click-lands-on-row", false, JSON.stringify(jumped && jumped.cursor).slice(0, 160));
     }
@@ -1621,7 +1701,7 @@ async function runE2e(parsed) {
     await sleep(200);
     const afterWokenJump = await navState().catch(() => ({}));
     if (afterWokenJump && afterWokenJump.cursor && Number.isFinite(afterWokenJump.cursor.line)) {
-      record("woken-mod-click-lands-on-history", Math.abs(afterWokenJump.cursor.line - (26 - 1)) <= 3, `cursor=${JSON.stringify(afterWokenJump.cursor)}`);
+      record("woken-mod-click-lands-on-history", Math.abs(afterWokenJump.cursor.line - (lines.fresh - 1)) <= 3, `cursor=${JSON.stringify(afterWokenJump.cursor)}`);
     } else {
       record("woken-mod-click-lands-on-history", false, JSON.stringify(afterWokenJump && afterWokenJump.cursor).slice(0, 160));
     }
@@ -1641,6 +1721,91 @@ async function runE2e(parsed) {
     }
     const afterChipJump = await navState().catch(() => ({}));
     record("plan-chip-reaches-heading", afterChipJump && afterChipJump.active === fixture.daily, JSON.stringify(afterChipJump && { active: afterChipJump.active, cursor: afterChipJump.cursor }).slice(0, 220));
+
+    // ---- the day card's pill is the meter's one home in today's note ----
+    await client.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 560, deviceScaleFactor: 1, mobile: false });
+    await client.evaluate(`(() => {
+      const plugin = window.app.plugins.plugins["bob-ledger-tools"];
+      const jump = plugin.jumpToSnoozedSection;
+      window.__snJumps = 0;
+      plugin.jumpToSnoozedSection = function (...args) { window.__snJumps += 1; return jump.apply(this, args); };
+      return true;
+    })()`);
+    const press = async (key, code, text) => {
+      const event = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
+      await client.call("Input.dispatchKeyEvent", { type: "keyDown", text, unmodifiedText: text, ...event });
+      await client.call("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+    };
+    const toTop = () => client.evaluate(`(() => {
+      const view = window.app.workspace.activeLeaf.view;
+      view.editor.setCursor({ line: 1, ch: 0 });
+      view.editor.scrollTo(0, 0);
+      if (view.getMode() === "preview") view.previewMode.applyScroll(0);
+      return true;
+    })()`);
+    const meterHome = (test, label) => waitFor(client, METER_HOME_PROBE, test, label, 10_000)
+      .catch(async (error) => ({ error: error.message, ...await client.evaluate(METER_HOME_PROBE).catch(() => ({})) }));
+    const settledHome = (value) => value && value.pills === 1 && value.own && value.embeddedShown && !value.headingInView;
+    for (const mode of ["live", "preview"]) {
+      await openNote(client, fixture.daily, mode).catch(() => ({}));
+      await toTop();
+      const home = await meterHome(settledHome, `${mode}-pill`);
+      const { pill, today, box, own, height, swap } = home;
+      record(`${mode}-pill-beside-today`, Boolean(pill && today) && today.text === "TODAY" && box.x > today.box.x + today.box.width
+        && box.x - today.box.x - today.box.width < 16 && Math.abs(box.y + box.height / 2 - today.box.y - today.box.height / 2) <= 1
+        && Math.abs(box.height - today.box.height) <= 1, JSON.stringify({ pill, box, today }));
+      record(`${mode}-pill-keeps-the-title-row`, Array.isArray(height) && height[0] === height[1], JSON.stringify(height));
+      record(`${mode}-pill-says-what-the-chip-says`, Boolean(pill && own) && pill.text === own.text && pill.title === own.title && pill.aria === own.aria && /^\d+ · \d\d:\d\d$/.test(pill.text), JSON.stringify({ pill, own }));
+      record(`${mode}-one-home`, home.ownShown === false && home.embeddedShown === true, JSON.stringify({ own: home.ownShown, embedded: home.embeddedShown, error: home.error }));
+      record(`${mode}-chip-returns-without-the-card`, JSON.stringify(swap) === "[false,true,false]", JSON.stringify(swap));
+      for (const theme of ["light", "dark"]) {
+        await client.evaluate(`(() => { document.body.classList.remove("theme-light", "theme-dark"); document.body.classList.add("theme-${theme}"); return true; })()`);
+        await sleep(150);
+        for (const due of [true, false]) {
+          const { contrast } = await client.evaluate(`(() => {
+            for (const pill of document.querySelectorAll(".bob-day-card-snooze")) pill.classList.toggle("is-due", ${due});
+            return ${METER_HOME_PROBE};
+          })()`);
+          record(`${mode}-${theme}-pill-contrast-${due ? "due" : "asleep"}`, contrast >= 4.5, String(contrast));
+          const shot = path.join(outDir, `e2e-snooze-marks-pill-${mode}-${theme}-${due ? "due" : "asleep"}.png`);
+          await capturePage(client, shot);
+          report.screenshots.push(shot);
+        }
+      }
+      await client.evaluate(`(() => {
+        document.body.classList.remove("theme-dark"); document.body.classList.add("theme-light");
+        for (const pill of document.querySelectorAll(".bob-day-card-snooze")) pill.classList.toggle("is-due", ${Boolean(home.due)});
+        return true;
+      })()`);
+      const cursor = async () => (await navState()).cursor;
+      for (const [name, act] of [
+        ["click", async () => {
+          const { box: target } = await client.evaluate(METER_HOME_PROBE);
+          const point = { x: target.x + target.width / 2, y: target.y + target.height / 2, button: "left", clickCount: 1 };
+          await client.call("Input.dispatchMouseEvent", { type: "mousePressed", ...point });
+          await sleep(120);
+          const held = await cursor();
+          record(`${mode}-press-keeps-the-caret`, held && held.line === 1 && held.ch === 0, JSON.stringify(held));
+          await client.call("Input.dispatchMouseEvent", { type: "mouseReleased", ...point });
+        }],
+        ["enter", async () => { await client.evaluate('document.querySelector(".workspace-leaf.mod-active .bob-day-card-snooze").focus()'); await press("Enter", 13, "\r"); }],
+        ["space", async () => { await client.evaluate('document.querySelector(".workspace-leaf.mod-active .bob-day-card-snooze").focus()'); await press(" ", 32, " "); }],
+      ]) {
+        await toTop();
+        await meterHome(settledHome, `${mode}-${name}-start`);
+        const jumpsBefore = await client.evaluate("window.__snJumps");
+        await act();
+        const landed = await meterHome((value) => value && value.headingInView, `${mode}-${name}-heading`);
+        await sleep(200);
+        const jumps = await client.evaluate("window.__snJumps") - jumpsBefore;
+        const line = await cursor();
+        const still = await navState();
+        record(`${mode}-${name}-reveals-the-heading`, landed.headingInView === true && jumps === 1 && still.active === fixture.daily
+          && (mode !== "live" || (line && line.line === lines.heading - 1)), JSON.stringify({ inView: landed.headingInView, jumps, line, error: landed.error }));
+      }
+    }
+    record("pill-jumps-write-nothing", noteFiles.map(sha256File).join(" ") === hashesBefore, "");
+    await client.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
 
     // ---- liveness: retime, link-win, and deletion update without reopening ----
     await openNote(client, fixture.daily, "live").catch(() => ({}));

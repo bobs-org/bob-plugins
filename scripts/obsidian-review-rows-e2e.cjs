@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// REVIEW rows and the daily badge row in a real Obsidian, over a scratch vault
-// (docs/agent-walk.md, "The REVIEW lane"). It needs the Tasks plugin and the
-// `task-statuses.css` snippet, and copies both from a vault.
+// REVIEW rows, the daily badge row, and the dash's Work row in a real Obsidian,
+// over a scratch vault (docs/agent-walk.md, "The REVIEW lane"). It copies what it
+// needs from a vault and never writes there: the Tasks and Dataview plugins, the
+// `task-statuses.css` snippet, and the script that draws the badges of `dash.md`.
 //
 //   xvfb-run -a node --experimental-websocket scripts/obsidian-review-rows-e2e.cjs \
 //     [--out DIRECTORY] [--vault ~/bob]
@@ -24,10 +25,15 @@ const pad = (value) => String(value).padStart(2, "0");
 const now = new Date();
 const TODAY = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 const DAILY = `${now.getFullYear()}/${TODAY.replaceAll("-", "")}.md`;
-// From a screenshot of his daily note: 2880 pixels across at zoom level -1.5,
-// with 967 pixels for the badge row. macOS draws these small caps about a
-// quarter wider than Linux does, which the letter spacing makes up for.
-const MAC = { scale: 2 * 1.2 ** -1.5, row: 967 / (2 * 1.2 ** -1.5), spacing: "0.17em" };
+// From screenshots of his daily note and dash, 2880 pixels across at zoom level
+// -1.5: the width of each badge row, and of the badges on it, in CSS pixels.
+// macOS draws this text wider than Linux does. `extra` letter spacing makes up
+// for it, on top of whatever spacing the stylesheet asks for.
+const MAC = {
+  scale: 2 * 1.2 ** -1.5,
+  daily: { width: 636, extra: 0.11, badges: { "REVIEW 3/13": 112, "WIP 5/13": 85, "NEXT 12/21": 103, "READY 12/34": 115 } },
+  work: { width: 528, extra: 0.055, badges: { "TODAY 7/13": 103, "WIP 5/13": 81, "NEXT 12/21": 99, "READY 12/34": 108 } },
+};
 const BLUE = { light: "#086ddd", dark: "#027aff" };
 
 const link = (name) => `[[agents/2026/${name}|🤖 ${name}]]`;
@@ -60,21 +66,25 @@ const many = (count, line) => `${Array.from({ length: count }, (_, index) => lin
 const NOTES = {
   "root.md": '---\ntype: "[[root]]"\n---\n',
   "work.md": WORK,
-  "dash.md": "# Dash\n\n```tasks\nstatus.type is IN_PROGRESS\npath includes work\n```\n",
-  "today.md": many(4, (index) => `- [ ] #task Today ${index} [fresh:: ${TODAY}] ^today-${index}`),
+  "today.md": many(12, (index) => `- [ ] #task Today ${index} [fresh:: ${TODAY}] ^today-${index}`),
   "lanes.md": [
     many(35, (index) => `- [/] #task Returned ${index} ${link("done")}`),
     many(6, (index) => `- [/] #task Moving ${index} ${link("busy")}`),
     many(13, (index) => `- [*] #task Next ${index}`),
     many(22, (index) => `- [ ] #task Ready ${index} [fresh:: ${TODAY}]`),
   ].join(""),
-  [DAILY]: `# Day\n\n\`\`\`bob-plan\n\n\`\`\`\n\n## Pomodoros\n\n- [ ] () — FOCUS\n${many(4, (index) => `\t- [[today#^today-${index}]]`)}`,
+  [DAILY]: `# Day\n\n\`\`\`bob-plan\n\n\`\`\`\n\n## Pomodoros\n\n- [ ] () — FOCUS\n${many(12, (index) => `\t- [[today#^today-${index}]]`)}`,
   "agents/2026/done.md": agent("done", "review"),
   "agents/2026/failed.md": agent("failed", "failed"),
   "agents/2026/asking.md": agent("asking", "needs_you"),
   "agents/2026/busy.md": agent("busy", "running"),
 };
-const CONFIG = "plan:\n  max_links: 13\n  max_pending: 13\n  max_next: 21\n  max_ready: 34\n  max_review: 8\n";
+// One Ready task more than a project note may hold turns CROWDED red.
+const CROWD = `---\ntype: "[[project]]"\n---\n\n${many(6, (index) => `- [ ] #task Crowd ${index} [fresh:: ${TODAY}]`)}`;
+// Its rows are in `PENDING Tasks`, because it has no `REVIEW Tasks`.
+const dashNote = (script) =>
+  `# Dash\n\n${script}\n\n### PENDING Tasks\n\n\`\`\`tasks\nstatus.type is IN_PROGRESS\npath includes work\n\`\`\`\n`;
+const CONFIG = "plan:\n  max_links: 13\n  max_pending: 13\n  max_next: 21\n  max_ready: 34\n  max_review: 13\n";
 
 function fixture(dir) {
   const vault = path.join(dir, "vault");
@@ -88,10 +98,13 @@ function fixture(dir) {
     }
   };
   for (const [name, text] of Object.entries(NOTES)) shared.writeNote(vault, name, text);
+  const [script] = fs.readFileSync(path.join(options.vault, "dash.md"), "utf8").match(/^```dataviewjs\n[\s\S]*?^```$/m);
+  shared.writeNote(vault, "dash.md", dashNote(script));
   shared.writeNote(home, ".config/bob/config.yml", CONFIG);
-  const plugins = ["bob-ledger-tools", "obsidian-tasks-plugin"];
+  const plugins = ["bob-ledger-tools", "obsidian-tasks-plugin", "dataview"];
   copy(path.join(__dirname, "../plugins/bob-ledger-tools"), "plugins/bob-ledger-tools");
-  copy(path.join(options.vault, ".obsidian/plugins/obsidian-tasks-plugin"), "plugins/obsidian-tasks-plugin");
+  for (const name of plugins.slice(1)) copy(path.join(options.vault, ".obsidian/plugins", name), `plugins/${name}`);
+  json("plugins/dataview/data.json", { enableDataviewJs: true });
   json("plugins/obsidian-tasks-plugin/data.json", {
     globalFilter: "#task", taskFormat: "dataview",
     statusSettings: {
@@ -135,6 +148,59 @@ const ROWS = `(() => {
     };
   }).filter((row) => row.title || row.tag);
 })()`;
+// One badge row at a given width, with the Mac's wider text. `words` stands in
+// for the badges' own text, one entry per badge, to compare with a screenshot.
+const measure = (selector, { width, extra, words = null, only = null }) => `(() => {
+  const row = Array.from(document.querySelectorAll('.workspace-leaf.mod-active ${selector}')).find((el) => el.getClientRects().length);
+  if (!row) return null;
+  const block = row.closest(".bob-plan");
+  if (block) block.style.width = "${width}px";
+  else row.style.flex = "0 0 ${width}px";
+  const parked = [];
+  const badges = Array.from(row.children).filter((badge) => {
+    if (${JSON.stringify(only)}?.some((name) => badge.textContent.startsWith(name)) === false) {
+      parked.push([badge, badge.nextSibling]);
+      return false;
+    }
+    return true;
+  });
+  for (const [badge] of parked) badge.remove();
+  const undo = [];
+  const texts = badges.flatMap((badge) => {
+    const walker = document.createTreeWalker(badge, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    return nodes;
+  });
+  const words = ${JSON.stringify(words)};
+  if (words) badges.forEach((badge, at) => {
+    const own = texts.filter((node) => badge.contains(node));
+    const next = own.length === 1 ? [words[at]] : words[at].split(" ");
+    own.forEach((node, index) => { undo.push([node, node.data]); node.data = next[index] ?? ""; });
+  });
+  for (const { parentElement: el } of texts) {
+    el.style.letterSpacing = "";
+    const style = getComputedStyle(el);
+    el.style.letterSpacing = (parseFloat(style.letterSpacing) || 0) + ${extra} * parseFloat(style.fontSize) + "px";
+  }
+  const host = row.getBoundingClientRect();
+  const result = {
+    width: host.width, font: parseFloat(getComputedStyle(row).fontSize), clipped: row.scrollWidth > row.clientWidth,
+    badges: badges.map((badge) => {
+      const box = badge.getBoundingClientRect();
+      return {
+        text: badge.textContent.replace(/\\s+/g, " ").trim(), middle: Math.round(box.top + box.height / 2),
+        width: Math.round(10 * box.width) / 10, inside: box.left >= host.left - 1 && box.right <= host.right + 1,
+      };
+    }),
+  };
+  for (const [node, data] of undo) node.data = data;
+  for (const [badge, next] of parked.reverse()) row.insertBefore(badge, next);
+  return result;
+})()`;
+const LANES = /^(TODAY|REVIEW|WIP|NEXT|READY|CROWDED)/;
+const DAILY_ROW = ".bob-plan-badges";
+const WORK_ROW = '.dashboard-badges[aria-label="Work badges"]';
 const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
 
 async function scenarios(client, vault) {
@@ -241,28 +307,64 @@ async function scenarios(client, vault) {
   await client.evaluate('app.commands.executeCommandById("bob-ledger-tools:toggle-agent-chips")');
   pass("the look works with agent chips off");
 
-  // The badge row as wide as on Bryan's Mac.
+  // Both badge rows as wide as on Bryan's Mac, every count with two digits.
   await client.call("Emulation.setDeviceMetricsOverride", {
     width: Math.round(2880 / MAC.scale), height: Math.round(1740 / MAC.scale), deviceScaleFactor: MAC.scale, mobile: false,
   });
-  await client.evaluate(`document.head.appendChild(Object.assign(document.createElement("style"), { textContent:
-    ".bob-plan { max-width: ${MAC.row}px } .bob-plan-chip { letter-spacing: ${MAC.spacing} !important }" })) && true`);
+  const lines = (row) => new Set(row.badges.map((badge) => badge.middle)).size;
+  const show = (name, row) => console.log(`${name}: ${row.badges.map((badge) => `${badge.text} ${badge.width}`).join(" | ")} | ${row.width.toFixed(1)}px at ${row.font}px`);
+  const checkRow = async (name, selector, geometry, expected) => {
+    const row = await wait(measure(selector, geometry), (found) =>
+      found && JSON.stringify(found.badges.map((badge) => badge.text.match(LANES)?.[0])) === JSON.stringify(expected)
+      && found.badges.every((badge) => /\d/.test(badge.text)), name);
+    show(name, row);
+    for (const badge of row.badges.filter(({ text }) => !text.startsWith("CROWDED"))) assert.match(badge.text, /\d\d\/\d\d$/, name);
+    assert.equal(lines(row), 1, `${name}: one line`);
+    pass(`${name}: ${expected.length} badges share one line`);
+    const narrow = await client.evaluate(measure(selector, { ...geometry, width: 300 }));
+    assert.ok(lines(narrow) > 1 && !narrow.clipped && narrow.badges.every((badge) => badge.inside), `${name}: a narrow pane wraps`);
+    await client.evaluate(measure(selector, geometry));
+    pass(`${name}: a narrow pane wraps and clips nothing`);
+  };
+  // The stand-in text must be at least as wide as the Mac's.
+  const checkMac = async (name, selector, { badges, ...geometry }) => {
+    const words = Object.keys(badges);
+    const row = await client.evaluate(measure(selector, { ...geometry, words, only: words.map((word) => word.split(" ")[0]) }));
+    show(`${name} as in the screenshot`, row);
+    row.badges.forEach((badge, at) => assert.ok(badge.width >= badges[words[at]] - 1, `${name}: ${words[at]} is ${badge.width}, not ${badges[words[at]]}`));
+  };
+  const FIVE = ["TODAY", "REVIEW", "WIP", "NEXT", "READY"];
   await shared.openNote(client, DAILY, "live");
-  const badges = await wait(`(() => {
-    const row = Array.from(document.querySelectorAll(".workspace-leaf.mod-active .bob-plan")).find((el) => el.getClientRects().length);
-    if (!row) return null;
-    return { width: row.getBoundingClientRect().width, chips: Array.from(row.querySelectorAll(".bob-plan-chip"), (chip) => {
-      const box = chip.getBoundingClientRect();
-      return { text: chip.textContent.replace(/\\s+/g, " "), top: Math.round(box.top), width: box.width };
-    }) };
-  })()`, (value) => value && value.chips.some((chip) => /REVIEW\D*39/.test(chip.text)) && value.chips.some((chip) => /READY\D*22/.test(chip.text)), "the badge row");
-  const used = badges.chips.reduce((sum, chip) => sum + chip.width, 0);
-  console.log(`badges: ${badges.chips.map((chip) => `${chip.text} ${chip.width.toFixed(1)}`).join(" | ")} | ${used.toFixed(1)} of ${badges.width.toFixed(1)}`);
+  await checkRow("the daily note", DAILY_ROW, MAC.daily, FIVE);
+  await checkMac("the daily note", DAILY_ROW, MAC.daily);
+  await client.evaluate(measure(DAILY_ROW, MAC.daily));
   await shoot("badges", 'document.querySelector(".workspace-leaf.mod-active .bob-plan")');
-  const line = badges.chips.filter((chip) => /^(TODAY|REVIEW|WIP|NEXT|READY)/.test(chip.text));
-  assert.equal(line.length, 5);
-  assert.equal(new Set(line.map((chip) => chip.top)).size, 1, "the five badges share one line");
-  pass("the five badges share one line");
+  await shared.openNote(client, "dash.md", "live");
+  await checkRow("the dash", WORK_ROW, MAC.work, FIVE);
+  await checkMac("the dash", WORK_ROW, MAC.work);
+  await client.evaluate(measure(WORK_ROW, MAC.work));
+  await shoot("work-row", 'document.querySelector(".workspace-leaf.mod-active .dashboard-nav")');
+
+  // REVIEW opens the heading that lists its rows, from either note.
+  for (const [note, selector] of [["dash.md", WORK_ROW], [DAILY, DAILY_ROW]]) {
+    await shared.openNote(client, note, "live");
+    const review = `Array.from(document.querySelectorAll('.workspace-leaf.mod-active ${selector} .bob-plan-in-review')).find((el) => el.getClientRects().length)`;
+    const link = await wait(`(() => { const el = ${review}; return el && [el.getAttribute("href"), el.getAttribute("aria-label")]; })()`,
+      (found) => found && found[0] === "dash#PENDING Tasks", `REVIEW's link in ${note}`);
+    assert.match(link[1], /Open PENDING Tasks in dash\.$/);
+    await client.evaluate(`${review}.click()`);
+    await wait(`(() => {
+      const { file, editor } = app.workspace.activeLeaf.view;
+      return file.path === "dash.md" && editor.getLine(editor.getCursor().line);
+    })()`, (line) => line === "### PENDING Tasks", `REVIEW's click in ${note}`);
+  }
+  pass("REVIEW opens PENDING Tasks while the dash has no REVIEW Tasks");
+
+  // A sixth badge joins the daily row while a note holds too much.
+  await shared.openNote(client, DAILY, "live");
+  await client.evaluate(`app.vault.create("crowd.md", ${JSON.stringify(CROWD)}).then(() => true)`);
+  await checkRow("a red CROWDED", DAILY_ROW, MAC.daily, [...FIVE, "CROWDED"]);
+  await shoot("badges-crowded", 'document.querySelector(".workspace-leaf.mod-active .bob-plan")');
 
   // Unload takes every tag along.
   await shared.setViewport(client, 1120);

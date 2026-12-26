@@ -27,16 +27,32 @@ class Node {
     child.parentNode = this;
     child.setText(options.text);
     for (const key of ["title", "href"]) if (options[key]) child.attrs[key] = options[key];
+    Object.assign(child.attrs, options.attr);
     this.children.push(child);
     return child;
   }
+  insertBefore(child, anchor) {
+    if (anchor.parentNode !== this) throw new Error("the anchor is not a child");
+    child.parentNode?.removeChild(child);
+    this.children.splice(this.children.indexOf(anchor), 0, child);
+    child.parentNode = this;
+    return child;
+  }
+  removeChild(child) {
+    this.children.splice(this.children.indexOf(child), 1);
+    child.parentNode = null;
+    return child;
+  }
+  get previousElementSibling() { return this.parentNode?.children[this.parentNode.children.indexOf(this) - 1] || null; }
   createDiv(options) { return this.createEl("div", options); }
   get cls() { return [...this.classes].join(" "); }
+  get className() { return this.cls; }
   set cls(value) { this.classes = new Set(String(value).split(/\s+/).filter(Boolean)); }
   addClass(name) { this.classes.add(name); }
-  empty() { this.children = []; this.text = ""; }
+  empty() { for (const child of this.children) child.parentNode = null; this.children = []; this.text = ""; }
   setText(value) { this.text = String(value == null ? "" : value); this.children = []; }
   setAttribute(key, value) { this.attrs[key] = String(value); }
+  getAttribute(key) { return Object.hasOwn(this.attrs, key) ? this.attrs[key] : null; }
   hasAttribute(key) { return Object.hasOwn(this.attrs, key); }
   removeAttribute(key) { delete this.attrs[key]; }
   addEventListener(type, handler) { this.listeners[type] = handler; }

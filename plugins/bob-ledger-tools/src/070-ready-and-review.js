@@ -192,8 +192,10 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
 // `{ section, lane, cap, over, today }` with nulls for unavailable.
 // The badge shows and colors the section count against its cap; whole-lane
 // pressure remains separately labeled in the tooltip and accessible label.
-function dashboardLaneBadgeModel(budget, lane) {
-  const { label, section: heading, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
+// `target` is the heading the badge opens, when `dash.md` lacks the lane's own.
+function dashboardLaneBadgeModel(budget, lane, target) {
+  const { label, section: ownHeading, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
+  const heading = target || ownHeading;
   const cap =
     budget && Number.isInteger(budget.cap) && budget.cap >= 1
       ? budget.cap
@@ -237,7 +239,7 @@ function dashboardLaneBadgeModel(budget, lane) {
       today: null,
       cap,
       tone: null,
-      ...(lane === "review" ? reviewLaneUnavailableText(budget) : {}),
+      ...(lane === "review" ? reviewLaneUnavailableText(budget, heading) : {}),
     };
   }
   const sectionOver = section > cap;
@@ -266,7 +268,7 @@ function dashboardLaneBadgeModel(budget, lane) {
     today: todayText,
     cap,
     tone: workBadgeTone(section, cap),
-    ...(lane === "review" ? reviewLaneBadgeText(budget, section, cap, todayText) : {}),
+    ...(lane === "review" ? reviewLaneBadgeText(budget, section, cap, todayText, heading) : {}),
   };
 }
 

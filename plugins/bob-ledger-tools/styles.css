@@ -9,8 +9,20 @@
   align-items: center;
   gap: 0.3rem;
   margin: 0.55rem 0 1rem;
+  container: bob-plan / inline-size;
   font-family: var(--font-interface);
   line-height: 1.3;
+}
+
+/* The badges fill the block's first line, so the types and root notes always
+   start below them. */
+.bob-plan-badges {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
 }
 
 /* Empty plan placeholder reserves one chip row so the Day strip never
@@ -238,6 +250,36 @@ a.bob-plan-ready:hover {
   a.bob-plan-chip {
     transition: none;
   }
+}
+
+/* Five badges with two-digit counts take about 36em on macOS, and red CROWDED
+   makes that 43em, more than the block has beside line numbers. Smaller badges
+   then stay on one line, down to 33em and 40em. Below that the row wraps. */
+@container bob-plan (max-width: 36em) {
+  .bob-plan-badges { gap: 0.2rem; font-size: 0.94em; }
+  .bob-plan-badges > .bob-plan-chip { padding-inline: 0.36em 0.4em; letter-spacing: 0.02em; }
+}
+@container bob-plan (max-width: 44em) {
+  .bob-plan-badges:has(> .bob-plan-crowded) { gap: 0.2rem; font-size: 0.94em; }
+  .bob-plan-badges:has(> .bob-plan-crowded) > .bob-plan-chip { padding-inline: 0.36em 0.4em; letter-spacing: 0.02em; }
+}
+
+/* The snoozed meter has one home at a time. While today's day card shows its
+   pill, the chip in that note's own block gives way. Embeds, previews, and
+   canvas cards sit in someone else's pane, so they keep their chip. */
+:is(.cm-editor, .markdown-preview-view):has(.bob-day-card-snooze)
+  .bob-plan-snoozed:not(:is(.markdown-embed, .internal-embed, .hover-popover, .canvas-node) *) {
+  display: none;
+}
+
+/* The dash's Work row holds five badges once REVIEW joins it (`180e`). `dash.md`
+   styles TODAY itself, later and with fewer classes than these selectors. */
+.task-count-widget.dashboard-badges[aria-label="Work badges"]:has(> .bob-plan-in-review) {
+  gap: 0.28rem;
+  font-size: 0.95em;
+}
+.task-count-widget.dashboard-badges[aria-label="Work badges"]:has(> .bob-plan-in-review) > :is(.task-count-chip, .bob-plan-chip) {
+  padding-inline: 0.42em 0.46em;
 }
 
 /* REVIEW rows (`180d`): a `[/]` task whose agent waits on you is blue, with an
@@ -12898,6 +12940,41 @@ body.bob-task-tag-marks a.tag.bob-no-reply-pill::before {
   font-size: 0.85em;
   line-height: 1.3;
 }
+/* The snoozed meter beside TODAY: that pill's shape and height, but tinted, so
+   TODAY stays the stronger one. Violet while everything sleeps, amber once a
+   row is due. Scoped under the card to outrank Obsidian's button chrome. */
+.bob-intention-card button.bob-day-card-snooze {
+  --bob-day-card-snooze-accent: var(--color-purple);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  height: auto;
+  margin: 0;
+  padding: 0.18em 0.6em;
+  border: 1px solid color-mix(in srgb, var(--bob-day-card-snooze-accent) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bob-day-card-snooze-accent) 14%, transparent);
+  box-shadow: none;
+  color: color-mix(in srgb, var(--bob-day-card-snooze-accent) 55%, var(--text-normal));
+  font: 650 0.68em/1.3 var(--font-interface);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bob-intention-card button.bob-day-card-snooze.is-due {
+  --bob-day-card-snooze-accent: var(--color-orange);
+}
+.bob-intention-card button.bob-day-card-snooze:hover {
+  border-color: color-mix(in srgb, var(--bob-day-card-snooze-accent) 70%, transparent);
+  background: color-mix(in srgb, var(--bob-day-card-snooze-accent) 22%, transparent);
+  box-shadow: none;
+}
+.bob-intention-card button.bob-day-card-snooze:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
 /* Card editor header: the card's leaf tile and species word, without card
    chrome. The temporal accent is defined locally (same formula as the kit). */
 .bob-intention-editor-identity {
@@ -12913,7 +12990,8 @@ body.bob-task-tag-marks a.tag.bob-no-reply-pill::before {
   line-height: 1.3;
 }
 @media (forced-colors: active) {
-  .bob-intention-card button.bob-intention-card-ghost { border-color: CanvasText; color: CanvasText; }
+  .bob-intention-card button.bob-intention-card-ghost,
+  .bob-intention-card button.bob-day-card-snooze { border-color: CanvasText; color: CanvasText; }
   .bob-intention-card-ghost-keys { border-color: CanvasText; }
 }
 @media (prefers-reduced-motion: reduce) {

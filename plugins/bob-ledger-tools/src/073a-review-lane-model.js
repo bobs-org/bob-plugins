@@ -37,8 +37,9 @@ function reviewLaneSplitMatches(task, lane, reviewGroupOf) {
 }
 
 // The REVIEW badge's tooltip and accessible label. `groups` counts the
-// section's tasks by the walk group that holds them.
-function reviewLaneBadgeText(budget, section, cap, todayCount) {
+// section's tasks by the walk group that holds them. `heading` is the `dash.md`
+// heading the badge opens, which is PENDING's when there is no REVIEW section.
+function reviewLaneBadgeText(budget, section, cap, todayCount, heading) {
   const groups = budget && budget.groups && typeof budget.groups === "object" ? budget.groups : {};
   const parts = [];
   if (groups.review > 0) parts.push(`${groups.review} to review`);
@@ -55,17 +56,17 @@ function reviewLaneBadgeText(budget, section, cap, todayCount) {
   const over = section > cap ? `, ${section - cap} over the limit` : "";
   return {
     tooltip: [waiting, ...more].filter(Boolean).join(" "),
-    aria: [`REVIEW: ${section} of ${cap}${over}.`, waiting, ...more, "Open REVIEW Tasks in dash."]
+    aria: [`REVIEW: ${section} of ${cap}${over}.`, waiting, ...more, `Open ${heading} in dash.`]
       .filter(Boolean).join(" "),
   };
 }
 
 // The same two texts while the lane has no count. `reason` is Bob's own
 // message for a refused `agents:` config; without one, something is loading.
-function reviewLaneUnavailableText(budget) {
+function reviewLaneUnavailableText(budget, heading) {
   const reason = budget && typeof budget.reason === "string" ? budget.reason : "";
   const text = reason
     ? `REVIEW unavailable: ${reason}. Its tasks count as WIP.`
     : "REVIEW unavailable while Tasks, today's plan, or agent notes load.";
-  return { tooltip: text, aria: `${text} Open REVIEW Tasks in dash.` };
+  return { tooltip: text, aria: `${text} Open ${heading} in dash.` };
 }

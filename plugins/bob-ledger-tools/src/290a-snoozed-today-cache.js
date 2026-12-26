@@ -29,6 +29,7 @@ function emptySnoozedCache() {
     blocked: [],
     nextWakeAt: null,
     detailsSignature: "",
+    content: null,
   };
 }
 
@@ -602,6 +603,9 @@ class BobLedgerToolsSnoozedTodayMixin {
       blocked,
       nextWakeAt,
       detailsSignature,
+      // Private: the day card's pill resolves the rows' clocks against the
+      // text they came from (`290e`). Not part of `api.snoozed`.
+      content: planned.length > 0 ? content : null,
     };
     if (typeof this.snoozedCacheGen === "number") {
       this.snoozedCacheGen += 1;

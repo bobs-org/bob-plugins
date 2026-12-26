@@ -392,19 +392,19 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!host || typeof host.createEl !== "function") {
         return null;
       }
-      const { lane: normalized, label, section: heading, kind } =
+      const { lane: normalized, label, kind } =
         dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
       const sourcePath =
         typeof options.sourcePath === "string" ? options.sourcePath : "";
       const invalid = Boolean(options.invalid);
-      const model = dashboardLaneBadgeModel(budget, normalized);
+      const model = dashboardLaneBadgeModel(budget, normalized, this.dashboardLaneHeading(normalized));
       const tooltip = model.tooltip + (invalid ? " Plan config invalid, using defaults." : "");
       const toneCls = workToneClass(model.tone);
       const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
       const anchor = host.createEl("a", {
         cls: toneCls ? `${baseCls} ${toneCls}` : baseCls,
         title: tooltip,
-        href: `dash#${heading}`,
+        href: this.dashboardLaneTarget(normalized),
       });
       setReadyAnchorContent(
         anchor,
@@ -430,7 +430,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           const workspace = this.app && this.app.workspace;
           if (workspace && typeof workspace.openLinkText === "function") {
             const newLeaf = Boolean(event && (event.ctrlKey || event.metaKey));
-            workspace.openLinkText(`dash#${heading}`, sourcePath, newLeaf);
+            workspace.openLinkText(this.dashboardLaneTarget(normalized), sourcePath, newLeaf);
           }
         } catch (error) {
           // The badge still shows the count without the navigation.
@@ -452,7 +452,7 @@ class BobLedgerToolsPlanAndReadyMixin {
                 source: "bob-plan",
                 hoverParent: host,
                 targetEl: anchor,
-                linktext: `dash#${heading}`,
+                linktext: this.dashboardLaneTarget(normalized),
                 sourcePath,
               });
             }
@@ -467,7 +467,7 @@ class BobLedgerToolsPlanAndReadyMixin {
     }
   }
 
-  renderDashboardLaneBadge(parent, options = {}) {
+  renderDashboardLaneWidget(parent, options = {}) {
     try {
       const { lane } = options;
       if (!dashboardLaneInfo(lane)) {
@@ -561,7 +561,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           continue;
         }
         const budget = this.dashboardLaneBudget(lane, now);
-        const model = dashboardLaneBadgeModel(budget, lane);
+        const model = dashboardLaneBadgeModel(budget, lane, this.dashboardLaneHeading(lane));
         const tooltip = model.tooltip + (loaded.invalid ? " Plan config invalid, using defaults." : "");
         const toneCls = workToneClass(model.tone);
         const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
@@ -570,6 +570,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           try {
             el.setAttribute("title", tooltip);
             el.setAttribute("aria-label", model.aria);
+            el.setAttribute("href", this.dashboardLaneTarget(lane));
             el.setAttribute("class", cls);
           } catch (error) {
             // Best-effort label refresh only.

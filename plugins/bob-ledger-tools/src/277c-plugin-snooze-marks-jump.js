@@ -313,6 +313,12 @@ class BobLedgerToolsSnoozeMarksJumpMixin {
       } catch (error) {
         // Focus is best-effort.
       }
+      try {
+        // Reading hides the editor, so the rendered note has to scroll too.
+        if (markdownView.getMode() === "preview") markdownView.setEphemeralState({ line: targetLine });
+      } catch (error) {
+        // The editor still holds the right line.
+      }
       return true;
     } catch (error) {
       return false;

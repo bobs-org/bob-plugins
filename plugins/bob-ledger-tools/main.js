@@ -9083,8 +9083,10 @@ function dashboardLaneBudgetFromTasks(tasks, today, caps, lane, isToday, isSnooz
 // `{ section, lane, cap, over, today }` with nulls for unavailable.
 // The badge shows and colors the section count against its cap; whole-lane
 // pressure remains separately labeled in the tooltip and accessible label.
-function dashboardLaneBadgeModel(budget, lane) {
-  const { label, section: heading, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
+// `target` is the heading the badge opens, when `dash.md` lacks the lane's own.
+function dashboardLaneBadgeModel(budget, lane, target) {
+  const { label, section: ownHeading, fallbackCap } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
+  const heading = target || ownHeading;
   const cap =
     budget && Number.isInteger(budget.cap) && budget.cap >= 1
       ? budget.cap
@@ -9128,7 +9130,7 @@ function dashboardLaneBadgeModel(budget, lane) {
       today: null,
       cap,
       tone: null,
-      ...(lane === "review" ? reviewLaneUnavailableText(budget) : {}),
+      ...(lane === "review" ? reviewLaneUnavailableText(budget, heading) : {}),
     };
   }
   const sectionOver = section > cap;
@@ -9157,7 +9159,7 @@ function dashboardLaneBadgeModel(budget, lane) {
     today: todayText,
     cap,
     tone: workBadgeTone(section, cap),
-    ...(lane === "review" ? reviewLaneBadgeText(budget, section, cap, todayText) : {}),
+    ...(lane === "review" ? reviewLaneBadgeText(budget, section, cap, todayText, heading) : {}),
   };
 }
 
@@ -10860,8 +10862,9 @@ function reviewLaneSplitMatches(task, lane, reviewGroupOf) {
 }
 
 // The REVIEW badge's tooltip and accessible label. `groups` counts the
-// section's tasks by the walk group that holds them.
-function reviewLaneBadgeText(budget, section, cap, todayCount) {
+// section's tasks by the walk group that holds them. `heading` is the `dash.md`
+// heading the badge opens, which is PENDING's when there is no REVIEW section.
+function reviewLaneBadgeText(budget, section, cap, todayCount, heading) {
   const groups = budget && budget.groups && typeof budget.groups === "object" ? budget.groups : {};
   const parts = [];
   if (groups.review > 0) parts.push(`${groups.review} to review`);
@@ -10878,19 +10881,19 @@ function reviewLaneBadgeText(budget, section, cap, todayCount) {
   const over = section > cap ? `, ${section - cap} over the limit` : "";
   return {
     tooltip: [waiting, ...more].filter(Boolean).join(" "),
-    aria: [`REVIEW: ${section} of ${cap}${over}.`, waiting, ...more, "Open REVIEW Tasks in dash."]
+    aria: [`REVIEW: ${section} of ${cap}${over}.`, waiting, ...more, `Open ${heading} in dash.`]
       .filter(Boolean).join(" "),
   };
 }
 
 // The same two texts while the lane has no count. `reason` is Bob's own
 // message for a refused `agents:` config; without one, something is loading.
-function reviewLaneUnavailableText(budget) {
+function reviewLaneUnavailableText(budget, heading) {
   const reason = budget && typeof budget.reason === "string" ? budget.reason : "";
   const text = reason
     ? `REVIEW unavailable: ${reason}. Its tasks count as WIP.`
     : "REVIEW unavailable while Tasks, today's plan, or agent notes load.";
-  return { tooltip: text, aria: `${text} Open REVIEW Tasks in dash.` };
+  return { tooltip: text, aria: `${text} Open ${heading} in dash.` };
 }
 // ---- src/075-work-badge-tone.js ----
 // --- Work badge tones -------------------------------------------------------
@@ -63976,19 +63979,19 @@ class BobLedgerToolsPlanAndReadyMixin {
       if (!host || typeof host.createEl !== "function") {
         return null;
       }
-      const { lane: normalized, label, section: heading, kind } =
+      const { lane: normalized, label, kind } =
         dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
       const sourcePath =
         typeof options.sourcePath === "string" ? options.sourcePath : "";
       const invalid = Boolean(options.invalid);
-      const model = dashboardLaneBadgeModel(budget, normalized);
+      const model = dashboardLaneBadgeModel(budget, normalized, this.dashboardLaneHeading(normalized));
       const tooltip = model.tooltip + (invalid ? " Plan config invalid, using defaults." : "");
       const toneCls = workToneClass(model.tone);
       const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
       const anchor = host.createEl("a", {
         cls: toneCls ? `${baseCls} ${toneCls}` : baseCls,
         title: tooltip,
-        href: `dash#${heading}`,
+        href: this.dashboardLaneTarget(normalized),
       });
       setReadyAnchorContent(
         anchor,
@@ -64014,7 +64017,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           const workspace = this.app && this.app.workspace;
           if (workspace && typeof workspace.openLinkText === "function") {
             const newLeaf = Boolean(event && (event.ctrlKey || event.metaKey));
-            workspace.openLinkText(`dash#${heading}`, sourcePath, newLeaf);
+            workspace.openLinkText(this.dashboardLaneTarget(normalized), sourcePath, newLeaf);
           }
         } catch (error) {
           // The badge still shows the count without the navigation.
@@ -64036,7 +64039,7 @@ class BobLedgerToolsPlanAndReadyMixin {
                 source: "bob-plan",
                 hoverParent: host,
                 targetEl: anchor,
-                linktext: `dash#${heading}`,
+                linktext: this.dashboardLaneTarget(normalized),
                 sourcePath,
               });
             }
@@ -64051,7 +64054,7 @@ class BobLedgerToolsPlanAndReadyMixin {
     }
   }
 
-  renderDashboardLaneBadge(parent, options = {}) {
+  renderDashboardLaneWidget(parent, options = {}) {
     try {
       const { lane } = options;
       if (!dashboardLaneInfo(lane)) {
@@ -64145,7 +64148,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           continue;
         }
         const budget = this.dashboardLaneBudget(lane, now);
-        const model = dashboardLaneBadgeModel(budget, lane);
+        const model = dashboardLaneBadgeModel(budget, lane, this.dashboardLaneHeading(lane));
         const tooltip = model.tooltip + (loaded.invalid ? " Plan config invalid, using defaults." : "");
         const toneCls = workToneClass(model.tone);
         const baseCls = `bob-plan-chip bob-plan-${kind}${model.over ? " bob-plan-over" : ""}${model.placeholder ? " bob-plan-unavailable" : ""}`;
@@ -64154,6 +64157,7 @@ class BobLedgerToolsPlanAndReadyMixin {
           try {
             el.setAttribute("title", tooltip);
             el.setAttribute("aria-label", model.aria);
+            el.setAttribute("href", this.dashboardLaneTarget(lane));
             el.setAttribute("class", cls);
           } catch (error) {
             // Best-effort label refresh only.
@@ -65470,6 +65474,68 @@ class BobLedgerToolsReviewRowsMixin {
         if (row) row.removeAttribute(REVIEW_ROW_ATTR);
       }
     }
+  }
+}
+// ---- src/180e-plugin-dashboard-work-row.js ----
+// The Work row of `dash.md`: REVIEW sits right before WIP although the note's
+// own script asks only for PENDING, and each lane badge opens a heading that
+// `dash.md` has. The badges themselves are drawn in `180`.
+
+// Only that row is paired. Any other caller gets the one lane it asked for.
+function isDashboardWorkRow(parent, sourcePath) {
+  if (!parent || typeof sourcePath !== "string" || !sameVaultPath(sourcePath, READY_DASH_PATH)) return false;
+  return String(parent.className || "").split(/\s+/).includes("dashboard-badges")
+    && typeof parent.getAttribute === "function"
+    && parent.getAttribute("aria-label") === "Work badges";
+}
+
+class BobLedgerToolsDashboardWorkRowMixin {
+  // `api.renderDashboardLaneBadge(parent, { lane, sourcePath, component })`.
+  // Returns the badge of the lane that was asked for.
+  renderDashboardLaneBadge(parent, options = {}) {
+    const lane = options && options.lane;
+    const pairs = (lane === "review" || lane === "pending") && isDashboardWorkRow(parent, options.sourcePath);
+    if (!pairs) return this.renderDashboardLaneWidget(parent, options);
+    const review = this.dashboardRowBadge(parent, "review")
+      || this.renderDashboardLaneWidget(parent, { ...options, lane: "review" });
+    const badge = lane === "review" ? review : this.renderDashboardLaneWidget(parent, options);
+    try {
+      const wip = this.dashboardRowBadge(parent, "pending");
+      if (review && wip && wip.previousElementSibling !== review) parent.insertBefore(review, wip);
+    } catch (error) {
+      // Both badges are drawn; only their order is best-effort.
+    }
+    return badge;
+  }
+
+  // The live badge this row already holds for a lane, or null.
+  dashboardRowBadge(parent, lane) {
+    for (const widget of this.dashboardLaneWidgets || []) {
+      if (widget.lane === lane && widget.el && widget.el.parentNode === parent) return widget.el;
+    }
+    return null;
+  }
+
+  // The `dash.md` heading a lane's badge opens. A REVIEW section is optional:
+  // without one, those tasks are listed under `PENDING Tasks`. Until Obsidian
+  // knows the note's headings, REVIEW keeps its own.
+  dashboardLaneHeading(lane) {
+    const { lane: known, section } = dashboardLaneInfo(lane) || DASHBOARD_LANES.pending;
+    if (known !== "review") return section;
+    try {
+      const file = this.app.vault.getAbstractFileByPath(READY_DASH_PATH);
+      const cache = file ? this.app.metadataCache.getFileCache(file) : null;
+      const names = ((cache && cache.headings) || []).map((item) => String(item.heading).trim().toLowerCase());
+      const has = (heading) => names.includes(heading.toLowerCase());
+      const fallback = DASHBOARD_LANES.pending.section;
+      return !has(section) && has(fallback) ? fallback : section;
+    } catch (error) {
+      return section;
+    }
+  }
+
+  dashboardLaneTarget(lane) {
+    return `dash#${this.dashboardLaneHeading(lane)}`;
   }
 }
 // ---- src/181-plugin-plan-budget-off-clock.js ----
@@ -262390,6 +262456,12 @@ class BobLedgerToolsSnoozeMarksJumpMixin {
       } catch (error) {
         // Focus is best-effort.
       }
+      try {
+        // Reading hides the editor, so the rendered note has to scroll too.
+        if (markdownView.getMode() === "preview") markdownView.setEphemeralState({ line: targetLine });
+      } catch (error) {
+        // The editor still holds the right line.
+      }
       return true;
     } catch (error) {
       return false;
@@ -275843,6 +275915,7 @@ class BobLedgerToolsTodayLocationMixin {
 
   rerenderPlanBlocks() {
     this.refreshStaleTodayBudget();
+    this.refreshDayCardSnooze(new Date());
     if (!this.planBlockViews) {
       try {
         this.refreshReadyBadges(new Date());
@@ -276093,17 +276166,18 @@ class BobLedgerToolsTodayLocationMixin {
             model.budget.status === "over" ? ", over plan" : ""
           }`,
         );
+        const badges = container.createEl("div", { cls: "bob-plan-badges" });
         const todayToneCls = workToneClass(model.todayTone !== undefined ? model.todayTone : todayBadgeTone(model.budget));
         const planBaseCls = `bob-plan-chip bob-plan-plan${
           model.budget.status === "over" ? " bob-plan-over" : ""
         }${!model.budget.hasSection ? " bob-plan-unavailable" : ""}`;
-        const planChip = container.createEl("span", {
+        const planChip = badges.createEl("span", {
           cls: todayToneCls ? `${planBaseCls} ${todayToneCls}` : planBaseCls,
           text: model.planText,
           title: model.planTitle,
         });
         planChip.setAttribute("aria-label", `TODAY: ${model.planTitle}`);
-        this.paintSnoozedPlanChip(container, model.snoozedMeter, model.targetPath);
+        this.paintSnoozedPlanChip(badges, model.snoozedMeter, model.targetPath);
         const paintSource =
           typeof sourcePath === "string" ? sourcePath : "";
         for (const [lane, budget] of [
@@ -276112,7 +276186,7 @@ class BobLedgerToolsTodayLocationMixin {
           ["next", nextDashboard],
         ]) {
           try {
-            this.paintDashboardLaneElement(container, lane, budget, {
+            this.paintDashboardLaneElement(badges, lane, budget, {
               sourcePath: paintSource,
               invalid,
             });
@@ -276121,14 +276195,14 @@ class BobLedgerToolsTodayLocationMixin {
           }
         }
         try {
-          this.paintReadyElement(container, model.ready ? { count: model.ready.count, cap: model.ready.cap, over: model.ready.over, lane: model.lane || null } : { count: null, cap: effectivePlanCaps(caps).maxReady }, {
+          this.paintReadyElement(badges, model.ready ? { count: model.ready.count, cap: model.ready.cap, over: model.ready.over, lane: model.lane || null } : { count: null, cap: effectivePlanCaps(caps).maxReady }, {
             sourcePath: paintSource,
             invalid,
           });
         } catch (error) {
           // The READY badge degrades to a placeholder; other chips stay.
         }
-        this.paintCrowdedPlanChip(container, paintSource, paintDay);
+        this.paintCrowdedPlanChip(badges, paintSource, paintDay, container);
         if (Array.isArray(model.themePills) && model.themePills.length > 0) {
           try {
             this.paintPlanThemePills(container, model.themePills);
@@ -276550,6 +276624,7 @@ function emptySnoozedCache() {
     blocked: [],
     nextWakeAt: null,
     detailsSignature: "",
+    content: null,
   };
 }
 
@@ -277123,6 +277198,9 @@ class BobLedgerToolsSnoozedTodayMixin {
       blocked,
       nextWakeAt,
       detailsSignature,
+      // Private: the day card's pill resolves the rows' clocks against the
+      // text they came from (`290e`). Not part of `api.snoozed`.
+      content: planned.length > 0 ? content : null,
     };
     if (typeof this.snoozedCacheGen === "number") {
       this.snoozedCacheGen += 1;
@@ -277627,6 +277705,19 @@ class BobLedgerToolsSnoozeWakerMixin {
 }
 
 // ---- src/290c-snoozed-plan-chip.js ----
+// What the snoozed meter shows, on the day card's pill (`290e`) and on the
+// plan block's fallback chip alike: the text after the glyph, whether a row is
+// due, and the words for the tooltip and the accessible label.
+function snoozedMeterFace(meter) {
+  if (!meter || meter.chip !== true) return null;
+  const text = typeof meter.text === "string" ? meter.text : "";
+  return {
+    text: text.replace(/^⏰\s*/, ""),
+    due: meter.tone === "amber",
+    label: meter.tooltip || "Snoozed tasks",
+  };
+}
+
 class BobLedgerToolsSnoozedPlanChipMixin {
   snoozedPlanDataForRender(tasks, content, dailyPath, now) {
     const neutral = {
@@ -277682,38 +277773,39 @@ class BobLedgerToolsSnoozedPlanChipMixin {
 
   paintSnoozedPlanChip(container, meter, dailyPath) {
     try {
-      if (!container || !meter || meter.chip !== true) return null;
-      const due = meter.tone === "amber";
+      const face = snoozedMeterFace(meter);
+      if (!container || !face) return null;
       const cls =
         "bob-plan-chip bob-plan-snoozed" +
-        (due ? " bob-plan-snoozed-due" : "");
+        (face.due ? " bob-plan-snoozed-due" : "");
       const chip = container.createEl("a", { cls });
-      const text = typeof meter.text === "string" ? meter.text : "⏰";
-      const rest = text.replace(/^⏰\s*/, "");
       const glyph = chip.createEl("span", { cls: "bob-snooze-plan-glyph" });
       glyph.setAttribute("aria-hidden", "true");
-      chip.appendText(rest);
+      chip.appendText(face.text);
       chip.setAttribute("href", "#");
-      chip.setAttribute("title", meter.tooltip || "Snoozed tasks");
-      chip.setAttribute("aria-label", meter.tooltip || "Snoozed tasks");
-      chip.addEventListener("click", (event) => {
-        try {
-          if (event && typeof event.preventDefault === "function") {
-            event.preventDefault();
-          }
-          if (event && typeof event.stopPropagation === "function") {
-            event.stopPropagation();
-          }
-          if (typeof this.jumpToSnoozedSection === "function") {
-            void this.jumpToSnoozedSection(dailyPath);
-          }
-        } catch (error) {
-          // The meter stays readable if a workspace is closing.
-        }
-      });
+      chip.setAttribute("title", face.label);
+      chip.setAttribute("aria-label", face.label);
+      chip.addEventListener("click", (event) => this.openSnoozedMeter(event, dailyPath));
       return chip;
     } catch (error) {
       return null;
+    }
+  }
+
+  // Either home of the meter jumps to today's `## Snoozed`.
+  openSnoozedMeter(event, dailyPath) {
+    try {
+      if (event && typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      if (event && typeof event.stopPropagation === "function") {
+        event.stopPropagation();
+      }
+      if (typeof this.jumpToSnoozedSection === "function") {
+        void this.jumpToSnoozedSection(dailyPath);
+      }
+    } catch (error) {
+      // The meter stays readable if a workspace is closing.
     }
   }
 }
@@ -277722,9 +277814,10 @@ class BobLedgerToolsSnoozedPlanChipMixin {
 // painted after READY only while it is red (at least one note strictly
 // over its Ready cap). Zero, unavailable, and any failure paint nothing.
 // Repaint-driven like the daily lane badges: never registered in
-// `crowdedWidgets`, so each plan-block repaint decides afresh.
+// `crowdedWidgets`, so each plan-block repaint decides afresh. `summary` is the
+// block whose accessible label lists the counts.
 class BobLedgerToolsCrowdedPlanChipMixin {
-  paintCrowdedPlanChip(container, sourcePath, now) {
+  paintCrowdedPlanChip(container, sourcePath, now, summary = container) {
     try {
       if (!container || typeof container.createEl !== "function") {
         return null;
@@ -277757,12 +277850,12 @@ class BobLedgerToolsCrowdedPlanChipMixin {
       }
       try {
         if (
-          typeof container.getAttribute === "function" &&
-          typeof container.setAttribute === "function"
+          typeof summary.getAttribute === "function" &&
+          typeof summary.setAttribute === "function"
         ) {
-          const label = container.getAttribute("aria-label");
+          const label = summary.getAttribute("aria-label");
           const chipText = `${model.label} ${model.valueText}`;
-          container.setAttribute(
+          summary.setAttribute(
             "aria-label",
             typeof label === "string" && label ? `${label}, ${chipText}` : chipText,
           );
@@ -277773,6 +277866,116 @@ class BobLedgerToolsCrowdedPlanChipMixin {
       return anchor;
     } catch (error) {
       return null;
+    }
+  }
+}
+// ---- src/290e-day-card-snooze-pill.js ----
+// The snoozed meter's home: a pill beside TODAY on today's day card
+// (`docs/snooze-marks.md` in bob-cli, "Plan chip"). The chip in the `bob-plan`
+// block (`290c`) is the fallback, and styles.css hides it while a pill is
+// mounted in the same pane. An empty queue must therefore remove the pill
+// rather than hide it: the rule only asks whether the node exists.
+//
+// The meter reads the snoozed cache, its text included, so it never reads the
+// note a second time and the cache's stale-read guard covers it too. It stays
+// out of the card's signature: a tick updates this button, never the card.
+const DAY_CARD_SNOOZE_CLASS = "bob-day-card-snooze";
+const DAY_CARD_SNOOZE_TEXT_CLASS = "bob-day-card-snooze-text";
+
+function dayCardSnoozeSet(node, name, value) {
+  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+}
+
+class BobLedgerToolsDayCardSnoozeMixin {
+  // Null when nothing is snoozed, and while Tasks or the caches are loading.
+  dayCardSnoozeFace(now) {
+    const { content, dailyPath } = this.snoozedCache || {};
+    if (typeof content !== "string") return null;
+    const data = this.snoozedPlanDataForRender(planBlockTasks(this.app), content, dailyPath, now);
+    return snoozedMeterFace(snoozePlanMeterModel({
+      available: data.snoozedAvailable,
+      queue: data.snoozedQueue,
+      today_count: data.snoozedTodayCount,
+    }));
+  }
+
+  // The card has to be the one that says TODAY, and today's note has to be the
+  // note it stands for. Around midnight only one of the two may hold.
+  dayCardIsToday(card, now) {
+    const daily = this.currentTodayDailyPath(now);
+    return Boolean(daily)
+      && card.getAttribute("data-intention-state") === "current"
+      && sameVaultPath(card.getAttribute("data-intention-source"), daily);
+  }
+
+  // Every mounted card, in every window. A slot entry holds its card even while
+  // Reading has the header parked; a body fallback leaves it in the note.
+  dayCardSnoozeCards() {
+    const cards = new Set();
+    for (const { node, scope } of this.intentionCardSlotMap().values()) {
+      if (node) cards.add(node);
+      else for (const card of scope?.querySelectorAll?.("[data-intention-source]") || []) cards.add(card);
+    }
+    return cards;
+  }
+
+  dayCardSnoozeButton(card) {
+    const doc = card.ownerDocument;
+    const button = intentionCardDomEl(doc, "button", "");
+    button.setAttribute("type", "button");
+    const glyph = intentionCardDomEl(doc, "span", "bob-snooze-plan-glyph");
+    glyph.setAttribute("aria-hidden", "true");
+    button.appendChild(glyph);
+    button.appendChild(intentionCardDomEl(doc, "span", DAY_CARD_SNOOZE_TEXT_CLASS));
+    // CodeMirror must never take the click (or the caret) from the button.
+    button.addEventListener("mousedown", (event) => { event.preventDefault(); });
+    // A native button turns Enter and Space into this same click.
+    button.addEventListener("click", (event) => {
+      this.openSnoozedMeter(event, card.getAttribute("data-intention-source"));
+    });
+    return button;
+  }
+
+  paintDayCardSnoozeFace(card, face) {
+    const mounted = card.querySelector(`.${DAY_CARD_SNOOZE_CLASS}`);
+    if (!face) {
+      mounted?.remove();
+      return null;
+    }
+    // Without the kit's title row there is no TODAY to sit beside.
+    const row = mounted ? null : card.querySelector(".bob-property-card-title-row");
+    if (!mounted && !row) return null;
+    const button = mounted || this.dayCardSnoozeButton(card);
+    dayCardSnoozeSet(button, "class", `${DAY_CARD_SNOOZE_CLASS}${face.due ? " is-due" : ""}`);
+    dayCardSnoozeSet(button, "title", face.label);
+    dayCardSnoozeSet(button, "aria-label", face.label);
+    const text = button.querySelector(`.${DAY_CARD_SNOOZE_TEXT_CLASS}`);
+    if (text.textContent !== face.text) text.textContent = face.text;
+    if (row) row.appendChild(button);
+    return button;
+  }
+
+  // One new card, before it is mounted.
+  paintDayCardSnooze(card, now = new Date()) {
+    try {
+      return this.paintDayCardSnoozeFace(card, this.dayCardIsToday(card, now) ? this.dayCardSnoozeFace(now) : null);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // Runs with every plan-block repaint, plan block or not. The meter is only
+  // worked out when today's card is mounted.
+  refreshDayCardSnooze(now = new Date()) {
+    try {
+      let face;
+      for (const card of this.dayCardSnoozeCards()) {
+        const today = this.dayCardIsToday(card, now);
+        if (today && face === undefined) face = this.dayCardSnoozeFace(now);
+        this.paintDayCardSnoozeFace(card, today ? face : null);
+      }
+    } catch (error) {
+      // The pill keeps its last text; the plan blocks still repaint.
     }
   }
 }
@@ -285216,6 +285419,7 @@ function intentionCardBuildDom(model, plugin, doc, options = {}) {
 
   const title = intentionCardDomTitleBlock(model, plugin, doc, identity);
   if (title) card.appendChild(title);
+  plugin?.paintDayCardSnooze?.(card);
 
   if (model.parentIntentions.length && model.subject.parent) {
     const parent = intentionCardDomEl(doc, "div", "bob-intention-card-parent");
@@ -311804,6 +312008,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAgentWalkMixin,
   BobLedgerToolsReviewLaneMixin,
   BobLedgerToolsReviewRowsMixin,
+  BobLedgerToolsDashboardWorkRowMixin,
   BobLedgerToolsPlanBudgetOffClockMixin,
   BobLedgerToolsNoteReadyMixin,
   BobLedgerToolsDashboardMixin,
@@ -312001,6 +312206,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTodayLocationMixin,
   BobLedgerToolsSnoozedPlanChipMixin,
   BobLedgerToolsCrowdedPlanChipMixin,
+  BobLedgerToolsDayCardSnoozeMixin,
   BobLedgerToolsSnoozedTodayMixin,
   BobLedgerToolsTodayMarksMixin,
   BobLedgerToolsTodayMarksReadingMixin,

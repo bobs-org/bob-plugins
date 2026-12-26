@@ -1564,9 +1564,9 @@ function paintTasks(todayStamp) {
 }
 
 function findReadyAnchor(el) {
-  const container = el.children[0];
-  assert.ok(container, "expected the bob-plan container");
-  const anchor = container.children.find((child) =>
+  const row = el.children[0] && el.children[0].children[0];
+  assert.equal(row && row.cls, "bob-plan-badges", "expected the badge row");
+  const anchor = row.children.find((child) =>
     String(child.cls || "")
       .split(/\s+/)
       .includes("bob-plan-ready"),

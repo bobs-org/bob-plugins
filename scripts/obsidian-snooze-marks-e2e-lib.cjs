@@ -108,6 +108,11 @@ function dailyNote(dates, clocks) {
   return [
     `# ${d.today}`,
     "",
+    "```bob-plan",
+    "```",
+    "",
+    "![[plan]]",
+    "",
     "## Events",
     "",
     `- [/] #task **${c.runningSpan}** Standup [root:: bob] [type:: MEET] ^evt-running`,
@@ -134,7 +139,19 @@ function dailyNote(dates, clocks) {
     `- ~~**${c.dueHhmm}** [[job#^sz-woken]]~~ · woke ${fmtColonClock(c.freshWokeHhmm)}`,
     `- ~~**${c.dueHhmm}** [[job#^sz-woken2]]~~ · woke ${fmtColonClock(c.settledWokeHhmm)}`,
     "",
+    // Room to scroll, so a jump can bring the section to the top.
+    "## Notes",
+    "",
+    ...Array.from({ length: 30 }, (_, index) => `- note ${index + 1}`),
+    "",
   ].join("\n");
+}
+
+// The 1-based line of the only line that holds `text`.
+function lineOf(note, text) {
+  const found = String(note).split("\n").flatMap((line, index) => (line.includes(text) ? [index + 1] : []));
+  if (found.length !== 1) throw new Error(`${found.length} lines hold ${JSON.stringify(text)}`);
+  return found[0];
 }
 
 function yesterdayNote(dates, clocks) {
@@ -217,6 +234,7 @@ module.exports = {
   fixtureClocks,
   jobNote,
   dailyNote,
+  lineOf,
   yesterdayNote,
   planNote,
   normalizeTooltip,

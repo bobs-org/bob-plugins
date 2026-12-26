@@ -782,11 +782,16 @@ function laneValue(anchor) {
   return span ? span.text : null;
 }
 
+// The badges share the block's first line; types, roots, and lints follow it.
+function badgeRow(container) {
+  const row = container && container.children[0];
+  assert.equal(row && row.cls, "bob-plan-badges", "expected the badge row first in the bob-plan container");
+  return row;
+}
+
 function findLaneAnchor(el, lane) {
-  const container = el.children[0];
-  assert.ok(container, "expected the bob-plan container");
   const cls = lane === "next" ? "bob-plan-next" : "bob-plan-pending";
-  const anchor = container.children.find((child) =>
+  const anchor = badgeRow(el.children[0]).children.find((child) =>
     String(child.cls || "")
       .split(/\s+/)
       .includes(cls),
@@ -1189,7 +1194,7 @@ function crowdedSnapshot(crowded) {
 }
 
 function planChildIndex(container, cls) {
-  return container.children.findIndex((child) =>
+  return badgeRow(container).children.findIndex((child) =>
     String(child.cls || "")
       .split(/\s+/)
       .includes(cls),
@@ -1212,7 +1217,7 @@ test("daily paint shows CROWDED right after READY only while it is red", async (
     const crowdedAt = planChildIndex(container, "bob-plan-crowded");
     assert.ok(readyAt >= 0, "expected the READY anchor");
     assert.equal(crowdedAt, readyAt + 1, "CROWDED follows READY directly");
-    const chip = container.children[crowdedAt];
+    const chip = badgeRow(container).children[crowdedAt];
     assert.match(chip.cls, /\bbob-plan-over\b/);
     assert.equal(laneValue(chip), "2");
     assert.match(container.attrs["aria-label"], /, READY [^,]+, CROWDED 2$/);

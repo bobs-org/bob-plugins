@@ -44,7 +44,12 @@ node remains the slot anchor. Its title block holds:
   `Dec 29, 2025 – Jan 3, 2027 · 53 weeks`;
 - a state pill: `TODAY`, `YESTERDAY`, or `TOMORROW` on days, and
   `THIS WEEK`, `THIS QUARTER`, or `THIS YEAR` on the current period. The
-  midnight rollover repaints it.
+  midnight rollover repaints it;
+- while something is snoozed, the snooze pill (`⏰ 1 · 12:00`) right after
+  `TODAY`, on today's card only. It is violet, or amber once a row is due.
+  Click it, or press Enter or Space on it, to go to `## Snoozed`. The
+  `bob-plan` block in the same note hides its own copy meanwhile
+  ([Snooze marks](https://bobs-org.github.io/snooze-marks/#plan-chip)).
 
 Days and periods use the temporal cyan accent, never an area hue. The card's
 accessible name leads with the species word (`Day: Fri, Nov 20, 2026`), and

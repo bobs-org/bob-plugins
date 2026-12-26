@@ -70,8 +70,9 @@ the lane from the agent note and writes nothing: the task stays `[/]`, and a
 return, a redo, or an accept moves it by itself. Every `[/]` task a lane shows is
 in exactly one of the two.
 
-- The `REVIEW n/8` badge sits between TODAY and WIP, the PENDING lane's badge.
-  Its tooltip counts each kind: `39 waiting on you: 38 to review · 1 failed. 2 more in TODAY.`
+- The `REVIEW n/8` badge sits between TODAY and WIP, the PENDING lane's badge, on
+  the daily note and on the dash. It opens `REVIEW Tasks` in `dash.md`, or
+  `PENDING Tasks` when that section is missing. Its tooltip counts each kind: `39 waiting on you: 38 to review · 1 failed. 2 more in TODAY.`
 - It leaves out tasks in TODAY, snoozed tasks, and waiting tasks that are not
   `[/]`, so it can be lower than the count on `a`.
 - A waiting `[/]` row is blue with an eye in its checkbox, where other `[/]` rows

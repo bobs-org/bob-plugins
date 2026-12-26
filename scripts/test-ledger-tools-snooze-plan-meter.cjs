@@ -213,6 +213,34 @@ test("Snoozed section jump re-scans the real H2 and refuses duplicate headers", 
   assert.equal(await plugin.jumpToSnoozedSection(dailyPath), null);
 });
 
+test("the section jump scrolls the rendered note too, in Reading view only", async () => {
+  const plugin = Object.create(LedgerToolsPlugin.prototype);
+  const dailyPath = "2026/20261105.md";
+  for (const [mode, scrolled] of [["preview", [{ line: 2 }]], ["source", []]]) {
+    const cursors = [];
+    const states = [];
+    const view = {
+      editor: {
+        getValue: () => "# Day\n\n## Snoozed\n- **1530** [[job#^x]]\n",
+        setCursor: (cursor) => cursors.push(cursor),
+        focus() {},
+      },
+      getMode: () => mode,
+      setEphemeralState: (state) => states.push(state),
+    };
+    plugin.app = {
+      vault: { getAbstractFileByPath: (path) => ({ path }) },
+      workspace: { getLeavesOfType: () => [], getLeaf: () => ({ view, openFile: async () => {} }) },
+    };
+    plugin.currentTodayDailyPath = () => dailyPath;
+    plugin.isSnoozedCacheReady = () => true;
+    plugin.snoozedCache = { dailyPath };
+    assert.equal(await plugin.jumpToSnoozedSection(dailyPath), true, mode);
+    assert.deepEqual(cursors, [{ line: 2, ch: 0 }], mode);
+    assert.deepEqual(states, scrolled, mode);
+  }
+});
+
 test("render-time snoozed rows reuse the plan effective-clock predicate", () => {
   const plugin = Object.create(LedgerToolsPlugin.prototype);
   const dailyPath = "2026/20261105.md";

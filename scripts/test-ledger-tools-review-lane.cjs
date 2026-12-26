@@ -216,7 +216,10 @@ test("the daily block paints REVIEW between TODAY and WIP", async (t) => {
   plugin.paintPlanBlock(host, DAILY);
   await new Promise(setImmediate);
   const block = host.children[0];
-  const chips = block.children.filter((child) => child.classes.has("bob-plan-chip"));
+  const [row, ...rest] = block.children;
+  assert.equal(row.cls, "bob-plan-badges", "the badges come first, on a line of their own");
+  assert.ok(rest.every((child) => !child.classes.has("bob-plan-chip")), "types, roots, and lints sit below them");
+  const chips = row.children;
   assert.deepEqual(chips.map((chip) => [...chip.classes].find((name) => /^bob-plan-(?!chip|over)/.test(name))),
     ["bob-plan-plan", "bob-plan-in-review", "bob-plan-pending", "bob-plan-next", "bob-plan-ready"]);
   assert.match(block.attrs["aria-label"], /^TODAY 1\/10, REVIEW 2\/1, WIP 1\/10, NEXT 0\/15, READY 0\/100$/);

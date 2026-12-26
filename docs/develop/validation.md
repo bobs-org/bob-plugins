@@ -413,11 +413,17 @@ xvfb-run -a node --experimental-websocket scripts/obsidian-task-todos-e2e.cjs \
 [REVIEW row look](https://bobs-org.github.io/reference/plugins/agent-walk/#the-review-lane)
 in an isolated vault, in light and dark. It covers Live Preview, Reading view, and a
 Tasks list in each: nested rows, the caret's line, an unsaved edit, a return and a
-redo, agent chips off, and unload. It also checks that TODAY, REVIEW, WIP, NEXT,
-and READY share one line at the width of Bryan's Mac window.
+redo, agent chips off, and unload.
 
-It copies the Tasks plugin and `task-statuses.css` out of `--vault` (default `~/bob`)
-and only reads that vault. `--out` saves the screenshots.
+It also measures the badges at the width of Bryan's Mac window, with every count at two
+digits. TODAY, REVIEW, WIP, NEXT, and READY share one line in a daily note and in the Work
+row of the dash, and red CROWDED still fits after them in the daily note. Text is wider on
+macOS, so the script adds letter spacing and compares the result with badge widths taken
+from his screenshots. A narrow pane wraps the badges and clips none. The dash row comes
+from `dash.md`'s own script.
+
+It copies the Tasks and Dataview plugins, `task-statuses.css`, and the first Dataview block
+of `dash.md` out of `--vault` (default `~/bob`) and only reads that vault. `--out` saves the screenshots.
 
 ```bash
 npm run test:e2e:review-rows -- --out /tmp/review-rows-look

@@ -305,6 +305,7 @@ class BobLedgerToolsTodayLocationMixin {
 
   rerenderPlanBlocks() {
     this.refreshStaleTodayBudget();
+    this.refreshDayCardSnooze(new Date());
     if (!this.planBlockViews) {
       try {
         this.refreshReadyBadges(new Date());
@@ -555,17 +556,18 @@ class BobLedgerToolsTodayLocationMixin {
             model.budget.status === "over" ? ", over plan" : ""
           }`,
         );
+        const badges = container.createEl("div", { cls: "bob-plan-badges" });
         const todayToneCls = workToneClass(model.todayTone !== undefined ? model.todayTone : todayBadgeTone(model.budget));
         const planBaseCls = `bob-plan-chip bob-plan-plan${
           model.budget.status === "over" ? " bob-plan-over" : ""
         }${!model.budget.hasSection ? " bob-plan-unavailable" : ""}`;
-        const planChip = container.createEl("span", {
+        const planChip = badges.createEl("span", {
           cls: todayToneCls ? `${planBaseCls} ${todayToneCls}` : planBaseCls,
           text: model.planText,
           title: model.planTitle,
         });
         planChip.setAttribute("aria-label", `TODAY: ${model.planTitle}`);
-        this.paintSnoozedPlanChip(container, model.snoozedMeter, model.targetPath);
+        this.paintSnoozedPlanChip(badges, model.snoozedMeter, model.targetPath);
         const paintSource =
           typeof sourcePath === "string" ? sourcePath : "";
         for (const [lane, budget] of [
@@ -574,7 +576,7 @@ class BobLedgerToolsTodayLocationMixin {
           ["next", nextDashboard],
         ]) {
           try {
-            this.paintDashboardLaneElement(container, lane, budget, {
+            this.paintDashboardLaneElement(badges, lane, budget, {
               sourcePath: paintSource,
               invalid,
             });
@@ -583,14 +585,14 @@ class BobLedgerToolsTodayLocationMixin {
           }
         }
         try {
-          this.paintReadyElement(container, model.ready ? { count: model.ready.count, cap: model.ready.cap, over: model.ready.over, lane: model.lane || null } : { count: null, cap: effectivePlanCaps(caps).maxReady }, {
+          this.paintReadyElement(badges, model.ready ? { count: model.ready.count, cap: model.ready.cap, over: model.ready.over, lane: model.lane || null } : { count: null, cap: effectivePlanCaps(caps).maxReady }, {
             sourcePath: paintSource,
             invalid,
           });
         } catch (error) {
           // The READY badge degrades to a placeholder; other chips stay.
         }
-        this.paintCrowdedPlanChip(container, paintSource, paintDay);
+        this.paintCrowdedPlanChip(badges, paintSource, paintDay, container);
         if (Array.isArray(model.themePills) && model.themePills.length > 0) {
           try {
             this.paintPlanThemePills(container, model.themePills);

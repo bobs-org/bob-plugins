@@ -428,9 +428,9 @@ test("daily TODAY chip follows links when type count is high", async () => {
     plugin.paintPlanBlock(el, "2026/20261010.md");
     await new Promise((resolve) => setImmediate(resolve));
     await new Promise((resolve) => setImmediate(resolve));
-    const container = el.children[0];
-    assert.ok(container, "expected the bob-plan container");
-    const todayChip = container.children.find((child) =>
+    const row = el.children[0] && el.children[0].children[0];
+    assert.equal(row && row.cls, "bob-plan-badges", "expected the badge row");
+    const todayChip = row.children.find((child) =>
       String(child.cls || "").split(/\s+/).includes("bob-plan-plan"),
     );
     assert.ok(todayChip, "expected the TODAY chip");
@@ -477,6 +477,10 @@ function dashStubHarness({ ledgerApi, tasks }) {
         el.children.push(child);
         created.push(child);
         return child;
+      },
+      insertBefore: (child, anchor) => {
+        el.children.splice(el.children.indexOf(child), 1);
+        el.children.splice(el.children.indexOf(anchor), 0, child);
       },
     };
     if (opts.cls) el.attrs.class = opts.cls;
@@ -528,7 +532,7 @@ test("dashboard integration uses Work tones, the TODAY link meter, and keeps Wor
   try {
     plugin.onload();
     plugin.planBudgetForCallers = () => Promise.resolve({ hasSection: true, links: { count: 11, cap: 10, over: true }, status: "over", themeNames: [], entries: [], warnings: [] });
-    plugin.dashboardLaneBudget = (lane) => (lane === "next" ? { section: 10, lane: 17, count: 10, laneCount: 17, today: 7, cap: 15, over: false } : { section: 4, lane: 4, count: 4, laneCount: 4, today: 0, cap: 10, over: false });
+    plugin.dashboardLaneBudget = (lane) => (lane === "review" ? { section: 9, lane: 9, today: 0, snoozed: 0, cap: 8, over: true, groups: { review: 9, failed: 0, needs_you: 0 } } : lane === "next" ? { section: 10, lane: 17, count: 10, laneCount: 17, today: 7, cap: 15, over: false } : { section: 4, lane: 4, count: 4, laneCount: 4, today: 0, cap: 10, over: false });
     plugin.readyBudget = () => ({ count: 15, cap: 100, over: false });
     const ledgerApi = plugin.api;
     assert.equal(ledgerApi.version, 3);
@@ -536,13 +540,13 @@ test("dashboard integration uses Work tones, the TODAY link meter, and keeps Wor
     const container = await runDashBlock({ ledgerApi, tasks: [] });
     const chips = workChips(container);
     const labels = chips.map((chip) => { const labelChild = (chip.children || []).find((child) => String(child.cls || "").includes("-label")); return labelChild ? labelChild.text : String(chip.cls || ""); });
-    const workLabels = labels.filter((label) => ["TODAY", "WIP", "NEXT", "READY"].includes(label));
-    assert.deepEqual(workLabels, ["TODAY", "WIP", "NEXT", "READY"]);
-    assert.equal(new Set(workLabels).size, 4, "exactly one badge per Work item");
+    const workLabels = labels.filter((label) => ["TODAY", "REVIEW", "WIP", "NEXT", "READY"].includes(label));
+    assert.deepEqual(workLabels, ["TODAY", "REVIEW", "WIP", "NEXT", "READY"], "one badge per Work item, REVIEW without the note's help");
     const byLabel = {};
     for (const chip of chips) { const labelChild = (chip.children || []).find((child) => String(child.cls || "").includes("-label")); if (labelChild) byLabel[labelChild.text] = chip; }
     const clsOf = (label) => String(byLabel[label]?.cls || byLabel[label]?.attrs?.class || "");
     assert.match(clsOf("TODAY"), /bob-work-tone-red/);
+    assert.match(clsOf("REVIEW"), /bob-work-tone-red/);
     assert.match(clsOf("NEXT"), /bob-work-tone-yellow/);
     assert.match(clsOf("WIP"), /bob-work-tone-green/);
     assert.match(clsOf("READY"), /bob-work-tone-blue/);

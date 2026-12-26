@@ -533,9 +533,16 @@ for color and turn over only when `section > cap`. Whole-lane pressure remains
 in the tooltip. The no-argument `pendingBudget()` and `nextBudget()` keep
 whole-lane counts for existing callers, and `pendingBudget()` leaves out REVIEW.
 `reviewBudget()` is REVIEW's whole lane, with a null count while it is
-unavailable. `renderDashboardLaneBadge` takes the same three lanes. Render helpers accept a host and
+unavailable. `renderDashboardLaneBadge` takes the same three lanes and returns that
+lane's badge. Render helpers accept a host and
 optional source-path/component context so mounted views can refresh with their
 lifecycle.
+
+On one host `renderDashboardLaneBadge` draws two badges: the Work row of `dash.md`, an
+element with the class `dashboard-badges` and the label `Work badges`, with `dash.md` as
+the source path. There, asking for `pending` also draws REVIEW right before it unless the
+row already has one, and asking for `review` as well never adds a second. The call still
+returns the badge it was asked for. Any other host gets one badge per call.
 
 `laneWalk.queue()` returns `{ available, reason?, date?, entries, counts? }`
 with `entries` in walk order and `counts` per lane. Each entry carries its

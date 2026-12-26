@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.221.0 |
+| Version | 1.222.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -281,26 +281,28 @@ start. Starting mid-meeting stays quiet. Warnings cover `se<X>` + Tab,
 Timed close classifies Event Task links by meeting span, so lunch closes with
 its MEET session even if the `+15` buffer continues.
 
-The live `bob-plan` block shows on-clock `TODAY 7/10` links (off-clock links
-uncapped; tooltip lists per-type counts and omitted off-clock count),
+The live `bob-plan` block shows on-clock `TODAY 7/10` links (off-clock
+uncapped; tooltip lists per-type and off-clock counts),
 [`REVIEW n/8`](agent-walk.md#the-review-lane), `WIP n/10` (PENDING), `NEXT n/15`, and
 `READY n/100` badges opening their sections, the dash's `CROWDED n` chip only
-while red, a `★ GOALS · DECKS · BOB` type line, a hue-ringed root-parent
-line, and muted lint lines. Root links open their notes; faint counts are open Today tasks per root; `unfiled` is dashed
-and inert. The root line, never a budget, is omitted without Tasks or Today.
+while red, a `★ GOALS · DECKS · BOB` type line, a hue-ringed root-parent line,
+and muted lint lines. The snoozed meter is on the
+[day card](intention-card.md#title-block), else here. Roots open their notes;
+faint counts are their open Today tasks; `unfiled` is dashed and inert. The root
+line, never a budget, needs Tasks and Today.
 READY is the live backlog excluding Today, never changes PLAN status, and adds
-`ready_cap_exceeded` over cap. REVIEW/PENDING/NEXT show live dashboard section
-counts excluding Today; only strict section excess turns them red and reports `next_cap_exceeded`,
-`pending_cap_exceeded`, or `review_cap_exceeded`; whole-lane pressure stays in
-the tooltip. Older daily notes follow today's lanes but keep their own
-TODAY-link budget.
+`ready_cap_exceeded` over cap. REVIEW/PENDING/NEXT count live dashboard sections
+excluding Today; only strict excess turns them red and reports
+`next_cap_exceeded`, `pending_cap_exceeded`, or `review_cap_exceeded`; tooltips
+show whole-lane pressure. Older daily notes follow today's lanes but keep their
+own TODAY-link budget.
 
 Today means open tasks with a dedicated Task Link under today's open Pomodoros.
 A synchronous cache rebuilds on layout ready, daily-note change, create,
 delete, rename, and local midnight; changed Today keys reload open Tasks queries
 through `reload-open-search-results`. Caps come from shared `plan:` settings
 (`max_next`, `max_pending`, `max_review`, `max_ready`, `max_ready_per_note`; legacy
-`max_now` remains accepted), with built-in defaults.
+`max_now` still works), with built-in defaults.
 The block rerenders on daily-note/Tasks-cache changes; missing or unready data shows `–`.
 
 The walker footer follows `s/t/w/a/n/b` (`a`: [agent walk](agent-walk.md)). Review `s`

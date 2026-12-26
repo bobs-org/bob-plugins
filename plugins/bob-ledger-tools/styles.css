@@ -11009,10 +11009,15 @@ body:not(.bob-mail-link-marks) .bob-gmail-open-hint {
 /* Task-link agent marks (docs/agent-chips.md#task-link-agent-marks): a
    position-free robot plus state pip after active-agent task links, then the
    machine tag. Every pip keeps the same box; tone hooks tint the mask without
-   carrying its meaning. `contain` keeps the tag's text from becoming the
-   host's baseline, so the robot sits in one place with or without a tag. */
+   carrying its meaning. The robot's color says the run is over: green when the
+   agent finished, red when it failed. The badge's color says how it went, so a
+   finish with a warning is an amber check on a green robot. `contain` keeps the
+   tag's text from becoming the host's baseline, so the robot sits in one place
+   with or without a tag. */
 body {
   --bob-task-link-agent-ink: color-mix(in srgb, var(--text-muted) 70%, var(--text-normal));
+  --bob-task-link-agent-review-l: 0.58;
+  --bob-task-link-agent-review-ink: color-mix(in srgb, var(--color-green) 60%, var(--text-normal));
   --bob-task-link-agent-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16' fill='none'%3E%3Cdefs%3E%3Cmask id='n'%3E%3Crect width='20' height='16' fill='white'/%3E%3Ccircle cx='16' cy='12' r='5.2' fill='black'/%3E%3C/mask%3E%3C/defs%3E%3Cpath d='M4.8 5.4h6.4a2.2 2.2 0 0 1 2.2 2.2v3.6a2.2 2.2 0 0 1-2.2 2.2H4.8a2.2 2.2 0 0 1-2.2-2.2V7.6a2.2 2.2 0 0 1 2.2-2.2z M8 5.4V2.6 M6 8.6v1.4 M10 8.6v1.4' stroke='white' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round' mask='url(%23n)'/%3E%3C/svg%3E");
   --bob-task-link-agent-pip-dot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16'%3E%3Ccircle cx='16' cy='12' r='3.2' fill='black'/%3E%3C/svg%3E");
   --bob-task-link-agent-pip-ring: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16' fill='none'%3E%3Ccircle cx='16' cy='12' r='3.3' stroke='black' stroke-width='1.5'/%3E%3C/svg%3E");
@@ -11020,6 +11025,16 @@ body {
   --bob-task-link-agent-pip-ask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16'%3E%3Cdefs%3E%3Cmask id='q'%3E%3Ccircle cx='16' cy='12' r='4' fill='white'/%3E%3Cpath d='M14.8 10.8c.1-1 2.3-1 2.3 0 0 .7-.8.9-1.2 1.2-.3.2-.4.5-.4.9m.1 1.2v.1' fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round'/%3E%3C/mask%3E%3C/defs%3E%3Ccircle cx='16' cy='12' r='4' fill='white' mask='url(%23q)'/%3E%3C/svg%3E");
   --bob-task-link-agent-pip-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16'%3E%3Cdefs%3E%3Cmask id='c'%3E%3Ccircle cx='16' cy='12' r='4' fill='white'/%3E%3Cpath d='m14.2 12 1.2 1.2 2.5-2.8' fill='none' stroke='black' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3C/defs%3E%3Ccircle cx='16' cy='12' r='4' fill='white' mask='url(%23c)'/%3E%3C/svg%3E");
   --bob-task-link-agent-pip-cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 16'%3E%3Cdefs%3E%3Cmask id='x'%3E%3Ccircle cx='16' cy='12' r='4' fill='white'/%3E%3Cpath d='m14.7 10.7 2.6 2.6m0-2.6-2.6 2.6' fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round'/%3E%3C/mask%3E%3C/defs%3E%3Ccircle cx='16' cy='12' r='4' fill='white' mask='url(%23x)'/%3E%3C/svg%3E");
+}
+
+body.theme-dark {
+  --bob-task-link-agent-review-l: 0.8;
+}
+
+@supports (color: oklch(from red l c h)) {
+  body {
+    --bob-task-link-agent-review-ink: oklch(from var(--color-green) var(--bob-task-link-agent-review-l) min(c, 0.18) h);
+  }
 }
 
 .bob-task-link-agent {
@@ -11104,6 +11119,11 @@ body {
   background-color: var(--bob-task-link-agent-asks-color, var(--text-accent));
 }
 
+/* Finished: the robot, its check, and the hover halo all read this ink. */
+.bob-task-link-agent[data-bob-agent-pip="check"] {
+  --bob-task-link-agent-ink: var(--bob-task-link-agent-review-color, var(--bob-task-link-agent-review-ink));
+}
+
 .bob-task-link-agent[data-bob-agent-pip="check"]::after {
   background-color: var(--bob-task-link-agent-review-color, var(--bob-task-link-agent-ink));
   -webkit-mask-image: var(--bob-task-link-agent-pip-check);
@@ -11112,6 +11132,10 @@ body {
 
 .bob-task-link-agent[data-bob-agent-tone="thin"]::after {
   background-color: var(--bob-task-link-agent-thin-color, var(--text-warning));
+}
+
+.bob-task-link-agent[data-bob-agent-pip="cross"] {
+  --bob-task-link-agent-ink: var(--bob-task-link-agent-failed-color, var(--text-error));
 }
 
 .bob-task-link-agent[data-bob-agent-pip="cross"]::after {

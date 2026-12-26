@@ -125,12 +125,12 @@
       if (machine) span.append(machineTag(machine));
       return span;
     }
-    function taskLink(state, machine) {
+    function taskLink(state, machine, text = "bob > ^task-link-agent-marks") {
       const wrap = document.createElement("span");
       const link = document.createElement("a");
       link.className = "internal-link";
       link.href = "#";
-      link.textContent = "bob > ^task-link-agent-marks";
+      link.textContent = text;
       wrap.append(link, typeof state === "string" ? requested(machine) : mark(state, machine));
       return wrap;
     }
@@ -168,7 +168,29 @@
         return [box.left - line.left, box.top - line.top, box.height, line.height, parseFloat(robot.width), parseFloat(robot.left)]
           .map((value) => Math.round(value * 100) / 100);
       });
-      return { lowest: contrast[0], tags: contrast.length, bare, tagged };
+      return { lowest: contrast[0], tags: contrast.length, bare, tagged, ...measureRobots() };
+    }
+    // The painted robot and badge of every mark in the "run is over" rows, and
+    // how far each robot stands out from what is really behind it.
+    function measureRobots() {
+      const robots = [...document.querySelectorAll("[data-robots] .bob-task-link-agent")].map((host) => {
+        const behind = [];
+        for (let node = host; node; node = node.parentElement) behind.unshift(getComputedStyle(node).backgroundColor);
+        const [robot, badge] = ["::before", "::after"].map((layer) => getComputedStyle(host, layer).backgroundColor);
+        const [back, ink] = [luminance(behind), luminance([...behind, robot])];
+        return {
+          ratio: (Math.max(back, ink) + 0.05) / (Math.min(back, ink) + 0.05),
+          tone: host.dataset.bobAgentTone, robot, badge, on: `[${host.closest("li").dataset.task}]`,
+        };
+      });
+      const over = robots.filter(({ tone }) => ["review", "thin", "failed"].includes(tone));
+      const inks = {};
+      for (const { tone, robot, badge } of robots) {
+        inks[tone] ||= { robots: [], badges: [] };
+        if (!inks[tone].robots.includes(robot)) inks[tone].robots.push(robot);
+        if (!inks[tone].badges.includes(badge)) inks[tone].badges.push(badge);
+      }
+      return { inks, over: over.length, faintest: over.sort((a, b) => a.ratio - b.ratio)[0] };
     }
     function makeCase(label, className, text) {
       const section = document.createElement("section");
@@ -214,6 +236,13 @@
       root.appendChild(ledger);
       root.appendChild(list("Task capsule · no machine, named, default, unknown, on every open lane",
         ...LANES.map((lane) => row(lane, "Critique the recipe card ", capsule(null), " ", capsule(APOLLO), " ", capsule(ATHENA, "span"), " ", capsule(ZEUS)))));
+      const byTone = (tone) => states.find(([name]) => name === tone);
+      root.appendChild(list("The run is over · finished, finished with a warning, working, failed, on every open lane",
+        ...LANES.map((lane) => {
+          const item = row(lane, ...["review", "thin", "live", "failed"].flatMap((tone) => [taskLink(byTone(tone), null, "bob > ^fix"), " "]));
+          item.dataset.robots = "";
+          return item;
+        })));
       const position = [null, APOLLO].map((machine) => {
         const item = row(" ", taskLink(states[0], machine), " next");
         item.dataset.position = "";

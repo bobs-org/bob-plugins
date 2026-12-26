@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.219.0 |
+| Version | 1.220.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -394,7 +394,7 @@ Marks are display-only; session toggles restore source rendering:
   today (`16:39`) or its day (`Dec 8`), with the datetime on
   hover ([contract](https://bobs-org.github.io/date-marks/#stamps)).
 - On task lines, exact `#task` shows a teal hash. Adjacent `#task #ref`
-  and `#task #prj` show a single teal book or target respectively. Exact
+  and `#task #prj` show a single teal book or target. Exact
   `#hide` shows a grey eye-off. Tasks query results hide `#task`.
 - An exact `#agent` on a `#task` row shows a violet robot capsule labeled
   **agent** for [SASE dispatch](https://bobs-org.github.io/task-tag-marks/#agent-dispatch).
@@ -440,7 +440,7 @@ Marks are display-only; session toggles restore source rendering:
   to its dot; child notes that roll up show a dotted label, and invalid,
   missing, or duplicate fields keep a hollow repair mark. Clicking reveals
   the source field, Mod-click opens the named note, and **Toggle root marks**
-  (default on) restores the raw field without writing it.
+  (default on) restores the raw field.
 - [Task link marks](https://bobs-org.github.io/task-link-marks/) add a
   status ring to links targeting `#task` lines in Live Preview and rendered
   views (Ready, Next, In Progress, Blocked, Done, Cancelled). Code, `%%`
@@ -449,9 +449,10 @@ Marks are display-only; session toggles restore source rendering:
   restores plain links.
 - [Task TODO marks](task-todo-marks.md) count unfinished TODOs;
   [answered questions](question-tasks.md) wear a pill.
-- [Task link agent marks](agent-chips.md#task-link-agent-marks) add a quiet
-  robot with a state pip after links to tasks with an active agent. Click opens
-  the Agent Card; **Toggle agent chips** hides the marks.
+- [Task link agent marks](agent-chips.md#task-link-agent-marks) add a
+  robot with a state pip after links to tasks with an active agent: green
+  when finished, red when failed. Click opens the Agent Card; **Toggle agent
+  chips** hides them.
 - The ledger echoes the In Progress half-ring and unblocked `🔓` glyphs with
   a compact `🔑 N` after today's eligible Task Links when closing the linked
   task would free N open tasks; its tooltip lists them and their waiting

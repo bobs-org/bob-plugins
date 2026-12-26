@@ -9,8 +9,11 @@ const { pathToFileURL } = require("node:url");
 
 const repoRoot = path.resolve(__dirname, "..");
 const pluginRoot = path.join(repoRoot, "plugins/bob-ledger-tools");
-const MARKS = 65;
+const MARKS = 81;
 const MIN_CONTRAST = 4.5;
+// Finished and failed robots are icons, not text, on each of the four open lanes.
+const MIN_ROBOT_CONTRAST = 3;
+const OVER_ROBOTS = 12;
 
 function parseArgs(argv) {
   const args = { out: path.join("/tmp", "bob-task-link-agent-marks-preview") };
@@ -195,6 +198,32 @@ async function openPreviewPage(htmlFile, extraArgs = []) {
   }
 }
 
+// What the robot colors must say: finished is one ink, failed is another, and
+// neither is the working grey. Only a finish with a warning splits its badge
+// from its robot.
+function robotProblems({ over, faintest, inks }) {
+  const problems = [];
+  if (over !== OVER_ROBOTS) problems.push(`measured ${over} finished and failed robots, expected ${OVER_ROBOTS}`);
+  if (!faintest || faintest.ratio < MIN_ROBOT_CONTRAST) {
+    problems.push(faintest
+      ? `the ${faintest.tone} robot on ${faintest.on} is ${faintest.ratio.toFixed(2)}:1`
+      : "no finished or failed robot was measured");
+  }
+  const one = (tone, layer) => {
+    const colors = inks[tone] ? inks[tone][layer] : [];
+    if (colors.length !== 1) problems.push(`${tone} ${layer} paint ${colors.length} colors, expected one`);
+    return colors[0];
+  };
+  const [review, thin, live, failed] = ["review", "thin", "live", "failed"].map((tone) => one(tone, "robots"));
+  if (review !== thin) problems.push(`finished robots differ: ${review} and ${thin}`);
+  if (review === live) problems.push(`a finished robot looks like a working one: ${review}`);
+  if (failed === live || failed === review) problems.push(`a failed robot has another state's ink: ${failed}`);
+  if (one("review", "badges") !== review) problems.push("the review badge does not match its robot");
+  if (one("failed", "badges") !== failed) problems.push("the failed badge does not match its robot");
+  if (one("thin", "badges") === thin) problems.push("the warning badge matches its robot");
+  return problems;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   fs.mkdirSync(args.out, { recursive: true });
@@ -228,6 +257,7 @@ async function main() {
         if (JSON.stringify(entry.bare) !== JSON.stringify(entry.tagged)) {
           problems.push(`${theme} ${zoom}%: a machine moves the robot from ${entry.bare} to ${entry.tagged}`);
         }
+        problems.push(...robotProblems(entry).map((problem) => `${theme} ${zoom}%: ${problem}`));
       }
     }
     await client.call("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
@@ -250,14 +280,17 @@ async function main() {
     `- Browser: ${summary.browser}.`,
     `- Renderer checkout revision: ${summary.rendererRevision}.`,
     "- Fixtures: plain prose, In Progress lane wash, callout, a Pomodoro ledger row next to an off-clock chip,",
-    "  task capsules on every open lane, and every machine color.",
+    "  task capsules on every open lane, finished, working, and failed robots on every open lane,",
+    "  and every machine color.",
     "- Matrix: every pip in light and dark at 100% and 200% zoom, plus forced colors.",
     `- Checked: machine names have at least ${MIN_CONTRAST}:1 contrast and never move their robot.`,
+    `- Checked: finished robots share one ink, failed robots have another, neither is the working ink, and all have at least ${MIN_ROBOT_CONTRAST}:1 contrast.`,
     "",
-    "| Theme | Zoom | Marks | Lowest contrast | Screenshot |",
-    "| --- | ---: | ---: | --- | --- |",
-    ...matrix.map(({ theme, zoom, marks, lowest, screenshot }) => `| ${theme} | ${zoom}% | ${marks} | ${
-      lowest ? `${lowest.ratio.toFixed(2)}:1, ${lowest.hue} on ${lowest.on}` : ""} | ${screenshot} |`),
+    "| Theme | Zoom | Marks | Lowest name contrast | Lowest robot contrast | Screenshot |",
+    "| --- | ---: | ---: | --- | --- | --- |",
+    ...matrix.map(({ theme, zoom, marks, lowest, faintest, screenshot }) => `| ${theme} | ${zoom}% | ${marks} | ${
+      lowest ? `${lowest.ratio.toFixed(2)}:1, ${lowest.hue} on ${lowest.on}` : ""} | ${
+      faintest ? `${faintest.ratio.toFixed(2)}:1, ${faintest.tone} on ${faintest.on}` : ""} | ${screenshot} |`),
     "",
   ];
   fs.writeFileSync(path.join(args.out, "summary.md"), `${lines.join("\n")}\n`);

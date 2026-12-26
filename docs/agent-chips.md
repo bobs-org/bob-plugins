@@ -116,7 +116,7 @@ Two things can follow a link to a task:
 
 The task link's status ring remains before the link. In a daily note's dedicated
 Pomodoro Task Link row, the same mark appears before the trailing ` #` move-only
-marker. Nothing is written to the vault.
+marker.
 
 ```text
 stored:   Waiting on [[dev#^fix]] before the release.
@@ -128,16 +128,18 @@ running:  Waiting on ◐ dev > ^fix [robot•] @apollo before the release.
 
 - **Shared state meanings.** Marks use the Agents Dash's state buckets and attention
   order. They follow agent links on the task, including manual binds. Dash membership,
-  counts, and its enable switch do not gate marks. A check means ready for review. The
-  mark disappears after acceptance or task closure.
+  counts, and its enable switch do not gate marks. The mark disappears after acceptance
+  or task closure.
 - **Truthful or neutral.** An unresolved target, closed task, missing or unindexed note,
-  damaged note, or unknown state shows no robot and no warning glyph. An invalid `sase`
-  block names no machine.
+  damaged note, or unknown state shows no robot and no warning glyph.
 - **A fact beats a plan.** While an agent is active, the tag is that agent's machine,
   even if the task is armed again for another.
+- **The robot says whether the run is over; the pip says how it went.** A green robot
+  means the agent has finished, even with an amber check; a red one means it failed.
+  The green is the [agent walk](agent-walk.md) footer's, one step brighter for thin
+  lines.
 - **Shape carries state.** Pip families read in grayscale and forced colors. The tooltip
-  and accessible label distinguish states that share a shape, including review with and
-  without evidence.
+  and accessible label distinguish states that share a shape.
 - **Quiet, stable, display-only.** The robot and pip use the same box in every state, so
   state changes do not reflow the line. Only the tag adds width. Marks never animate,
   write, navigate the task link, or take document positions.
@@ -159,15 +161,14 @@ A link gets a mark only when all of these hold:
    outside inline code. Each link resolves relative to the target note. The resolver
    checks the live line first, then the Tasks memo's raw `originalMarkdown`. When
    raw text is unavailable, only a complete wikilink in `cache.links[].original`
-   on the block's first line counts. A task description or a bare link destination
-   cannot prove a binding. The card receives an empty `lineText` in this case.
+   on the block's first line counts. The card receives an empty `lineText` in this case.
 5. An agent is active when its note resolves and is indexed, is not damaged, has an
    empty `next`, and has an `agentChipModel` tone of `live`, `checking`, `pending`,
    `asks`, `review`, `thin`, or `failed`. A link with a successor in `next` is skipped
    even if the successor is missing; marks never follow a run that is absent from the
    task line.
 6. **Toggle agent chips** is on (`body.bob-agent-chips` and the JavaScript enabled
-   check). This one toggle gates the task-line chips and every task-link agent mark.
+   check).
 
 ### Which machine a request names {#task-link-agent-requests}
 
@@ -195,14 +196,13 @@ state model.
 | `running` sighted over 25 minutes ago, unreadable, or far in the future | `checking` | `dashed` | Checking | robot ink |
 | `claimed`, `queued`, `held` | `pending` | `ring` | Queued or held | robot ink |
 | `needs_you` | `asks` | `ask` | Needs you | accent robot, pip, and capsule |
-| `review` | `review` | `check` | Ready to review | robot ink |
-| `review_thin`, or a review that missed a change | `thin` | `check` | Review · no evidence | warning pip |
-| `failed` | `failed` | `cross` | Failed | error pip |
+| `review` | `review` | `check` | Ready to review | green robot and pip |
+| `review_thin`, or a review that missed a change | `thin` | `check` | Review · no evidence | green robot, warning pip |
+| `failed` | `failed` | `cross` | Failed | error robot and pip |
 | `accepted`, `dropped`, `declined`, `unknown`, neutral | `settled` or neutral | none | no robot | — |
 | `requested`: no active agent | `requested` | none | Armed for dispatch | only the machine tag |
 
-Only Needs you gets a capsule, with a 14% accent fill. Theme hooks set every tint;
-palette hex values never appear in this contract.
+Only Needs you gets a capsule, with a 14% accent fill. Theme hooks set every tint.
 
 ### Glyph and host
 
@@ -229,16 +229,19 @@ defined once on `body` as `--bob-task-link-agent-glyph` or
 
 Robot ink starts with
 `var(--bob-task-link-agent-ink, color-mix(in srgb, var(--text-muted) 70%, var(--text-normal)))`.
-Pip tints start with `--bob-task-link-agent-<tone>-color`. Hover uses full opacity and
-a 12% robot-ink capsule with a 120ms transition and no layout change. Armed marks use a
-visible focus outline. In forced colors, robot and pip use `CanvasText`; Needs you uses
-a 1px `CanvasText` outline; dashed remains dashed. Reduced motion turns transitions
-off. The gate is `body:not(.bob-agent-chips) .bob-task-link-agent { display: none; }`;
-the JavaScript enabled check remains the source of truth.
+A `check` pip re-inks the whole mark with `--bob-task-link-agent-review-ink`, made from
+the theme's `--color-green`; a `cross` pip uses `--text-error`. Pip tints start with
+`--bob-task-link-agent-<tone>-color`; the `review` and `failed` hooks also tint the
+robot. Hover uses full opacity and a 12% robot-ink capsule with a 120ms transition and
+no layout change. Armed marks use a visible focus outline. In forced colors, robot and
+pip use `CanvasText`; Needs you uses a 1px `CanvasText` outline; dashed remains dashed.
+Reduced motion turns transitions off. The gate is
+`body:not(.bob-agent-chips) .bob-task-link-agent { display: none; }`.
 
 Tag ink mixes the machine's hue into `--text-normal` until it reaches 4.5:1 on plain and
-lane-tinted rows; `scripts/preview-task-link-agent-marks.cjs` measures it. Forced colors
-use `CanvasText`, and an unknown name keeps its underline.
+lane-tinted rows. Green and red robots reach 3:1 there;
+`scripts/preview-task-link-agent-marks.cjs` measures both. Forced colors use
+`CanvasText`, and an unknown name keeps its underline.
 
 ### Placement
 
@@ -266,8 +269,7 @@ A `requested` mark has one line, such as `Armed for SASE dispatch · will run on
 
 ### Interaction
 
-A `requested` mark opens nothing, because no agent exists yet: `role="img"`, no
-`tabindex`.
+A `requested` mark opens nothing: `role="img"`, no `tabindex`.
 
 On a robot, plain primary click opens the Agent Card for the shown agent with
 `openAgentCard({pathPart, stem, sourcePath: targetPath, lineText})`. The mark is armed
@@ -275,7 +277,7 @@ with `armAgentChipCard`, so it has `role="button"`, `tabindex="0"`, and opens on
 or Space. Its mousedown does not move the caret. Mod+click (Cmd on macOS, Ctrl
 elsewhere) opens only the agent note with
 `workspace.openLinkText(pathPart, targetPath, "tab")`. Other modifiers and non-primary
-buttons do nothing. Clicking never navigates the task link or writes.
+buttons do nothing.
 
 When the caret line has no agent link of its own, **Open agent card** falls back to an
 armed mark under the caret or the first armed mark on that line. The command's
@@ -301,7 +303,7 @@ frame through the live-document source. While a live or checking mark was painte
 the last two minutes, the shared minute tick refreshes it so Running becomes Checking
 on time and tooltip ages advance. Quiet detached sweeps do not renew this eligibility.
 Visibility restoration and returning detached sections refresh immediately. Detached
-Reading sections reconcile quietly, so they cannot reappear stale.
+Reading sections reconcile quietly.
 
 ### Surfaces
 

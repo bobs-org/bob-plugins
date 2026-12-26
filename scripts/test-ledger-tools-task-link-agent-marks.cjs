@@ -327,6 +327,36 @@ test("CSS declares quiet masks, agent-chip gate, forced colors, and reduced moti
   assert.ok(section.includes('.bob-task-link-agent[data-bob-agent-tone="asks"]'), "asks host has a quiet capsule");
 });
 
+test("CSS re-inks the robot only when its run is over: green finished, red failed", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8");
+  const section = css.slice(css.indexOf("/* Task-link agent marks"), css.indexOf("/* Agent chips"))
+    .replace(/\/\*[\s\S]*?\*\//gu, "");
+  // Every innermost rule in source order, so an `@supports` upgrade follows its fallback.
+  const values = (property) => [...section.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].flatMap(([, selector, body]) =>
+    [...body.matchAll(/([\w-]+):\s*([^;]+);/gu)].filter(([, name]) => name === property)
+      .map(([, , value]) => [selector.trim(), value.trim()]));
+
+  assert.deepEqual(values("--bob-task-link-agent-review-ink"), [
+    ["body", "color-mix(in srgb, var(--color-green) 60%, var(--text-normal))"],
+    ["body", "oklch(from var(--color-green) var(--bob-task-link-agent-review-l) min(c, 0.18) h)"],
+  ]);
+  assert.match(section, /@supports \(color: oklch\(from red l c h\)\) \{\s*body \{\s*--bob-task-link-agent-review-ink: oklch\(/u);
+  assert.deepEqual(values("--bob-task-link-agent-review-l"), [["body", "0.58"], ["body.theme-dark", "0.8"]]);
+
+  assert.deepEqual(values("--bob-task-link-agent-ink"), [
+    ["body", "color-mix(in srgb, var(--text-muted) 70%, var(--text-normal))"],
+    ['.bob-task-link-agent[data-bob-agent-pip="check"]',
+      "var(--bob-task-link-agent-review-color, var(--bob-task-link-agent-review-ink))"],
+    ['.bob-task-link-agent[data-bob-agent-pip="cross"]',
+      "var(--bob-task-link-agent-failed-color, var(--text-error))"],
+  ], "working, checking, and queued robots keep the grey ink");
+
+  const fills = new Map(values("background-color"));
+  assert.equal(fills.get(".bob-task-link-agent::before"), "var(--bob-task-link-agent-ink)");
+  assert.equal(fills.get('.bob-task-link-agent[data-bob-agent-tone="thin"]::after'),
+    "var(--bob-task-link-agent-thin-color, var(--text-warning))", "a finish with a warning keeps its amber check");
+});
+
 test("TI activation: plain click and Enter/Space open a card; extra modifiers do nothing", () => {
   const act = h.taskLinkAgentMarkActivation;
   assert.equal(act({}, false), "card");

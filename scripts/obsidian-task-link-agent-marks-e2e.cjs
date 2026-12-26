@@ -436,6 +436,7 @@ const MARKS_PROBE = `(() => {
     tone: el.getAttribute("data-bob-agent-tone") || "",
     role: el.getAttribute("role") || "",
     machine: (el.querySelector(".bob-agent-machine-tag") || el).getAttribute("data-bob-agent-machine") || "",
+    ink: getComputedStyle(el, "::before").backgroundColor,
     // The robot's own box: a machine name after it makes the host wider.
     width: Math.round(parseFloat(getComputedStyle(el, "::before").width) * 10) / 10,
     height: el.getBoundingClientRect ? Math.round(el.getBoundingClientRect().height * 10) / 10 : -1,
@@ -716,6 +717,12 @@ async function runE2e(parsed) {
     const pipHeights = new Set(lpPips.map((m) => m.height));
     record("lp-pip-box", pipWidths.size === 1 && pipHeights.size === 1 && [...pipWidths][0] > 0, `w=${[...pipWidths].join(",")} h=${[...pipHeights].join(",")}`);
     record("lp-embed-excluded", lpPips.length === 7, `${lpPips.length} marks on seven pip links`);
+
+    // Green says finished, with or without a warning; working stays grey.
+    const inkOf = (tone) => (lpPips.find((m) => m.tone === tone) || {}).ink || "";
+    const inks = { review: inkOf("review"), thin: inkOf("thin"), live: inkOf("live") };
+    record("lp-finished-robot-ink", Boolean(inks.review && inks.live) && inks.review === inks.thin && inks.review !== inks.live,
+      JSON.stringify(inks));
 
     record("lp-machine-on-robot", lpPips.some((m) => m.pip === "dashed" && m.machine === "athena"),
       lpPips.map((m) => `${m.pip}:${m.machine}`).join(","));

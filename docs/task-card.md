@@ -317,8 +317,8 @@ The stage is off until you set `agent_card.delegate: true` in
 `~/.config/bob/config.yml`. While it is off, the Task Card has no Agent row and `a`
 does nothing.
 
-The row works on one task at a time. On several tasks, or a closed task that never had
-an agent, it is dimmed and says why. Its detail tells you what the task already has:
+The row works on one task at a time, also [through a Task Link](task-card-agent-runs.md#task-link).
+On several tasks, or a closed task that never had an agent, it is dimmed and says why. Its detail tells you what the task already has:
 
 | Detail | Meaning |
 | --- | --- |

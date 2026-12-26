@@ -130,17 +130,18 @@ class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
     stage.note = "";
     this.refreshTaskCardAgentNote();
     if (!this.taskCardAgentIsOpen(stage)) return;
+    if (stage.place) stage.reread();
     this.paintTaskCardAgentStage();
     this.focusTaskCardAgentStage();
   }
 
-  // "Open note" on the Agent Card puts another note where this task was.
+  // "Open note" on the Agent Card puts another note where the card opened.
   taskCardAgentNoteIsGone() {
     const { workspace } = this.app || {};
     const leaves = workspace && workspace.getLeavesOfType ? workspace.getLeavesOfType("markdown") : [];
     const leaf = leaves.find(({ view }) => view && view.editor === this.editor);
     const file = leaf && leaf.view.file;
-    return Boolean(file && file.path !== this.taskCardAgent.session.target.path);
+    return Boolean(file && file.path !== normalizeVaultRelativePath(this.filePath));
   }
 
   // Close the card for a place in a note. A review walk stays on this task.

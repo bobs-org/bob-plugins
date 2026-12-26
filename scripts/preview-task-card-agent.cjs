@@ -69,7 +69,7 @@ const warning = "\n\t- ⚠️ AGENT: unknown machine apolo · use one of: athena
 const mixed = "+dev #research_swarm(image=true)\nCompare the two login flows, then list what each one drops.";
 // One run on the task. `names` lists more of them.
 const run = (note, options = {}) => ({
-  contents: linked(["abc-12"], options.task) + (options.recipe || ""), agents: { notes: { "abc-12": note }, ...options.agents },
+  contents: linked(["abc-12"], options.task) + (options.recipe || ""), ...(options.link ? { link: options.link } : {}), agents: { notes: { "abc-12": note }, ...options.agents },
 });
 const runningEpic = (progress, extra = {}) => agentNote("running", { observed_at: ago(3), progress, mode: "plan", size: "large", ...extra });
 const LONG = "bob-cli-a-very-long-agent-name-that-goes-on-17y.1.4--review-2";
@@ -115,6 +115,12 @@ const RUN_CASES = [
   { name: "run-card-row", options: run(runningEpic("Epic · 4/6")), card: true },
   { name: "run-card-row-three", options: three, card: true },
 ];
+const LINKED_CASES = [
+  { name: "linked-composer", options: { link: {} }, keys: ["b"] },
+  { name: "linked-waiting", options: { contents: ARMED + fence("#beau #plan", "apollo"), link: {} } },
+  { name: "linked-run", options: run(runningEpic("Epic · 4/6"), { link: {} }) },
+  { name: "linked-changed", options: { link: {}, disk: "# Login\n" } },
+];
 const CASES = [
   { name: "composer-checking", options: { preview: never } },
   { name: "composer-ready", keys: ["b"] },
@@ -141,6 +147,7 @@ const CASES = [
   { name: "waiting-changed", options: { contents: ARMED + fence("#beau #plan", "apollo") }, keys: ["g", "m"] },
   { name: "waiting-refused", options: { contents: ARMED + fence("#plan", "apolo") + warning } },
   ...RUN_CASES,
+  ...LINKED_CASES,
 ];
 const MODES = [
   { name: "light", theme: "light", width: 1000 },

@@ -2,8 +2,8 @@
 // It shares the header, the status line, the message and the footer with the
 // composer. Every string from an agent note is set as text.
 
-function renderTaskCardAgentRunSkeleton(contentEl, { title, act }) {
-  const { rootEl, backEl } = renderTaskCardAgentHeader(contentEl, { title, act });
+function renderTaskCardAgentRunSkeleton(contentEl, { title, place, act }) {
+  const { rootEl, backEl } = renderTaskCardAgentHeader(contentEl, { title, place, act });
   const statusEl = rootEl.createDiv({ cls: "bob-task-card-agent-status", attr: { role: "status" } });
   const listEl = rootEl.createDiv({
     cls: "bob-task-card-agent-runs", attr: { role: "listbox", tabindex: "0", "aria-label": "Agents" },

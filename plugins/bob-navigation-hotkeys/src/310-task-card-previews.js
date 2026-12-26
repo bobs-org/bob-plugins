@@ -777,7 +777,7 @@ function planTaskCard(context = {}) {
         unavailableReason: agentInfo.unavailableReason,
         detail: agentInfo.available
           ? taskCardAgentRowDetail(
-              session.content,
+              agentInfo.target.content ?? session.content,
               agentInfo.target,
               taskSaseMachinesRead(context.saseMachineOptions),
               agentInfo.runs,

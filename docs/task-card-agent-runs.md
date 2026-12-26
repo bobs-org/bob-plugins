@@ -55,6 +55,21 @@ type.
 A task with more than one 🤖 link lists them all, the most urgent first. Pick one with its
 digit or the arrows, and `Enter` opens that one.
 
+## On a Task Link {#task-link}
+
+On a Task Link, the Agent stage works on the linked task. It shows the name of that task's
+note under the title. The line with the link never changes.
+
+- If the note is open in a tab, the change lands there, and one undo in that tab takes it
+  back.
+- If the note isn't open, Bob writes its file. Undo can't take that back, but **Take back**
+  (`x`) removes `#agent` again.
+- `e` opens the note, with the caret in the recipe.
+
+If the note changes while the stage is open, nothing is written, and the stage shows the
+task as it is now. If the task moved to another note or its note is gone, the stage says
+so. Open the card again.
+
 ## Closed tasks
 
 A closed task still shows its agents, but you can't edit the recipe or run it again.

@@ -76,7 +76,7 @@ const refuse = (code, message, overrides = {}) => row({
 // What `sase bob preview` says about a note. `overrides` is merged on top, and
 // `modes` row by row.
 function previewReport(contents, line, overrides = {}) {
-  const rawLine = contents.split("\n")[line];
+  const rawLine = contents.split(/\r?\n/)[line];
   const saved = helpers.taskCardAgentSavedRecipe(contents, { line, rawLine });
   const payload = saved.payload || "";
   const mode = /#research_swarm/.test(payload) ? "research" : /#(plan|tale|epic|if_so_plan)\b/.test(payload) ? "plan" : "direct";
@@ -159,6 +159,8 @@ function createEditor(text) {
   const offset = ({ line, ch }) => content.split("\n").slice(0, line).join("\n").length + (line ? 1 : 0) + ch;
   const changed = () => { for (const listener of [...listeners]) listener(editor); };
   const editor = {
+    // Opened from disk, as Obsidian does it: with plain line ends.
+    load(next) { content = next.replaceAll("\r\n", "\n"); },
     getValue: () => content,
     getLine: (index) => content.split("\n")[index] ?? null,
     lineCount: () => content.split("\n").length,
@@ -192,8 +194,26 @@ function createEditor(text) {
 
 let configs = 0;
 
+const SOURCE_PATH = "daily/today.md";
+const SOURCE = "- [ ] 🍅 Morning\n\t- [[notes/login#^login|Fix login]]";
+// What the plugin resolves a Task Link to before the card opens.
+function linkSession(contents, ids, path) {
+  const resolved = ids.map((blockId) => {
+    const found = helpers.findUniqueLinkPickerTargetLine(contents, blockId, { allowClosed: true });
+    return { path, content: contents, line: found.line, rawLine: found.rawLine, blockId };
+  });
+  return {
+    kind: "task-link", valid: true, requestedCount: ids.length, actualCount: ids.length, clamped: false,
+    targets: ids.map(() => ({ line: 1 })), resolved,
+  };
+}
+
 // `preview` is an object of overrides, a function `(report, call) => report`,
 // or a function returning a promise. `check` is the recipe checker.
+//
+// `link` opens the card on a Task Link instead: `contents` is then the note of
+// the linked task. `link.open` says whether that note has an editor, `link.ids`
+// the linked tasks, and `link.same` the line of a link in that very note.
 function openCard(options = {}) {
   notices.length = 0;
   openedModals.length = 0;
@@ -201,10 +221,14 @@ function openCard(options = {}) {
   const line = options.line ?? 0;
   const { editor, writes, listeners, drift } = createEditor(contents);
   const path = "notes/login.md";
+  const link = options.link || null;
+  const same = Boolean(link) && Number.isInteger(link.same);
+  const source = link && !same ? createEditor(SOURCE) : null;
+  const sourceView = source && { file: { path: SOURCE_PATH, basename: "today" }, editor: source.editor };
   const file = { path, basename: "login" };
   const disk = { text: options.disk ?? contents };
   const log = [];
-  const emitters = { vault: [], metadata: [], open: [] };
+  const emitters = { vault: [], metadata: [], open: [], delete: [], rename: [] };
   const agents = createAgents(options.agents || {});
   const on = (list, wanted) => (name, handler) => {
     const ref = (...args) => handler(...args);
@@ -223,18 +247,37 @@ function openCard(options = {}) {
       else disk.text = editor.getValue();
     },
   };
+  const leaves = [...(source ? [{ view: sourceView }] : []), ...(!link || same || link.open ? [{ view }] : [])];
+  let active = source ? sourceView : view;
   const app = {
     vault: {
       adapter: { getBasePath: () => "/vault" },
-      getAbstractFileByPath: (target) => (target === path ? file : null),
+      getAbstractFileByPath: (target) => (target === file.path && !disk.gone ? file : null),
       getMarkdownFiles: () => [file],
-      read: async () => disk.text,
-      process: async () => disk.text,
-      on: on(emitters.vault, "modify"), offref: off(emitters.vault),
+      read: async () => {
+        if (options.read) await options.read(disk);
+        if (disk.gone) throw new Error("ENOENT");
+        return disk.text;
+      },
+      // `process` is what happens to the file just before Obsidian reads it.
+      process: async (_file, change) => {
+        if (options.process) await options.process(disk);
+        const next = change(disk.text);
+        if (next !== disk.text) {
+          log.push("process");
+          writes.push(next);
+          disk.text = next;
+        }
+        return next;
+      },
+      on: (name, handler) => on(emitters[name === "modify" ? "vault" : name], name)(name, handler),
+      offref(ref) {
+        for (const list of [emitters.vault, emitters.delete, emitters.rename]) off(list)(ref);
+      },
     },
     metadataCache: { getFileCache: () => null, on: on(emitters.metadata, "changed"), offref: off(emitters.metadata) },
     workspace: {
-      getLeavesOfType: () => [{ view }],
+      getLeavesOfType: () => leaves,
       on: (name, handler) => (name === "file-open" ? on(emitters.open, name) : on(listeners, "editor-change"))(name, handler),
       offref(ref) {
         off(listeners)(ref);
@@ -244,7 +287,9 @@ function openCard(options = {}) {
     },
     plugins: { plugins: {} },
   };
-  if (options.agents !== null) app.plugins.plugins["bob-ledger-tools"] = { api: { taskAgents: agents.api } };
+  if (options.agents !== null) app.plugins.plugins["bob-ledger-tools"] = { api: {
+    taskAgents: agents.api, ...(options.todos ? { taskTodos: { version: 1, scan: ledger.taskTodosScan } } : {}),
+  } };
   if (options.check !== null) {
     app.plugins.plugins["bob-sase"] = { api: { recipes: {
       version: 1,
@@ -265,7 +310,19 @@ function openCard(options = {}) {
     app,
     getFreshnessApi: () => ({ setRefreshLine() {}, config: () => ({ interval: 7 }) }),
     getVaultBasePath: () => "/vault",
-    getOpenMarkdownEditorForPath: () => editor,
+    getOpenMarkdownEditorForPath: (wanted) => (leaves.find((leaf) => leaf.view.file.path === wanted) || { view: {} }).view.editor || null,
+    getActiveMarkdownView: () => active,
+    ensureGoToTaskEditingLeaf: async () => false,
+    async openMarkdownFileWithLeafReuse(target) {
+      log.push(["open note", target.path]);
+      if (options.opens === false) return false;
+      if (!leaves.some((leaf) => leaf.view === view)) {
+        leaves.push({ view });
+        editor.load(disk.text);
+      }
+      active = view;
+      return true;
+    },
     saseMachineOptions: { parsed: { ...MACHINES, ...options.shared } },
     taskCardAgentTestOptions: {
       configPath: `/config/agent-${configs}.yml`,
@@ -273,10 +330,15 @@ function openCard(options = {}) {
     },
     continueReviewWalkAfter: async (_origin, outcome) => { log.push(["walk", outcome && outcome.kind]); },
   };
+  const shown = source ? source.editor : editor;
+  const at = source ? 1 : same ? link.same : line;
   const picker = new helpers.BulletPropertyPickerModal(
-    app, plugin, editor, { line, ch: 0 }, contents.split("\n")[line],
+    app, plugin, shown, { line: at, ch: 0 }, shown.getValue().split("\n")[at],
     helpers.validateBulletPropertyConfig({ properties: [{ name: "scheduled", values: "date" }, { name: "dependsOn", values: "local_task_id" }] }),
-    { filePath: path, propertyContext: { isObsidianTask: true }, baseDate: new Date(2026, 11, 17), ...options.context },
+    {
+      filePath: source ? SOURCE_PATH : path, propertyContext: { isObsidianTask: !link }, baseDate: new Date(2026, 11, 17),
+      ...(link ? { linkSession: linkSession(contents, link.ids || ["login"], path) } : {}), ...options.context,
+    },
   );
   let calls = 0;
   picker.taskCardAgentPreviewRunner = (target, settings) => helpers.runTaskCardAgentPreview(target, {
@@ -297,7 +359,12 @@ function openCard(options = {}) {
   picker.open();
   flushDeferred();
   return {
-    picker, plugin, app, editor, writes, log, disk, drift, emitters, listeners, agents, view,
+    picker, plugin, app, editor, writes, log, disk, drift, emitters, listeners, agents, view, source, file, leaves,
+    // Something else changes the linked note on disk, and Obsidian says so.
+    sync(next) {
+      disk.text = next;
+      for (const handler of [...emitters.vault]) handler(file);
+    },
     key: (name, modifiers) => pressKey(picker, name, modifiers),
     previews: () => log.filter((entry) => entry[0] === "preview").length,
     checked: () => log.filter((entry) => entry[0] === "check").map((entry) => entry[1]),
@@ -334,10 +401,13 @@ function find(node, className) {
 function screen({ picker }) {
   const root = picker.contentEl;
   const one = (name) => text(find(root, `bob-task-card-agent-${name}`)[0]);
+  // The line that names a linked task's note, and nothing on the task itself.
+  const place = one("place") ? { place: one("place") } : {};
   const dimmed = (el) => (el.classes.includes("is-dimmed") ? " (off)" : "");
   if (picker.taskCardAgent && picker.taskCardAgent.face === "run") {
     return {
       status: one("status"),
+      ...place,
       runs: find(root, "bob-task-card-agent-run").map((el) => text(el)),
       tones: find(root, "bob-task-card-agent-run").map((el) => el.classes.find((name) => /^is-(?!selected)/.test(name)).slice(3)),
       acts: find(root, "bob-task-card-agent-act").map((el) => `${text(el)}${dimmed(el)}`),
@@ -347,6 +417,7 @@ function screen({ picker }) {
   }
   return {
     status: one("status"),
+    ...place,
     rows: find(root, "bob-task-card-agent-row").map((el) => text(el)),
     selected: text(find(root, "bob-task-card-agent-row").find((el) => el.classes.includes("is-selected"))),
     options: find(root, "bob-task-card-agent-option").map((el) => text(el)),
@@ -365,6 +436,6 @@ const deferred = () => {
 };
 
 module.exports = {
-  ARMED, CONFIG, MACHINES, NOW, PLAIN, ago, agentLink, agentNote, createAgents, deferred, fence, find, helpers, linked, notices, openAgent, openCard, openedModals,
+  ARMED, CONFIG, MACHINES, NOW, PLAIN, SOURCE, ago, agentLink, agentNote, createAgents, deferred, fence, find, helpers, linked, notices, openAgent, openCard, openedModals,
   previewReport, refuse, row, screen, settle, text,
 };

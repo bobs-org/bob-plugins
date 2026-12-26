@@ -13,13 +13,17 @@ function taskCardAgentControl(el, act) {
   return el;
 }
 
-function renderTaskCardAgentHeader(contentEl, { title, act }) {
+// `place` is the linked task's note, `{ path, name }`, or null on the task itself.
+function renderTaskCardAgentHeader(contentEl, { title, place, act }) {
   const rootEl = contentEl.createDiv({ cls: "bob-task-card-agent" });
   const headerEl = rootEl.createDiv({ cls: "bob-cnp-header" });
   applyIcon(headerEl.createDiv({ cls: "bob-cnp-header-icon", attr: { "aria-hidden": "true" } }), "bot");
   const textEl = headerEl.createDiv({ cls: "bob-cnp-header-text" });
   textEl.createDiv({ cls: "bob-cnp-title", text: "Agent", attr: { id: "bob-task-card-agent-title" } });
   textEl.createDiv({ cls: "bob-cnp-subtitle", text: title, attr: { title } });
+  if (place) {
+    textEl.createDiv({ cls: "bob-cnp-subtitle bob-task-card-agent-place", text: `In ${place.name}`, attr: { title: place.path } });
+  }
   const backEl = headerEl.createEl("button", {
     cls: "bob-task-card-back bob-key-card-key", text: "Back",
     attr: { type: "button", "aria-label": "Back to Task Card" },
@@ -30,8 +34,8 @@ function renderTaskCardAgentHeader(contentEl, { title, act }) {
 
 // `act(action, value)` runs `select`, `extra`, `model`, `machine`, `launch`,
 // `take-back`, `edit`, `retry` and `back`.
-function renderTaskCardAgentSkeleton(contentEl, { title, act }) {
-  const { rootEl, backEl } = renderTaskCardAgentHeader(contentEl, { title, act });
+function renderTaskCardAgentSkeleton(contentEl, { title, place, act }) {
+  const { rootEl, backEl } = renderTaskCardAgentHeader(contentEl, { title, place, act });
 
   const statusEl = rootEl.createDiv({ cls: "bob-task-card-agent-status", attr: { role: "status" } });
   const listEl = rootEl.createDiv({

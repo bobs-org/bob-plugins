@@ -87,10 +87,9 @@ function taskCardAgentAvailability(session, readRuns = null) {
     return unavailable((session && session.error) || "Task context is unavailable");
   }
   const targets = Array.isArray(session.targets) ? session.targets : [];
-  if (session.type !== "single" || targets.length !== 1) {
-    return unavailable(session.type === "linked" && targets.length === 1
-      ? "Open the card on the task itself to use Agent"
-      : "Pick one task, or press g to tag them all");
+  // A Task Link with one target acts on that task, in its own note.
+  if (!["single", "linked"].includes(session.type) || targets.length !== 1) {
+    return unavailable("Pick one task, or press g to tag them all");
   }
   const [target] = targets;
   const rawLine = String((target && target.rawLine) || "");

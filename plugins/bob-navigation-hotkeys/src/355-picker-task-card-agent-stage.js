@@ -4,8 +4,6 @@
 
 const TASK_CARD_AGENT_STAGE = "task-card-agent";
 const TASK_CARD_AGENT_RETRY_MS = 400;
-const TASK_CARD_AGENT_CHANGED = "This note changed. Check and press Enter again.";
-const TASK_CARD_AGENT_LOST = "This task moved or changed. Reopen the card";
 
 class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   // `this.taskCardAgent` is null unless the stage is on screen. A new `check`
@@ -41,14 +39,22 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       new Notice((row && row.unavailableReason) || resolved.reason || "Agent is unavailable here");
       return false;
     }
-    const runs = this.readTaskCardAgentRuns(resolved.target);
-    const session = this.readTaskCardAgentSession(this.getEditorContent(), resolved.target, runs);
+    const { contents, target, place } = this.openTaskCardAgentNote(resolved.target);
+    if (!target) {
+      new Notice(TASK_CARD_AGENT_LOST);
+      return false;
+    }
+    const runs = this.readTaskCardAgentRuns(target);
+    const session = this.readTaskCardAgentSession(contents, target, runs);
     if (!session.ok) {
       new Notice(session.message);
       return false;
     }
     this.taskCardAgent = {
-      session, title: (card.header && card.header.title) || resolved.target.rawLine,
+      session, title: (!place && card.header && card.header.title) || cleanTaskDisplayText(target.rawLine) || target.rawLine,
+      // The linked note's name, its text as last read from disk, and a way to
+      // read it again soon.
+      place, disk: contents, pull: null, reread: null,
       // The agents: which face is on screen, the picked agent, whether `n`
       // asked for the next run, and the Agent Card while it is on top.
       face: "", runs, pick: null, again: false, card: null, cardOpened: false, runsStale: false,
@@ -58,6 +64,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     this.stage = TASK_CARD_AGENT_STAGE;
     this.watchTaskCardAgentNote();
     this.showTaskCardAgentFace(this.taskCardAgentFaceFor(this.taskCardAgent));
+    if (place) this.taskCardAgent.reread();
     return false;
   }
 
@@ -87,7 +94,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       "inputEl", "resultsEl", "headerEl", "headerIconEl", "titleEl", "subtitleEl", "footerEl", "taskCardListEl",
     ]) this[name] = null;
     const render = this.taskCardAgent.face === "run" ? renderTaskCardAgentRunSkeleton : renderTaskCardAgentSkeleton;
-    const els = render(this.contentEl, { title, act: (action, value) => this.actOnTaskCardAgent(action, value) });
+    const els = render(this.contentEl, { title, place: this.taskCardAgent.place, act: (action, value) => this.actOnTaskCardAgent(action, value) });
     this.taskCardAgent.els = els;
     this.taskCardBackHeaderEl = null;
     this.taskCardBackButtonEl = els.backEl;
@@ -194,6 +201,11 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => window.setTimeout(resolve, TASK_CARD_AGENT_RETRY_MS));
       if (!this.taskCardAgentCheckIsOpen(check)) return;
+      if (this.isLinkSession()) {
+        // A linked note can change unseen. That starts a check of its own.
+        await this.pullTaskCardAgentNote();
+        if (!this.taskCardAgentCheckIsOpen(check) || !this.refreshTaskCardAgentNote()) return;
+      }
       const saved = await this.saveTaskCardAgentNote(session);
       if (!this.taskCardAgentCheckIsOpen(check)) return;
       if (!saved) {
@@ -222,21 +234,6 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       message = "The check read an older copy of this note. Press r to try again";
     }
     this.failTaskCardAgentCheck(check, message);
-  }
-
-  async saveTaskCardAgentNote({ contents, target }) {
-    const { vault, workspace } = this.app || {};
-    const file = vault && vault.getAbstractFileByPath(target.path);
-    if (!file) return false;
-    // The editor may hold CRLF as LF.
-    const plain = (text) => String(text).replace(/\r\n/g, "\n");
-    const isSaved = async () => plain(await vault.read(file)) === plain(contents);
-    if (await isSaved()) return true;
-    const leaves = workspace && workspace.getLeavesOfType ? workspace.getLeavesOfType("markdown") : [];
-    const leaf = leaves.find(({ view }) => view && view.editor === this.editor);
-    if (!leaf || typeof leaf.view.save !== "function") return false;
-    await leaf.view.save();
-    return isSaved();
   }
 
   // Ask SASE about one text, once per check. Returns whether it asked. Without
@@ -296,8 +293,9 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     // A sync writes in bursts, and the editor hears of a file change late.
     const changed = () => {
       if (stage.timer !== null || !this.taskCardAgentIsOpen(stage)) return;
-      stage.timer = window.setTimeout(() => {
+      stage.timer = window.setTimeout(async () => {
         stage.timer = null;
+        await this.pullTaskCardAgentNote(stage);
         // Under the Agent Card this waits for the return.
         if (this.taskCardAgentIsOpen(stage) && !this.opening && !stage.card) this.refreshTaskCardAgentNote();
       }, 100);
@@ -307,9 +305,13 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       const ref = owner.on(name, handler);
       stage.watch.push(() => owner.offref && owner.offref(ref));
     };
-    const { path } = stage.session.target;
-    listen(workspace, "editor-change", (editor) => { if (editor === this.editor) changed(); });
+    stage.reread = changed;
+    const { target } = stage.session;
+    const { path } = target;
+    listen(workspace, "editor-change", (editor) => { if (editor === this.taskCardAgentEditor(target)) changed(); });
     listen(vault, "modify", (file) => { if (file && file.path === path) changed(); });
+    listen(vault, "delete", (file) => { if (file && file.path === path) changed(); });
+    listen(vault, "rename", (_file, from) => { if (from === path) changed(); });
     listen(metadataCache, "changed", (file) => { if (file && file.path === path) changed(); });
     listen(workspace, "file-open", () => {
       if (stage.cardOpened && this.taskCardAgentIsOpen(stage) && this.taskCardAgentNoteIsGone()) this.leaveTaskCardForNote();
@@ -326,7 +328,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   refreshTaskCardAgentNote({ pressed = false } = {}) {
     const stage = this.taskCardAgent;
     const { session } = stage;
-    const contents = this.getEditorContent();
+    const contents = this.readTaskCardAgentNote();
     const waited = pressed || Boolean(stage.queued);
     if (contents === session.contents) return !stage.lost && this.refreshTaskCardAgentRuns(waited);
     stage.queued = null;
@@ -334,7 +336,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       this.leaveTaskCardForNote();
       return false;
     }
-    const target = taskCardAgentRelocate(contents, session.target);
+    const target = contents === null ? null : taskCardAgentRelocate(contents, session.target);
     const runs = target ? this.readTaskCardAgentRuns(target) : stage.runs;
     const next = target ? this.readTaskCardAgentSession(contents, target, runs) : null;
     if (next && next.closed && !session.closed && stage.cardOpened) {
@@ -346,6 +348,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (target) this.moveTaskCardAgentCard(session.target, target, contents);
     if (next && next.closed && !runs.list.length) {
       new Notice("This task is closed now");
+      stage.session = next;
       this.leaveTaskCardAgentStage();
       return false;
     }
@@ -376,6 +379,14 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   // The card under this stage describes the same task. Keep it on that line.
   moveTaskCardAgentCard(from, to, contents) {
+    this.taskCardAgent.cardStale = true;
+    if (this.isLinkSession()) {
+      const resolved = this.linkSession.resolved.map((entry) => Object.freeze({
+        ...entry, content: contents, line: to.line, rawLine: to.rawLine, displayText: cleanTaskDisplayText(to.rawLine),
+      }));
+      this.linkSession = Object.freeze({ ...this.linkSession, resolved: Object.freeze(resolved) });
+      return;
+    }
     if (this.reviewLineIndex === from.line) {
       this.reviewLineIndex = to.line;
       this.reviewBeforeLine = to.rawLine;
@@ -383,7 +394,6 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     }
     if (this.cursor && this.cursor.line === from.line) this.cursor = { ...this.cursor, line: to.line };
     this.lineText = to.rawLine;
-    this.taskCardAgent.cardStale = true;
   }
 
   // --- Choices --------------------------------------------------------------
@@ -468,7 +478,8 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       return;
     }
     void this.runTaskCardAgentGesture(async () => {
-      if (!this.refreshTaskCardAgentNote({ pressed: true })) return false;
+      await this.pullTaskCardAgentNote(stage);
+      if (!this.taskCardAgentIsOpen(stage) || !this.refreshTaskCardAgentNote({ pressed: true })) return false;
       stage.note = "";
       if (state === "blocked") {
         new Notice(message);
@@ -558,22 +569,24 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (this.reviewOrigin) await this.settleReviewOrigin("tags", { hideAdded: false });
   }
 
-  // One undo step, and at most one write for each press.
+  // At most one write for each press.
   async commitTaskCardAgent(label, session, plan, allowed = () => true) {
     const stage = this.taskCardAgent;
-    const write = () => {
+    // Everything a write rests on. `text` is what a file holds as it is written.
+    const holds = (text = session.contents) => {
       if (stage.committed || !this.taskCardAgentIsOpen(stage) || stage.session !== session) return false;
       if (!this.refreshTaskCardAgentNote({ pressed: true })) return false;
-      if (!allowed()) {
-        stage.note = TASK_CARD_AGENT_CHANGED;
-        this.paintTaskCardAgentStage();
-        return false;
-      }
-      stage.committed = taskCardAgentWrite(this.editor, session.contents, plan);
-      if (!stage.committed) new Notice("Could not update the task");
+      if (text === session.contents && allowed()) return true;
+      stage.note = stage.face === "run" ? TASK_CARD_AGENT_RUN_CHANGED : TASK_CARD_AGENT_CHANGED;
+      this.paintTaskCardAgentStage();
+      return false;
+    };
+    const write = async () => {
+      await this.pullTaskCardAgentNote(stage);
+      stage.committed = await this.writeTaskCardAgentNote(session, plan, holds);
       return stage.committed;
     };
-    const applied = label ? await this.runInboxRoutedCommit({ label }, write) : write();
+    const applied = label ? await this.runInboxRoutedCommit({ label }, write) : await write();
     if (applied && stage.committed) return true;
     // Still here, so show the note as it is now.
     stage.committed = false;
@@ -609,8 +622,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       }
       if (!(await this.commitTaskCardAgent("", session, plan))) return false;
       this.leaveTaskCardForNote();
-      if (this.editor.focus) this.editor.focus();
-      setEditorCursorSafely(this.editor, plan.cursor.line, plan.cursor.ch);
+      await this.showTaskCardAgentRecipe(session, plan);
       return true;
     });
   }
@@ -636,7 +648,12 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   }
 
   leaveTaskCardAgentStage() {
-    const { cardStale, runsStale } = this.taskCardAgent;
+    const { cardStale, runsStale, session } = this.taskCardAgent;
+    if (session.closed && this.isLinkSession()) {
+      // The card never opens on a link to a closed task, so don't go back to it.
+      this.close();
+      return;
+    }
     this.returnToTaskCard({ rebuild: runsStale && !cardStale });
     if (!cardStale) return;
     this.refreshPropertyItems();

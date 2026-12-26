@@ -200,6 +200,7 @@
   "355a-picker-task-card-agent-view.js",
   "355b-picker-task-card-agent-run-view.js",
   "355c-picker-task-card-agent-runs.js",
+  "355d-picker-task-card-agent-target.js",
   "360-picker-schedule-review.js",
   "370-picker-schedule-work-log.js",
   "380-picker-cancel-and-lane.js",

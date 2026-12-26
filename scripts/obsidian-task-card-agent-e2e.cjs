@@ -2,7 +2,7 @@
 // Real Obsidian, isolated scratch vault/profile. Never opens the live vault.
 // `sase` is a stand-in on PATH that answers `sase bob preview` from the saved
 // note, so the stage still saves, starts a process and reads its reply.
-// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs]
+// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked]
 // BOB_TODO_CARD_SHOTS=DIR also saves the TODO card in light, dark and forced colors.
 "use strict";
 
@@ -330,15 +330,153 @@ async function runRuns(client, entry) {
   assert.equal((await readEditor(client)).doc, entry.input, "One undo restores the task");
 }
 
+// A Task Link to a task in another note. The note is long, so a caret that is
+// not scrolled into view shows up. `open` gives it a tab of its own first.
+const TARGET = "linked/target.md";
+const LINK_LINE = "- [ ] 🍅 Morning\n\t- [[linked/target#^parser|Compare parsers]]";
+const before = Array.from({ length: 150 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n") + "\n\n";
+const linkedCases = [
+  { name: "A linked task launches in its own note, which has no tab", input: task + req, keys: ["b", "Enter"],
+    output: armed + fence("#beau #plan") + req, notice: "Armed for @athena · Plan · Beautiful" },
+  { name: "A linked task launches in its own tab as one undo", open: true, input: task + req, keys: ["Enter"],
+    output: armed + fence("#plan") + req },
+  { name: "Take back works through the link", input: armed + fence("#plan", "apollo") + req, check: "Checked",
+    shows: ["Waiting for @apollo"], keys: ["x"], output: task + fence("#plan", "apollo") + req },
+  { name: "Edit opens the linked note on the recipe", input: task + fence("#plan") + req, keys: ["e"],
+    output: task + fence("#plan") + req, cursor: [2, 1] },
+  { name: "Edit writes the recipe first, then opens the note's tab", open: true, input: task + req, keys: ["3", "e"],
+    output: task + fence("#research_swarm(plan=true)") + req, cursor: [2, 1] },
+  { name: "A linked note that changes on disk is shown before it is written", input: task + req, keys: [],
+    change: task.replace("Compare", "Weigh") + fence("#epic") + req, thenShows: /#epic/,
+    output: armed.replace("Compare", "Weigh") + fence("#epic") + req },
+  { name: "A deleted linked note stops the launch", input: task + req, keys: [], change: null,
+    thenShows: /This task moved or changed\. Reopen the card/, output: null },
+  { name: "A link in the task's own note writes that note", same: true, input: task + req, keys: ["Enter"],
+    output: armed + fence("#plan") + req },
+];
+
+const readTarget = (client) => client.evaluate(`(async () => {
+  const { vault, workspace } = window.app;
+  const leaf = workspace.getLeavesOfType("markdown").find(({ view }) => view.file?.path === ${JSON.stringify(TARGET)});
+  const file = vault.getAbstractFileByPath(${JSON.stringify(TARGET)});
+  return { editor: leaf ? leaf.view.editor.getValue() : null, disk: file ? await vault.read(file) : null };
+})()`);
+
+async function setTarget(client, contents, open) {
+  const ready = await client.evaluate(`(async () => {
+    const { vault, workspace } = window.app;
+    const path = ${JSON.stringify(TARGET)};
+    const home = workspace.activeLeaf;
+    for (const leaf of workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === path) leaf.detach();
+    if (!vault.getAbstractFileByPath("linked")) await vault.createFolder("linked");
+    const old = vault.getAbstractFileByPath(path);
+    if (old) await vault.modify(old, ${JSON.stringify(contents)});
+    else await vault.create(path, ${JSON.stringify(contents)});
+    if (${open === true}) await workspace.getLeaf("tab").openFile(vault.getAbstractFileByPath(path));
+    workspace.setActiveLeaf(home, { focus: true });
+    return home.view.file?.path;
+  })()`);
+  assert.notEqual(ready, TARGET, "the note with the link stays in front");
+}
+
+const goHome = (client, home) => client.evaluate(`(async () => {
+  const { vault, workspace } = window.app;
+  for (const leaf of workspace.getLeavesOfType("markdown").slice(1)) leaf.detach();
+  const [leaf] = workspace.getLeavesOfType("markdown");
+  if (leaf.view.file?.path !== ${JSON.stringify(home)}) await leaf.openFile(vault.getAbstractFileByPath(${JSON.stringify(home)}));
+  workspace.setActiveLeaf(leaf, { focus: true });
+})()`);
+
+async function runLinked(client, entry) {
+  const home = await client.evaluate("window.app.workspace.activeLeaf.view.file.path");
+  const source = entry.same ? `${entry.input}\n- [[#^parser]]` : LINK_LINE;
+  try {
+    await start(client, { ...entry, input: source });
+    if (!entry.same) await setTarget(client, before + entry.input, entry.open);
+    const row = entry.same ? source.split("\n").length - 1 : 1;
+    await client.evaluate(`window.app.workspace.activeLeaf.view.editor.setCursor({ line: ${row}, ch: 5 })`);
+    await client.evaluate('window.app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")');
+    await waitFor(client, `[...document.querySelectorAll(".bob-task-card-root *")].some((el) => el.textContent === "Agent…") &&
+      !/Resolving Task Link/.test(document.querySelector(".bob-task-card-root").textContent)`, Boolean, "Task Card on a link");
+    await key(client, "a");
+    const wanted = entry.check === "Checked" ? /Checked|Macros unchecked/ : /Ready|Macros unchecked/;
+    await waitFor(client, 'document.querySelector(".bob-task-card-agent-state")?.textContent || ""',
+      (text) => wanted.test(text), "Agent check");
+    const place = await client.evaluate('document.querySelector(".bob-task-card-agent-place")?.textContent');
+    if (!entry.same) assert.equal(place, "In target");
+    for (const text of entry.shows || []) assert.ok((await readStage(client)).includes(text), text);
+
+    if (entry.change !== undefined) {
+      await client.evaluate(`(async () => {
+        const { vault } = window.app;
+        const file = vault.getAbstractFileByPath(${JSON.stringify(TARGET)});
+        ${entry.change === null ? "await vault.delete(file)" : `await vault.modify(file, ${JSON.stringify(before + entry.change)})`};
+      })()`);
+      await showsRun(client, entry.thenShows);
+      if (entry.change === null) {
+        await key(client, "Enter");
+        assert.deepEqual(await readTarget(client), { editor: null, disk: null });
+        assert.equal((await readEditor(client)).doc, source);
+        await base.closeStrayModals(client);
+        return;
+      }
+      await waitFor(client, 'document.querySelector(".bob-task-card-agent-state")?.textContent || ""',
+        (text) => wanted.test(text), "second check");
+      await key(client, "Enter");
+    }
+    for (const pressed of entry.keys) await key(client, pressed);
+    await base.waitForGone(client, ".bob-cnp-modal", "Agent");
+
+    if (entry.same) {
+      assert.equal((await readEditor(client)).doc, `${entry.output}\n- [[#^parser]]`);
+      await key(client, { key: "z", modifiers: base.CTRL });
+      assert.equal((await readEditor(client)).doc, source, "One undo restores the note");
+      return;
+    }
+    if (entry.cursor) {
+      const caret = await waitFor(client, `(() => {
+        const { view } = window.app.workspace.activeLeaf;
+        if (view.file?.path !== ${JSON.stringify(TARGET)} || !document.activeElement?.classList.contains("cm-content")) return null;
+        const { line, ch } = view.editor.getCursor();
+        const at = view.editor.cm.coordsAtPos(view.editor.posToOffset({ line, ch }));
+        const box = view.editor.cm.scrollDOM.getBoundingClientRect();
+        return { at: [line, ch], seen: Boolean(at) && at.top >= box.top && at.bottom <= box.bottom };
+      })()`, (found) => found?.seen, "caret in the linked note");
+      assert.deepEqual(caret.at, [before.split("\n").length - 1 + entry.cursor[0], entry.cursor[1]]);
+    }
+    const target = await waitFor(client, `(async () => {
+      const file = window.app.vault.getAbstractFileByPath(${JSON.stringify(TARGET)});
+      return window.app.vault.read(file);
+    })()`, (text) => text === before + entry.output, "the linked note on disk");
+    assert.equal(target, before + entry.output);
+    if (entry.notice) assert.ok((await readEditor(client)).notices.includes(entry.notice));
+    const text = await client.evaluate(`(async () => window.app.vault.read(window.app.vault.getAbstractFileByPath(${JSON.stringify(home)})))()`);
+    assert.equal(text, source, "The note with the link is as it was");
+    if (entry.open && !entry.cursor) {
+      await client.evaluate(`(() => {
+        const { workspace } = window.app;
+        const leaf = workspace.getLeavesOfType("markdown").find(({ view }) => view.file?.path === ${JSON.stringify(TARGET)});
+        workspace.setActiveLeaf(leaf, { focus: true });
+        leaf.view.editor.focus();
+      })()`);
+      await key(client, { key: "z", modifiers: base.CTRL });
+      assert.equal((await readTarget(client)).editor, before + entry.input, "One undo in its own tab");
+    }
+  } finally {
+    await goHome(client, home);
+  }
+}
+
 async function main() {
   const args = base.parseArgs(process.argv.slice(2));
-  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs]");
+  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked]");
   if (args.selfTest) return base.selfTest();
   saseDir = installSase();
   try {
     await base.runE2e(args, {
-      defaultGroups: ["agent", "todos", "runs"],
-      groups: { agent: { cases, run }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns } },
+      defaultGroups: ["agent", "todos", "runs", "linked"],
+      groups: { agent: { cases, run }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns },
+        linked: { cases: linkedCases, run: runLinked } },
       // JSON is YAML too, and one line each keeps the fixture's list form.
       configLines: [`agent_card: ${JSON.stringify(CONFIG)}`, `agents: ${JSON.stringify(MACHINES.agents)}`],
     });

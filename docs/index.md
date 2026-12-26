@@ -33,7 +33,7 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 | [Bob Snippets](bob-snippets.md) | 0.2.0 | 1.8.7 | Yes |
 | [Bob Vim Surround](bob-vim-surround.md) | 1.5.2 | 1.8.7 | No |
 | [Bob Vim Yank Flash](bob-vim-yank-flash.md) | 0.1.1 | 1.8.7 | No |
-| [Task Status Cycler](task-status-cycler.md) | 1.73.0 | 1.8.7 | No |
+| [Task Status Cycler](task-status-cycler.md) | 1.74.0 | 1.8.7 | No |
 <!-- END GENERATED: inventory -->
 
 ## Shared reference topics

@@ -186,6 +186,20 @@ The check launches an owned scratch vault and profile, installs all repo
 plugins, and never opens the live vault. Review the report's per-case verdicts
 and screenshots; a skipped pop-out case remains explicitly skipped.
 
+Task Status Cycler's `I` and `A` enter Insert mode through the same engine and
+restore its last-edit record, so `.` and counts depend on engine internals too.
+Run their check as well:
+
+```bash
+xvfb-run -a node --experimental-websocket scripts/obsidian-task-text-keys-e2e.cjs \
+  -r /tmp/bob-task-text-keys-e2e.json \
+  -o /tmp/bob-task-text-keys-e2e-shots
+```
+
+It covers Linux first, then `Ctrl+A` and `Ctrl+E` with the Mac keymap emulated
+on Linux. That is not a pass on a real Mac. `-p linux` or `-p mac` runs one
+half. `--self-test` is an offline check only.
+
 ### Same-note Task Split check
 
 Same-note Task Split used to roll back on LF notes that end with a newline.

@@ -48,6 +48,8 @@
   path: bob-vim-yank-flash.md
 - title: Task Status Cycler
   path: task-status-cycler.md
+- title: Text keys (I, A, Ctrl+A, Ctrl+E)
+  path: task-text-keys.md
 - title: Block ID defaults
   path: block-id-defaults.md
 - title: Notebook gestures

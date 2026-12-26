@@ -12,10 +12,10 @@ Task Status Cycler changes task and Pomodoro states in Bob's workflow.
 | --- | --- |
 | Name | Task Status Cycler |
 | ID | `task-status-cycler` |
-| Version | 1.73.0 |
+| Version | 1.74.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
-| Description | Complete Pomodoros while carrying worked-on/deferred links, narrowing the closed name to worked types and shedding uncarried types from the created Pomodoro, and copying each Task Link sub-bullet's sub-sub-bullets into the linked task's Work Log, toggle empty Pomodoro placeholders/sub-bullets with Ctrl+Alt+] including named placeholders, toggle Obsidian tasks with Ctrl+Shift+] (a Vim count N<Ctrl+Shift+]> toggles the cursor item and the next N sibling items together, prompting at most once and sending the whole group to one section) — always prompting for promotion destinations when exact Tasks exists (Enter defaults to Tasks conversion, including in place when already there; typing creates a new section; non-Tasks stays plain; empty non-Tasks source sections are removed) and for demotions from Tasks — cycle Blocked tasks out with option+[/option+], recover affected Blocked dependents, close a Blocked `[?]` `#task` with Ctrl+Enter like capture `!` (recovering dependents and project residents without retiring a Schedule Log), propagate Ctrl+Enter to embedded task transclusions, and preserve embedded-task behavior. Ctrl+Enter on a Task Link closes the linked task and strikes the link, embedded or plain, including under a closed Pomodoro, where the 🍅 is dropped on close and restored on reopen. A Ctrl+Enter close also takes the task's links out of today's open Pomodoros; a same-day reopen puts them back. A versioned `api.recoverBlockedDependents` lets other plugins recover Blocked dependents without retiring references; dependents with a strictly future `scheduled` date stay Blocked, and Ctrl+Enter on a Task Link to a Cancelled task shows a notice instead of completing the owning Pomodoro. Depends-On lines (managed ⛓️ **DEPENDS ON:** child bullets) are never struck, restored, reformatted, or tree-closed: Ctrl+Enter closes or reopens the linked prerequisite only, and Alt+[ / Alt+] cycle the link under the cursor. Ctrl+Enter on the PRE/POST row the bob-navigation-hotkeys review walk just landed on hands off to nav api v2, which completes the row and advances within its group when another live row remains. Alt+[ / Alt+] on a Pomodoro Task Link instead toggles the linked task between Next and In Progress through the nav api.taskLinkLane v1 namespace, never reformatting the bullet. Closing a planned task recovers what it unblocked and offers successor choices through nav `api.successors` v3 (hand-offs, project residents, project-finished pull-ins, keep-moving rows for leaf sub-projects when `plan.keep_moving` is enabled, and configured `relations.successor_labels` standing offers on managed Done and on Unlink of a Pending task with no live Task Link left today through `api.offerParkedSuccessors` (api v4)) — dependency and project offers gated on `[id::]`, relation offers from accepted LINKS even without ids — through open editors or preimage-checked vault writes, honouring `plan.link_unblocked` — and reports the result through nav `api.notice` v3 for relation and keep-moving rows (plain relation copy when notice is older than v3), the existing Unblocked card for other rows, the walk toast on review landings, or a plain notice without a compatible nav API. Reopening the predecessor the same day through Ctrl+Enter takes back untouched successor links and restores their statuses from an in-memory receipt; Alt+]/Alt+[ moves into Done join the same pass, while moves into Cancelled recover only. Project Schedule comes from the ^prj task; tagged #prj_is_blocked residents stay Blocked until project recovery, which strips the tag from every open resident including those that remain Blocked for their own reasons, never edits closed lines, and records [unblocked::] through ledger-tools v12 when available (otherwise it recovers with a console warning, including on the successor apply path). Alt+] / Alt+[ on a [?] ^prj that leaves the project with no remaining reason — a future date or an open Depends-On target resolved against the vault; a missing id never blocks — recover those open residents in the same gesture, including when Alt+[ cancels ^prj so the note is no longer project(T), and when the cycled ^prj is transcluded from another note. A tagged #prj_is_blocked ^prj inherits its parent project’s Blocked reason and cannot be cycled; closing its last open sub-project pulls in the parent ^prj. LINKS and LINKED FROM rows are not Pomodoro Task Links; Ctrl+Enter and Alt+] / Alt+[ act on their target root-only without formatting the row. Ctrl+Enter on a timed Pomodoro stamps the closed row `[off:: Nm]` when every Task Link it keeps is `#offclock` (aliases `#off-clock`, `#untracked`) and `[t:: Nm]` otherwise, with a notice when a session stays on the clock while linking an off-clock task; timed MEET closes place the carried continuation after the last open Pomodoro and leave the cursor on the next open entry. Requirement lines refuse gestures with the contract copy; Alt+[ drops with a reason and Alt+] restores. Ctrl+] toggles a note and a requirement under a task, with the first requirement scooping loose notes into NOTES, and typing `- [` then space expands to `- [ ] ` with overtype absorption, atomic Backspace, Vim insert support, and one Undo back to the plain space. Closing a Gmail Task through Ctrl+Enter, Alt+[ / Alt+], a counted range, a Task Link, a transclusion, a Pomodoro cascade, an offer-close, or a checkbox click opens the Mail Close Card first. Only `y` confirms; any other key keeps the task open. Without Bob Navigation Hotkeys the close is refused. Cycling a ^prj goes through bob's project lifecycle, including when Alt+[ cancels ^prj, so its open tasks cancel and restore with it. |
+| Description | Complete Pomodoros while carrying worked-on/deferred links, narrowing the closed name to worked types and shedding uncarried types from the created Pomodoro, and copying each Task Link sub-bullet's sub-sub-bullets into the linked task's Work Log, toggle empty Pomodoro placeholders/sub-bullets with Ctrl+Alt+] including named placeholders, toggle Obsidian tasks with Ctrl+Shift+] (a Vim count N<Ctrl+Shift+]> toggles the cursor item and the next N sibling items together, prompting at most once and sending the whole group to one section) — always prompting for promotion destinations when exact Tasks exists (Enter defaults to Tasks conversion, including in place when already there; typing creates a new section; non-Tasks stays plain; empty non-Tasks source sections are removed) and for demotions from Tasks — cycle Blocked tasks out with option+[/option+], recover affected Blocked dependents, close a Blocked `[?]` `#task` with Ctrl+Enter like capture `!` (recovering dependents and project residents without retiring a Schedule Log), propagate Ctrl+Enter to embedded task transclusions, and preserve embedded-task behavior. Ctrl+Enter on a Task Link closes the linked task and strikes the link, embedded or plain, including under a closed Pomodoro, where the 🍅 is dropped on close and restored on reopen. A Ctrl+Enter close also takes the task's links out of today's open Pomodoros; a same-day reopen puts them back. A versioned `api.recoverBlockedDependents` lets other plugins recover Blocked dependents without retiring references; dependents with a strictly future `scheduled` date stay Blocked, and Ctrl+Enter on a Task Link to a Cancelled task shows a notice instead of completing the owning Pomodoro. Depends-On lines (managed ⛓️ **DEPENDS ON:** child bullets) are never struck, restored, reformatted, or tree-closed: Ctrl+Enter closes or reopens the linked prerequisite only, and Alt+[ / Alt+] cycle the link under the cursor. Ctrl+Enter on the PRE/POST row the bob-navigation-hotkeys review walk just landed on hands off to nav api v2, which completes the row and advances within its group when another live row remains. Alt+[ / Alt+] on a Pomodoro Task Link instead toggles the linked task between Next and In Progress through the nav api.taskLinkLane v1 namespace, never reformatting the bullet. Closing a planned task recovers what it unblocked and offers successor choices through nav `api.successors` v3 (hand-offs, project residents, project-finished pull-ins, keep-moving rows for leaf sub-projects when `plan.keep_moving` is enabled, and configured `relations.successor_labels` standing offers on managed Done and on Unlink of a Pending task with no live Task Link left today through `api.offerParkedSuccessors` (api v4)) — dependency and project offers gated on `[id::]`, relation offers from accepted LINKS even without ids — through open editors or preimage-checked vault writes, honouring `plan.link_unblocked` — and reports the result through nav `api.notice` v3 for relation and keep-moving rows (plain relation copy when notice is older than v3), the existing Unblocked card for other rows, the walk toast on review landings, or a plain notice without a compatible nav API. Reopening the predecessor the same day through Ctrl+Enter takes back untouched successor links and restores their statuses from an in-memory receipt; Alt+]/Alt+[ moves into Done join the same pass, while moves into Cancelled recover only. Project Schedule comes from the ^prj task; tagged #prj_is_blocked residents stay Blocked until project recovery, which strips the tag from every open resident including those that remain Blocked for their own reasons, never edits closed lines, and records [unblocked::] through ledger-tools v12 when available (otherwise it recovers with a console warning, including on the successor apply path). Alt+] / Alt+[ on a [?] ^prj that leaves the project with no remaining reason — a future date or an open Depends-On target resolved against the vault; a missing id never blocks — recover those open residents in the same gesture, including when Alt+[ cancels ^prj so the note is no longer project(T), and when the cycled ^prj is transcluded from another note. A tagged #prj_is_blocked ^prj inherits its parent project’s Blocked reason and cannot be cycled; closing its last open sub-project pulls in the parent ^prj. LINKS and LINKED FROM rows are not Pomodoro Task Links; Ctrl+Enter and Alt+] / Alt+[ act on their target root-only without formatting the row. Ctrl+Enter on a timed Pomodoro stamps the closed row `[off:: Nm]` when every Task Link it keeps is `#offclock` (aliases `#off-clock`, `#untracked`) and `[t:: Nm]` otherwise, with a notice when a session stays on the clock while linking an off-clock task; timed MEET closes place the carried continuation after the last open Pomodoro and leave the cursor on the next open entry. Requirement lines refuse gestures with the contract copy; Alt+[ drops with a reason and Alt+] restores. Ctrl+] toggles a note and a requirement under a task, with the first requirement scooping loose notes into NOTES, and typing `- [` then space expands to `- [ ] ` with overtype absorption, atomic Backspace, Vim insert support, and one Undo back to the plain space. Closing a Gmail Task through Ctrl+Enter, Alt+[ / Alt+], a counted range, a Task Link, a transclusion, a Pomodoro cascade, an offer-close, or a checkbox click opens the Mail Close Card first. Only `y` confirms; any other key keeps the task open. Without Bob Navigation Hotkeys the close is refused. Cycling a ^prj goes through bob's project lifecycle, including when Alt+[ cancels ^prj, so its open tasks cancel and restore with it. Vim `I` and `A`, and Ctrl+A and Ctrl+E in Insert mode on a Mac, stop at your own words on task headlines and note bullets, and a second Ctrl+A or Ctrl+E reaches the real edge of the line. |
 <!-- END GENERATED: facts -->
 
 <!-- BEGIN GENERATED: commands -->
@@ -530,12 +530,12 @@ write nothing. See the [task drawer contract](https://bobs-org.github.io/task-dr
 
 Vim `o` on a `#task` headline — root, nested, or grouped — opens a new
 requirement at the end of that task's reqs zone, after Cancel Log and managed
-links and before notes, drawers, and logs. The first requirement of a task
+links and before notes, drawers, and logs. A task's first requirement
 scoops loose notes into `Notes` in the same undo step. `o` on a `^prj`
-headline still opens at the `## Tasks` intake with a jump, and still refuses
-without `## Tasks`.
+headline opens at the `## Tasks` intake with a jump, and refuses without
+`## Tasks`.
 
-`O` is unchanged. On a root headline it inserts a Ready task directly above;
+On a root headline, `O` inserts a Ready task directly above;
 on a nested headline, a sibling nested task above; inside a status group or
 on `^prj`, the `## Tasks` intake with a `<C-o>` jump. `Review`, `In Progress`
 and `Next` are status groups only below a `Tasks` heading. A new Ready task is
@@ -543,42 +543,38 @@ and `Next` are status groups only below a `Tasks` heading. A new Ready task is
 With bob-ledger-tools (`api.taskInstants` v1), `O` also writes the task's
 [birth minute](https://bobs-org.github.io/task-instants/#witness-rule) from the same clock:
 `{indent}- [ ] #task  [created_at:: YYYY-MM-DDTHH:MM] [created::YYYY-MM-DD]`.
-The caret stays after `#task `, so typed text lands left of both fields, and
-an untouched scaffold still prunes.
+Typed text lands left of both fields, and an untouched scaffold still prunes.
 
 On a req line, `o` / `O` still continue with `- [ ] ` after the req's subtree
 or directly above, never copying a `[-]` or `[>]` mark. Drawer headers, note
-bullets, and plain rows keep today's sibling-after-subtree (`O` above)
-behavior. Managed link lines, warnings, Cancel Log, and managed log
+bullets, and plain rows keep today's sibling-after-subtree (`O` above).
+Managed link lines, warnings, Cancel Log, and managed log
 headers or entries redirect to the owning task's note slot, creating a missing Notes drawer or a
 `^prj` project's `## Notes` section through the layout helper.
 
 Pomodoro entries, Task Links, bank rows, and plain bullets outside task
 blocks keep today's prefix bytes, placed after the item's subtree. Prose,
-headings, frontmatter, fences, and empty lines stay byte-for-byte today's
-`o`/`O`.
+headings, frontmatter, fences, and empty lines keep today's `o`/`O`.
 
-Leaving insert, blurring, or switching leaf while the scaffold still holds
-no typed text removes it, including a Notes drawer created only for that
-scaffold. The removal rewrites only the changed lines and puts the cursor
-back where `o`/`O` was pressed. A cursor moved elsewhere keeps its line.
+Leaving insert, blurring, or switching leaf removes a scaffold with no typed
+text, including a Notes drawer created only for it. Removal rewrites only
+changed lines and returns the cursor to where `o`/`O` was pressed. A cursor
+moved elsewhere keeps its line.
 `Ctrl+Shift+]` refuses managed link, warning, Cancel Log, and managed log
 lines with a short notice.
 
 Finished notes opened with `o` / `O` or `Ctrl+Shift+O` get an unsigned
 italic lead `*YYYY-MM-DD HH:MM* — ` when you leave insert, matching the
-shared
 [capture note-stamp grammar](https://bobs-org.github.io/capture/#task-note-stamps).
-The stamp changes only the note's own line and is its own undo step: one Undo
-removes the stamp and keeps what you typed.
+The stamp changes only that line, as its own undo step: one Undo removes it
+and keeps what you typed.
 
 In a note that owns a `^prj` task, `o` / `O` on an unindented bullet under a
-`##` section opens a stamped note too, because those sections hold the
-project's notes. Structural sections such as `## Tasks` and `## Events` stay
-plain.
+`##` section opens a stamped note too: those sections hold project notes.
+Structural sections such as `## Tasks` and `## Events` stay plain.
 
-Empty scaffolds still prune. Nested notes under another note, Gmail wire
-bullets, lone Gmail URLs, notes opened while a new `O` task is still pending,
+Nested notes under another note, Gmail wire bullets,
+lone Gmail URLs, notes opened while a new `O` task is still pending,
 and notes that already have a canonical lead stay plain. So does a plain note
 finished in the exact minute its task's `[created_at::]` records (a note
 under a requirement reads its task's; a `^prj` section note reads the `^prj`
@@ -606,6 +602,11 @@ A new task's creation session keeps its first reqs plain. After `O` leaves
 insert with a typed task, reqs written on it by `o` / `O` or the `- [` assist
 stay plain until you blur, switch leaf or file, leave the task block, run
 another cycler command or open-line gesture, or idle two minutes.
+
+### I, A, Ctrl+A and Ctrl+E
+
+[Text keys](task-text-keys.md) stop at your own words on `#task` headlines and
+note bullets: Vim `I` and `A`, and Insert mode `Ctrl+A` and `Ctrl+E` on a Mac.
 
 ### Ctrl+Shift+O notes
 

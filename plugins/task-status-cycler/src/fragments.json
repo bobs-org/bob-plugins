@@ -120,6 +120,8 @@
   "199e-plugin-task-instants.js",
   "199f-tasks-command-instants.js",
   "199g-open-line-req-stamp.js",
+  "199h-task-text-span.js",
+  "199i-task-text-keys.js",
   "200-install-methods.js",
   "210-exports.js",
   "211-task-reqs-exports.js",

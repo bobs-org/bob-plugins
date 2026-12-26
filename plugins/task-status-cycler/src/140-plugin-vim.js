@@ -78,6 +78,7 @@ class TaskStatusCyclerVimMixin {
       context: "normal",
     });
     this.registerVimNavigationMappings(vim);
+    this.registerTaskTextVimMappings(vim);
 
     this.vimMappingsRegistered = true;
     return true;

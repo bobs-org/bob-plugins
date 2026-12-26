@@ -77,6 +77,7 @@ class TaskStatusCyclerPlugin extends Plugin {
 
     this.registerChildBulletInputListeners();
     this.registerCyclerReqTyping();
+    this.registerTaskTextKeymap();
     this.registerCyclerDrawerTyping();
     this.registerOpenLineScaffoldPrune();
     this.registerPomodoroBulletToggleInputListeners();
@@ -162,6 +163,7 @@ class TaskStatusCyclerPlugin extends Plugin {
 
   onunload() {
     this.taskSettleShuttingDown = true;
+    this.releaseTaskTextVimMappings();
     if (typeof this.endReqCreationSession === "function") {
       this.endReqCreationSession("unload");
     }

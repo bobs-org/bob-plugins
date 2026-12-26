@@ -182,6 +182,48 @@ test("isInboxNotePath is false without an inbox note and never throws", () => {
   assert.equal(broken.isInboxNotePath("mac_inbox.md"), false);
 });
 
+test("isInboxNotePath looks notes up directly and answers as the scan does", () => {
+  const scan = inboxVault().plugin;
+  const { plugin, store, fileFor } = inboxVault();
+  plugin.app.vault.getMarkdownFiles = () => assert.fail("the inbox check must not scan the vault");
+  const lookups = [];
+  plugin.app.vault.getAbstractFileByPath = (path) => {
+    lookups.push(path);
+    if (path === "folder.md") return { path, children: [] };
+    if (path === "photo.png") return { path, extension: "png" };
+    return store.has(path) ? fileFor(path) : null;
+  };
+  const answers = {
+    "inbox.md": true,
+    "mac_inbox.md": true,
+    "gkeep_inbox.md": true,
+    " mac_inbox.md ": true,
+    "./mac_inbox.md": true,
+    ".//mac_inbox.md": true,
+    ".\\mac_inbox.md": true,
+    "./inbox.md": true,
+    "/mac_inbox.md": false,
+    "MAC_INBOX.md": false,
+    "mac_inbox": false,
+    "Health.md": false,
+    "Ship.md": false,
+    "missing.md": false,
+    "folder.md": false,
+    "photo.png": false,
+    "": false,
+  };
+  for (const [path, expected] of Object.entries(answers)) {
+    assert.equal(plugin.isInboxNotePath(path), expected, `lookup: ${JSON.stringify(path)}`);
+    assert.equal(scan.isInboxNotePath(path), expected, `scan: ${JSON.stringify(path)}`);
+  }
+  assert.equal(plugin.isInboxNotePath(null), false);
+  lookups.length = 0;
+  plugin.isInboxNotePath("mac_inbox.md");
+  assert.deepEqual(lookups, ["inbox.md", "mac_inbox.md"], "one lookup per note");
+  store.delete("inbox.md");
+  assert.equal(plugin.isInboxNotePath("mac_inbox.md"), false, "no inbox note, no children");
+});
+
 test("route destinations drop every inbox note, the source, and templates", () => {
   const area = (path) => ({
     file: { path, basename: path.replace(/\.md$/, ""), extension: "md" },

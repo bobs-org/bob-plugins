@@ -96,6 +96,12 @@ embed display eligibility, and adapter setup/disposal. [Validation](validation.m
 describes the acceptance gates; the source comment above
 `createPropertyCardHost` lists the full options and their meanings.
 
+A host refresh updates only editors that are displayed: the front tab of each
+split and of each pop-out window. A hidden tab is remembered with the card
+types it missed. When `active-leaf-change` or `layout-change` finds it
+displayed, one dispatch brings all of them up to date. Edits to a hidden
+tab's own text still update it at once, and Reading view is not affected.
+
 `ownKeys(scope, path)` must acquire ownership only after a card mounted
 successfully. The host releases that mount's handle when it is replaced,
 removed, or fails, and disposal releases every remaining mount. A failed or

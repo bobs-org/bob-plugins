@@ -159706,23 +159706,28 @@ class BobNavigationHotkeysInboxRouteMixin {
     };
   }
 
-  getInboxNoteFile() {
-    try {
-      const vault = this.app && this.app.vault;
-      if (!vault || typeof vault.getMarkdownFiles !== "function") {
-        return null;
-      }
-      return (
-        vault
-          .getMarkdownFiles()
-          .find(
-            (file) =>
-              normalizeVaultRelativePath(file && file.path) === INBOX_NOTE_PATH,
-          ) || null
-      );
-    } catch (error) {
+  // The Markdown file at a cleaned vault path, or null. Cards ask about
+  // hundreds of paths per gesture, so this looks the path up directly and
+  // scans the vault only when it has no lookup. Never cached.
+  findInboxRouteFile(normalized) {
+    const vault = this.app && this.app.vault;
+    if (!vault) {
       return null;
     }
+    if (typeof vault.getAbstractFileByPath === "function") {
+      const file = vault.getAbstractFileByPath(normalized);
+      return this.isMarkdownFile(file) &&
+        normalizeVaultRelativePath(file.path) === normalized
+        ? file
+        : null;
+    }
+    const files =
+      typeof vault.getMarkdownFiles === "function" ? vault.getMarkdownFiles() : [];
+    return (
+      files.find(
+        (file) => normalizeVaultRelativePath(file && file.path) === normalized,
+      ) || null
+    );
   }
 
   // Sync, never throws: is this vault path an inbox note?
@@ -159735,20 +159740,11 @@ class BobNavigationHotkeysInboxRouteMixin {
       if (normalized === INBOX_NOTE_PATH) {
         return true;
       }
-      const inboxFile = this.getInboxNoteFile();
+      const inboxFile = this.findInboxRouteFile(INBOX_NOTE_PATH);
       if (!inboxFile) {
         return false;
       }
-      const vault = this.app && this.app.vault;
-      const files =
-        vault && typeof vault.getMarkdownFiles === "function"
-          ? vault.getMarkdownFiles()
-          : [];
-      const file =
-        files.find(
-          (entry) =>
-            normalizeVaultRelativePath(entry && entry.path) === normalized,
-        ) || null;
+      const file = this.findInboxRouteFile(normalized);
       if (!file) {
         return false;
       }

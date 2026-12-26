@@ -397,7 +397,8 @@ test("record keeps editorAttributes and mount events alongside one shared owners
   plugin.app.workspace.on = (name) => ({ name });
   plugin.setupAlbumHeader();
   assert.deepEqual(plugin.events.map((event) => event.name).sort(),
-    ["active-leaf-change", "config-changed", "file-open", "layout-change"]);
+    ["active-leaf-change", "active-leaf-change", "config-changed", "file-open", "layout-change", "layout-change"],
+    "the shared ownership coordinator and the shared hidden-tab catch-up");
   plugin.setupRecordSheet();
   const beforeBank = plugin.events.length;
   plugin.setupBankSetup();
@@ -409,8 +410,9 @@ test("record keeps editorAttributes and mount events alongside one shared owners
   assert.equal(typeof record.options.provide, "function");
   assert.equal(bank.options.provide, undefined);
   assert.deepEqual(plugin.events.map((event) => event.name).sort(),
-    ["active-leaf-change", "config-changed", "file-open", "file-open", "layout-change", "layout-change"],
-    "record adds its mount listeners without rebinding the shared coordinator");
+    ["active-leaf-change", "active-leaf-change", "config-changed", "file-open", "file-open",
+      "layout-change", "layout-change", "layout-change"],
+    "record adds its mount listeners without rebinding the shared ones");
 });
 
 test("a host without editorAttributes does not install the facet", () => {
@@ -902,4 +904,157 @@ test("absorption tags survive a targeted re-render", () => {
   assert.ok(rerenders.length >= 1, "eligible cash.md re-renders when no surface is found");
   assert.ok(callout.classList.contains("bob-cabinet-absorbed"), "re-scan restores the absorbed class");
   host.dispose();
+});
+
+// Hidden tabs. A tab here is an editor view whose dispatch runs every host's
+// real ViewPlugin class, so `builds` counts actual card rebuilds.
+function tabGroup(kinds) {
+  const plugin = fakePlugin();
+  const handlers = new Map();
+  const leaves = [];
+  plugin.app.workspace.getLeavesOfType = () => leaves;
+  plugin.app.workspace.on = (name, fn) => {
+    handlers.set(name, [...(handlers.get(name) || []), fn]);
+    return { name };
+  };
+  const hosts = kinds.map((kind) => {
+    const host = makeHost(plugin, {
+      kind,
+      fields: Object.fromEntries(["active", "reading", "readingPending", "readingTimers", "editors",
+        "editorScopes", "refreshTimer"].map((name) => [name, `${kind}-${name}`])),
+      buildDecorations: (view) => { view.builds.push(`${kind}:${view.text}`); return []; },
+    });
+    host.setup();
+    return { host, extension: host.createExtension() };
+  });
+  const open = (path, shown = true) => {
+    const view = { path, shown, text: "v1", builds: [], dispatches: 0, destroyed: false };
+    view.dom = { checkVisibility: () => view.shown };
+    const instances = hosts.map(({ extension }) => new extension.cls(view));
+    view.send = (update) => { for (const instance of instances) instance.update({ view, transactions: [], ...update }); };
+    view.dispatch = (spec) => {
+      view.dispatches += 1;
+      const effects = [].concat(spec.effects).map((item) => ({ is: (type) => type === item.effect }));
+      view.send({ transactions: [{ effects }] });
+    };
+    view.close = () => {
+      view.destroyed = true;
+      leaves.splice(leaves.findIndex((leaf) => leaf.view.editor.cm === view), 1);
+      for (const instance of instances) instance.destroy();
+    };
+    view.builds.length = 0;
+    leaves.push({ view: { file: { path }, editor: { cm: view } } });
+    return view;
+  };
+  return {
+    plugin,
+    handlers,
+    hosts: hosts.map((row) => row.host),
+    open,
+    refresh: () => { for (const { host } of hosts) host.refresh(); },
+    emit: (name) => { for (const fn of handlers.get(name) || []) fn(); },
+  };
+}
+
+test("one refresh updates one editor per card type, however many tabs are open", () => {
+  for (const count of [1, 4, 8]) {
+    const group = tabGroup(["area", "record"]);
+    const views = Array.from({ length: count }, (_, i) => group.open(`n${i}.md`, i === 0));
+    group.refresh();
+    assert.deepEqual(views[0].builds, ["area:v1", "record:v1"], `${count} tabs: the shown tab`);
+    assert.equal(views.reduce((sum, view) => sum + view.dispatches, 0), 2, `${count} tabs: total updates`);
+  }
+});
+
+test("every displayed split and pop-out updates, and so does an editor whose visibility is unreadable", () => {
+  const group = tabGroup(["area"]);
+  const left = group.open("left.md");
+  const right = group.open("right.md");
+  const popout = group.open("popout.md");
+  popout.dom = { getClientRects: () => [{}] };
+  const boxless = group.open("boxless.md");
+  boxless.dom = { getClientRects: () => [] };
+  const throws = group.open("throws.md");
+  throws.dom = { checkVisibility() { throw new Error("gone"); } };
+  const unknown = group.open("unknown.md");
+  unknown.dom = {};
+  group.refresh();
+  assert.deepEqual([left, right, popout, throws, unknown].map((view) => view.dispatches), [1, 1, 1, 1, 1]);
+  assert.equal(boxless.dispatches, 0, "no layout boxes means not displayed");
+});
+
+test("a hidden tab catches up once when shown, in one dispatch with current content", () => {
+  for (const event of ["active-leaf-change", "layout-change"]) {
+    const group = tabGroup(["area", "record", "album"]);
+    group.open("shown.md");
+    const hidden = group.open("hidden.md", false);
+    group.refresh();
+    group.refresh();
+    group.emit(event);
+    assert.equal(hidden.dispatches, 0, "still hidden: nothing to do");
+    hidden.text = "v2";
+    hidden.shown = true;
+    group.emit(event);
+    assert.equal(hidden.dispatches, 1);
+    assert.deepEqual(hidden.builds, ["area:v2", "record:v2", "album:v2"]);
+    group.emit("active-leaf-change");
+    group.emit("layout-change");
+    assert.equal(hidden.dispatches, 1, "a second event has nothing left to deliver");
+  }
+});
+
+test("a tab carries only the card types it missed, and a refresh can deliver them", () => {
+  const group = tabGroup(["area", "record"]);
+  const [area, record] = group.hosts;
+  const view = group.open("note.md", false);
+  record.refresh();
+  view.shown = true;
+  area.refresh();
+  assert.equal(view.dispatches, 1);
+  assert.deepEqual(view.builds.sort(), ["area:v1", "record:v1"]);
+  group.emit("active-leaf-change");
+  assert.equal(view.dispatches, 1);
+  view.shown = false;
+  record.refresh();
+  view.shown = true;
+  group.emit("layout-change");
+  assert.deepEqual(view.builds.slice(2), ["record:v1"]);
+});
+
+test("a hidden editor still updates itself when its own text changes", () => {
+  const group = tabGroup(["area"]);
+  const view = group.open("note.md", false);
+  view.text = "typed";
+  view.send({ docChanged: true });
+  assert.deepEqual(view.builds, ["area:typed"]);
+});
+
+test("closed tabs and disposed hosts are forgotten, and a failed catch-up tries again", () => {
+  const group = tabGroup(["area", "record"]);
+  const closed = group.open("closed.md", false);
+  group.refresh();
+  closed.close();
+  closed.shown = true;
+  group.emit("layout-change");
+  group.refresh();
+  assert.equal(closed.dispatches, 0);
+
+  const view = group.open("note.md", false);
+  group.refresh();
+  group.hosts[1].dispose();
+  view.shown = true;
+  const dispatch = view.dispatch;
+  view.dispatch = () => { throw new Error("update in progress"); };
+  group.emit("active-leaf-change");
+  assert.deepEqual(view.builds, []);
+  view.dispatch = dispatch;
+  group.emit("layout-change");
+  assert.deepEqual(view.builds, ["area:v1"], "only the live host's missed refresh");
+});
+
+test("hosts of one plugin share a single pair of catch-up listeners", () => {
+  const group = tabGroup(["area", "record", "album"]);
+  group.hosts[0].setup();
+  assert.equal(group.handlers.get("active-leaf-change").length, 1);
+  assert.equal(group.handlers.get("layout-change").length, 1);
 });

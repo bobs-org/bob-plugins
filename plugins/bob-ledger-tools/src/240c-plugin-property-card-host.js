@@ -580,6 +580,7 @@ function createPropertyCardHost(options) {
         if (titleOwnership && typeof propertyCardHostRegisterTitleOwnership === "function") {
           try { propertyCardHostRegisterTitleOwnership(plugin); } catch (_) {}
         }
+        try { propertyCardHostListenForShown(plugin); } catch (_) {}
         const events = Array.isArray(options.workspaceEvents) ? options.workspaceEvents : [];
         try {
           const workspace = plugin.app?.workspace;
@@ -613,6 +614,7 @@ function createPropertyCardHost(options) {
     dispose() {
       setActive(false);
       try { propertyCardHostsOf(plugin)?.delete(controller); } catch (_) {}
+      try { propertyCardHostForgetMissed(plugin, controller); } catch (_) {}
       rerenderedPaths.clear();
       try { options.onDisposeStart?.(); } catch (_) {}
       unschedule(plugin[fields.refreshTimer]);

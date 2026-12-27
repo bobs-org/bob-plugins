@@ -13,6 +13,8 @@ const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
     "invalid relations.successor_labels in %s: expected a list of relation labels; offering nothing",
   merge:
     "invalid relations.merge_labels in %s: expected a list of relation labels; merging nothing",
+  agentWait:
+    "invalid relations.agent_wait_labels in %s: expected a list of relation labels; holding nothing",
 });
 
 const RELATION_LABEL_FORBIDDEN_RE = /[\[\]()"\\|•*~\u0000-\u001f\u007f-\u009f]/u;
@@ -99,6 +101,7 @@ function emptyRelationCloseLabels() {
     complete: emptyRelationLabelList(),
     successor: emptyRelationLabelList(),
     merge: emptyRelationLabelList(),
+    agentWait: emptyRelationLabelList(),
     warnings: Object.freeze([]),
   });
 }
@@ -169,6 +172,16 @@ function relationInverseForLabel(label) {
     return RELATION_SUCCESSOR_INVERSE_NAMED_PAIRS[key];
   }
   return null;
+}
+
+// Whether a label holds its source's agent (`relations.agent_wait_labels`).
+// It is no effect kind of its own: the same label may also offer its source.
+function relationLabelHoldsAgents(key, closeConfig) {
+  const normalized = relationLabelKey(key);
+  return Boolean(
+    normalized && closeConfig && closeConfig.agentWait &&
+      relationLabelListSet(closeConfig.agentWait).has(normalized),
+  );
 }
 
 function relationSuccessorLabelForInverseKey(key, closeConfig) {
@@ -271,7 +284,9 @@ function loadRelationSuccessorLabels(options = {}) {
         ? "complete_labels"
         : kind === "merge"
           ? "merge_labels"
-          : "successor_labels";
+          : kind === "agentWait"
+            ? "agent_wait_labels"
+            : "successor_labels";
     const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
@@ -368,21 +383,37 @@ function loadRelationSuccessorLabels(options = {}) {
   let complete = parseList("complete");
   let successor = parseList("successor");
   let merge = parseList("merge");
+  let agentWait = parseList("agentWait");
+  // A label may offer its source and hold its agent too. Every other pair
+  // of lists would give it two effects, so it gets none.
+  const offersAndHolds = (key) =>
+    successor.keys.includes(key) && agentWait.keys.includes(key) &&
+    ![cancel, complete, merge].some((list) => list.keys.includes(key));
   const countIn = (key) =>
-    (cancel.keys.includes(key) ? 1 : 0) +
-    (complete.keys.includes(key) ? 1 : 0) +
-    (successor.keys.includes(key) ? 1 : 0) +
-    (merge.keys.includes(key) ? 1 : 0);
-  const overlap = [...new Set([...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys])]
-    .filter((key) => countIn(key) > 1);
+    [cancel, complete, successor, merge, agentWait]
+      .filter((list) => list.keys.includes(key)).length;
+  const overlap = [...new Set([
+    ...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys, ...agentWait.keys,
+  ])].filter((key) => countIn(key) > 1 && !offersAndHolds(key));
   if (overlap.length > 0) {
     const cancelKeys = cancel.keys.filter((key) => !overlap.includes(key));
     const completeKeys = complete.keys.filter((key) => !overlap.includes(key));
     const successorKeys = successor.keys.filter((key) => !overlap.includes(key));
     const mergeKeys = merge.keys.filter((key) => !overlap.includes(key));
+    const agentWaitKeys = agentWait.keys.filter((key) => !overlap.includes(key));
     for (const key of overlap) {
       const mergeInvolved = merge.keys.includes(key);
-      if (mergeInvolved) {
+      if (agentWait.keys.includes(key)) {
+        const holders = [
+          ["cancel_labels", cancel],
+          ["complete_labels", complete],
+          ["successor_labels", successor],
+          ["merge_labels", merge],
+        ].filter(([, list]) => list.keys.includes(key));
+        warnings.push(
+          `relations: “${holders[0][1].labels[key]}” is in agent_wait_labels and also in ${holders.map(([name]) => name).join(", ")} in ${configPath}; it has no effect`,
+        );
+      } else if (mergeInvolved) {
         const label = merge.labels[key] || successor.labels[key] ||
           cancel.labels[key] || complete.labels[key] || key;
         warnings.push(
@@ -425,6 +456,11 @@ function loadRelationSuccessorLabels(options = {}) {
       Object.fromEntries(mergeKeys.map((key) => [key, merge.labels[key]])),
       filterMoving(merge, mergeKeys),
     );
+    agentWait = freezeRelationLabelList(
+      agentWaitKeys,
+      Object.fromEntries(agentWaitKeys.map((key) => [key, agentWait.labels[key]])),
+      [],
+    );
   }
   emitRelationSuccessorLabelWarnings(warnings, cacheKey, options.warn);
   return store(Object.freeze({
@@ -432,6 +468,7 @@ function loadRelationSuccessorLabels(options = {}) {
     complete,
     successor,
     merge,
+    agentWait,
     warnings: Object.freeze(warnings.slice()),
   }));
 }

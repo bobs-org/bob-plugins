@@ -837,6 +837,7 @@ function applySuccessorVerdicts(context) {
           ...(entry.project ? { project: entry.project } : {}),
           ...(Array.isArray(entry.waits_for) ? { waits_for: entry.waits_for.slice() } : {}),
           ...(waitsForText.length > 0 ? { waits_for_text: waitsForText } : {}),
+          ...relationHeldAgentFields(entry),
           relation: {
             label: String(entry.label || ""),
             key: String(entry.labelKey || entry.label || "").toLowerCase(),

@@ -97,6 +97,10 @@ function relationCopyFold(input, style) {
   if (already > 0) {
     parts.push(`${already} already started`);
   }
+  const agents = agentWaitCopyFold(src.with_agent);
+  if (agents) {
+    parts.push(agents);
+  }
   if (blocked > 0) {
     parts.push(`${blocked} blocked`);
   }
@@ -170,6 +174,9 @@ function relationCopyHeldReasonText(reason, input) {
 
 function relationCopyHeldNotice(input, reason) {
   const src = input && typeof input === "object" ? input : {};
+  if ((reason || src.reason) === "has_agent") {
+    return `${RELATION_COPY_GLYPH} ${agentWaitCopyHeld(src.source, src.starts_after)}`;
+  }
   const detail = relationCopyHeldReasonText(reason || src.reason, src);
   if (!detail) {
     return "";
@@ -231,6 +238,10 @@ function relationCopyRenameWarning(input) {
 
 function relationSuccessorCopyValue(input, key, expected) {
   const src = input && typeof input === "object" ? input : {};
+  const agentCopy = agentWaitCopyValue(src, key);
+  if (agentCopy !== undefined) {
+    return agentCopy;
+  }
   switch (key) {
     case "title":
       return relationCopyPickerTitle(src);
@@ -445,6 +456,7 @@ function mapRelationHeldNoticeRow(row, scheduledText) {
     other_target: other,
     waits_on: row && row.waits_on,
     date: relationCopyText(scheduledText),
+    starts_after: row && row.starts_after && row.starts_after.text,
   };
   return Object.freeze({
     note_path: relationCopyText(row && row.note_path),

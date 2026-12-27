@@ -181,6 +181,7 @@ function successorRelationHeldNoticeRows(rows) {
       waits_on: row.waits_on,
       other_target: (row.waits_for_text || row.waits_for || []).map((value) => String(value || "task")).join(", "),
       date: row.scheduled,
+      starts_after: row.starts_after && row.starts_after.text,
     }, row.reason);
     if (notice) notices.push(notice);
   }
@@ -273,10 +274,12 @@ class TaskStatusCyclerRelationSuccessorRuntimeMixin {
     }
     if (cancelledClose) linkUnblocked = false;
     let labels = emptyRelationLabelList();
+    let agentWaitLabels = labels;
     if (!cancelledClose) {
       try {
         const config = loadRelationSuccessorLabels(configOptions);
         labels = config && config.successor ? config.successor : labels;
+        agentWaitLabels = config && config.agentWait ? config.agentWait : agentWaitLabels;
       } catch (_error) {
         labels = emptyRelationLabelList();
       }
@@ -288,6 +291,7 @@ class TaskStatusCyclerRelationSuccessorRuntimeMixin {
       enabled,
       linkUnblocked,
       labels,
+      agentWaitLabels,
       index: enabled ? successorRelationIndexFromApp(this.app) : null,
     };
   }
@@ -541,6 +545,10 @@ class TaskStatusCyclerRelationSuccessorRuntimeMixin {
         relationCandidates: incoming,
         relationOutgoing: outgoing,
         relationSuccessorLabels: runtime.labels,
+        relationAgents: {
+          waitLabels: runtime.agentWaitLabels,
+          working: this.relationSourcesWithWorkingAgent(incoming, noteTexts),
+        },
         relationIndexReady: true,
         navSuccessorsVersion: 3,
       };

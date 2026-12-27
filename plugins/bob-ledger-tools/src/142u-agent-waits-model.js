@@ -225,11 +225,17 @@ function agentWaitNoteFacts(note) {
   return facts;
 }
 
-// Whether a line carries a live `#agent`, `#agent_plan` or `#agent_research`.
+const AGENT_WAIT_TAG_RE = /(?:^|\p{White_Space})#agent(_plan|_research)?(?=$|[\p{White_Space}\])}:.,;!?])/giu;
+
+// The live agent tags on a line: "" for `#agent`, or the ending of the retired
+// `#agent_plan` or `#agent_research`.
+function agentWaitTags(line) {
+  if (!/#agent/i.test(line)) return [];
+  return Array.from(taskTodoVisibleTagText(line).matchAll(AGENT_WAIT_TAG_RE), (match) => match[1] || "");
+}
+
 function agentWaitIsTagged(line) {
-  return /#agent/i.test(line) &&
-    /(?:^|\p{White_Space})#agent(?:_plan|_research)?(?=$|[\p{White_Space}\])}:.,;!?])/iu
-      .test(taskTodoVisibleTagText(line));
+  return agentWaitTags(line).length > 0;
 }
 
 function agentWaitWords(text) {
@@ -347,6 +353,15 @@ function agentWaitRunStarted(facts) {
     ["running", "needs_you", "review", "review_thin", "accepted", "failed", "unknown"].includes(facts.state);
 }
 
+// `running 2h 5m`, or `queued` for an agent that has not started yet.
+function agentWaitWorking(facts, now) {
+  if (facts.state !== "running") return "queued";
+  const minutes = Math.floor((now - Date.parse(facts.stateSince || "")) / 60000);
+  if (!(minutes >= 0)) return "running";
+  const parts = [minutes >= 60 && `${Math.floor(minutes / 60)}h`, (minutes < 60 || minutes % 60) && `${minutes % 60}m`];
+  return ["running", ...parts.filter(Boolean)].join(" ");
+}
+
 // The rule at work on one vault. `pending` turns true when an answer needed a
 // note that is still being read: such an answer must not be shown.
 class AgentWaits {
@@ -354,6 +369,9 @@ class AgentWaits {
     this.env = env;
     this.pending = false;
     this.readings = new Map();
+    // Tasks to judge as if a gesture had closed them already, each with its
+    // lane: "done" or "canceled".
+    this.closing = new Map();
   }
 
   task(place) {
@@ -362,7 +380,7 @@ class AgentWaits {
   }
 
   lane(task) {
-    return agentWaitLane(task.symbol, this.env.statusType);
+    return this.closing.get(task) || agentWaitLane(task.symbol, this.env.statusType);
   }
 
   // Everything the open task on the zero-based `line` waits for, in the order
@@ -406,16 +424,24 @@ class AgentWaits {
     return note.markdown.tasks.has(lines[0]) ? { place: { path, line: lines[0] } } : { reason: "not_a_task" };
   }
 
-  // Every link finds its task by block ID, so each judged task has one.
+  // Null for a task without a block ID, which no link can name yet.
   locator(place) {
-    return agentWaitLocator(place.path, this.task(place).blockId);
+    const { blockId } = this.task(place);
+    return blockId ? agentWaitLocator(place.path, blockId) : null;
   }
 
   // `trail` holds the replaced tasks that led to this link.
   judge(from, link, source, trail) {
-    const through = trail.map((place) => this.locator(place));
-    const { place, reason: missing } = this.find(from, link);
-    if (!place) return { reason: missing, locator: null, title: `${link.note}#^${link.block}`, through };
+    const { place, reason } = this.find(from, link);
+    if (place) return this.judgePlace(place, source, trail);
+    const through = trail.map((replaced) => this.locator(replaced));
+    return { reason, locator: null, title: `${link.note}#^${link.block}`, through };
+  }
+
+  // The same for the task at `place`, which no link has to name yet. `judged`
+  // is the place of the task that decides.
+  judgePlace(place, source, trail) {
+    const through = trail.map((replaced) => this.locator(replaced));
     const task = this.task(place);
     const isLoop = [source, ...trail].some((other) => agentWaitSamePlace(other, place));
     const replacements = isLoop ? [] : this.replacements(task);
@@ -426,7 +452,7 @@ class AgentWaits {
       return verdicts.reduce((best, verdict) => (urgency(verdict) < urgency(best) ? verdict : best));
     }
     const reason = isLoop || (this.unfinished(task) && this.leadsBack(place, source)) ? "loop" : this.standing(task);
-    return { reason, locator: this.locator(place), title: task.title, through };
+    return { reason, locator: this.locator(place), title: task.title, through, judged: place };
   }
 
   // The links that name what took a closed task's place. A label counts only
@@ -452,6 +478,14 @@ class AgentWaits {
       if (!speaks || agentWaitReasonRank(reason) <= agentWaitReasonRank(speaks)) speaks = reason;
     }
     return speaks || (isTagged ? "agent_requested" : "no_agent");
+  }
+
+  // What the agent at work on a task is doing, such as `running 12m`, or "".
+  working(task, now) {
+    if (this.standing(task) !== "agent_active") return "";
+    const { linkPath } = agentWalkLinks(task.text, this.env.folder)
+      .findLast((link) => this.reading(link.linkPath) === "agent_active");
+    return agentWaitWorking(this.env.facts(linkPath), now);
   }
 
   reading(linkPath) {

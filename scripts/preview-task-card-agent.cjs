@@ -136,6 +136,21 @@ const RUN_CASES = [
   { name: "run-card-row", options: run(runningEpic("Epic · 4/6")), card: true },
   { name: "run-card-row-three", options: three, card: true },
 ];
+// `api.agentWaits` on a task that waits for these others: `[reason, state, working]` each.
+const waits = (chip, amber, ...entries) => ({ agentWaits: { version: 2, forTask: () => ({
+  ready: !chip, chip: chip ? { text: chip, amber } : null,
+  waits: entries.map(([title, reason, state, working = ""]) => ({ title, reason, state, working })),
+}) } });
+const PARSER = "Fix the parser so that nested lists keep their own markers";
+const WAIT_CASES = [
+  { name: "waits-composer", options: { ledger: waits("⧗ after “Fix the parser”", false, ["Fix the parser", "agent_active", "waiting", "running 12m"]) } },
+  { name: "waits-composer-landed", options: { ledger: waits("", false, ["Fix the parser", "agent_done", "finished"]) } },
+  { name: "waits-composer-refused", options: { ledger: waits("⧗ after “Old way” · can't start", true, ["Old way", "target_canceled", "refused"]) } },
+  { name: "waits-composer-long", options: { ledger: waits("⧗ after “Fix the parser so that nest…” +1", false, [PARSER, "agent_active", "waiting", "running 2h 5m"], ["Set up", "no_agent", "waiting"]) } },
+  { name: "waits-armed", options: { contents: ARMED + fence("#beau #plan", "apollo"), ledger: waits("⧗ after “Fix the parser”", false, ["Fix the parser", "agent_active", "waiting", "running 12m"]) } },
+  { name: "waits-armed-needs-you", options: { contents: ARMED + fence("#beau #plan", "apollo"), ledger: waits("⧗ after “Fix the parser” · needs you", true, ["Fix the parser", "agent_asks", "needs_you"]) } },
+  { name: "waits-card-row", options: { contents: ARMED + fence("#beau #plan", "apollo"), ledger: waits("⧗ after “Fix the parser”", false, ["Fix the parser", "agent_active", "waiting"]) }, card: true },
+];
 const LINKED_CASES = [
   { name: "linked-composer", options: { link: {} }, keys: ["b"] },
   { name: "linked-waiting", options: { contents: ARMED + fence("#beau #plan", "apollo"), link: {} } },
@@ -169,6 +184,7 @@ const CASES = [
   { name: "waiting-refused", options: { contents: ARMED + fence("#plan", "apolo") + warning } },
   ...RUN_CASES,
   ...LINKED_CASES,
+  ...WAIT_CASES,
 ];
 const MODES = [
   { name: "light", theme: "light", width: 1000 },

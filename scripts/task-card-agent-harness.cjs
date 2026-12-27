@@ -214,6 +214,8 @@ function linkSession(contents, ids, path) {
 // `link` opens the card on a Task Link instead: `contents` is then the note of
 // the linked task. `link.open` says whether that note has an editor, `link.ids`
 // the linked tasks, and `link.same` the line of a link in that very note.
+//
+// `ledger` holds more of the Bob Ledger Tools API, such as `agentWaits`.
 function openCard(options = {}) {
   notices.length = 0;
   openedModals.length = 0;
@@ -288,7 +290,7 @@ function openCard(options = {}) {
     plugins: { plugins: {} },
   };
   if (options.agents !== null) app.plugins.plugins["bob-ledger-tools"] = { api: {
-    taskAgents: agents.api, ...(options.todos ? { taskTodos: { version: 1, scan: ledger.taskTodosScan } } : {}),
+    taskAgents: agents.api, ...options.ledger, ...(options.todos ? { taskTodos: { version: 1, scan: ledger.taskTodosScan } } : {}),
   } };
   if (options.check !== null) {
     app.plugins.plugins["bob-sase"] = { api: { recipes: {
@@ -403,6 +405,8 @@ function screen({ picker }) {
   const one = (name) => text(find(root, `bob-task-card-agent-${name}`)[0]);
   // The line that names a linked task's note, and nothing on the task itself.
   const place = one("place") ? { place: one("place") } : {};
+  // Only a task that waits for another one has this line.
+  const waits = one("waits") ? { waits: one("waits") } : {};
   const dimmed = (el) => (el.classes.includes("is-dimmed") ? " (off)" : "");
   if (picker.taskCardAgent && picker.taskCardAgent.face === "run") {
     return {
@@ -424,6 +428,7 @@ function screen({ picker }) {
     writes: one("writes-body"),
     destination: one("destination"),
     state: one("state"),
+    ...waits,
     message: one("message"),
     footer: find(root, "bob-task-card-agent-action").map((el) => `${text(el)}${dimmed(el)}`),
   };

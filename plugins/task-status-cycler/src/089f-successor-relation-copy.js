@@ -92,6 +92,8 @@ function relationCopyFold(input, style) {
     }
   }
   if (already > 0) parts.push(`${already} already started`);
+  const agents = agentWaitCopyFold(src.with_agent);
+  if (agents) parts.push(agents);
   if (blocked > 0) parts.push(`${blocked} blocked`);
   if (hidden > 0) parts.push(`${hidden} hidden`);
   if (parts.length === 0) return "";
@@ -149,6 +151,9 @@ function relationCopyHeldReasonText(reason, input) {
 
 function relationCopyHeldNotice(input, reason) {
   const src = input && typeof input === "object" ? input : {};
+  if ((reason || src.reason) === "has_agent") {
+    return `${RELATION_COPY_GLYPH} ${agentWaitCopyHeld(src.source, src.starts_after)}`;
+  }
   const detail = relationCopyHeldReasonText(reason || src.reason, src);
   if (!detail) return "";
   return `${RELATION_COPY_GLYPH} ${relationCopyQuote(src.source)} ${relationCopyText(src.label)} ${relationCopyQuote(src.target)} \u00b7 not offered: ${detail}`;
@@ -204,6 +209,10 @@ function relationCopyRenameWarning(input) {
 
 function relationSuccessorCopyValue(input, key, expected) {
   const src = input && typeof input === "object" ? input : {};
+  const agentCopy = agentWaitCopyValue(src, key);
+  if (agentCopy !== undefined) {
+    return agentCopy;
+  }
   switch (key) {
     case "title":
       return relationCopyPickerTitle(src);

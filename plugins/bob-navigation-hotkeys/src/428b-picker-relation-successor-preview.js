@@ -81,16 +81,28 @@ class BulletPropertyPickerRelationSuccessorPreviewMixin {
         (edgeTargets[0].displayText || edgeTargets[0].text)) ||
       "that task";
     let successorVerdict = null;
+    let successorCaveat = false;
     let successorMessage = "";
     let successorHint = "";
-    if (configuredSuccessor) {
-      const verdict = relationSuccessorPreviewForAuthoring({
-        sourceText: successorSourceText,
-        targetText: successorTargetText,
-        targetStatus: successorTargetState ? successorTargetState.status : null,
-        targetLive: successorTargetState ? successorTargetState.live : null,
-      });
+    const verdict = configuredSuccessor
+      ? relationSuccessorPreviewForAuthoring({
+          sourceText: successorSourceText,
+          targetText: successorTargetText,
+          targetStatus: successorTargetState ? successorTargetState.status : null,
+          targetLive: successorTargetState ? successorTargetState.live : null,
+        })
+      : null;
+    const agent = this.relationAgentPreview(args, {
+      sourceText: successorSourceText, targetText: successorTargetText, verdict,
+    });
+    if (agent) {
+      successorVerdict = agent.verdict;
+      successorCaveat = agent.caveat;
+      successorMessage = agent.message;
+      successorHint = agent.hint;
+    } else if (verdict) {
       successorVerdict = verdict.verdict;
+      successorCaveat = successorVerdict !== "offers";
       successorMessage = verdict.message;
     } else if (successorInverse) {
       successorHint = relationSuccessorInverseHintCopy(
@@ -103,8 +115,33 @@ class BulletPropertyPickerRelationSuccessorPreviewMixin {
       configuredSuccessor,
       successorInverse,
       successorVerdict,
+      successorCaveat,
       successorMessage,
       successorHint,
     });
+  }
+
+  // What the agents make of the link, after bob-cli `capture_complete`: Bob
+  // never offers a task that an agent has, and a label that holds agents says
+  // what the source waits for. Null leaves the words to the offer. `verdict` is
+  // the offer's, or null for a label that offers nothing.
+  relationAgentPreview({ normalized, closeConfig, agentSource, edgeTargets }, { sourceText, targetText, verdict }) {
+    if (!agentSource || !agentSource.rawLine) return null;
+    const targets = (Array.isArray(edgeTargets) ? edgeTargets : []).filter((target) => target && target.path);
+    const link = targets.length > 0 && relationLabelHoldsAgents(normalized, closeConfig)
+      ? agentWaitsLink(this, normalized, agentSource, targets) : null;
+    if (verdict && !(link && link.tagged) && agentWaitsTaskHasAgent(this, agentSource)) {
+      return { verdict: null, caveat: false, message: "", hint: agentWaitCopyHint(sourceText) };
+    }
+    // An untagged task whose offer is late hears that first.
+    if (!link || !(link.tagged || link.wait.reason === "loop" || !verdict || verdict.verdict === "offers")) return null;
+    const message = agentWaitCopyMessage({
+      source: agentWaitCopyTitle(sourceText), target: agentWaitCopyTitle(targetText), wait: { ...link.wait, tagged: link.tagged },
+      blocked: link.blocked, offers: Boolean(verdict), others: link.others,
+    });
+    return {
+      verdict: verdict && (link.tagged && link.wait.state === "finished" ? "already_closed" : verdict.verdict),
+      caveat: message.startsWith("⚠") || (link.tagged && link.wait.state === "needs_you"), message, hint: "",
+    };
   }
 }

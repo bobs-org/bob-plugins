@@ -36,12 +36,18 @@ function taskCardAgentDestination({ eligibility }) {
 
 // The line on top. `linked` is how many agents the task has. Without a request
 // on such a task, the stage is composing its next run.
-function taskCardAgentStatus(session, linked = 0) {
+function taskCardAgentStatus(session, linked = 0, waits = null) {
   if (!session.armed) return null;
   if (session.refusal) {
     return { tone: "refused", text: `⚠ Refused · ${session.refusal.reason}`, detail: session.refusal.fix };
   }
   const machine = taskCardAgentMachineName(session.saved.machine, session.machines);
+  if (waits && waits.chip) {
+    // Another task's agent comes first, so say which one and how far it is.
+    return {
+      tone: waits.amber ? "held" : "waiting", text: `${waits.chip}${machine ? ` · @${machine}` : ""}`, detail: waits.text,
+    };
+  }
   return {
     tone: "waiting",
     text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : `◌ Waiting${machine ? ` for @${machine}` : ""}`,
@@ -61,7 +67,8 @@ function taskCardAgentAgainStatus({ list }) {
 }
 
 // `stage` holds what is on screen but not in the note: `{ check, queued, note,
-// runs, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
+// runs, waits, lost }`. `todos` counts the proposed task's TODOs; null is
+// unknown.
 function taskCardAgentView(session, stage, todos = 0) {
   const { catalog, choices, armed, linked, fresh, broken, machines } = session;
   const draft = taskCardAgentDraft(session);
@@ -93,7 +100,7 @@ function taskCardAgentView(session, stage, todos = 0) {
   return {
     draft,
     verdict,
-    status: linked ? taskCardAgentAgainStatus(stage.runs) : taskCardAgentStatus(session),
+    status: linked ? taskCardAgentAgainStatus(stage.runs) : taskCardAgentStatus(session, 0, stage.waits),
     rows: broken ? [] : taskCardAgentRows(session, problems),
     extras,
     model,
@@ -101,6 +108,8 @@ function taskCardAgentView(session, stage, todos = 0) {
     writes: usable ? taskCardAgentWrites(session, draft) : null,
     destination: taskCardAgentDestination(verdict),
     state: taskCardAgentCheckState(verdict),
+    // Which work a launch would wait for. An armed task says so on top.
+    waits: stage.waits && !(armed && stage.waits.chip) ? stage.waits : null,
     message: taskCardAgentMessage(session, stage, verdict, todos),
     issues: catalog.issues,
     actions: [
@@ -120,7 +129,7 @@ function taskCardAgentView(session, stage, todos = 0) {
 function taskCardAgentLostView(message) {
   return {
     draft: null, verdict: { state: "blocked", message }, status: null, runs: [], rows: [], extras: [], model: null,
-    machine: null, writes: null, destination: "", state: { tone: "blocked", text: "⚠ Changed" },
+    machine: null, writes: null, destination: "", waits: null, state: { tone: "blocked", text: "⚠ Changed" },
     message: { tone: "warning", text: message }, issues: [],
     actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],
   };

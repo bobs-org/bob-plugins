@@ -164,7 +164,7 @@ test("a Task Link cancel reads each task beside its own note", () => {
       ],
     },
   });
-  assert.deepEqual(helpers.cancelStageAgentStops(picker).map((stop) => stop.name), ["a"]);
+  assert.deepEqual(helpers.agentStopsForTasks(picker, helpers.cancelStageTasks(picker)).map((stop) => stop.name), ["a"]);
 });
 
 test("the project Cancel step counts the agents on the tasks bob would cancel", async () => {

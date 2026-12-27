@@ -781,6 +781,7 @@ function planTaskCard(context = {}) {
               agentInfo.target,
               taskSaseMachinesRead(context.saseMachineOptions),
               agentInfo.runs,
+              context.readAgentWaits,
             )
           : "",
         targetCount: session.targetCount,

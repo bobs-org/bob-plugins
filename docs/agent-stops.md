@@ -21,6 +21,17 @@ These previews name the agents that would stop:
 
 At most three agents are named; the rest read `+2 more`.
 
+### Agents that wait for the task {#waiting}
+
+Other agents may [wait for this task to land](agent-waits.md). Canceling it starts none of
+them, so the Cancel step, the project preview and cancel labels also warn, in amber:
+`1 agent waits for this task and won't start`. To let them go on, link the canceled task to
+its replacement, or remove their link to it.
+
+The warning is left out when the cancel names a replacement, because they then wait for
+that one: a cancel label with `dependents: move`, a merge label, or a task that already
+links its replacement. Waiting tasks that are canceled together don't count.
+
 ## While they stop {#stopping}
 
 The canceled line shows `◌ stopping` where its [agent chip](agent-chips.md) was, or

@@ -11087,11 +11087,13 @@ function buildSuccessorPickerModel(options = {}) {
     let alreadyStarted = 0;
     let waitsFor = 0;
     let alreadyPlanned = 0;
+    const withAgent = [];
     for (const held of heldForGroup) {
       if (held.reason === "hidden") hidden += 1;
       else if (held.reason === "blocked") blocked += 1;
       else if (held.reason === "already_started") alreadyStarted += 1;
       else if (held.reason === "waits_for") waitsFor += Array.isArray(held.waits_for) && held.waits_for.length > 0 ? held.waits_for.length : 1;
+      else if (held.reason === "has_agent") withAgent.push(String(held.text || ""));
       else if (held.reason === "already_planned") alreadyPlanned += 1;
     }
     entry.folded = {
@@ -11106,13 +11108,14 @@ function buildSuccessorPickerModel(options = {}) {
     // Fold text via shared copy (ui style); omit when no held rows apply.
     if (heldForGroup.length > 0) {
       try {
-        const first = heldForGroup[0] || {};
+        const first = heldForGroup.find((held) => held.reason === "waits_for") || {};
         const foldInput = {
           waits_for: (first.waits_for_text || first.waits_for || []).map((value) =>
             String(value || "task"),
           ),
           source: String(first.text || first.source || ""),
           already_started: alreadyStarted,
+          with_agent: withAgent,
           blocked,
           hidden,
           target: String(entry.after && entry.after.text || ""),
@@ -12404,6 +12407,7 @@ function planSuccessorRelationForContext(context = {}) {
       today: context.today || "",
       previousDailyPath: options.relationPreviousDailyPath,
       successorLabels,
+      agents: options.relationAgents,
       linkUnblocked: context.linkUnblocked !== false,
       cancelled: context.cancelled === true,
       navSuccessorsVersion: options.navSuccessorsVersion,
@@ -13612,12 +13616,18 @@ function successorNoticeTextBase(model = {}) {
   return "";
 }
 
-function successorNoticeText(model = {}) {
+// `composed` text joins a toast that names the completed task already.
+function successorNoticeText(model = {}, { composed = false } = {}) {
   const base = successorKeepMovingNoticeText(model, successorNoticeTextBase);
-  return successorOfferCloseNoticeText(
+  const text = successorOfferCloseNoticeText(
     model,
     successorRelationNoticeText(model, base),
   );
+  const starts = (model.agent_starts || []).length;
+  const line = composed
+    ? agentWaitCopyStarts(starts).replace(" ·", "⧗")
+    : agentWaitCopyReceipt(model.predecessors || [], starts);
+  return [line, text].filter(Boolean).join("\n");
 }
 
 // --- Loaders ---
@@ -16521,6 +16531,7 @@ function applySuccessorVerdicts(context) {
           ...(entry.project ? { project: entry.project } : {}),
           ...(Array.isArray(entry.waits_for) ? { waits_for: entry.waits_for.slice() } : {}),
           ...(waitsForText.length > 0 ? { waits_for_text: waitsForText } : {}),
+          ...relationHeldAgentFields(entry),
           relation: {
             label: String(entry.label || ""),
             key: String(entry.labelKey || entry.label || "").toLowerCase(),
@@ -16969,6 +16980,7 @@ function successorKeepMovingNoticeText(model, baseNotice) {
 //     baselineDay, currentDay original baseline and post-gesture ledger
 //     dailyPath, today, previousDailyPath
 //     successorLabels         {keys, labels} after the three-list policy
+//     agents                  {waitLabels, working} for R5a (see 089m)
 //     linkUnblocked           plan.link_unblocked (default true)
 //     cancelled               cancel never plans
 //     navSuccessorsVersion    < 3 disables relation planning
@@ -17588,6 +17600,13 @@ function planSuccessorRelations(options = {}) {
         pushHeld({ ...baseHeld, reason: "hidden" });
         continue;
       }
+      const agentHold = relationAgentHold(source, sourceIdentity, options.agents, {
+        eventKeys, incoming: candidateEdges, outgoing: outgoingEdges, noteTexts,
+      });
+      if (agentHold) {
+        pushHeld({ ...baseHeld, ...agentHold });
+        continue;
+      }
       const otherTargets = outgoingEdges.filter((out) => {
         const outSource = relationIdentityKey(out.source.path, out.source.blockId, out.source.line);
         if (outSource !== sourceIdentity) return false;
@@ -17747,6 +17766,11 @@ function planSuccessorRelations(options = {}) {
     if (row.scheduled) projected.scheduled = row.scheduled;
     if (row.project && row.project !== true) projected.project = row.project;
     if (Array.isArray(row.waits_for)) projected.waits_for = row.waits_for.slice();
+    if (row.starts_after) {
+      projected.starts_after = row.starts_after;
+      projected.starts_after_text = row.starts_after_text;
+    }
+    if (row.message) projected.message = row.message;
     // Group identity for the merged pipeline picker (offer_pipeline): label,
     // key, after target, and event survive projection so relation groups can
     // carry held counts and fold text. Independent classifier tests ignore
@@ -17784,6 +17808,8 @@ const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
     "invalid relations.successor_labels in %s: expected a list of relation labels; offering nothing",
   merge:
     "invalid relations.merge_labels in %s: expected a list of relation labels; merging nothing",
+  agentWait:
+    "invalid relations.agent_wait_labels in %s: expected a list of relation labels; holding nothing",
 });
 
 const RELATION_LABEL_FORBIDDEN_RE = /[\[\]()"\\|•*~\u0000-\u001f\u007f-\u009f]/u;
@@ -17870,6 +17896,7 @@ function emptyRelationCloseLabels() {
     complete: emptyRelationLabelList(),
     successor: emptyRelationLabelList(),
     merge: emptyRelationLabelList(),
+    agentWait: emptyRelationLabelList(),
     warnings: Object.freeze([]),
   });
 }
@@ -17940,6 +17967,16 @@ function relationInverseForLabel(label) {
     return RELATION_SUCCESSOR_INVERSE_NAMED_PAIRS[key];
   }
   return null;
+}
+
+// Whether a label holds its source's agent (`relations.agent_wait_labels`).
+// It is no effect kind of its own: the same label may also offer its source.
+function relationLabelHoldsAgents(key, closeConfig) {
+  const normalized = relationLabelKey(key);
+  return Boolean(
+    normalized && closeConfig && closeConfig.agentWait &&
+      relationLabelListSet(closeConfig.agentWait).has(normalized),
+  );
 }
 
 function relationSuccessorLabelForInverseKey(key, closeConfig) {
@@ -18042,7 +18079,9 @@ function loadRelationSuccessorLabels(options = {}) {
         ? "complete_labels"
         : kind === "merge"
           ? "merge_labels"
-          : "successor_labels";
+          : kind === "agentWait"
+            ? "agent_wait_labels"
+            : "successor_labels";
     const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
@@ -18139,21 +18178,37 @@ function loadRelationSuccessorLabels(options = {}) {
   let complete = parseList("complete");
   let successor = parseList("successor");
   let merge = parseList("merge");
+  let agentWait = parseList("agentWait");
+  // A label may offer its source and hold its agent too. Every other pair
+  // of lists would give it two effects, so it gets none.
+  const offersAndHolds = (key) =>
+    successor.keys.includes(key) && agentWait.keys.includes(key) &&
+    ![cancel, complete, merge].some((list) => list.keys.includes(key));
   const countIn = (key) =>
-    (cancel.keys.includes(key) ? 1 : 0) +
-    (complete.keys.includes(key) ? 1 : 0) +
-    (successor.keys.includes(key) ? 1 : 0) +
-    (merge.keys.includes(key) ? 1 : 0);
-  const overlap = [...new Set([...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys])]
-    .filter((key) => countIn(key) > 1);
+    [cancel, complete, successor, merge, agentWait]
+      .filter((list) => list.keys.includes(key)).length;
+  const overlap = [...new Set([
+    ...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys, ...agentWait.keys,
+  ])].filter((key) => countIn(key) > 1 && !offersAndHolds(key));
   if (overlap.length > 0) {
     const cancelKeys = cancel.keys.filter((key) => !overlap.includes(key));
     const completeKeys = complete.keys.filter((key) => !overlap.includes(key));
     const successorKeys = successor.keys.filter((key) => !overlap.includes(key));
     const mergeKeys = merge.keys.filter((key) => !overlap.includes(key));
+    const agentWaitKeys = agentWait.keys.filter((key) => !overlap.includes(key));
     for (const key of overlap) {
       const mergeInvolved = merge.keys.includes(key);
-      if (mergeInvolved) {
+      if (agentWait.keys.includes(key)) {
+        const holders = [
+          ["cancel_labels", cancel],
+          ["complete_labels", complete],
+          ["successor_labels", successor],
+          ["merge_labels", merge],
+        ].filter(([, list]) => list.keys.includes(key));
+        warnings.push(
+          `relations: “${holders[0][1].labels[key]}” is in agent_wait_labels and also in ${holders.map(([name]) => name).join(", ")} in ${configPath}; it has no effect`,
+        );
+      } else if (mergeInvolved) {
         const label = merge.labels[key] || successor.labels[key] ||
           cancel.labels[key] || complete.labels[key] || key;
         warnings.push(
@@ -18196,6 +18251,11 @@ function loadRelationSuccessorLabels(options = {}) {
       Object.fromEntries(mergeKeys.map((key) => [key, merge.labels[key]])),
       filterMoving(merge, mergeKeys),
     );
+    agentWait = freezeRelationLabelList(
+      agentWaitKeys,
+      Object.fromEntries(agentWaitKeys.map((key) => [key, agentWait.labels[key]])),
+      [],
+    );
   }
   emitRelationSuccessorLabelWarnings(warnings, cacheKey, options.warn);
   return store(Object.freeze({
@@ -18203,6 +18263,7 @@ function loadRelationSuccessorLabels(options = {}) {
     complete,
     successor,
     merge,
+    agentWait,
     warnings: Object.freeze(warnings.slice()),
   }));
 }
@@ -18301,6 +18362,8 @@ function relationCopyFold(input, style) {
     }
   }
   if (already > 0) parts.push(`${already} already started`);
+  const agents = agentWaitCopyFold(src.with_agent);
+  if (agents) parts.push(agents);
   if (blocked > 0) parts.push(`${blocked} blocked`);
   if (hidden > 0) parts.push(`${hidden} hidden`);
   if (parts.length === 0) return "";
@@ -18358,6 +18421,9 @@ function relationCopyHeldReasonText(reason, input) {
 
 function relationCopyHeldNotice(input, reason) {
   const src = input && typeof input === "object" ? input : {};
+  if ((reason || src.reason) === "has_agent") {
+    return `${RELATION_COPY_GLYPH} ${agentWaitCopyHeld(src.source, src.starts_after)}`;
+  }
   const detail = relationCopyHeldReasonText(reason || src.reason, src);
   if (!detail) return "";
   return `${RELATION_COPY_GLYPH} ${relationCopyQuote(src.source)} ${relationCopyText(src.label)} ${relationCopyQuote(src.target)} \u00b7 not offered: ${detail}`;
@@ -18413,6 +18479,10 @@ function relationCopyRenameWarning(input) {
 
 function relationSuccessorCopyValue(input, key, expected) {
   const src = input && typeof input === "object" ? input : {};
+  const agentCopy = agentWaitCopyValue(src, key);
+  if (agentCopy !== undefined) {
+    return agentCopy;
+  }
   switch (key) {
     case "title":
       return relationCopyPickerTitle(src);
@@ -18499,6 +18569,217 @@ function relationSuccessorCopy(input, expected) {
     out[key] = relationSuccessorCopyValue(src, key, want[key]);
   }
   return Object.freeze(out);
+}
+// ---- src/089m-successor-relation-agents.js ----
+// Which relation sources an agent has (docs/task-dependencies.md §12.18 R5a,
+// after bob-cli `relation_successors/`). Such a source starts by itself or is
+// being worked on, so it is held as `has_agent` and never offered.
+//
+// `agents` is `{ waitLabels, working }`: the `relations.agent_wait_labels`
+// list, and the identity keys of the sources that link an agent which is not
+// over. Both may be missing; a tag alone still holds. The twin (`089n`) knows
+// both signs of an agent.
+
+// The task whose landing starts a tagged source's agent, as an edge's target,
+// or null when no label holds it: an event target that is still open, then any
+// other open one, then the target that this gesture closed.
+function relationAgentStartsAfter(sourceKey, { waitLabels, eventKeys, incoming, outgoing, noteTexts }) {
+  const holds = relationLabelListSet(waitLabels);
+  const targets = (edges) => edges
+    .filter((edge) => holds.has(edge.key) &&
+      relationIdentityKey(edge.source.path, edge.source.blockId, edge.source.line) === sourceKey)
+    .map((edge) => edge.target);
+  const keyOf = (target) => relationIdentityKey(target.path, target.blockId, target.line);
+  const byKey = new Map(targets(incoming).map((target) => [keyOf(target), target]));
+  const reached = [...eventKeys].map((key) => byKey.get(key)).filter(Boolean);
+  const isOpen = (target) => {
+    const task = relationLookupTask(target.path, target.blockId, target.line, noteTexts);
+    return Boolean(task) && RELATION_SUCCESSOR_OPEN_STATUSES.has(task.status);
+  };
+  return [...reached, ...targets(outgoing)].find(isOpen) || reached[0] || null;
+}
+
+// The `has_agent` fields of a held row, or null when no agent has the source.
+function relationAgentHold(source, sourceKey, agents, context) {
+  const { waitLabels = null, working = [] } = agents || {};
+  const line = source.rawLine || source.text || "";
+  const tagged = relationLineHasAgentTag(line);
+  if (!tagged && !working.includes(sourceKey)) return null;
+  const target = tagged && relationAgentStartsAfter(sourceKey, { ...context, waitLabels });
+  const task = target && relationLookupTask(target.path, target.blockId, target.line, context.noteTexts);
+  const startsAfterText = task ? successorDisplayText(task) : "";
+  return {
+    reason: "has_agent",
+    ...(target ? {
+      starts_after: relationIdentityKey(target.path, target.blockId, target.line),
+      starts_after_text: startsAfterText,
+    } : {}),
+    message: agentWaitCopyHeld(successorDisplayText(source), startsAfterText),
+  };
+}
+
+// Those fields on a full `relation_held` row, as bob's JSON has them.
+function relationHeldAgentFields(held) {
+  if (held.reason !== "has_agent") return {};
+  const { path, blockId } = relationParseIdentityKey(held.starts_after || "");
+  return {
+    ...(held.starts_after
+      ? { starts_after: { note_path: path, block_id: blockId, text: String(held.starts_after_text || "") } }
+      : {}),
+    message: held.message,
+  };
+}
+// ---- src/089n-agent-wait-copy-twin.js ----
+// bob-agent-wait-copy-twin-v1
+// What the plugins say about a relation link that holds an agent. The words
+// belong to bob-cli (`relation_successors/copy.rs`, contract
+// `docs/task-relations.md` §24.6) and are driven by the copied
+// `relation_successor` copy vectors. One text in task-status-cycler and
+// bob-navigation-hotkeys: keep both copies byte-identical. It also holds the two
+// signs that an agent has a task already.
+
+const AGENT_WAIT_COPY_HOLDS = "⧗ holds agents";
+const AGENT_WAIT_COPY_STATES = Object.freeze({
+  finished: ["task_done", "agent_done"],
+  waiting: ["agent_active", "agent_requested", "redo_pending", "agent_unreadable"],
+  not_started: ["no_agent", "agent_dropped"],
+  needs_you: [
+    "agent_asks", "agent_failed", "agent_partial", "agent_declined", "agent_unknown", "request_refused",
+  ],
+  refused: ["target_canceled", "target_missing", "target_ambiguous", "not_a_task", "loop"],
+});
+const AGENT_WAIT_COPY_REFUSALS = Object.freeze({
+  target_canceled: "was canceled",
+  target_ambiguous: "is not the only task with its link",
+  not_a_task: "is not a task",
+});
+
+function agentWaitCopyState(reason) {
+  return Object.keys(AGENT_WAIT_COPY_STATES)
+    .find((state) => AGENT_WAIT_COPY_STATES[state].includes(reason)) || "waiting";
+}
+
+// A task beside words about its agent. Its tags and agent links would say the
+// same thing twice, so the title leaves them out.
+function agentWaitCopyTitle(text) {
+  return stripAgentLinks(relationCopyText(text))
+    .split(/\s+/u)
+    .filter((word) => word && !/^#(?=.*[^0-9])[\p{Alphabetic}\p{N}_/-]+$/u.test(word))
+    .join(" ")
+    .replace(/!?\[\[([^\]\n]*)\]\]/g, (_link, inner) => {
+      const bar = inner.lastIndexOf("|");
+      return bar >= 0 ? inner.slice(bar + 1) : inner.replace(/#\^.*$/, "").split("/").pop();
+    });
+}
+
+// Why a task that an agent has is not offered.
+function agentWaitCopyHeld(source, startsAfter) {
+  const name = relationCopyQuote(agentWaitCopyTitle(source));
+  return relationCopyText(startsAfter)
+    ? `${name} has an agent · it starts when ${relationCopyQuote(agentWaitCopyTitle(startsAfter))} lands`
+    : `${name} already has an agent`;
+}
+
+// The fold's part for the sources that agents have, or "".
+function agentWaitCopyFold(sources) {
+  const names = relationCopyList(sources);
+  if (names.length > 1) return `${names.length} have agents`;
+  return names.length ? `${relationCopyQuote(agentWaitCopyTitle(names[0]))} has an agent` : "";
+}
+
+function agentWaitCopyHint(source) {
+  return `${relationCopyQuote(agentWaitCopyTitle(source))} already has an agent, so it is never offered`;
+}
+
+// What a completion line adds for the agents that nothing holds any more.
+function agentWaitCopyStarts(count) {
+  const agents = Math.max(0, Math.floor(Number(count) || 0));
+  return agents ? ` · starts ${agents} agent${agents === 1 ? "" : "s"}` : "";
+}
+
+// The receipt of completed tasks (`{ text }` each) that start agents, or "".
+function agentWaitCopyReceipt(completed, count) {
+  const starts = agentWaitCopyStarts(count);
+  if (!starts) return "";
+  return completed.length === 1
+    ? `✓ ${relationCopyTruncate(agentWaitCopyTitle(completed[0].text))}${starts}`
+    : `✓ ${completed.length} tasks${starts}`;
+}
+
+function agentWaitCopyRename(label, newName) {
+  const holds = `${relationCopyQuote(label)} holds agents in config.yml — `;
+  return relationCopyText(newName)
+    ? `${holds}add ${relationCopyQuote(newName)} to relations.agent_wait_labels, or its links stop holding agents`
+    : `${holds}check relations.agent_wait_labels`;
+}
+
+// What a label that holds agents does to one link, before it is written.
+// `wait` is `{ tagged, reason, working }`, with `working` such as
+// `running 12m`. `offers` is false for a label that offers nothing. `others`
+// names the other unfinished tasks that hold the source.
+function agentWaitCopyMessage({ source, target, wait, blocked, offers, others }) {
+  const from = relationCopyQuote(source);
+  const to = relationCopyQuote(target);
+  const state = agentWaitCopyState(wait.reason);
+  // Worth saying before the tag is there: it would never start.
+  if (wait.reason === "loop") return `⚠ ${to} already waits for ${from} · neither would start`;
+  if (wait.tagged !== true) {
+    const agent = state === "finished"
+      ? "a tagged agent starts right away"
+      : `a tagged agent waits for ${to}`;
+    return offers === false
+      ? `⧗ ${from} has no agent yet · ${agent}`
+      : `🪢 Offers ${from} when ${to} is parked or done · ${agent}`;
+  }
+  if (state === "refused") {
+    return `⚠ ${to} ${AGENT_WAIT_COPY_REFUSALS[wait.reason] || "can't be found"} · ${from} would not start`;
+  }
+  const more = relationCopyList(others);
+  if (state === "finished") {
+    const then = more.length
+      ? `still waits for ${relationCopyQuote(more[0])}${more.length > 1 ? ` and ${more.length - 1} more` : ""}`
+      : blocked === true ? "starts once unblocked" : "starts right away";
+    return `⧗ ${to} has landed · ${then}`;
+  }
+  const lands = more.length ? `${to} and ${more.length} more land` : `${to} lands`;
+  const progress = { needs_you: "needs you", not_started: "not started" }[state] || relationCopyText(wait.working);
+  return `⧗ ${blocked === true ? "Starts once unblocked and" : "Starts after"} ${lands}${progress ? ` · ${progress}` : ""}`;
+}
+
+// One field of a copy vector about agents, or undefined for the vectors that
+// the relation copy answers itself.
+function agentWaitCopyValue(input, key) {
+  if (key === "message" && input.agent_wait) {
+    return agentWaitCopyMessage({ ...input, wait: input.agent_wait });
+  }
+  if (key === "suffixes") return input.counts.map(agentWaitCopyStarts);
+  if (key === "old_name") return agentWaitCopyRename(input.label, input.new_name);
+  if (key === "taken_name") return agentWaitCopyRename(input.label, "");
+  if (key === "list_row" && input.new_name) return AGENT_WAIT_COPY_HOLDS;
+  if (key === "hint" && !input.typed) return agentWaitCopyHint(input.source);
+  return undefined;
+}
+
+const RELATION_AGENT_OVER_STATES = Object.freeze([
+  "review", "review_thin", "declined", "failed", "unknown", "accepted", "dropped",
+]);
+
+// Whether a task line asks for an agent: a live `#agent`, `#agent_plan` or
+// `#agent_research`, not one in code, in a link, or glued to other text.
+function relationLineHasAgentTag(line) {
+  const text = String(line || "");
+  if (!/#agent/i.test(text)) return false;
+  const shown = agentLinkStripMaskCode(text)
+    .replace(/\[\[[^\]\n]*\]\]/g, (link) => "x".repeat(link.length))
+    .replace(/\[[^\]]*\]\([^)]*\)/g, " ");
+  return /(?:^|\s)#agent(?:_plan|_research)?(?=$|[\s\])}:.,;!?])/iu.test(shown);
+}
+
+// Whether one `api.taskAgents` entry is a run that is still going, or a redo
+// that has not started. A note that can't be read holds nothing.
+function relationAgentIsWorking(entry) {
+  if (!entry || entry.readable !== true || !entry.state || entry.superseded === true) return false;
+  return entry.redoPending === true || !RELATION_AGENT_OVER_STATES.includes(entry.state);
 }
 // ---- src/089l-successor-offer-close-stamp.js ----
 function successorOfferCloseCancelLogOutcome(singleResult) {
@@ -24543,7 +24824,7 @@ class TaskStatusCyclerReferencesMixin {
       // close.
       let successors = null;
       try {
-        successors = await this.planAndApplySuccessorsNow(
+        successors = await this.planSuccessorsAndAgentStarts(
           closed,
           context || {},
         );
@@ -26131,12 +26412,12 @@ class TaskStatusCyclerSuccessorsMixin {
   // Plain-text form of a successor model for the walk toast, the
   // `completeTaskAtCursor` additive result, and the no-nav fallback. Null
   // when there is nothing to say (no unblocked rows and no failure).
-  successorNoticeForModel(model) {
+  successorNoticeForModel(model, options) {
     try {
       if (!model || typeof model !== "object") {
         return null;
       }
-      const text = successorNoticeText(model);
+      const text = successorNoticeText(model, options);
       return text ? String(text) : null;
     } catch (error) {
       return null;
@@ -26150,17 +26431,17 @@ class TaskStatusCyclerSuccessorsMixin {
   // the shown/composed text, or null when silent. Never throws.
   presentSuccessorModel(model, context) {
     try {
-      const text = this.successorNoticeForModel(model);
+      const active = context && typeof context === "object" ? context : {};
+      const walkReturn = active.successorNoticeTarget === "return";
+      const text = this.successorNoticeForModel(model, { composed: walkReturn });
       if (!text) {
         return null;
       }
-      const active = context && typeof context === "object" ? context : {};
       const offerCloseReceipt = successorOfferCloseHasReceipt(model);
       if (Array.isArray(model && model.resolved) && active.successorNoticeBox &&
           typeof active.successorNoticeBox === "object") {
         active.successorNoticeBox.excludeRefs = model.resolved.slice();
       }
-      const walkReturn = active.successorNoticeTarget === "return";
       if (walkReturn && !offerCloseReceipt) {
         return text;
       }
@@ -26196,8 +26477,9 @@ class TaskStatusCyclerSuccessorsMixin {
         (!(Array.isArray(model && model.req_outcomes) && model.req_outcomes.length > 0) &&
           !(Array.isArray(model && model.req_met) && model.req_met.length > 0)) ||
         Number(api && api.version) >= 6;
+      const agentStartsCompatible = !model.agent_starts || Number(api && api.version) >= 7;
       if (api && relationNoticeCompatible && closeNoticeCompatible &&
-          reqCloseNoticeCompatible &&
+          reqCloseNoticeCompatible && agentStartsCompatible &&
           (!hasKeepMoving || Number(api.version) >= 2)) {
         try {
           const shown = api.showUnblocked(noticeModel);
@@ -29498,6 +29780,7 @@ function successorRelationHeldNoticeRows(rows) {
       waits_on: row.waits_on,
       other_target: (row.waits_for_text || row.waits_for || []).map((value) => String(value || "task")).join(", "),
       date: row.scheduled,
+      starts_after: row.starts_after && row.starts_after.text,
     }, row.reason);
     if (notice) notices.push(notice);
   }
@@ -29590,10 +29873,12 @@ class TaskStatusCyclerRelationSuccessorRuntimeMixin {
     }
     if (cancelledClose) linkUnblocked = false;
     let labels = emptyRelationLabelList();
+    let agentWaitLabels = labels;
     if (!cancelledClose) {
       try {
         const config = loadRelationSuccessorLabels(configOptions);
         labels = config && config.successor ? config.successor : labels;
+        agentWaitLabels = config && config.agentWait ? config.agentWait : agentWaitLabels;
       } catch (_error) {
         labels = emptyRelationLabelList();
       }
@@ -29605,6 +29890,7 @@ class TaskStatusCyclerRelationSuccessorRuntimeMixin {
       enabled,
       linkUnblocked,
       labels,
+      agentWaitLabels,
       index: enabled ? successorRelationIndexFromApp(this.app) : null,
     };
   }
@@ -29858,12 +30144,69 @@ class TaskStatusCyclerRelationSuccessorRuntimeMixin {
         relationCandidates: incoming,
         relationOutgoing: outgoing,
         relationSuccessorLabels: runtime.labels,
+        relationAgents: {
+          waitLabels: runtime.agentWaitLabels,
+          working: this.relationSourcesWithWorkingAgent(incoming, noteTexts),
+        },
         relationIndexReady: true,
         navSuccessorsVersion: 3,
       };
       return { options: relationOptions, noteTexts, readPaths, unavailable: false };
     } catch (_error) {
       return unavailable({ noteTexts, readPaths });
+    }
+  }
+}
+// ---- src/138a-plugin-successor-agents.js ----
+// The agents of a close (docs/task-relations.md §24): which relation sources an
+// agent works on already, and which agents a completion starts. Both answers
+// come from Bob Ledger Tools; without it nothing is held or named here.
+
+class TaskStatusCyclerSuccessorAgentsMixin {
+  // Identity keys of the sources that link an agent which is not over.
+  relationSourcesWithWorkingAgent(edges, noteTexts) {
+    const ledger = getSuccessorTaskLedgerApi(this.app);
+    const agents = ledger && ledger.taskAgents;
+    if (!agents || !(Number(agents.version) >= 1)) return [];
+    const working = new Set();
+    for (const { source } of edges) {
+      const task = relationLookupTask(source.path, source.blockId, source.line, noteTexts);
+      if (task && agents.forTask({ path: source.path, text: task.lineText }).some(relationAgentIsWorking)) {
+        working.add(relationIdentityKey(source.path, task.blockId, task.line));
+      }
+    }
+    return [...working];
+  }
+
+  // The successor pass of a completion, plus `agent_starts`: the tagged tasks
+  // that waited for a completed one and that nothing holds any more.
+  async planSuccessorsAndAgentStarts(closed, context) {
+    const model = await this.planAndApplySuccessorsNow(closed, context);
+    const starts = model && context.closeKind !== "cancelled" ? this.agentStartsOf(closed, model) : [];
+    if (starts.length === 0) return model;
+    const { gated: _gated, relation_held: held = [], ...rest } = model;
+    if (rest.predecessors.length === 0) {
+      const { identities } = await this.resolveSuccessorClosedIdentities(closed, context, new Map());
+      rest.predecessors = identities.map(({ path, blockId = "", text = "" }) => ({ note_path: path, block_id: blockId, text }));
+    }
+    // These start now, so no line may say that they still wait.
+    const isStarting = (row) => row.reason === "has_agent" && starts.some((start) => row.note_path === start.path &&
+      (start.blockId ? row.block_id === start.blockId : row.line === start.line));
+    const waiting = held.filter((row) => !isStarting(row));
+    return { ...rest, ...(waiting.length > 0 ? { relation_held: waiting } : {}), agent_starts: starts };
+  }
+
+  agentStartsOf(closed, model) {
+    try {
+      const waits = getSuccessorTaskLedgerApi(this.app).agentWaits;
+      if (!(Number(waits.version) >= 2)) return [];
+      const freed = successorPlanRows(model).filter((row) =>
+        row && row.block_id && row.previous_status_symbol === "?" && row.status_symbol !== "?");
+      return waits.startedBy(closed.filter((identity) => identity.blockId), {
+        unblocked: freed.map((row) => ({ path: row.note_path, blockId: row.block_id })),
+      });
+    } catch (_error) {
+      return [];
     }
   }
 }
@@ -53175,6 +53518,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerSuccessorProjectMixin,
   TaskStatusCyclerSuccessorOfferCloseApiMixin,
   TaskStatusCyclerRelationSuccessorRuntimeMixin,
+  TaskStatusCyclerSuccessorAgentsMixin,
   TaskStatusCyclerSuccessorParkedMixin,
   TaskStatusCyclerVimMixin,
   TaskStatusCyclerOpenLineMixin,
@@ -53460,6 +53804,8 @@ module.exports.helpers = {
   emptyRelationCloseLabels,
   emptyRelationLabelList,
   planSuccessorRelations,
+  relationLineHasAgentTag,
+  relationAgentIsWorking,
   relationIdentityKey,
   parseRelationSuccessorEdgesFromNotes,
   buildFakeRelationIndex,

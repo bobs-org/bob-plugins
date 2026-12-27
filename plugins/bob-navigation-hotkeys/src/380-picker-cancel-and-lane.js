@@ -80,14 +80,18 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
     return parts.filter(Boolean).join(" · ");
   }
 
-  // The Cancel step names the agents it stops on a line of its own, right
-  // under the summary. False leaves the subtitle to `getSubtitle`.
+  // The Cancel step names the agents it stops, and how many it leaves waiting
+  // for good, each on a line of its own right under the summary. False leaves
+  // the subtitle to `getSubtitle`.
   renderCancelReasonSubtitle(element) {
-    const line = formatCancelAgentStopsLine(cancelStageAgentStops(this));
-    if (!line) return false;
+    const tasks = cancelStageTasks(this);
+    const stops = formatCancelAgentStopsLine(agentStopsForTasks(this, tasks));
+    const left = formatCancelStranded(agentsStrandedByCancel(this, tasks), tasks.length);
+    if (!stops && !left) return false;
     element.empty();
     element.createDiv({ cls: "bob-cnp-subtitle-line", text: this.getCancelReasonSubtitle() });
-    element.createDiv({ cls: "bob-cnp-subtitle-line bob-cnp-agent-stops", text: line });
+    if (stops) element.createDiv({ cls: "bob-cnp-subtitle-line bob-cnp-agent-stops", text: stops });
+    if (left) element.createDiv({ cls: "bob-cnp-subtitle-line bob-cnp-agent-waits-warning", text: left });
     return true;
   }
 

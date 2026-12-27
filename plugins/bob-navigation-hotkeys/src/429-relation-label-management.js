@@ -362,7 +362,10 @@ class RelationLabelRenameModal extends Modal {
       } catch (_mergeWarningError) {
         mergeWarning = "";
       }
-      for (const note of [summary.stateNote, summary.inverseNote, summary.descriptionNote, ...summary.warnings, successorWarning, mergeWarning].filter(Boolean)) {
+      // Bob names the configured labels too, and says so once.
+      for (const note of new Set([
+        summary.stateNote, summary.inverseNote, summary.descriptionNote, ...summary.warnings, successorWarning, mergeWarning,
+      ].filter(Boolean))) {
         this.previewEl.createDiv({ cls: "bob-cnp-row-path", text: note });
       }
     } else if (!this.renameError) {

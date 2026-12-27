@@ -6,6 +6,8 @@ Object.assign(module.exports.helpers, {
   freezeRelationsCancelLabels,
   emptyRelationsCloseLabels,
   mergeRelationSuccessorLabelSuggestions,
+  mergeRelationAgentWaitLabelSuggestions,
+  relationLabelHoldsAgents,
   relationSuccessorInverseLabel,
   relationSuccessorSuggestionMeta,
   relationSuccessorRowMeta,

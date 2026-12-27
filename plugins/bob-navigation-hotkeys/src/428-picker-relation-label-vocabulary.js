@@ -28,6 +28,11 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         const unsubscribe = source.onChange(refresh);
         if (typeof unsubscribe === "function") this.relationLabelSubscriptions.push(unsubscribe);
       }
+      // A label that holds agents says what the other task's agent is doing.
+      const agents = taskCardAgentsApi(this.app);
+      if (agents && typeof agents.subscribe === "function") {
+        this.relationLabelSubscriptions.push(agents.subscribe(refresh));
+      }
     } catch (_error) {
       // The stage remains usable if an older provider cannot subscribe.
     }
@@ -335,6 +340,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const completeKeys = relationCompleteLabelsSet(closeConfig.complete);
     const policySources = [];
     const sourceDetails = [];
+    let agentSource = null;
     let relabelAway = false;
     let relabelAwayDone = false;
 
@@ -386,6 +392,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         edges,
       );
       policySources.push(policySource);
+      agentSource = agentSource || liveSource;
       const status = relationCancelSourceStatus(rawLine);
       const projectOpenTasks = policySource.isProject
         ? collectProjectNoteTaskRows(content).residents.length
@@ -506,7 +513,8 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       ? (this.vaultStage && Array.isArray(this.vaultStage.sources) && this.vaultStage.sources[0]
         && (this.vaultStage.sources[0].displayText || this.vaultStage.sources[0].text)) || "this"
       : labelTargets[0] && (labelTargets[0].displayText || labelTargets[0].text);
-    const cancelledTarget = edgeTargets.find((target) => {
+    // A label that holds agents says it in its own words.
+    const cancelledTarget = !relationLabelHoldsAgents(normalized, closeConfig) && edgeTargets.find((target) => {
       const raw = String((target && target.rawLine) || "");
       return relationCancelSourceStatus(raw) === "-";
     });
@@ -516,10 +524,12 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const {
       configuredSuccessor,
       successorVerdict,
+      successorCaveat,
       successorMessage,
       successorHint,
     } = this.relationSuccessorPreviewFields({
       normalized,
+      agentSource,
       closeConfig,
       sourceDetails,
       edgeTargets,
@@ -546,6 +556,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
           ? `“${normalized}” never completes · to finish “${completeTargetForInverse || "that task"}”, use ${linkedFrom ? "l" : "⇧L"} with “${completeInverse}”`
           : "",
       successorVerdict,
+      successorCaveat,
       successorMessage,
       successorHint,
       expected,
@@ -684,7 +695,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const configuredComplete = relationCompleteLabelsSet(completeConfig);
     const configuredSuccessorKeys = relationSuccessorLabelsSet(successorConfig);
     const configuredMergeKeys = relationMergeLabelsSet(mergeConfig);
-    const suggestions = mergeRelationMergeLabelSuggestions(
+    const suggestions = mergeRelationAgentWaitLabelSuggestions(mergeRelationMergeLabelSuggestions(
       mergeRelationSuccessorLabelSuggestions(
         mergeRelationCompleteLabelSuggestions(
           mergeRelationCancelLabelSuggestions(
@@ -700,7 +711,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       ),
       mergeConfig,
       raw,
-    );
+    ), closeConfig.agentWait, raw);
     const ghosts = this.relationLabelGhosts instanceof Map
       ? this.relationLabelGhosts
       : new Map();
@@ -722,12 +733,13 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         configuredSuccessorKeys.has(relationCancelLabelKey(item.label));
       const mergeRowLabel = item.configuredMerge === true ||
         configuredMergeKeys.has(relationCancelLabelKey(item.label));
+      const holdsAgents = relationLabelHoldsAgents(item.label, closeConfig);
       const movesDependents = relationCloseMovesDependents(item.label, closeConfig);
       const inverse = relationCancelInverseLabel(item.label, config) ||
         relationCompleteInverseLabel(item.label, completeConfig) ||
         relationSuccessorInverseLabel(item.label, successorConfig) ||
         relationMergeInverseLabel(item.label, mergeConfig);
-      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || inverse
+      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || holdsAgents || inverse
         ? this.relationCancelPreviewForLabel(item.label)
         : null;
       const movePreview = movesDependents && typeof this.relationMoveStateForLabel === "function"
@@ -746,6 +758,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         configuredComplete: completeLabel,
         configuredSuccessor: successorLabel,
         configuredMerge: mergeRowLabel,
+        configuredAgentWait: holdsAgents,
         configuredMovesDependents: movesDependents,
         cancelPreview: preview,
         closePreview: preview,
@@ -816,7 +829,8 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const visibleLimit = 12
       + (Array.isArray(config && config.keys) ? config.keys.length : 0)
       + (Array.isArray(completeConfig && completeConfig.keys) ? completeConfig.keys.length : 0)
-      + (Array.isArray(successorConfig && successorConfig.keys) ? successorConfig.keys.length : 0);
+      + (Array.isArray(successorConfig && successorConfig.keys) ? successorConfig.keys.length : 0)
+      + (closeConfig.agentWait ? closeConfig.agentWait.keys.length : 0);
     const toItem = (row) => decorate({
       kind: "relation-label",
       key: row.key,

@@ -282,6 +282,24 @@ Renaming a successor label warns
 `“{label}” is a successor label in config.yml — update
 relations.successor_labels`.
 
+A label in `relations.agent_wait_labels` carries `⧗ holds agents`, next to
+`🪢 offers` when it is in both lists. It
+[holds the source's agent](agent-waits.md) until the target's work has landed, and
+the strip says what that means for this link:
+
+| Link | Strip |
+| --- | --- |
+| The source is tagged `#agent` | `⧗ Starts after “{T}” lands · running 12m` |
+| The target's work has landed | `⧗ “{T}” has landed · starts right away` |
+| The source has no agent yet | `🪢 Offers “{S}” when “{T}” is parked or done · a tagged agent waits for “{T}”` |
+| The target was canceled, in amber | `⚠ “{T}” was canceled · “{S}” would not start` |
+| The target waits for the source, in amber | `⚠ “{T}” already waits for “{S}” · neither would start` |
+
+With several targets it names the first one and counts the rest that are not done:
+`⧗ Starts after “{T}” and 1 more land`. A source that an agent already has, by its tag
+or by a run that is not over, is never offered. A label that only offers then says
+`“{S}” already has an agent, so it is never offered`.
+
 With the compatible successor picker v4 and close APIs installed, an offered
 relation source can also be explicitly closed as Done or Cancelled. That
 choice uses the same guarded close, recover-only cascade, and Undo notice as

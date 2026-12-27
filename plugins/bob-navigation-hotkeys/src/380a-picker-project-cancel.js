@@ -148,8 +148,10 @@ class BulletPropertyPickerProjectCancelMixin extends FilteredPickerModal {
       ];
     }
     if (pending.previewStatus === "ready" && pending.preview) {
-      const stops = agentStopsForTasks(this, projectCancelCascade(pending.preview).rows);
-      return formatProjectCancelStageRows(pending.preview, stops).slice();
+      const { rows } = projectCancelCascade(pending.preview);
+      return formatProjectCancelStageRows(
+        pending.preview, agentStopsForTasks(this, rows), agentsStrandedByCancel(this, rows),
+      ).slice();
     }
     return [];
   }

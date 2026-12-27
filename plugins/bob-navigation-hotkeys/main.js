@@ -5816,6 +5816,8 @@ const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
     "invalid relations.successor_labels in %s: expected a list of relation labels; offering nothing",
   merge:
     "invalid relations.merge_labels in %s: expected a list of relation labels; merging nothing",
+  agentWait:
+    "invalid relations.agent_wait_labels in %s: expected a list of relation labels; holding nothing",
 });
 
 let relationsCloseLabelsConfigCache = {
@@ -5830,6 +5832,7 @@ function emptyRelationsCloseLabels() {
     complete: emptyRelationsCancelLabels(),
     successor: emptyRelationsCancelLabels(),
     merge: emptyRelationsCancelLabels(),
+    agentWait: emptyRelationsCancelLabels(),
     warnings: Object.freeze([]),
   });
 }
@@ -5874,6 +5877,16 @@ function relationLabelEffectForKey(key, closeConfig) {
     return "merge";
   }
   return null;
+}
+
+// Whether a label holds its source's agent (`relations.agent_wait_labels`).
+// It is no effect kind of its own: the same label may also offer its source.
+function relationLabelHoldsAgents(key, closeConfig) {
+  const normalized = relationCancelLabelKey(key);
+  return Boolean(
+    normalized && closeConfig && closeConfig.agentWait &&
+      relationCancelLabelsSet(closeConfig.agentWait).has(normalized),
+  );
 }
 
 function relationSuccessorLabelForInverseKey(key, closeConfig) {
@@ -5999,7 +6012,9 @@ function loadRelationsCloseLabels(options = {}) {
         ? "complete_labels"
         : kind === "merge"
           ? "merge_labels"
-          : "successor_labels";
+          : kind === "agentWait"
+            ? "agent_wait_labels"
+            : "successor_labels";
     const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
@@ -6098,25 +6113,41 @@ function loadRelationsCloseLabels(options = {}) {
   let complete = parseList("complete");
   let successor = parseList("successor");
   let merge = parseList("merge");
+  let agentWait = parseList("agentWait");
+  // A label may offer its source and hold its agent too. Every other pair
+  // of lists would give it two effects, so it gets none.
+  const offersAndHolds = (key) =>
+    successor.keys.includes(key) && agentWait.keys.includes(key) &&
+    ![cancel, complete, merge].some((list) => list.keys.includes(key));
   const countIn = (key) =>
-    (cancel.keys.includes(key) ? 1 : 0) +
-    (complete.keys.includes(key) ? 1 : 0) +
-    (successor.keys.includes(key) ? 1 : 0) +
-    (merge.keys.includes(key) ? 1 : 0);
-  const overlap = [...new Set([...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys])]
-    .filter((key) => countIn(key) > 1);
+    [cancel, complete, successor, merge, agentWait]
+      .filter((list) => list.keys.includes(key)).length;
+  const overlap = [...new Set([
+    ...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys, ...agentWait.keys,
+  ])].filter((key) => countIn(key) > 1 && !offersAndHolds(key));
   if (overlap.length > 0) {
     const cancelKeys = cancel.keys.filter((key) => !overlap.includes(key));
     const completeKeys = complete.keys.filter((key) => !overlap.includes(key));
     const successorKeys = successor.keys.filter((key) => !overlap.includes(key));
     const mergeKeys = merge.keys.filter((key) => !overlap.includes(key));
+    const agentWaitKeys = agentWait.keys.filter((key) => !overlap.includes(key));
     for (const key of overlap) {
       // Mirror `task_merge::overlapping_effect_keys`: a merge-involved
       // overlap names merge_labels; a bare cancel+complete overlap keeps
       // its legacy "closes nothing" copy; anything else names the three
       // legacy lists.
       const mergeInvolved = merge.keys.includes(key);
-      if (mergeInvolved) {
+      if (agentWait.keys.includes(key)) {
+        const holders = [
+          ["cancel_labels", cancel],
+          ["complete_labels", complete],
+          ["successor_labels", successor],
+          ["merge_labels", merge],
+        ].filter(([, list]) => list.keys.includes(key));
+        warnings.push(
+          `relations: “${holders[0][1].labels[key]}” is in agent_wait_labels and also in ${holders.map(([name]) => name).join(", ")} in ${configPath}; it has no effect`,
+        );
+      } else if (mergeInvolved) {
         const label = merge.labels[key] || successor.labels[key] ||
           cancel.labels[key] || complete.labels[key] || key;
         warnings.push(
@@ -6159,6 +6190,11 @@ function loadRelationsCloseLabels(options = {}) {
       Object.fromEntries(mergeKeys.map((key) => [key, merge.labels[key]])),
       filterMoving(merge, mergeKeys),
     );
+    agentWait = freezeRelationsCancelLabels(
+      agentWaitKeys,
+      Object.fromEntries(agentWaitKeys.map((key) => [key, agentWait.labels[key]])),
+      [],
+    );
   }
   emitRelationsCloseLabelWarnings(warnings, cacheKey, options.warn);
   return store(
@@ -6167,6 +6203,7 @@ function loadRelationsCloseLabels(options = {}) {
       complete,
       successor,
       merge,
+      agentWait,
       warnings: Object.freeze(warnings.slice()),
     }),
   );
@@ -47668,6 +47705,10 @@ function relationCopyFold(input, style) {
   if (already > 0) {
     parts.push(`${already} already started`);
   }
+  const agents = agentWaitCopyFold(src.with_agent);
+  if (agents) {
+    parts.push(agents);
+  }
   if (blocked > 0) {
     parts.push(`${blocked} blocked`);
   }
@@ -47741,6 +47782,9 @@ function relationCopyHeldReasonText(reason, input) {
 
 function relationCopyHeldNotice(input, reason) {
   const src = input && typeof input === "object" ? input : {};
+  if ((reason || src.reason) === "has_agent") {
+    return `${RELATION_COPY_GLYPH} ${agentWaitCopyHeld(src.source, src.starts_after)}`;
+  }
   const detail = relationCopyHeldReasonText(reason || src.reason, src);
   if (!detail) {
     return "";
@@ -47802,6 +47846,10 @@ function relationCopyRenameWarning(input) {
 
 function relationSuccessorCopyValue(input, key, expected) {
   const src = input && typeof input === "object" ? input : {};
+  const agentCopy = agentWaitCopyValue(src, key);
+  if (agentCopy !== undefined) {
+    return agentCopy;
+  }
   switch (key) {
     case "title":
       return relationCopyPickerTitle(src);
@@ -48016,6 +48064,7 @@ function mapRelationHeldNoticeRow(row, scheduledText) {
     other_target: other,
     waits_on: row && row.waits_on,
     date: relationCopyText(scheduledText),
+    starts_after: row && row.starts_after && row.starts_after.text,
   };
   return Object.freeze({
     note_path: relationCopyText(row && row.note_path),
@@ -48078,6 +48127,158 @@ function relationNoticeUncertaintyLine(model) {
     }
   }
   return relationCopyUncertainty(labels.length > 0 ? { labels } : { label: "starts after" });
+}
+// ---- src/206h-agent-wait-copy-twin.js ----
+// bob-agent-wait-copy-twin-v1
+// What the plugins say about a relation link that holds an agent. The words
+// belong to bob-cli (`relation_successors/copy.rs`, contract
+// `docs/task-relations.md` §24.6) and are driven by the copied
+// `relation_successor` copy vectors. One text in task-status-cycler and
+// bob-navigation-hotkeys: keep both copies byte-identical. It also holds the two
+// signs that an agent has a task already.
+
+const AGENT_WAIT_COPY_HOLDS = "⧗ holds agents";
+const AGENT_WAIT_COPY_STATES = Object.freeze({
+  finished: ["task_done", "agent_done"],
+  waiting: ["agent_active", "agent_requested", "redo_pending", "agent_unreadable"],
+  not_started: ["no_agent", "agent_dropped"],
+  needs_you: [
+    "agent_asks", "agent_failed", "agent_partial", "agent_declined", "agent_unknown", "request_refused",
+  ],
+  refused: ["target_canceled", "target_missing", "target_ambiguous", "not_a_task", "loop"],
+});
+const AGENT_WAIT_COPY_REFUSALS = Object.freeze({
+  target_canceled: "was canceled",
+  target_ambiguous: "is not the only task with its link",
+  not_a_task: "is not a task",
+});
+
+function agentWaitCopyState(reason) {
+  return Object.keys(AGENT_WAIT_COPY_STATES)
+    .find((state) => AGENT_WAIT_COPY_STATES[state].includes(reason)) || "waiting";
+}
+
+// A task beside words about its agent. Its tags and agent links would say the
+// same thing twice, so the title leaves them out.
+function agentWaitCopyTitle(text) {
+  return stripAgentLinks(relationCopyText(text))
+    .split(/\s+/u)
+    .filter((word) => word && !/^#(?=.*[^0-9])[\p{Alphabetic}\p{N}_/-]+$/u.test(word))
+    .join(" ")
+    .replace(/!?\[\[([^\]\n]*)\]\]/g, (_link, inner) => {
+      const bar = inner.lastIndexOf("|");
+      return bar >= 0 ? inner.slice(bar + 1) : inner.replace(/#\^.*$/, "").split("/").pop();
+    });
+}
+
+// Why a task that an agent has is not offered.
+function agentWaitCopyHeld(source, startsAfter) {
+  const name = relationCopyQuote(agentWaitCopyTitle(source));
+  return relationCopyText(startsAfter)
+    ? `${name} has an agent · it starts when ${relationCopyQuote(agentWaitCopyTitle(startsAfter))} lands`
+    : `${name} already has an agent`;
+}
+
+// The fold's part for the sources that agents have, or "".
+function agentWaitCopyFold(sources) {
+  const names = relationCopyList(sources);
+  if (names.length > 1) return `${names.length} have agents`;
+  return names.length ? `${relationCopyQuote(agentWaitCopyTitle(names[0]))} has an agent` : "";
+}
+
+function agentWaitCopyHint(source) {
+  return `${relationCopyQuote(agentWaitCopyTitle(source))} already has an agent, so it is never offered`;
+}
+
+// What a completion line adds for the agents that nothing holds any more.
+function agentWaitCopyStarts(count) {
+  const agents = Math.max(0, Math.floor(Number(count) || 0));
+  return agents ? ` · starts ${agents} agent${agents === 1 ? "" : "s"}` : "";
+}
+
+// The receipt of completed tasks (`{ text }` each) that start agents, or "".
+function agentWaitCopyReceipt(completed, count) {
+  const starts = agentWaitCopyStarts(count);
+  if (!starts) return "";
+  return completed.length === 1
+    ? `✓ ${relationCopyTruncate(agentWaitCopyTitle(completed[0].text))}${starts}`
+    : `✓ ${completed.length} tasks${starts}`;
+}
+
+function agentWaitCopyRename(label, newName) {
+  const holds = `${relationCopyQuote(label)} holds agents in config.yml — `;
+  return relationCopyText(newName)
+    ? `${holds}add ${relationCopyQuote(newName)} to relations.agent_wait_labels, or its links stop holding agents`
+    : `${holds}check relations.agent_wait_labels`;
+}
+
+// What a label that holds agents does to one link, before it is written.
+// `wait` is `{ tagged, reason, working }`, with `working` such as
+// `running 12m`. `offers` is false for a label that offers nothing. `others`
+// names the other unfinished tasks that hold the source.
+function agentWaitCopyMessage({ source, target, wait, blocked, offers, others }) {
+  const from = relationCopyQuote(source);
+  const to = relationCopyQuote(target);
+  const state = agentWaitCopyState(wait.reason);
+  // Worth saying before the tag is there: it would never start.
+  if (wait.reason === "loop") return `⚠ ${to} already waits for ${from} · neither would start`;
+  if (wait.tagged !== true) {
+    const agent = state === "finished"
+      ? "a tagged agent starts right away"
+      : `a tagged agent waits for ${to}`;
+    return offers === false
+      ? `⧗ ${from} has no agent yet · ${agent}`
+      : `🪢 Offers ${from} when ${to} is parked or done · ${agent}`;
+  }
+  if (state === "refused") {
+    return `⚠ ${to} ${AGENT_WAIT_COPY_REFUSALS[wait.reason] || "can't be found"} · ${from} would not start`;
+  }
+  const more = relationCopyList(others);
+  if (state === "finished") {
+    const then = more.length
+      ? `still waits for ${relationCopyQuote(more[0])}${more.length > 1 ? ` and ${more.length - 1} more` : ""}`
+      : blocked === true ? "starts once unblocked" : "starts right away";
+    return `⧗ ${to} has landed · ${then}`;
+  }
+  const lands = more.length ? `${to} and ${more.length} more land` : `${to} lands`;
+  const progress = { needs_you: "needs you", not_started: "not started" }[state] || relationCopyText(wait.working);
+  return `⧗ ${blocked === true ? "Starts once unblocked and" : "Starts after"} ${lands}${progress ? ` · ${progress}` : ""}`;
+}
+
+// One field of a copy vector about agents, or undefined for the vectors that
+// the relation copy answers itself.
+function agentWaitCopyValue(input, key) {
+  if (key === "message" && input.agent_wait) {
+    return agentWaitCopyMessage({ ...input, wait: input.agent_wait });
+  }
+  if (key === "suffixes") return input.counts.map(agentWaitCopyStarts);
+  if (key === "old_name") return agentWaitCopyRename(input.label, input.new_name);
+  if (key === "taken_name") return agentWaitCopyRename(input.label, "");
+  if (key === "list_row" && input.new_name) return AGENT_WAIT_COPY_HOLDS;
+  if (key === "hint" && !input.typed) return agentWaitCopyHint(input.source);
+  return undefined;
+}
+
+const RELATION_AGENT_OVER_STATES = Object.freeze([
+  "review", "review_thin", "declined", "failed", "unknown", "accepted", "dropped",
+]);
+
+// Whether a task line asks for an agent: a live `#agent`, `#agent_plan` or
+// `#agent_research`, not one in code, in a link, or glued to other text.
+function relationLineHasAgentTag(line) {
+  const text = String(line || "");
+  if (!/#agent/i.test(text)) return false;
+  const shown = agentLinkStripMaskCode(text)
+    .replace(/\[\[[^\]\n]*\]\]/g, (link) => "x".repeat(link.length))
+    .replace(/\[[^\]]*\]\([^)]*\)/g, " ");
+  return /(?:^|\s)#agent(?:_plan|_research)?(?=$|[\s\])}:.,;!?])/iu.test(shown);
+}
+
+// Whether one `api.taskAgents` entry is a run that is still going, or a redo
+// that has not started. A note that can't be read holds nothing.
+function relationAgentIsWorking(entry) {
+  if (!entry || entry.readable !== true || !entry.state || entry.superseded === true) return false;
+  return entry.redoPending === true || !RELATION_AGENT_OVER_STATES.includes(entry.state);
 }
 // ---- src/206-successor-picker-modal.js ----
 const SUCCESSOR_PICKER_ENTER_GUARD_MS = 350;
@@ -63700,7 +63901,7 @@ function projectCancelArmingHint(report) {
   return `↵ again to cancel ${cascade.tasks} tasks`;
 }
 
-function formatProjectCancelStageRows(report, agentStops = []) {
+function formatProjectCancelStageRows(report, agentStops = [], stranded = []) {
   const cascade = projectCancelCascade(report);
   const projectName =
     report && report.project && report.project.name
@@ -63738,10 +63939,9 @@ function formatProjectCancelStageRows(report, agentStops = []) {
       }),
     );
   }
-  const agentRow = formatProjectCancelAgentRow(agentStops);
-  if (agentRow) {
-    rows.push(agentRow);
-  }
+  rows.push(...[
+    formatProjectCancelAgentRow(agentStops), formatProjectCancelStrandedRow(stranded, cascade.tasks),
+  ].filter(Boolean));
   rows.push(
     Object.freeze({
       kind: "project-cancel-preview",
@@ -63977,7 +64177,7 @@ function formatProjectCancelAgentRow(stops) {
 }
 
 // The open tasks the Cancel step would write, as `api.agentStops` takes them.
-function cancelStageAgentStops(picker) {
+function cancelStageTasks(picker) {
   const pending = picker && picker.pendingCancel;
   if (!pending || pending.cancelKind === "project") return [];
   let tasks;
@@ -63998,15 +64198,12 @@ function cancelStageAgentStops(picker) {
       text: getEditorLine(picker.editor, picker.cursor.line),
     }];
   }
-  return agentStopsForTasks(
-    picker,
-    tasks.filter((task) => projectCancelOpenRawLine(task.text)),
-  );
+  return tasks.filter((task) => projectCancelOpenRawLine(task.text));
 }
 
 // The open sources a merge or cancel label would close: the tasks being
 // linked from, or the picked ones on the Linked-from stage.
-function relationLabelAgentStops(picker) {
+function relationLabelClosedTasks(picker) {
   try {
     const refs = picker.isLinkedFromSession()
       ? picker.relationLabelTargets
@@ -64016,21 +64213,141 @@ function relationLabelAgentStops(picker) {
       text: ref.rawLine ||
         String(picker.relationCancelContentForRef(ref) || "").split(/\r?\n/)[ref.line] || "",
     }));
-    return agentStopsForTasks(
-      picker,
-      tasks.filter((task) => projectCancelOpenRawLine(task.text)),
-    );
+    return tasks.filter((task) => projectCancelOpenRawLine(task.text));
   } catch (_error) {
     return [];
   }
 }
 
-// Its own element, so a long task title never pushes the agent off the strip.
-function appendRelationAgentStops(stripEl, picker) {
-  const text = formatAgentStops(relationLabelAgentStops(picker));
-  if (text) {
-    stripEl.createSpan({ cls: "bob-cnp-agent-stops-clause", text: ` · stops ${text}` });
+// Elements of their own, so a long task title never pushes the agents off the
+// strip. `replaced` means that the label names what takes the tasks' place, so
+// the agents that wait for them wait for that instead.
+function appendRelationAgentStops(stripEl, picker, { replaced = false } = {}) {
+  const tasks = relationLabelClosedTasks(picker);
+  const stops = formatAgentStops(agentStopsForTasks(picker, tasks));
+  if (stops) {
+    stripEl.createSpan({ cls: "bob-cnp-agent-stops-clause", text: ` · stops ${stops}` });
   }
+  const left = replaced ? "" : formatCancelStranded(agentsStrandedByCancel(picker, tasks), tasks.length);
+  if (left) {
+    stripEl.createSpan({ cls: "bob-cnp-agent-stops-clause bob-cnp-agent-waits-warning", text: ` · ${left}` });
+  }
+}
+// ---- src/241c-agent-waits-nav.js ----
+// Agents that wait for another task to land (`docs/task-relations.md` §24), for
+// the previews that say so before anything is written. Bob Ledger Tools judges
+// the waits (`api.agentWaits`), and the words come from the copy twin (`206h`).
+// Without that API, or while a note is still being read, a preview says only
+// what the task lines themselves show.
+
+function agentWaitsLedgerApi(owner) {
+  const app = owner && (owner.app || (owner.plugin && owner.plugin.app));
+  const holder = app && app.plugins && app.plugins.plugins && app.plugins.plugins["bob-ledger-tools"];
+  const waits = holder && holder.api && holder.api.agentWaits;
+  return waits && Number(waits.version) >= 2 ? waits : null;
+}
+
+// Whether an agent has the task on a line: it is tagged, or it links an agent
+// that is not over yet.
+function agentWaitsTaskHasAgent(owner, { path, rawLine }) {
+  if (relationLineHasAgentTag(rawLine)) return true;
+  try {
+    const agents = taskCardAgentsApi(owner.app || owner.plugin.app);
+    return Boolean(agents) && agents.forTask({ path, text: rawLine }).some(relationAgentIsWorking);
+  } catch (_error) {
+    return false;
+  }
+}
+
+// What a link from `source` to each of `targets` means for the source's agent:
+// `{ tagged, blocked, wait, others }` of the first one. The tasks are
+// `{ path, blockId, rawLine }`.
+function agentWaitsLink(owner, label, source, targets) {
+  const taskOf = ({ path, blockId, rawLine }) => ({ path, blockId: blockId || "", text: String(rawLine || "") });
+  let answers = [];
+  try {
+    const api = agentWaitsLedgerApi(owner);
+    if (api) answers = targets.map((target) => api.forLink({ label, source: taskOf(source), target: taskOf(target) }));
+  } catch (_error) {
+    answers = [];
+  }
+  const [first, ...more] = answers;
+  if (!first) {
+    const status = relationCancelSourceStatus(String(targets[0].rawLine || ""));
+    return {
+      tagged: relationLineHasAgentTag(source.rawLine),
+      blocked: relationCancelSourceStatus(source.rawLine) === "?",
+      wait: { state: "", reason: { x: "task_done", X: "task_done", "-": "target_canceled" }[status] || "agent_unreadable", working: "" },
+      others: [],
+    };
+  }
+  // The other picked tasks hold it too, as soon as the links are written.
+  const picked = first.tagged
+    ? more.filter((link) => link && link.wait.state !== "finished").map((link) => link.wait.title) : [];
+  return { ...first, others: [...new Set([...first.others, ...picked])] };
+}
+
+// The most urgent unfinished wait, or the first one when all have landed.
+function agentWaitsMostUrgent(waits) {
+  const states = Object.keys(AGENT_WAIT_COPY_STATES);
+  const urgency = ({ state }) => states.indexOf(state);
+  return waits.reduce((most, wait) => (urgency(wait) > urgency(most) ? wait : most));
+}
+
+// `{ chip, amber, text }` for a task that some label holds, armed or not: the
+// short form, and the whole sentence. Null when it waits for nothing. `chip` is
+// "" once everything has landed.
+function agentWaitsOfTask(owner, { path, rawLine }, title) {
+  try {
+    const api = agentWaitsLedgerApi(owner);
+    const reply = api && api.forTask({ path, text: rawLine });
+    if (!reply || !reply.waits.length) return null;
+    const most = agentWaitsMostUrgent(reply.waits);
+    const text = agentWaitCopyMessage({
+      source: agentWaitCopyTitle(title), target: most.title, wait: { ...most, tagged: true },
+      blocked: relationCancelSourceStatus(rawLine) === "?",
+      others: reply.waits.filter((wait) => wait !== most && wait.state !== "finished").map((wait) => wait.title),
+    });
+    return {
+      chip: reply.chip ? reply.chip.text : "", amber: Boolean(reply.chip && reply.chip.amber), text: text.replace(/^⧗ /u, ""),
+    };
+  } catch (_error) {
+    return null;
+  }
+}
+
+// --- What a cancel leaves behind ---------------------------------------------
+
+// The tagged tasks that wait for `tasks` (`{ path, text }`) and can never start
+// once those are canceled. A replacement that they link keeps nobody here.
+function agentsStrandedByCancel(owner, tasks) {
+  try {
+    const api = tasks.length > 0 ? agentWaitsLedgerApi(owner) : null;
+    return api ? api.strandedBy(tasks) : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+function formatCancelStranded(stranded, taskCount) {
+  const count = stranded.length;
+  if (count === 0) return "";
+  const [agents, verb] = count === 1 ? ["1 agent", "waits"] : [`${count} agents`, "wait"];
+  return `${agents} ${verb} for ${taskCount > 1 ? "these tasks" : "this task"} and won't start`;
+}
+
+// The project Cancel step's row, or null when no agent waits.
+function formatProjectCancelStrandedRow(stranded, taskCount) {
+  const title = formatCancelStranded(stranded, taskCount);
+  if (!title) return null;
+  const named = stranded.slice(0, AGENT_STOPS_NAMED_MAX).map((task) => `“${agentWaitCopyTitle(task.title)}”`);
+  return Object.freeze({
+    kind: "project-cancel-preview",
+    title: `⧗ ${title}`,
+    detail: `${named.join(" · ")}${agentStopsMore(stranded)}`,
+    iconName: "hourglass",
+    tone: "warn",
+  });
 }
 // ---- src/242-relation-complete-effects.js ----
 // Pure complete-label policy (`docs/task-relations.md` §18). Edge deltas
@@ -77401,12 +77718,13 @@ function showUnblockedNotice(app, model, options = {}) {
 // §12.13/§12.18). Kept here (rather than inline in 480) so
 // `480-review-jump-and-nav-api.js` stays under the 1000-line fragment limit.
 // The api itself stays `version: 3`; this member carries its own version like
-// `reviewWalk`. v6 reads req_outcomes/req_met; older payloads render as before.
+// `reviewWalk`. v6 reads req_outcomes/req_met and v7 agent_starts; older
+// payloads render as before.
 function createNoticeApi(plugin) {
   const app =
     plugin && typeof plugin === "object" ? plugin.app : undefined;
   return Object.freeze({
-    version: 6,
+    version: 7,
     showUnblocked: (model) => showUnblockedNotice(app, { ...model, __noticePlugin: plugin }),
   });
 }
@@ -82315,6 +82633,19 @@ function mergeRelationSuccessorLabelSuggestions(rows, policy, query = "") {
   return out;
 }
 
+// Labels that hold agents are suggestions before their first use, too.
+function mergeRelationAgentWaitLabelSuggestions(rows, policy, query = "") {
+  const out = rows.map((row) => ({ ...row }));
+  for (const [key, label] of Object.entries((policy && policy.labels) || {})) {
+    const known = out.find((row) => relationCancelLabelKey(row.key || row.label) === key);
+    if (known) known.configuredAgentWait = true;
+    else if (!query || fuzzyMatchesText(label, query)) {
+      out.push({ key, label, count: 0, hidden: false, inverse: null, configuredAgentWait: true });
+    }
+  }
+  return out;
+}
+
 function relationSuccessorInverseLabel(label, policy) {
   return relationCancelInverseLabel(label, policy);
 }
@@ -82486,7 +82817,6 @@ function relationLabelCancelConsequenceStrip(item, context = {}) {
   }
   if (
     preview &&
-    preview.configuredSuccessor &&
     preview.successorMessage &&
     cancelled.length === 0 &&
     completed.length === 0
@@ -84234,6 +84564,7 @@ function planTaskCard(context = {}) {
               agentInfo.target,
               taskSaseMachinesRead(context.saseMachineOptions),
               agentInfo.runs,
+              context.readAgentWaits,
             )
           : "",
         targetCount: session.targetCount,
@@ -88812,7 +89143,7 @@ function taskCardAgentOwnLines(note, target) {
 // The Agent row's detail on the card's first screen. Most tasks have neither
 // a request nor a recipe, so they are answered without reading the note. A
 // request that waits comes before the agents of earlier runs.
-function taskCardAgentRowDetail(note, opened, machines, runs = null) {
+function taskCardAgentRowDetail(note, opened, machines, runs = null, readWaits = () => null) {
   const fresh = "Launch an agent";
   const armed = taskSaseOwnerArmed(opened.rawLine);
   const linked = Boolean(runs && runs.list.length);
@@ -88824,7 +89155,8 @@ function taskCardAgentRowDetail(note, opened, machines, runs = null) {
     const refusal = taskCardAgentRefusalRow(contents, target.line);
     if (refusal) return `⚠ Refused · ${refusal.reason}`;
     const machine = taskCardAgentMachineName(saved.ok ? saved.machine : null, machines);
-    return `◌ ${linked ? "Armed again" : "Waiting"}${machine ? ` · @${machine}` : ""}`;
+    const waits = readWaits(opened);
+    return `${(waits && waits.chip) || (linked ? "◌ Armed again" : "◌ Waiting")}${machine ? ` · @${machine}` : ""}`;
   }
   if (!saved.ok) return saved.code === "sase_invalid" ? "⚠ The sase block needs fixing" : fresh;
   const [first, ...rest] = saved.payload.trim().split(/\r?\n/);
@@ -90389,12 +90721,18 @@ function taskCardAgentDestination({ eligibility }) {
 
 // The line on top. `linked` is how many agents the task has. Without a request
 // on such a task, the stage is composing its next run.
-function taskCardAgentStatus(session, linked = 0) {
+function taskCardAgentStatus(session, linked = 0, waits = null) {
   if (!session.armed) return null;
   if (session.refusal) {
     return { tone: "refused", text: `⚠ Refused · ${session.refusal.reason}`, detail: session.refusal.fix };
   }
   const machine = taskCardAgentMachineName(session.saved.machine, session.machines);
+  if (waits && waits.chip) {
+    // Another task's agent comes first, so say which one and how far it is.
+    return {
+      tone: waits.amber ? "held" : "waiting", text: `${waits.chip}${machine ? ` · @${machine}` : ""}`, detail: waits.text,
+    };
+  }
   return {
     tone: "waiting",
     text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : `◌ Waiting${machine ? ` for @${machine}` : ""}`,
@@ -90414,7 +90752,8 @@ function taskCardAgentAgainStatus({ list }) {
 }
 
 // `stage` holds what is on screen but not in the note: `{ check, queued, note,
-// runs, lost }`. `todos` counts the proposed task's TODOs; null is unknown.
+// runs, waits, lost }`. `todos` counts the proposed task's TODOs; null is
+// unknown.
 function taskCardAgentView(session, stage, todos = 0) {
   const { catalog, choices, armed, linked, fresh, broken, machines } = session;
   const draft = taskCardAgentDraft(session);
@@ -90446,7 +90785,7 @@ function taskCardAgentView(session, stage, todos = 0) {
   return {
     draft,
     verdict,
-    status: linked ? taskCardAgentAgainStatus(stage.runs) : taskCardAgentStatus(session),
+    status: linked ? taskCardAgentAgainStatus(stage.runs) : taskCardAgentStatus(session, 0, stage.waits),
     rows: broken ? [] : taskCardAgentRows(session, problems),
     extras,
     model,
@@ -90454,6 +90793,8 @@ function taskCardAgentView(session, stage, todos = 0) {
     writes: usable ? taskCardAgentWrites(session, draft) : null,
     destination: taskCardAgentDestination(verdict),
     state: taskCardAgentCheckState(verdict),
+    // Which work a launch would wait for. An armed task says so on top.
+    waits: stage.waits && !(armed && stage.waits.chip) ? stage.waits : null,
     message: taskCardAgentMessage(session, stage, verdict, todos),
     issues: catalog.issues,
     actions: [
@@ -90473,7 +90814,7 @@ function taskCardAgentView(session, stage, todos = 0) {
 function taskCardAgentLostView(message) {
   return {
     draft: null, verdict: { state: "blocked", message }, status: null, runs: [], rows: [], extras: [], model: null,
-    machine: null, writes: null, destination: "", state: { tone: "blocked", text: "⚠ Changed" },
+    machine: null, writes: null, destination: "", waits: null, state: { tone: "blocked", text: "⚠ Changed" },
     message: { tone: "warning", text: message }, issues: [],
     actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],
   };
@@ -90711,7 +91052,7 @@ function taskCardAgentRunView(session, stage) {
     rows.push({ id: "again", key: "n", name: "Run again", hint: again.hint, enabled: again.ok });
   }
   return {
-    status: taskCardAgentStatus(session, runs.list.length),
+    status: taskCardAgentStatus(session, runs.list.length, stage.waits),
     runs: runs.list.map((run, index) => {
       const { entry } = run;
       const [, shape, word] = /^(\S+) (.*)$/.exec(taskCardAgentRunWord(entry));
@@ -92624,6 +92965,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
         : null,
       agentConfigOptions: this.taskCardAgentConfigOptions(),
       readAgentRuns: (target) => this.readTaskCardAgentRuns(target),
+      readAgentWaits: (target) => this.readTaskCardAgentWaits(target),
       saseMachineOptions: this.plugin && this.plugin.saseMachineOptions,
       content: this.getEditorContent(),
       lineText: this.lineText,
@@ -96474,7 +96816,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       // The agents: which face is on screen, the picked agent, whether `n`
       // asked for the next run, and the Agent Card while it is on top.
       face: "", runs, pick: null, again: false, card: null, cardOpened: false, runsStale: false,
-      els: null, check: null, queued: null, note: "", lost: false, approval: null,
+      waits: null, els: null, check: null, queued: null, note: "", lost: false, approval: null,
       committed: false, cardStale: false, timer: null, watch: [], todos: new Map(),
     };
     this.stage = TASK_CARD_AGENT_STAGE;
@@ -96522,6 +96864,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     const stage = this.taskCardAgent;
     const { session } = stage;
     if (stage.lost) return taskCardAgentLostView(TASK_CARD_AGENT_LOST);
+    stage.waits = this.readTaskCardAgentWaits(session.target);
     if (stage.face === "run") return taskCardAgentRunView(session, stage);
     const key = session.choices;
     if (!stage.todos.has(key)) stage.todos.set(key, this.countTaskCardAgentTodos(session));
@@ -96737,6 +97080,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       const stop = agents.subscribe(changed);
       if (typeof stop === "function") stage.watch.push(stop);
     }
+    this.watchTaskCardAgentWaits(stage);
   }
 
   // Read the note and its agents again. Returns true when what is on screen
@@ -96968,6 +97312,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   async commitTaskCardAgentLaunch(launch) {
     const { session, plan } = launch;
+    const { waits } = this.taskCardAgent;
     const applied = await this.commitTaskCardAgent(
       session.armed ? "update agent" : session.linked ? "run agent again" : "launch agent", session, plan,
       () => session.armed || this.taskCardAgentTodosHold(launch),
@@ -96976,7 +97321,8 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     const machine = taskCardAgentMachineName(session.choices.machine, session.machines);
     new Notice([
       `${session.armed ? "Updated" : "Armed"}${machine ? ` for @${machine}` : ""}`, taskCardAgentSummary(session),
-    ].join(" · "));
+      waits && waits.chip,
+    ].filter(Boolean).join(" · "));
     await this.settleTaskCardAgentWalk();
     return true;
   }
@@ -97330,11 +97676,14 @@ function drawTaskCardAgentWrites(el, { writes, pills, issues }, recipes) {
   if (!writes.recipe.length) recipeEl.createSpan({ cls: "bob-task-card-agent-empty", text: "No recipe" });
 }
 
-function drawTaskCardAgentCheck(el, { destination, state, message }) {
+function drawTaskCardAgentCheck(el, { destination, state, waits, message }) {
   el.className = `bob-task-card-agent-check is-${state.tone}`;
   const lineEl = el.createDiv({ cls: "bob-task-card-agent-check-line" });
   lineEl.createSpan({ cls: "bob-task-card-agent-destination", text: destination });
   lineEl.createSpan({ cls: "bob-task-card-agent-state", text: state.text });
+  if (waits) {
+    el.createDiv({ cls: `bob-task-card-agent-waits${waits.amber ? " is-amber" : ""}`, text: waits.text });
+  }
   el.createDiv({ cls: `bob-task-card-agent-message is-${message.tone}`, text: message.text });
 }
 
@@ -97364,7 +97713,7 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
   const box = { writes, pills, issues };
   taskCardAgentRegion(els, "writes", { ...box, painted: Boolean(recipes) },
     (el) => drawTaskCardAgentWrites(el, box, recipes));
-  const check = { destination: view.destination, state: view.state, message: view.message };
+  const check = { destination: view.destination, state: view.state, waits: view.waits, message: view.message };
   taskCardAgentRegion(els, "check", check, (el) => drawTaskCardAgentCheck(el, check));
   taskCardAgentRegion(els, "issues", view.issues, (el) => {
     for (const issue of view.issues) el.createDiv({ text: `⚠ ${issue}` });
@@ -97476,6 +97825,31 @@ class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
     return taskCardAgentRuns(
       taskCardAgentsApi(this.app), line, taskCardAgentFolder(this.taskCardAgentConfigOptions()),
     );
+  }
+
+  // The tasks whose agents come first, read again for every paint.
+  readTaskCardAgentWaits(target) {
+    return agentWaitsOfTask(
+      this, { path: String(target.path || this.filePath || ""), rawLine: target.rawLine },
+      cleanTaskDisplayText(target.rawLine),
+    );
+  }
+
+  // Those tasks live in other notes, so this note does not change with them. The
+  // relation index also reports a note that was still being read.
+  watchTaskCardAgentWaits(stage) {
+    const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+    const { relationIndex, agentWaits } = (plugins && plugins["bob-ledger-tools"] && plugins["bob-ledger-tools"].api) || {};
+    let timer = null;
+    const changed = () => {
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (this.taskCardAgentIsOpen(stage) && !stage.card) this.paintTaskCardAgentStage();
+      }, 100);
+    };
+    if (relationIndex && typeof relationIndex.onChange === "function") stage.watch.push(relationIndex.onChange(changed));
+    if (agentWaits && typeof agentWaits.subscribe === "function") stage.watch.push(agentWaits.subscribe(changed));
   }
 
   // The composer is for a task without an agent, or for its next run while one
@@ -99124,14 +99498,18 @@ class BulletPropertyPickerCancelLaneMixin extends FilteredPickerModal {
     return parts.filter(Boolean).join(" · ");
   }
 
-  // The Cancel step names the agents it stops on a line of its own, right
-  // under the summary. False leaves the subtitle to `getSubtitle`.
+  // The Cancel step names the agents it stops, and how many it leaves waiting
+  // for good, each on a line of its own right under the summary. False leaves
+  // the subtitle to `getSubtitle`.
   renderCancelReasonSubtitle(element) {
-    const line = formatCancelAgentStopsLine(cancelStageAgentStops(this));
-    if (!line) return false;
+    const tasks = cancelStageTasks(this);
+    const stops = formatCancelAgentStopsLine(agentStopsForTasks(this, tasks));
+    const left = formatCancelStranded(agentsStrandedByCancel(this, tasks), tasks.length);
+    if (!stops && !left) return false;
     element.empty();
     element.createDiv({ cls: "bob-cnp-subtitle-line", text: this.getCancelReasonSubtitle() });
-    element.createDiv({ cls: "bob-cnp-subtitle-line bob-cnp-agent-stops", text: line });
+    if (stops) element.createDiv({ cls: "bob-cnp-subtitle-line bob-cnp-agent-stops", text: stops });
+    if (left) element.createDiv({ cls: "bob-cnp-subtitle-line bob-cnp-agent-waits-warning", text: left });
     return true;
   }
 
@@ -100967,8 +101345,10 @@ class BulletPropertyPickerProjectCancelMixin extends FilteredPickerModal {
       ];
     }
     if (pending.previewStatus === "ready" && pending.preview) {
-      const stops = agentStopsForTasks(this, projectCancelCascade(pending.preview).rows);
-      return formatProjectCancelStageRows(pending.preview, stops).slice();
+      const { rows } = projectCancelCascade(pending.preview);
+      return formatProjectCancelStageRows(
+        pending.preview, agentStopsForTasks(this, rows), agentsStrandedByCancel(this, rows),
+      ).slice();
     }
     return [];
   }
@@ -106957,7 +107337,7 @@ class BulletPropertyPickerRelationStageViewMixin {
             ? `${mergeText} — ${relationMergeConfirmBanner(mergePreview.count)}`
             : mergeText,
         });
-        appendRelationAgentStops(el, this);
+        appendRelationAgentStops(el, this, { replaced: true });
         return;
       }
       const preview = item && (item.closePreview || item.cancelPreview)
@@ -106993,11 +107373,7 @@ class BulletPropertyPickerRelationStageViewMixin {
       });
       const completeCue = counts.completeCount > 0 && counts.cancelCount === 0;
       const cancelCue = counts.cancelCount > 0 && counts.completeCount === 0;
-      const successorCaveat = Boolean(
-        preview && preview.configuredSuccessor &&
-        (preview.successorVerdict === "already_parked" ||
-          preview.successorVerdict === "already_closed"),
-      );
+      const successorCaveat = Boolean(preview && preview.successorCaveat);
       el.empty();
       el.createSpan({
         cls: completeCue
@@ -107011,7 +107387,9 @@ class BulletPropertyPickerRelationStageViewMixin {
               : "bob-cnp-consequence-strip-text",
         text,
       });
-      if (counts.cancelCount > 0) appendRelationAgentStops(el, this);
+      if (counts.cancelCount > 0) {
+        appendRelationAgentStops(el, this, { replaced: Boolean(moveState && moveState.configured) });
+      }
       const moveCaveat = relationMoveTargetCaveatForState(moveState);
       if (moveCaveat) {
         el.createSpan({
@@ -107077,7 +107455,8 @@ function relationLabelRowMeaning(row) {
   // Ledger Tools has no row for a configured label nothing uses yet, so its
   // missing sentence is noticed here.
   const unusedEffect = !row.count && Boolean(
-    row.configuredCancel || row.configuredComplete || row.configuredSuccessor || row.configuredMerge,
+    row.configuredCancel || row.configuredComplete || row.configuredSuccessor || row.configuredMerge ||
+      row.configuredAgentWait,
   );
   return {
     inverse: row.inverse || relationInverseForLabel(row.label || row.name) || null,
@@ -107097,6 +107476,7 @@ function relationLabelEffects(label, closeConfig) {
     configuredComplete: effect === "complete",
     configuredSuccessor: effect === "successor",
     configuredMerge: effect === "merge",
+    configuredAgentWait: relationLabelHoldsAgents(label, closeConfig),
     configuredMovesDependents: relationCloseMovesDependents(label, closeConfig),
   };
 }
@@ -107109,6 +107489,7 @@ function renderRelationLabelBadges(el, item) {
   if (item.configuredComplete) badge("complete", moves ? relationMoveLabelRowMeta("complete") : "✓ completes");
   if (item.configuredSuccessor) badge("successor", relationSuccessorSuggestionMeta());
   if (item.configuredMerge) badge("merge", relationMergeSuggestionMeta());
+  if (item.configuredAgentWait) badge("agent-wait", AGENT_WAIT_COPY_HOLDS);
 }
 
 // Line one: label, inverse, then the facts pushed to the right edge. Returns
@@ -108169,6 +108550,11 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         const unsubscribe = source.onChange(refresh);
         if (typeof unsubscribe === "function") this.relationLabelSubscriptions.push(unsubscribe);
       }
+      // A label that holds agents says what the other task's agent is doing.
+      const agents = taskCardAgentsApi(this.app);
+      if (agents && typeof agents.subscribe === "function") {
+        this.relationLabelSubscriptions.push(agents.subscribe(refresh));
+      }
     } catch (_error) {
       // The stage remains usable if an older provider cannot subscribe.
     }
@@ -108476,6 +108862,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const completeKeys = relationCompleteLabelsSet(closeConfig.complete);
     const policySources = [];
     const sourceDetails = [];
+    let agentSource = null;
     let relabelAway = false;
     let relabelAwayDone = false;
 
@@ -108527,6 +108914,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         edges,
       );
       policySources.push(policySource);
+      agentSource = agentSource || liveSource;
       const status = relationCancelSourceStatus(rawLine);
       const projectOpenTasks = policySource.isProject
         ? collectProjectNoteTaskRows(content).residents.length
@@ -108647,7 +109035,8 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       ? (this.vaultStage && Array.isArray(this.vaultStage.sources) && this.vaultStage.sources[0]
         && (this.vaultStage.sources[0].displayText || this.vaultStage.sources[0].text)) || "this"
       : labelTargets[0] && (labelTargets[0].displayText || labelTargets[0].text);
-    const cancelledTarget = edgeTargets.find((target) => {
+    // A label that holds agents says it in its own words.
+    const cancelledTarget = !relationLabelHoldsAgents(normalized, closeConfig) && edgeTargets.find((target) => {
       const raw = String((target && target.rawLine) || "");
       return relationCancelSourceStatus(raw) === "-";
     });
@@ -108657,10 +109046,12 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const {
       configuredSuccessor,
       successorVerdict,
+      successorCaveat,
       successorMessage,
       successorHint,
     } = this.relationSuccessorPreviewFields({
       normalized,
+      agentSource,
       closeConfig,
       sourceDetails,
       edgeTargets,
@@ -108687,6 +109078,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
           ? `“${normalized}” never completes · to finish “${completeTargetForInverse || "that task"}”, use ${linkedFrom ? "l" : "⇧L"} with “${completeInverse}”`
           : "",
       successorVerdict,
+      successorCaveat,
       successorMessage,
       successorHint,
       expected,
@@ -108825,7 +109217,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const configuredComplete = relationCompleteLabelsSet(completeConfig);
     const configuredSuccessorKeys = relationSuccessorLabelsSet(successorConfig);
     const configuredMergeKeys = relationMergeLabelsSet(mergeConfig);
-    const suggestions = mergeRelationMergeLabelSuggestions(
+    const suggestions = mergeRelationAgentWaitLabelSuggestions(mergeRelationMergeLabelSuggestions(
       mergeRelationSuccessorLabelSuggestions(
         mergeRelationCompleteLabelSuggestions(
           mergeRelationCancelLabelSuggestions(
@@ -108841,7 +109233,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       ),
       mergeConfig,
       raw,
-    );
+    ), closeConfig.agentWait, raw);
     const ghosts = this.relationLabelGhosts instanceof Map
       ? this.relationLabelGhosts
       : new Map();
@@ -108863,12 +109255,13 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         configuredSuccessorKeys.has(relationCancelLabelKey(item.label));
       const mergeRowLabel = item.configuredMerge === true ||
         configuredMergeKeys.has(relationCancelLabelKey(item.label));
+      const holdsAgents = relationLabelHoldsAgents(item.label, closeConfig);
       const movesDependents = relationCloseMovesDependents(item.label, closeConfig);
       const inverse = relationCancelInverseLabel(item.label, config) ||
         relationCompleteInverseLabel(item.label, completeConfig) ||
         relationSuccessorInverseLabel(item.label, successorConfig) ||
         relationMergeInverseLabel(item.label, mergeConfig);
-      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || inverse
+      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || holdsAgents || inverse
         ? this.relationCancelPreviewForLabel(item.label)
         : null;
       const movePreview = movesDependents && typeof this.relationMoveStateForLabel === "function"
@@ -108887,6 +109280,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         configuredComplete: completeLabel,
         configuredSuccessor: successorLabel,
         configuredMerge: mergeRowLabel,
+        configuredAgentWait: holdsAgents,
         configuredMovesDependents: movesDependents,
         cancelPreview: preview,
         closePreview: preview,
@@ -108957,7 +109351,8 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const visibleLimit = 12
       + (Array.isArray(config && config.keys) ? config.keys.length : 0)
       + (Array.isArray(completeConfig && completeConfig.keys) ? completeConfig.keys.length : 0)
-      + (Array.isArray(successorConfig && successorConfig.keys) ? successorConfig.keys.length : 0);
+      + (Array.isArray(successorConfig && successorConfig.keys) ? successorConfig.keys.length : 0)
+      + (closeConfig.agentWait ? closeConfig.agentWait.keys.length : 0);
     const toItem = (row) => decorate({
       kind: "relation-label",
       key: row.key,
@@ -109348,16 +109743,28 @@ class BulletPropertyPickerRelationSuccessorPreviewMixin {
         (edgeTargets[0].displayText || edgeTargets[0].text)) ||
       "that task";
     let successorVerdict = null;
+    let successorCaveat = false;
     let successorMessage = "";
     let successorHint = "";
-    if (configuredSuccessor) {
-      const verdict = relationSuccessorPreviewForAuthoring({
-        sourceText: successorSourceText,
-        targetText: successorTargetText,
-        targetStatus: successorTargetState ? successorTargetState.status : null,
-        targetLive: successorTargetState ? successorTargetState.live : null,
-      });
+    const verdict = configuredSuccessor
+      ? relationSuccessorPreviewForAuthoring({
+          sourceText: successorSourceText,
+          targetText: successorTargetText,
+          targetStatus: successorTargetState ? successorTargetState.status : null,
+          targetLive: successorTargetState ? successorTargetState.live : null,
+        })
+      : null;
+    const agent = this.relationAgentPreview(args, {
+      sourceText: successorSourceText, targetText: successorTargetText, verdict,
+    });
+    if (agent) {
+      successorVerdict = agent.verdict;
+      successorCaveat = agent.caveat;
+      successorMessage = agent.message;
+      successorHint = agent.hint;
+    } else if (verdict) {
       successorVerdict = verdict.verdict;
+      successorCaveat = successorVerdict !== "offers";
       successorMessage = verdict.message;
     } else if (successorInverse) {
       successorHint = relationSuccessorInverseHintCopy(
@@ -109370,9 +109777,34 @@ class BulletPropertyPickerRelationSuccessorPreviewMixin {
       configuredSuccessor,
       successorInverse,
       successorVerdict,
+      successorCaveat,
       successorMessage,
       successorHint,
     });
+  }
+
+  // What the agents make of the link, after bob-cli `capture_complete`: Bob
+  // never offers a task that an agent has, and a label that holds agents says
+  // what the source waits for. Null leaves the words to the offer. `verdict` is
+  // the offer's, or null for a label that offers nothing.
+  relationAgentPreview({ normalized, closeConfig, agentSource, edgeTargets }, { sourceText, targetText, verdict }) {
+    if (!agentSource || !agentSource.rawLine) return null;
+    const targets = (Array.isArray(edgeTargets) ? edgeTargets : []).filter((target) => target && target.path);
+    const link = targets.length > 0 && relationLabelHoldsAgents(normalized, closeConfig)
+      ? agentWaitsLink(this, normalized, agentSource, targets) : null;
+    if (verdict && !(link && link.tagged) && agentWaitsTaskHasAgent(this, agentSource)) {
+      return { verdict: null, caveat: false, message: "", hint: agentWaitCopyHint(sourceText) };
+    }
+    // An untagged task whose offer is late hears that first.
+    if (!link || !(link.tagged || link.wait.reason === "loop" || !verdict || verdict.verdict === "offers")) return null;
+    const message = agentWaitCopyMessage({
+      source: agentWaitCopyTitle(sourceText), target: agentWaitCopyTitle(targetText), wait: { ...link.wait, tagged: link.tagged },
+      blocked: link.blocked, offers: Boolean(verdict), others: link.others,
+    });
+    return {
+      verdict: verdict && (link.tagged && link.wait.state === "finished" ? "already_closed" : verdict.verdict),
+      caveat: message.startsWith("⚠") || (link.tagged && link.wait.state === "needs_you"), message, hint: "",
+    };
   }
 }
 // ---- src/428c-relation-move-preview.js ----
@@ -110914,7 +111346,10 @@ class RelationLabelRenameModal extends Modal {
       } catch (_mergeWarningError) {
         mergeWarning = "";
       }
-      for (const note of [summary.stateNote, summary.inverseNote, summary.descriptionNote, ...summary.warnings, successorWarning, mergeWarning].filter(Boolean)) {
+      // Bob names the configured labels too, and says so once.
+      for (const note of new Set([
+        summary.stateNote, summary.inverseNote, summary.descriptionNote, ...summary.warnings, successorWarning, mergeWarning,
+      ].filter(Boolean))) {
         this.previewEl.createDiv({ cls: "bob-cnp-row-path", text: note });
       }
     } else if (!this.renameError) {
@@ -184248,6 +184683,8 @@ Object.assign(module.exports.helpers, {
   freezeRelationsCancelLabels,
   emptyRelationsCloseLabels,
   mergeRelationSuccessorLabelSuggestions,
+  mergeRelationAgentWaitLabelSuggestions,
+  relationLabelHoldsAgents,
   relationSuccessorInverseLabel,
   relationSuccessorSuggestionMeta,
   relationSuccessorRowMeta,
@@ -184788,6 +185225,27 @@ try {
   }
 } catch (_error) {
   // Keep the runtime independent from the CommonJS test harness.
+}
+// ---- src/713b-nav-agent-starts-notice.js ----
+// Notice v7: `agent_starts`, the tagged tasks that this completion lets go
+// (docs/task-relations.md §24). The card's receipt counts them. A completion
+// with nothing else to report has no card: the cycler's one line says it all.
+
+const buildUnblockedNoticeModelBeforeAgentStarts = buildUnblockedNoticeModel;
+buildUnblockedNoticeModel = function buildUnblockedNoticeModelWithAgentStarts(model, options = {}) {
+  const view = buildUnblockedNoticeModelBeforeAgentStarts(model, options);
+  const starts = model && Array.isArray(model.agent_starts) ? model.agent_starts.length : 0;
+  if (!view || !starts) return view;
+  const receipt = agentWaitCopyReceipt(model.predecessors || [], starts);
+  return Object.freeze({ ...view, receipt, text: `${receipt}\n${view.text}` });
+};
+
+try {
+  if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+    Object.assign(module.exports.helpers, { buildUnblockedNoticeModel });
+  }
+} catch (_error) {
+  // Exports are for tests only.
 }
 // ---- src/714-highlights-hints-exports.js ----
 Object.assign(module.exports.helpers, {
@@ -188155,8 +188613,10 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     formatAgentStops,
     formatCancelAgentStopsLine,
     formatProjectCancelAgentRow,
-    cancelStageAgentStops,
-    relationLabelAgentStops,
+    cancelStageTasks,
+    agentsStrandedByCancel,
+    formatCancelStranded,
+    formatProjectCancelStrandedRow,
     BulletPropertyPickerProjectCancelMixin,
     BobNavigationHotkeysProjectCancelMixin,
   });

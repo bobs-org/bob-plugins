@@ -234,7 +234,7 @@ class BulletPropertyPickerRelationStageViewMixin {
             ? `${mergeText} — ${relationMergeConfirmBanner(mergePreview.count)}`
             : mergeText,
         });
-        appendRelationAgentStops(el, this);
+        appendRelationAgentStops(el, this, { replaced: true });
         return;
       }
       const preview = item && (item.closePreview || item.cancelPreview)
@@ -270,11 +270,7 @@ class BulletPropertyPickerRelationStageViewMixin {
       });
       const completeCue = counts.completeCount > 0 && counts.cancelCount === 0;
       const cancelCue = counts.cancelCount > 0 && counts.completeCount === 0;
-      const successorCaveat = Boolean(
-        preview && preview.configuredSuccessor &&
-        (preview.successorVerdict === "already_parked" ||
-          preview.successorVerdict === "already_closed"),
-      );
+      const successorCaveat = Boolean(preview && preview.successorCaveat);
       el.empty();
       el.createSpan({
         cls: completeCue
@@ -288,7 +284,9 @@ class BulletPropertyPickerRelationStageViewMixin {
               : "bob-cnp-consequence-strip-text",
         text,
       });
-      if (counts.cancelCount > 0) appendRelationAgentStops(el, this);
+      if (counts.cancelCount > 0) {
+        appendRelationAgentStops(el, this, { replaced: Boolean(moveState && moveState.configured) });
+      }
       const moveCaveat = relationMoveTargetCaveatForState(moveState);
       if (moveCaveat) {
         el.createSpan({

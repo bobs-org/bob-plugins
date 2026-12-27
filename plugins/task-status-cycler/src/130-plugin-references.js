@@ -106,7 +106,7 @@ class TaskStatusCyclerReferencesMixin {
       // close.
       let successors = null;
       try {
-        successors = await this.planAndApplySuccessorsNow(
+        successors = await this.planSuccessorsAndAgentStarts(
           closed,
           context || {},
         );

@@ -238,6 +238,8 @@ module.exports.helpers = {
   emptyRelationCloseLabels,
   emptyRelationLabelList,
   planSuccessorRelations,
+  relationLineHasAgentTag,
+  relationAgentIsWorking,
   relationIdentityKey,
   parseRelationSuccessorEdgesFromNotes,
   buildFakeRelationIndex,

@@ -278,6 +278,19 @@ function mergeRelationSuccessorLabelSuggestions(rows, policy, query = "") {
   return out;
 }
 
+// Labels that hold agents are suggestions before their first use, too.
+function mergeRelationAgentWaitLabelSuggestions(rows, policy, query = "") {
+  const out = rows.map((row) => ({ ...row }));
+  for (const [key, label] of Object.entries((policy && policy.labels) || {})) {
+    const known = out.find((row) => relationCancelLabelKey(row.key || row.label) === key);
+    if (known) known.configuredAgentWait = true;
+    else if (!query || fuzzyMatchesText(label, query)) {
+      out.push({ key, label, count: 0, hidden: false, inverse: null, configuredAgentWait: true });
+    }
+  }
+  return out;
+}
+
 function relationSuccessorInverseLabel(label, policy) {
   return relationCancelInverseLabel(label, policy);
 }
@@ -449,7 +462,6 @@ function relationLabelCancelConsequenceStrip(item, context = {}) {
   }
   if (
     preview &&
-    preview.configuredSuccessor &&
     preview.successorMessage &&
     cancelled.length === 0 &&
     completed.length === 0

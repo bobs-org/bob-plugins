@@ -128,7 +128,7 @@ now Notice, with the destination-name segment omitted.
 | `agentWalk` | 1 | Serve the read-only, memoized queue of open tasks whose agent needs Bryan, behind `]a` / `[a`, `]A` / `[A`, the `a` count, and the `a` walker footer. |
 | `agentStops` | 1 | Name the agents that stop when the given tasks are canceled, for the previews that ask first. |
 | `taskAgents` | 1 | List the agents one task line links, most urgent first, say which allow a new run, and open the Agent Card: [`taskAgents` v1](#taskagents-v1). |
-| `agentWaits` | 1 | Tell which tasks hold a task's agent, and which agents wait for a task: [`agentWaits` v1](#agentwaits-v1). |
+| `agentWaits` | 2 | Tell which tasks hold a task's agent, which agents wait for a task, and what a link, a completion or a cancel would do to them: [`agentWaits` v2](#agentwaits-v2). |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -430,7 +430,7 @@ A new run is safe only when the list is not empty and every entry has `canRunAga
 Dispatch still has the last word. Every string comes from a note that an agent can
 write, so render it as text, never as HTML or Markdown.
 
-### `agentWaits` v1
+### `agentWaits` v2
 
 `agentWaits` tells which tasks hold a task's agent, by the rule of
 [agent wait labels](https://bobs-org.github.io/task-relations/#24-agent-wait-labels). It
@@ -440,11 +440,15 @@ is read-only and synchronous, it never throws, and it reads unsaved edits.
 | --- | --- |
 | `labels()` | The labels that hold an agent, as the config spells them. Empty when the feature is off or the config can't be read |
 | `forTask({ path, text })` | What a task waits for, tagged or not. `null` when no label holds an agent, when there is no such task, or while a note is still being read |
+| `forLink({ label, source, target })` | v2: What a link from `source` to `target` means, whether it is written yet or not. `null` when the label holds no agent, when either end is no task, or while a note is still being read |
 | `waitingOn({ path, text })` | The open tagged tasks that still wait for this task. Empty when there are none |
+| `startedBy(tasks, { unblocked })` | v2: The tagged tasks whose agents start once `tasks` are checked off, whether or not their notes say so yet. `unblocked` names tasks that the same gesture frees from Blocked |
+| `strandedBy(tasks)` | v2: The tagged tasks whose agents can never start once `tasks` are canceled. A canceled task that links its replacement strands nobody |
 | `subscribe(listener)` | Calls `listener()` after any wait changes, and returns an unsubscribe function |
 
-Both task calls also take `{ path, blockId }`. A line that occurs twice in its note names
-no task.
+Every task may also be `{ path, blockId }`. A line that occurs twice in its note names no
+task. After a `null` for a note that is still being read, ask again on
+`relationIndex.onChange`.
 
 `forTask` returns:
 
@@ -460,13 +464,24 @@ Each entry of `waits` has bob's own `label`, `state`, `reason`, `locator`, `titl
 | Field | Meaning |
 | --- | --- |
 | `words` | The reason in plain words, such as `Its agent failed` |
+| `working` | v2: What an active agent is doing, such as `running 12m` or `queued`, or `""` |
 | `path`, `blockId`, `text` | The task that was judged and its line, or `null` when the link finds none |
 
-`waitingOn` returns one entry per task:
+`forLink` returns:
 
 | Field | Meaning |
 | --- | --- |
-| `path`, `line`, `blockId`, `text`, `title` | The waiting task. `line` is zero-based, and `blockId` may be empty |
+| `tagged` | The source has the tag. An untagged one waits only once it has it |
+| `blocked` | The source is Blocked |
+| `wait` | An entry as above, for this link |
+| `others` | The titles of the other unfinished tasks that hold a tagged source |
+
+`startedBy` and `strandedBy` return one frozen `{ path, line, text, blockId, title }` for
+each waiting task. `waitingOn` adds to that:
+
+| Field | Meaning |
+| --- | --- |
+| `path`, `line`, `blockId`, `text`, `title` | The waiting task, in every list. `line` is zero-based, and `blockId` may be empty |
 | `state` | How this task holds it: `waiting`, `not_started`, `needs_you` or `refused` |
 | `startsNext` | Checking this task off is all that the agent still needs. False while the waiting task is Blocked or waits for another task too |
 
@@ -971,7 +986,7 @@ The root `bob-navigation-hotkeys.api` is version 3:
 | `taskScope` | 1 | `at({ lines, line })` returns the frozen task owner and its owned zero-based lines, or `null`. |
 | `logRecall` | 1 | Attach the USED BEFORE phrase band to a host-owned text field and record successful Work Log writes. Additive `links: true` delegates to `proseField`. |
 | `proseField` | 2 | Attach the controller that owns USED BEFORE and the LINK band for `[[` notes mode plus `((` tasks mode (list + in-band NAME) in prose prompts. |
-| `notice` | 6 | Show the Unblocked card; v2 `keep_moving`, v3 `relation_successors`, v4 `offer_closes`, v5 a trailing `↗ “S”` jump line, v6 `req_outcomes`/`req_met`. |
+| `notice` | 7 | Show the Unblocked card; v2 `keep_moving`, v3 `relation_successors`, v4 `offer_closes`, v5 a trailing `↗ “S”` jump line, v6 `req_outcomes`/`req_met`, v7 `agent_starts`, counted on the receipt line. |
 | `successors` | 5 | Ask which offered successor links to add; v2 accepts `keep_moving`, v3 accepts the `relation` group, v4 resolves verdict closes, and v5 stages a `Ctrl+J` jump pin. |
 | `mailCloseGuard` | 1 | Classify task close targets as Gmail Tasks and show the Mail Close Card before a navigation-owned close. |
 | `agentTodoGuard` | 2 | Ask before a write arms a task that has TODOs, and recheck at the write; v2 checks one write of a batch at a time: [`agentTodoGuard` v2](#agenttodoguard-v2). |

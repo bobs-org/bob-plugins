@@ -13,6 +13,31 @@ class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
     );
   }
 
+  // The tasks whose agents come first, read again for every paint.
+  readTaskCardAgentWaits(target) {
+    return agentWaitsOfTask(
+      this, { path: String(target.path || this.filePath || ""), rawLine: target.rawLine },
+      cleanTaskDisplayText(target.rawLine),
+    );
+  }
+
+  // Those tasks live in other notes, so this note does not change with them. The
+  // relation index also reports a note that was still being read.
+  watchTaskCardAgentWaits(stage) {
+    const plugins = this.app && this.app.plugins && this.app.plugins.plugins;
+    const { relationIndex, agentWaits } = (plugins && plugins["bob-ledger-tools"] && plugins["bob-ledger-tools"].api) || {};
+    let timer = null;
+    const changed = () => {
+      if (timer !== null) return;
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (this.taskCardAgentIsOpen(stage) && !stage.card) this.paintTaskCardAgentStage();
+      }, 100);
+    };
+    if (relationIndex && typeof relationIndex.onChange === "function") stage.watch.push(relationIndex.onChange(changed));
+    if (agentWaits && typeof agentWaits.subscribe === "function") stage.watch.push(agentWaits.subscribe(changed));
+  }
+
   // The composer is for a task without an agent, or for its next run while one
   // may start. Everything else about a linked task is the run face.
   taskCardAgentFaceFor({ runs, session, again }) {

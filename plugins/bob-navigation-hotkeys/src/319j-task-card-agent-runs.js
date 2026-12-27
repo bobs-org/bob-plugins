@@ -230,7 +230,7 @@ function taskCardAgentRunView(session, stage) {
     rows.push({ id: "again", key: "n", name: "Run again", hint: again.hint, enabled: again.ok });
   }
   return {
-    status: taskCardAgentStatus(session, runs.list.length),
+    status: taskCardAgentStatus(session, runs.list.length, stage.waits),
     runs: runs.list.map((run, index) => {
       const { entry } = run;
       const [, shape, word] = /^(\S+) (.*)$/.exec(taskCardAgentRunWord(entry));

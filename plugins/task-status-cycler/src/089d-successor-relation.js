@@ -12,6 +12,7 @@
 //     baselineDay, currentDay original baseline and post-gesture ledger
 //     dailyPath, today, previousDailyPath
 //     successorLabels         {keys, labels} after the three-list policy
+//     agents                  {waitLabels, working} for R5a (see 089m)
 //     linkUnblocked           plan.link_unblocked (default true)
 //     cancelled               cancel never plans
 //     navSuccessorsVersion    < 3 disables relation planning
@@ -631,6 +632,13 @@ function planSuccessorRelations(options = {}) {
         pushHeld({ ...baseHeld, reason: "hidden" });
         continue;
       }
+      const agentHold = relationAgentHold(source, sourceIdentity, options.agents, {
+        eventKeys, incoming: candidateEdges, outgoing: outgoingEdges, noteTexts,
+      });
+      if (agentHold) {
+        pushHeld({ ...baseHeld, ...agentHold });
+        continue;
+      }
       const otherTargets = outgoingEdges.filter((out) => {
         const outSource = relationIdentityKey(out.source.path, out.source.blockId, out.source.line);
         if (outSource !== sourceIdentity) return false;
@@ -790,6 +798,11 @@ function planSuccessorRelations(options = {}) {
     if (row.scheduled) projected.scheduled = row.scheduled;
     if (row.project && row.project !== true) projected.project = row.project;
     if (Array.isArray(row.waits_for)) projected.waits_for = row.waits_for.slice();
+    if (row.starts_after) {
+      projected.starts_after = row.starts_after;
+      projected.starts_after_text = row.starts_after_text;
+    }
+    if (row.message) projected.message = row.message;
     // Group identity for the merged pipeline picker (offer_pipeline): label,
     // key, after target, and event survive projection so relation groups can
     // carry held counts and fold text. Independent classifier tests ignore

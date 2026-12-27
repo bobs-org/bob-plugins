@@ -22,8 +22,10 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     formatAgentStops,
     formatCancelAgentStopsLine,
     formatProjectCancelAgentRow,
-    cancelStageAgentStops,
-    relationLabelAgentStops,
+    cancelStageTasks,
+    agentsStrandedByCancel,
+    formatCancelStranded,
+    formatProjectCancelStrandedRow,
     BulletPropertyPickerProjectCancelMixin,
     BobNavigationHotkeysProjectCancelMixin,
   });

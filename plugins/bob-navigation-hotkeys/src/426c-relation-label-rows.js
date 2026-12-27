@@ -8,7 +8,8 @@ function relationLabelRowMeaning(row) {
   // Ledger Tools has no row for a configured label nothing uses yet, so its
   // missing sentence is noticed here.
   const unusedEffect = !row.count && Boolean(
-    row.configuredCancel || row.configuredComplete || row.configuredSuccessor || row.configuredMerge,
+    row.configuredCancel || row.configuredComplete || row.configuredSuccessor || row.configuredMerge ||
+      row.configuredAgentWait,
   );
   return {
     inverse: row.inverse || relationInverseForLabel(row.label || row.name) || null,
@@ -28,6 +29,7 @@ function relationLabelEffects(label, closeConfig) {
     configuredComplete: effect === "complete",
     configuredSuccessor: effect === "successor",
     configuredMerge: effect === "merge",
+    configuredAgentWait: relationLabelHoldsAgents(label, closeConfig),
     configuredMovesDependents: relationCloseMovesDependents(label, closeConfig),
   };
 }
@@ -40,6 +42,7 @@ function renderRelationLabelBadges(el, item) {
   if (item.configuredComplete) badge("complete", moves ? relationMoveLabelRowMeta("complete") : "✓ completes");
   if (item.configuredSuccessor) badge("successor", relationSuccessorSuggestionMeta());
   if (item.configuredMerge) badge("merge", relationMergeSuggestionMeta());
+  if (item.configuredAgentWait) badge("agent-wait", AGENT_WAIT_COPY_HOLDS);
 }
 
 // Line one: label, inverse, then the facts pushed to the right edge. Returns

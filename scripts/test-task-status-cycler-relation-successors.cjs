@@ -63,6 +63,22 @@ function ensureHide(line) {
   return String(line || "").replace(/#task\b/, "#task #hide");
 }
 
+// The words of a tag, or of an agent link, before the task's fields.
+function ensureWords(line, words) {
+  return String(line || "").replace(/#task\b/, `#task ${words}`);
+}
+
+// `api.taskAgents`' answer for the agent that `source.agent` describes. Null
+// links a note that is not there.
+function agentEntry(agent) {
+  const { state = "", change_request: changeRequest = "", next = [] } = agent || {};
+  const superseded = next.length > 0;
+  return {
+    readable: Boolean(agent), state, superseded,
+    redoPending: !superseded && Boolean(changeRequest) && ["review", "review_thin", "failed", "declined", "unknown"].includes(state),
+  };
+}
+
 function ensureDependsOn(line, id) {
   if (/\[dependsOn::/.test(line)) return line;
   return String(line || "").replace(/\s+(\^[A-Za-z0-9_-]+)\s*$/, ` [dependsOn:: ${id}] $1`);
@@ -151,6 +167,7 @@ function buildScene(base, input = {}) {
     parkedIdentities: [],
     linkUnblocked: true,
     successorLabels: (base.config && base.config.successor_labels) || ["starts after"],
+    agents: { waitLabels: (input.config && input.config.agent_wait_labels) || [], working: [] },
     notesMoved: {},
   };
   for (const note of base.notes || []) {
@@ -185,6 +202,14 @@ function buildScene(base, input = {}) {
   }
   if (source.tags && source.tags.includes("#hide")) {
     scene.notes[sourcePath] = replaceTaskLine(scene.notes[sourcePath], sourceBlock, ensureHide);
+  }
+  if (source.tags && source.tags.includes("#agent")) {
+    scene.notes[sourcePath] = replaceTaskLine(scene.notes[sourcePath], sourceBlock, (line) => ensureWords(line, "#agent"));
+  }
+  if (Object.hasOwn(source, "agent")) {
+    scene.notes[sourcePath] = replaceTaskLine(scene.notes[sourcePath], sourceBlock, (line) =>
+      ensureWords(line, "[[agents/2026/helper|🤖 helper]]"));
+    if (helpers.relationAgentIsWorking(agentEntry(source.agent))) scene.agents.working.push(sourceKey);
   }
   if (source.scheduled) {
     scene.notes[sourcePath] = replaceTaskLine(scene.notes[sourcePath], sourceBlock, (line) =>
@@ -336,6 +361,7 @@ function classifyScene(scene, extras = {}) {
     ),
     today: scene.today,
     successorLabels: { keys: Object.keys(labels), labels },
+    agents: scene.agents,
     linkUnblocked: scene.linkUnblocked,
     recoveries: { ...scene.recoveries, ...(extras.recoveries || {}) },
     baselineLive: scene.baselineLive,
@@ -391,6 +417,8 @@ function assertClassifier(vectorId, name, expected, result, notes) {
       if (row.scheduled) out.scheduled = row.scheduled;
       if (row.project) out.project = row.project;
       if (Array.isArray(row.waits_for)) out.waits_for = row.waits_for.slice();
+      if (row.starts_after) out.starts_after = row.starts_after;
+      if (row.message) out.message = row.message;
       return out;
     });
     assert.deepEqual(subset, expected.held, `${vectorId} ${name}: held`);
@@ -430,8 +458,8 @@ test("cycler relation successor vectors.json is byte-identical to bob-cli", () =
   }
   assert.equal((vectors.config || []).length, 12);
   assert.equal((vectors.key || []).length, 4);
-  assert.equal((vectors.rule || []).length, 25);
-  assert.equal((vectors.copy || []).length, 31);
+  assert.equal((vectors.rule || []).length, 30);
+  assert.equal((vectors.copy || []).length, 48);
 });
 
 test("successor config vectors: three-list one-effect rule", () => {
@@ -463,6 +491,35 @@ test("successor config vectors: three-list one-effect rule", () => {
       helpers.resetRelationSuccessorLabelsCache();
     }
   }
+});
+
+test("agent_wait_labels: a label may offer and hold, and any other pair has no effect", () => {
+  const load = (relations) => {
+    helpers.resetRelationSuccessorLabelsCache();
+    const yaml = JSON.stringify({ relations });
+    return helpers.loadRelationSuccessorLabels({
+      configPath: "/test/config.yml",
+      fsModule: { statSync: () => ({ mtimeMs: 1, size: yaml.length }), readFileSync: () => yaml },
+      parseYaml: JSON.parse,
+      warn() {},
+    });
+  };
+  const both = load({ successor_labels: ["starts after"], agent_wait_labels: ["Starts  After:", "gated by"] });
+  assert.deepEqual([both.successor.keys, both.agentWait.keys, both.warnings], [["starts after"], ["starts after", "gated by"], []]);
+  const lost = load({
+    cancel_labels: ["duplicate of"], successor_labels: ["starts after"], merge_labels: ["starts after"],
+    agent_wait_labels: ["starts after", "duplicate of", "gated by"],
+  });
+  assert.deepEqual([lost.cancel.keys, lost.successor.keys, lost.merge.keys, lost.agentWait.keys], [[], [], [], ["gated by"]]);
+  assert.deepEqual(lost.warnings, [
+    "relations: “duplicate of” is in agent_wait_labels and also in cancel_labels in /test/config.yml; it has no effect",
+    "relations: “starts after” is in agent_wait_labels and also in successor_labels, merge_labels in /test/config.yml; it has no effect",
+  ]);
+  assert.deepEqual(load({ agent_wait_labels: "starts after" }).warnings, [
+    "invalid relations.agent_wait_labels in /test/config.yml: expected a list of relation labels; holding nothing",
+  ]);
+  assert.deepEqual(load({}).agentWait.keys, []);
+  helpers.resetRelationSuccessorLabelsCache();
 });
 
 test("successor label policy caches by path/stat and never throws", () => {
@@ -538,7 +595,7 @@ test("successor key vectors: match, effect, and inverse hint", () => {
 });
 
 test("relation successor copy vectors drive every copy-table string", () => {
-  assert.ok(Array.isArray(vectors.copy) && vectors.copy.length === 31);
+  assert.ok(Array.isArray(vectors.copy) && vectors.copy.length === 48);
   for (const vector of vectors.copy) {
     const got = helpers.relationSuccessorCopy(vector.input, vector.expected);
     for (const [key, value] of Object.entries(vector.expected)) {
@@ -678,6 +735,7 @@ function buildMergedPlan(scene, options = {}) {
     relationCandidates: edges,
     relationOutgoing: edges,
     relationSuccessorLabels: { keys: Object.keys(labels), labels },
+    relationAgents: scene.agents,
     relationIndexReady: true,
     navSuccessorsVersion: 3,
     dependencySnapshotAvailable: true,
@@ -752,6 +810,9 @@ test("merged pipeline executes every rule vector (offer_pipeline, no silent skip
           const found = held.find((candidate) => `${candidate.note_path}#^${candidate.block_id}` === row.key || candidate.note_path === String(row.key).split("#^")[0]);
           assert.ok(found, `${caseVector.id}: merged holds ${row.key}`);
           assert.equal(found.reason, row.reason, `${caseVector.id}: held reason`);
+          assert.equal(found.message, row.message, `${caseVector.id}: held message`);
+          const { note_path: heldBy, block_id: heldById } = found.starts_after || {};
+          assert.equal(found.starts_after && `${heldBy}#^${heldById}`, row.starts_after, `${caseVector.id}: starts after`);
         }
         continue;
       }
@@ -1142,4 +1203,29 @@ test("fake relationIndex uses the public edge shape and never returns verdicts",
   assert.equal(edge.reason, undefined);
   const outgoing = index.outgoing("agents.md", "evaluate");
   assert.ok(outgoing.length >= 1);
+});
+
+test("an agent tag counts only where it is live", () => {
+  for (const [line, expected] of [
+    ["- [ ] #task Ship #agent ^s", true], ["- [ ] #task Ship #Agent, soon", true], ["- [ ] #task Ship #agent_plan", true],
+    ["- [ ] #task Ship `#agent`", false], ["- [ ] #task Ship [[note|#agent]]", false], ["- [ ] #task Ship [a #agent b](x)", false],
+    ["- [ ] #task Ship #agents", false], ["- [ ] #task Ship #agent-ish", false], ["- [ ] #task Ship x#agent", false],
+  ]) assert.equal(helpers.relationLineHasAgentTag(line), expected, line);
+});
+
+test("a picker folds the sources that agents have, beside the one that waits for another task", () => {
+  const source = (id, title, target) => `- [ ] #task ${title} ^${id}\n  - 🪢 **LINKS:** starts after ${target}`;
+  const scene = buildScene(vectors.base, {});
+  scene.notes["more.md"] = [
+    source("tagged", "Draft summary #agent", "[[agents#^implement]]"),
+    source("waits", "Send report", "[[agents#^implement]] • starts after [[agents#^evaluate]]"), "",
+  ].join("\n");
+  scene.agents.waitLabels = ["starts after"];
+  const { plan } = buildMergedPlan(scene, { selection: [] });
+  const model = helpers.buildSuccessorPickerModel({
+    predecessors: [], offers: plan.offers, relationHeld: plan.relation_held, headers: plan.projectHeaders,
+  });
+  const relation = model.groups.find((group) => group.group === "relation");
+  assert.equal(relation.foldText,
+    "not offered · “Send report” waits for “Prepare evaluation prompt” · “Draft summary” has an agent");
 });

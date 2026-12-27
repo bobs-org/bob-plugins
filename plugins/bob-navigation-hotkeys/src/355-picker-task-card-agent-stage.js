@@ -58,7 +58,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       // The agents: which face is on screen, the picked agent, whether `n`
       // asked for the next run, and the Agent Card while it is on top.
       face: "", runs, pick: null, again: false, card: null, cardOpened: false, runsStale: false,
-      els: null, check: null, queued: null, note: "", lost: false, approval: null,
+      waits: null, els: null, check: null, queued: null, note: "", lost: false, approval: null,
       committed: false, cardStale: false, timer: null, watch: [], todos: new Map(),
     };
     this.stage = TASK_CARD_AGENT_STAGE;
@@ -106,6 +106,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     const stage = this.taskCardAgent;
     const { session } = stage;
     if (stage.lost) return taskCardAgentLostView(TASK_CARD_AGENT_LOST);
+    stage.waits = this.readTaskCardAgentWaits(session.target);
     if (stage.face === "run") return taskCardAgentRunView(session, stage);
     const key = session.choices;
     if (!stage.todos.has(key)) stage.todos.set(key, this.countTaskCardAgentTodos(session));
@@ -321,6 +322,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       const stop = agents.subscribe(changed);
       if (typeof stop === "function") stage.watch.push(stop);
     }
+    this.watchTaskCardAgentWaits(stage);
   }
 
   // Read the note and its agents again. Returns true when what is on screen
@@ -552,6 +554,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   async commitTaskCardAgentLaunch(launch) {
     const { session, plan } = launch;
+    const { waits } = this.taskCardAgent;
     const applied = await this.commitTaskCardAgent(
       session.armed ? "update agent" : session.linked ? "run agent again" : "launch agent", session, plan,
       () => session.armed || this.taskCardAgentTodosHold(launch),
@@ -560,7 +563,8 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     const machine = taskCardAgentMachineName(session.choices.machine, session.machines);
     new Notice([
       `${session.armed ? "Updated" : "Armed"}${machine ? ` for @${machine}` : ""}`, taskCardAgentSummary(session),
-    ].join(" · "));
+      waits && waits.chip,
+    ].filter(Boolean).join(" · "));
     await this.settleTaskCardAgentWalk();
     return true;
   }

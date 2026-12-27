@@ -187,6 +187,7 @@ function planSuccessorRelationForContext(context = {}) {
       today: context.today || "",
       previousDailyPath: options.relationPreviousDailyPath,
       successorLabels,
+      agents: options.relationAgents,
       linkUnblocked: context.linkUnblocked !== false,
       cancelled: context.cancelled === true,
       navSuccessorsVersion: options.navSuccessorsVersion,

@@ -658,12 +658,18 @@ function successorNoticeTextBase(model = {}) {
   return "";
 }
 
-function successorNoticeText(model = {}) {
+// `composed` text joins a toast that names the completed task already.
+function successorNoticeText(model = {}, { composed = false } = {}) {
   const base = successorKeepMovingNoticeText(model, successorNoticeTextBase);
-  return successorOfferCloseNoticeText(
+  const text = successorOfferCloseNoticeText(
     model,
     successorRelationNoticeText(model, base),
   );
+  const starts = (model.agent_starts || []).length;
+  const line = composed
+    ? agentWaitCopyStarts(starts).replace(" ·", "⧗")
+    : agentWaitCopyReceipt(model.predecessors || [], starts);
+  return [line, text].filter(Boolean).join("\n");
 }
 
 // --- Loaders ---

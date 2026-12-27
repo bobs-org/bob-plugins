@@ -65,6 +65,18 @@ still queued, or that you dropped, doesn't count.
 - **To start the agent now,** remove the link. **To accept unfinished work,** check the
   other task off. **To cancel the agent,** remove its tag.
 
+## Before you commit {#before}
+
+- The [link picker](task-relations.md) marks such a label `⧗ holds agents` and says what the
+  new link does, such as `⧗ Starts after “Fix the parser” lands · running 12m`.
+- The Task Card's [Agent stage](task-card-agent-runs.md#waits-for-a-task) says it before you
+  launch.
+- Completing the other task adds `· starts 1 agent` to its [notice](task-status-cycler.md)
+  when nothing else holds the waiting agent. Bob launches it; the notice only says so.
+- [Canceling it](agent-stops.md#waiting) warns `1 agent waits for this task and won't start`.
+- A task that an agent has is no longer offered to you: it is tagged, or it links a run
+  that is not over.
+
 ## When the marks show
 
 - **A waiting task never needs you.** Only the task it waits for counts in the
@@ -95,4 +107,4 @@ plain and lane-tinted rows, never make a line taller and never animate.
 
 - [Agent chips](agent-chips.md)
 - [Agent walk](agent-walk.md)
-- [`agentWaits` v1](https://bobs-org.github.io/develop/plugins/plugin-apis/#agentwaits-v1) for other plugins
+- [`agentWaits` v2](https://bobs-org.github.io/develop/plugins/plugin-apis/#agentwaits-v2) for other plugins

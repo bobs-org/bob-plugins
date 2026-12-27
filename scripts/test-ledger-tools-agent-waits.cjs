@@ -304,18 +304,18 @@ test("a waiting task never counts as needing Bryan, but the task it waits for do
   assert.deepEqual(queue.entries.map((entry) => entry.path), ["plan.md"]);
 });
 
-// --- api.agentWaits v1 -------------------------------------------------------------
+// --- api.agentWaits v2 -------------------------------------------------------------
 
 test("the API answers for a task before and after it is tagged", async () => {
   const env = await makeWaitsEnv({ ...pair(), "work.md": WAITING.replace(" #agent", "") });
   const api = env.plugin.agentWaitsApi();
-  assert.equal(api.version, 1);
+  assert.equal(api.version, 2);
   assert.deepEqual([...api.labels()], ["starts after"]);
   const task = { path: "work.md", text: "- [ ] #task Write the docs ^b" };
   const answer = api.forTask(task);
   assert.deepEqual([answer.ready, answer.chip.text], [false, "⧗ after “Fix the parser”"]);
   assert.deepEqual({ ...answer.waits[0], through: [] }, {
-    label: "starts after", state: "waiting", reason: "agent_active", words: "Its agent is still working",
+    label: "starts after", state: "waiting", reason: "agent_active", words: "Its agent is still working", working: "running 1h",
     locator: "plan.md#^a", title: "Fix the parser", through: [], path: "plan.md", blockId: "a", text: TARGET.trimEnd(),
   });
   assert.deepEqual(api.waitingOn({ path: "plan.md", blockId: "a" }), [], "an untagged task has no agent to hold");
@@ -359,4 +359,94 @@ test("the API names the agents that checking a task off would start", async () =
   const none = await makeWaitsEnv(pair(), { relations: null });
   const quiet = none.plugin.agentWaitsApi();
   assert.deepEqual([[...quiet.labels()], quiet.forTask({ path: "work.md", blockId: "b" }), quiet.waitingOn({ path: "plan.md", blockId: "a" })], [[], null, []]);
+});
+
+test("the API says what a link would do before it is written", async () => {
+  const env = await makeWaitsEnv({
+    ...pair(),
+    "work.md": "- [ ] #task Write the docs #agent ^b\n- [?] #task Write the guide #agent ^q\n- [ ] #task Sweep ^s\n",
+    "more.md": "- [ ] #task Ship it\n- [x] #task Set up ^d\n- [ ] #task Loop #agent ^l\n" +
+      `${LINKS}[[work#^b]]\n`,
+  });
+  const api = env.plugin.agentWaitsApi();
+  const task = (path, blockId) => ({ path, blockId });
+  const link = (source, target, label = "Starts After:") => api.forLink({ label, source, target });
+  const seen = (answer) => answer && [
+    answer.tagged, answer.blocked, answer.wait.reason, answer.wait.working, answer.wait.title, [...answer.others],
+  ];
+  assert.equal(link(task("work.md", "b"), task("plan.md", "a")), null, "no link has led to that note yet");
+  await env.settle();
+  assert.deepEqual(seen(link(task("work.md", "b"), task("plan.md", "a"))),
+    [true, false, "agent_active", "running 1h", "Fix the parser", []]);
+  assert.deepEqual(seen(link(task("work.md", "q"), task("more.md", "d"))), [true, true, "task_done", "", "Set up", []]);
+  assert.deepEqual(seen(link(task("work.md", "s"), { path: "more.md", text: "- [ ] #task Ship it" })),
+    [false, false, "no_agent", "", "Ship it", []], "a target may lack a block ID");
+  assert.equal(seen(link(task("work.md", "b"), task("more.md", "l")))[2], "loop");
+  assert.deepEqual(seen(link(task("more.md", "l"), task("plan.md", "a"))),
+    [true, false, "agent_active", "running 1h", "Fix the parser", ["Write the docs"]]);
+  assert.equal(link(task("work.md", "b"), task("plan.md", "a"), "related to"), null);
+  assert.equal(link(task("work.md", "b"), task("plan.md", "nope")), null);
+  assert.equal(api.forLink(), null);
+  for (const [extra, words] of [
+    [{ state_since: '"2026-12-15T06:55:00+00:00"' }, "running 2h 5m"], [{ state_since: '"2026-12-15T08:48:00+00:00"' }, "running 12m"],
+    [{ state_since: '"soon"' }, "running"],
+  ]) {
+    env.vault.save(K1, agentNote("running", extra));
+    await env.settle();
+    assert.equal(link(task("work.md", "b"), task("plan.md", "a")).wait.working, words);
+  }
+  env.vault.save(K1, agentNote("queued"));
+  await env.settle();
+  assert.equal(link(task("work.md", "b"), task("plan.md", "a")).wait.working, "queued");
+});
+
+test("the API names the agents that a completion starts, before the notes say so", async () => {
+  const waiting = (id, title, targets, mark = " ") =>
+    `- [${mark}] #task ${title} #agent ^${id}\n${LINKS}${targets.map((target) => `[[plan#^${target}]]`).join(" • starts after ")}\n`;
+  const env = await makeWaitsEnv({
+    ...pair(),
+    "work.md": [
+      waiting("b", "Write the docs", ["a"]), waiting("both", "Ship", ["a", "c"]), waiting("landed", "Tell", ["a", "d"]),
+      waiting("stuck", "Paint", ["a"], "?"), waiting("other", "Sweep", ["d"]),
+      waiting("todo", "Plan", ["a"]), "  - TODO: pick a color\n",
+      waiting("plan", "Think #agent_plan", ["a"]),
+      waiting("moved", "Follow", ["r"]),
+    ].join(""),
+    "plan.md": `${TARGET}- [ ] #task Build it ^c\n- [x] #task Set up ^d\n- [ ] #task Old way ^r\n  - 🪢 **LINKS:** implemented by [[#^c]]\n`,
+  });
+  const api = env.plugin.agentWaitsApi();
+  const starts = (blockIds, options) => api.startedBy(blockIds.map((blockId) => ({ path: "plan.md", blockId })), options)
+    .map(({ blockId }) => blockId);
+  assert.deepEqual(starts(["a"]), ["b", "landed"]);
+  assert.deepEqual(starts(["a", "c"]), ["b", "both", "landed"]);
+  assert.deepEqual(starts(["a"], { unblocked: [{ path: "work.md", blockId: "stuck" }] }), ["b", "landed", "stuck"]);
+  assert.deepEqual([starts(["d"]), starts(["nope"]), starts([]), starts(["r"])], [["other"], [], [], []]);
+  env.vault.save("plan.md", env.vault.texts.get("plan.md").replace("- [ ] #task Fix", "- [x] #task Fix"));
+  await env.settle();
+  assert.deepEqual(starts(["a"]), ["b", "landed"], "the note has the close by now");
+});
+
+test("the API names the agents that a cancel leaves behind", async () => {
+  const waiting = (id, title, targets, tag = " #agent") =>
+    `- [ ] #task ${title}${tag} ^${id}\n${LINKS}${targets.map((target) => `[[${target}]]`).join(" • starts after ")}\n`;
+  const env = await makeWaitsEnv({
+    ...pair(),
+    "work.md": [
+      waiting("b", "Write the docs", ["plan#^a"]), waiting("both", "Ship", ["plan#^a", "plan#^c"]),
+      waiting("untagged", "Tell", ["plan#^a"], ""), waiting("chain", "Sweep", ["#^b"]),
+      waiting("moved", "Follow", ["plan#^r"]),
+    ].join(""),
+    "plan.md": `${TARGET}- [ ] #task Build it ^c\n- [ ] #task Old way ^r\n  - 🪢 **LINKS:** superseded by [[#^c]]\n`,
+  });
+  const api = env.plugin.agentWaitsApi();
+  const left = (...tasks) => api.strandedBy(tasks.map((each) => {
+    const [note, blockId] = each.split("#");
+    return { path: `${note}.md`, blockId };
+  })).map(({ blockId }) => blockId);
+  assert.deepEqual(left("plan#a"), ["b", "both"]);
+  assert.deepEqual(left("plan#a", "plan#c"), ["b", "both"], "a task that waits for both counts once");
+  assert.deepEqual(left("plan#r", "plan#c"), ["both", "moved"], "the replacement is canceled too");
+  assert.deepEqual(left("plan#a", "work#b"), ["both", "chain"], "a waiting task that is canceled too is not left behind");
+  assert.deepEqual(left("plan#r"), [], "its replacement takes over");
+  assert.deepEqual([left("plan#nope"), left(), left("work#both")], [[], [], []]);
 });

@@ -64,6 +64,19 @@ An agent that already picked up the task keeps running, even if its 🤖 link ha
 appeared yet. When the link arrives, the stage switches to the agent. When dispatch
 refused the task, its reason and fix replace the waiting line.
 
+### When another task comes first {#waits-for-a-task}
+
+A task can [wait for the work of another task](agent-waits.md). The stage says so before
+you launch, under the destination:
+
+- `Starts after “Fix the parser” lands · running 12m`
+- `“Fix the parser” has landed · starts right away`
+- `⚠ “Fix the parser” was canceled · “Write the docs” would not start`, in amber
+
+Once `#agent` is on the task, the line on top reads `⧗ after “Fix the parser” · @apollo`
+instead of `◌ Waiting for @apollo`, with the same sentence under it. It turns amber when
+that task needs you or can never land. The stage follows the other task while it is open.
+
 ## Several agents
 
 A task with more than one 🤖 link lists them all, the most urgent first. Pick one with its

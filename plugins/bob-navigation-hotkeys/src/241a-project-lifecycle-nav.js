@@ -201,7 +201,7 @@ function projectCancelArmingHint(report) {
   return `↵ again to cancel ${cascade.tasks} tasks`;
 }
 
-function formatProjectCancelStageRows(report, agentStops = []) {
+function formatProjectCancelStageRows(report, agentStops = [], stranded = []) {
   const cascade = projectCancelCascade(report);
   const projectName =
     report && report.project && report.project.name
@@ -239,10 +239,9 @@ function formatProjectCancelStageRows(report, agentStops = []) {
       }),
     );
   }
-  const agentRow = formatProjectCancelAgentRow(agentStops);
-  if (agentRow) {
-    rows.push(agentRow);
-  }
+  rows.push(...[
+    formatProjectCancelAgentRow(agentStops), formatProjectCancelStrandedRow(stranded, cascade.tasks),
+  ].filter(Boolean));
   rows.push(
     Object.freeze({
       kind: "project-cancel-preview",

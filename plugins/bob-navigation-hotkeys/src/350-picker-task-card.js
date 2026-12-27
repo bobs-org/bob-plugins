@@ -65,6 +65,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
         : null,
       agentConfigOptions: this.taskCardAgentConfigOptions(),
       readAgentRuns: (target) => this.readTaskCardAgentRuns(target),
+      readAgentWaits: (target) => this.readTaskCardAgentWaits(target),
       saseMachineOptions: this.plugin && this.plugin.saseMachineOptions,
       content: this.getEditorContent(),
       lineText: this.lineText,

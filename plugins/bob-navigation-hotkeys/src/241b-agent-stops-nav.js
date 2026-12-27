@@ -60,7 +60,7 @@ function formatProjectCancelAgentRow(stops) {
 }
 
 // The open tasks the Cancel step would write, as `api.agentStops` takes them.
-function cancelStageAgentStops(picker) {
+function cancelStageTasks(picker) {
   const pending = picker && picker.pendingCancel;
   if (!pending || pending.cancelKind === "project") return [];
   let tasks;
@@ -81,15 +81,12 @@ function cancelStageAgentStops(picker) {
       text: getEditorLine(picker.editor, picker.cursor.line),
     }];
   }
-  return agentStopsForTasks(
-    picker,
-    tasks.filter((task) => projectCancelOpenRawLine(task.text)),
-  );
+  return tasks.filter((task) => projectCancelOpenRawLine(task.text));
 }
 
 // The open sources a merge or cancel label would close: the tasks being
 // linked from, or the picked ones on the Linked-from stage.
-function relationLabelAgentStops(picker) {
+function relationLabelClosedTasks(picker) {
   try {
     const refs = picker.isLinkedFromSession()
       ? picker.relationLabelTargets
@@ -99,19 +96,23 @@ function relationLabelAgentStops(picker) {
       text: ref.rawLine ||
         String(picker.relationCancelContentForRef(ref) || "").split(/\r?\n/)[ref.line] || "",
     }));
-    return agentStopsForTasks(
-      picker,
-      tasks.filter((task) => projectCancelOpenRawLine(task.text)),
-    );
+    return tasks.filter((task) => projectCancelOpenRawLine(task.text));
   } catch (_error) {
     return [];
   }
 }
 
-// Its own element, so a long task title never pushes the agent off the strip.
-function appendRelationAgentStops(stripEl, picker) {
-  const text = formatAgentStops(relationLabelAgentStops(picker));
-  if (text) {
-    stripEl.createSpan({ cls: "bob-cnp-agent-stops-clause", text: ` · stops ${text}` });
+// Elements of their own, so a long task title never pushes the agents off the
+// strip. `replaced` means that the label names what takes the tasks' place, so
+// the agents that wait for them wait for that instead.
+function appendRelationAgentStops(stripEl, picker, { replaced = false } = {}) {
+  const tasks = relationLabelClosedTasks(picker);
+  const stops = formatAgentStops(agentStopsForTasks(picker, tasks));
+  if (stops) {
+    stripEl.createSpan({ cls: "bob-cnp-agent-stops-clause", text: ` · stops ${stops}` });
+  }
+  const left = replaced ? "" : formatCancelStranded(agentsStrandedByCancel(picker, tasks), tasks.length);
+  if (left) {
+    stripEl.createSpan({ cls: "bob-cnp-agent-stops-clause bob-cnp-agent-waits-warning", text: ` · ${left}` });
   }
 }

@@ -401,11 +401,13 @@ function buildSuccessorPickerModel(options = {}) {
     let alreadyStarted = 0;
     let waitsFor = 0;
     let alreadyPlanned = 0;
+    const withAgent = [];
     for (const held of heldForGroup) {
       if (held.reason === "hidden") hidden += 1;
       else if (held.reason === "blocked") blocked += 1;
       else if (held.reason === "already_started") alreadyStarted += 1;
       else if (held.reason === "waits_for") waitsFor += Array.isArray(held.waits_for) && held.waits_for.length > 0 ? held.waits_for.length : 1;
+      else if (held.reason === "has_agent") withAgent.push(String(held.text || ""));
       else if (held.reason === "already_planned") alreadyPlanned += 1;
     }
     entry.folded = {
@@ -420,13 +422,14 @@ function buildSuccessorPickerModel(options = {}) {
     // Fold text via shared copy (ui style); omit when no held rows apply.
     if (heldForGroup.length > 0) {
       try {
-        const first = heldForGroup[0] || {};
+        const first = heldForGroup.find((held) => held.reason === "waits_for") || {};
         const foldInput = {
           waits_for: (first.waits_for_text || first.waits_for || []).map((value) =>
             String(value || "task"),
           ),
           source: String(first.text || first.source || ""),
           already_started: alreadyStarted,
+          with_agent: withAgent,
           blocked,
           hidden,
           target: String(entry.after && entry.after.text || ""),

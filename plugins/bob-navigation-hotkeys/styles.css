@@ -82,6 +82,12 @@
   color: var(--text-normal);
 }
 
+/* The agents that a cancel leaves waiting for good. */
+.bob-cnp-agent-waits-warning,
+.bob-cnp-agent-stops-clause.bob-cnp-agent-waits-warning {
+  color: var(--text-warning, var(--color-orange));
+}
+
 .bob-cnp-agent-stops-clause {
   flex: 0 0 auto;
   max-width: 65%;
@@ -2695,7 +2701,8 @@ button.bob-cnp-send-chip.is-hidden,
 
 /* Successor-label cues stay neutral: relations never carry status colour.
    The row meta is muted and only the already-parked/closed caveat is amber. */
-.bob-cnp-relation-successor-meta {
+.bob-cnp-relation-successor-meta,
+.bob-cnp-relation-agent-wait-meta {
   color: var(--text-muted);
   font-weight: 600;
 }
@@ -3733,6 +3740,7 @@ button.bob-cnp-send-chip.is-hidden,
 }
 
 .bob-task-card-agent-status.is-refused,
+.bob-task-card-agent-status.is-held,
 .bob-task-card-agent-check.is-blocked,
 .bob-task-card-agent-check.is-failed {
   --bob-agent-tone: var(--text-warning, var(--color-orange));
@@ -3746,7 +3754,8 @@ button.bob-cnp-send-chip.is-hidden,
   font-weight: 600;
 }
 
-.bob-task-card-agent-status.is-refused .bob-task-card-agent-status-text {
+.bob-task-card-agent-status.is-refused .bob-task-card-agent-status-text,
+.bob-task-card-agent-status.is-held .bob-task-card-agent-status-text {
   color: var(--bob-agent-warning-ink);
 }
 
@@ -4009,6 +4018,18 @@ del.bob-task-card-agent-part + ins.bob-task-card-agent-part {
   flex: 0 0 auto;
   color: var(--text-muted);
   font-weight: 600;
+}
+
+/* Whose work comes first: about the task, so above the line that changes with
+   each key. */
+.bob-task-card-agent-waits {
+  color: var(--text-normal);
+  font-size: var(--font-ui-smaller);
+  overflow-wrap: anywhere;
+}
+
+.bob-task-card-agent-waits.is-amber {
+  color: var(--bob-agent-warning-ink);
 }
 
 .bob-task-card-agent-message {

@@ -693,12 +693,12 @@ class TaskStatusCyclerSuccessorsMixin {
   // Plain-text form of a successor model for the walk toast, the
   // `completeTaskAtCursor` additive result, and the no-nav fallback. Null
   // when there is nothing to say (no unblocked rows and no failure).
-  successorNoticeForModel(model) {
+  successorNoticeForModel(model, options) {
     try {
       if (!model || typeof model !== "object") {
         return null;
       }
-      const text = successorNoticeText(model);
+      const text = successorNoticeText(model, options);
       return text ? String(text) : null;
     } catch (error) {
       return null;
@@ -712,17 +712,17 @@ class TaskStatusCyclerSuccessorsMixin {
   // the shown/composed text, or null when silent. Never throws.
   presentSuccessorModel(model, context) {
     try {
-      const text = this.successorNoticeForModel(model);
+      const active = context && typeof context === "object" ? context : {};
+      const walkReturn = active.successorNoticeTarget === "return";
+      const text = this.successorNoticeForModel(model, { composed: walkReturn });
       if (!text) {
         return null;
       }
-      const active = context && typeof context === "object" ? context : {};
       const offerCloseReceipt = successorOfferCloseHasReceipt(model);
       if (Array.isArray(model && model.resolved) && active.successorNoticeBox &&
           typeof active.successorNoticeBox === "object") {
         active.successorNoticeBox.excludeRefs = model.resolved.slice();
       }
-      const walkReturn = active.successorNoticeTarget === "return";
       if (walkReturn && !offerCloseReceipt) {
         return text;
       }
@@ -758,8 +758,9 @@ class TaskStatusCyclerSuccessorsMixin {
         (!(Array.isArray(model && model.req_outcomes) && model.req_outcomes.length > 0) &&
           !(Array.isArray(model && model.req_met) && model.req_met.length > 0)) ||
         Number(api && api.version) >= 6;
+      const agentStartsCompatible = !model.agent_starts || Number(api && api.version) >= 7;
       if (api && relationNoticeCompatible && closeNoticeCompatible &&
-          reqCloseNoticeCompatible &&
+          reqCloseNoticeCompatible && agentStartsCompatible &&
           (!hasKeepMoving || Number(api.version) >= 2)) {
         try {
           const shown = api.showUnblocked(noticeModel);

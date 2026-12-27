@@ -43080,11 +43080,17 @@ function agentWaitNoteFacts(note) {
   return facts;
 }
 
-// Whether a line carries a live `#agent`, `#agent_plan` or `#agent_research`.
+const AGENT_WAIT_TAG_RE = /(?:^|\p{White_Space})#agent(_plan|_research)?(?=$|[\p{White_Space}\])}:.,;!?])/giu;
+
+// The live agent tags on a line: "" for `#agent`, or the ending of the retired
+// `#agent_plan` or `#agent_research`.
+function agentWaitTags(line) {
+  if (!/#agent/i.test(line)) return [];
+  return Array.from(taskTodoVisibleTagText(line).matchAll(AGENT_WAIT_TAG_RE), (match) => match[1] || "");
+}
+
 function agentWaitIsTagged(line) {
-  return /#agent/i.test(line) &&
-    /(?:^|\p{White_Space})#agent(?:_plan|_research)?(?=$|[\p{White_Space}\])}:.,;!?])/iu
-      .test(taskTodoVisibleTagText(line));
+  return agentWaitTags(line).length > 0;
 }
 
 function agentWaitWords(text) {
@@ -43202,6 +43208,15 @@ function agentWaitRunStarted(facts) {
     ["running", "needs_you", "review", "review_thin", "accepted", "failed", "unknown"].includes(facts.state);
 }
 
+// `running 2h 5m`, or `queued` for an agent that has not started yet.
+function agentWaitWorking(facts, now) {
+  if (facts.state !== "running") return "queued";
+  const minutes = Math.floor((now - Date.parse(facts.stateSince || "")) / 60000);
+  if (!(minutes >= 0)) return "running";
+  const parts = [minutes >= 60 && `${Math.floor(minutes / 60)}h`, (minutes < 60 || minutes % 60) && `${minutes % 60}m`];
+  return ["running", ...parts.filter(Boolean)].join(" ");
+}
+
 // The rule at work on one vault. `pending` turns true when an answer needed a
 // note that is still being read: such an answer must not be shown.
 class AgentWaits {
@@ -43209,6 +43224,9 @@ class AgentWaits {
     this.env = env;
     this.pending = false;
     this.readings = new Map();
+    // Tasks to judge as if a gesture had closed them already, each with its
+    // lane: "done" or "canceled".
+    this.closing = new Map();
   }
 
   task(place) {
@@ -43217,7 +43235,7 @@ class AgentWaits {
   }
 
   lane(task) {
-    return agentWaitLane(task.symbol, this.env.statusType);
+    return this.closing.get(task) || agentWaitLane(task.symbol, this.env.statusType);
   }
 
   // Everything the open task on the zero-based `line` waits for, in the order
@@ -43261,16 +43279,24 @@ class AgentWaits {
     return note.markdown.tasks.has(lines[0]) ? { place: { path, line: lines[0] } } : { reason: "not_a_task" };
   }
 
-  // Every link finds its task by block ID, so each judged task has one.
+  // Null for a task without a block ID, which no link can name yet.
   locator(place) {
-    return agentWaitLocator(place.path, this.task(place).blockId);
+    const { blockId } = this.task(place);
+    return blockId ? agentWaitLocator(place.path, blockId) : null;
   }
 
   // `trail` holds the replaced tasks that led to this link.
   judge(from, link, source, trail) {
-    const through = trail.map((place) => this.locator(place));
-    const { place, reason: missing } = this.find(from, link);
-    if (!place) return { reason: missing, locator: null, title: `${link.note}#^${link.block}`, through };
+    const { place, reason } = this.find(from, link);
+    if (place) return this.judgePlace(place, source, trail);
+    const through = trail.map((replaced) => this.locator(replaced));
+    return { reason, locator: null, title: `${link.note}#^${link.block}`, through };
+  }
+
+  // The same for the task at `place`, which no link has to name yet. `judged`
+  // is the place of the task that decides.
+  judgePlace(place, source, trail) {
+    const through = trail.map((replaced) => this.locator(replaced));
     const task = this.task(place);
     const isLoop = [source, ...trail].some((other) => agentWaitSamePlace(other, place));
     const replacements = isLoop ? [] : this.replacements(task);
@@ -43281,7 +43307,7 @@ class AgentWaits {
       return verdicts.reduce((best, verdict) => (urgency(verdict) < urgency(best) ? verdict : best));
     }
     const reason = isLoop || (this.unfinished(task) && this.leadsBack(place, source)) ? "loop" : this.standing(task);
-    return { reason, locator: this.locator(place), title: task.title, through };
+    return { reason, locator: this.locator(place), title: task.title, through, judged: place };
   }
 
   // The links that name what took a closed task's place. A label counts only
@@ -43307,6 +43333,14 @@ class AgentWaits {
       if (!speaks || agentWaitReasonRank(reason) <= agentWaitReasonRank(speaks)) speaks = reason;
     }
     return speaks || (isTagged ? "agent_requested" : "no_agent");
+  }
+
+  // What the agent at work on a task is doing, such as `running 12m`, or "".
+  working(task, now) {
+    if (this.standing(task) !== "agent_active") return "";
+    const { linkPath } = agentWalkLinks(task.text, this.env.folder)
+      .findLast((link) => this.reading(link.linkPath) === "agent_active");
+    return agentWaitWorking(this.env.facts(linkPath), now);
   }
 
   reading(linkPath) {
@@ -246018,7 +246052,7 @@ class BobLedgerToolsTaskAgentsMixin {
   }
 }
 // ---- src/271q-plugin-agent-waits.js ----
-// --- Agent waits: the runtime behind the marks and `api.agentWaits` v1 --------
+// --- Agent waits: the runtime behind the marks and `api.agentWaits` v2 --------
 // `BobLedgerToolsAgentWaitsMixin`, installed in `310-install-methods.js`. It
 // feeds the rule (`142u`) from what Obsidian already has: the relation index
 // for note text and links, the metadata cache for agent notes, and the shared
@@ -246031,7 +246065,8 @@ const AGENT_WAITS_NO_LINES = Object.freeze(new Map());
 // `tasks` maps a tagged task to its entry, by block ID and by line text.
 // `targets` maps a task's locator to the entries that wait for it.
 const AGENT_WAITS_NOTHING = Object.freeze({
-  tasks: AGENT_WAITS_NO_LINES, targets: AGENT_WAITS_NO_LINES, paths: new Set(), rule: "", verdicts: "", signature: "",
+  entries: Object.freeze([]), tasks: AGENT_WAITS_NO_LINES, targets: AGENT_WAITS_NO_LINES,
+  paths: new Set(), rule: "", verdicts: "", signature: "",
 });
 
 function agentWaitsTextKey(path, text) {
@@ -246240,6 +246275,7 @@ class BobLedgerToolsAgentWaitsMixin {
     }
     const named = (entry) => [entry.path, entry.blockId || `${entry.line} ${entry.text}`];
     return Object.freeze({
+      entries,
       tasks,
       targets,
       paths,
@@ -246328,14 +246364,17 @@ class BobLedgerToolsAgentWaitsMixin {
     return true;
   }
 
-  // --- api.agentWaits v1 -----------------------------------------------------------
+  // --- api.agentWaits v2 -----------------------------------------------------------
 
   agentWaitsApi() {
     return Object.freeze({
-      version: 1,
+      version: 2,
       labels: () => Object.freeze(Array.from(this.agentWaitsRule().labels.values())),
       forTask: (task) => this.agentWaitsForTask(task),
+      forLink: (link) => this.agentWaitsForLink(link),
       waitingOn: (task) => this.agentWaitsWaitingOn(task),
+      startedBy: (tasks, options) => this.agentWaitsStartedBy(tasks, options),
+      strandedBy: (tasks) => this.agentWaitsStrandedBy(tasks),
       subscribe: (listener) => this.agentWaitsSubscribe(listener),
     });
   }
@@ -246368,12 +246407,57 @@ class BobLedgerToolsAgentWaitsMixin {
       return Object.freeze({
         ready: !chip,
         chip,
-        waits: Object.freeze(waits.map((wait) => {
-          const { path, blockId } = wait.locator ? agentWaitLocated(wait.locator) : { path: null, blockId: null };
-          const note = path && this.agentWaitsNote(path, null);
-          const text = note ? note.texts[agentWaitNoteFacts(note).blocks.get(blockId)[0]] : null;
-          return Object.freeze({ ...wait, words: AGENT_WAIT_REASONS[wait.reason][1], path, blockId, text });
-        })),
+        waits: Object.freeze(waits.map((wait) => this.agentWaitsDescribed(reader, wait, this.agentWaitsLocated(wait.locator)))),
+      });
+    } catch (error) {
+      return null;
+    }
+  }
+
+  agentWaitsLocated(locator) {
+    if (!locator) return null;
+    const { path, blockId } = agentWaitLocated(locator);
+    return { path, line: agentWaitNoteFacts(this.agentWaitsNote(path, null)).blocks.get(blockId)[0] };
+  }
+
+  // One wait with its reason in words, what its agent is doing, and the task
+  // that decided it.
+  agentWaitsDescribed(reader, { label, state, reason, locator, title, through }, judged) {
+    const task = judged && reader.task(judged);
+    return Object.freeze({
+      label, state, reason, locator, title, through: Object.freeze(through),
+      words: AGENT_WAIT_REASONS[reason][1],
+      working: task ? reader.working(task, this.agentChipsNow()) : "",
+      path: task ? judged.path : null,
+      blockId: task ? task.blockId : null,
+      text: task ? task.text : null,
+    });
+  }
+
+  // What a link from `source` to `target` means for the source's agent,
+  // written or not, or null: `label` holds no agent, or either end is no task.
+  agentWaitsForLink({ label, source, target } = {}) {
+    try {
+      const rule = this.agentWaitsRule();
+      const name = rule.holds && rule.labels.get(relationLabelKey(label));
+      const from = name && this.agentWaitsPlace(source || {});
+      const to = from && this.agentWaitsPlace(target || {});
+      if (!to) return null;
+      const reader = this.agentWaitsReader(null);
+      const task = reader.task(from);
+      const verdict = reader.judgePlace(to, from, []);
+      const tagged = agentWaitIsTagged(task.text);
+      // Only a tagged source starts, so only then do its other links count.
+      const others = tagged ? agentWaitsUnfinished(reader.waitsFor(from.path, from.line)) : [];
+      if (reader.pending) return null;
+      return Object.freeze({
+        tagged,
+        blocked: task.symbol === "?",
+        wait: this.agentWaitsDescribed(
+          reader, { ...verdict, label: name, state: agentWaitReasonState(verdict.reason) }, verdict.judged,
+        ),
+        others: Object.freeze(others.filter((other) => !other.locator || other.locator !== verdict.locator)
+          .map((other) => other.title)),
       });
     } catch (error) {
       return null;
@@ -246401,6 +246485,62 @@ class BobLedgerToolsAgentWaitsMixin {
     } catch (error) {
       return AGENT_WAIT_NONE;
     }
+  }
+
+  // The tagged tasks whose agents start once `tasks` are checked off, whether
+  // or not their notes say so yet. `unblocked` names tasks that the same
+  // gesture frees from Blocked.
+  agentWaitsStartedBy(tasks, { unblocked = [] } = {}) {
+    try {
+      if (!this.agentWaitsRule().holds) return AGENT_WAIT_NONE;
+      const freed = new Set(this.agentWaitsPlaces(unblocked).map(agentWaitPlaceKey));
+      return this.agentWaitsAfter(tasks, "done", (entry, waits, reader) =>
+        (!entry.blocked || freed.has(agentWaitPlaceKey(entry))) &&
+          waits.every((wait) => wait.state === "finished") && this.agentWaitsCanStart(reader, entry));
+    } catch (error) {
+      return AGENT_WAIT_NONE;
+    }
+  }
+
+  // The tagged tasks whose agents can never start once `tasks` are canceled. A
+  // task whose links name a replacement leaves nobody behind, and neither do
+  // tasks that are canceled together.
+  agentWaitsStrandedBy(tasks) {
+    try {
+      if (!this.agentWaitsRule().holds) return AGENT_WAIT_NONE;
+      return this.agentWaitsAfter(tasks, "canceled", (_entry, waits, _reader, locators) =>
+        waits.some((wait) => wait.reason === "target_canceled" && locators.has(wait.locator)));
+    } catch (error) {
+      return AGENT_WAIT_NONE;
+    }
+  }
+
+  agentWaitsPlaces(tasks) {
+    return Array.from(tasks, (task) => this.agentWaitsPlace(task || {})).filter(Boolean);
+  }
+
+  // The waiting tasks that `accepts` once `tasks` are closed in `lane`, among
+  // those whose waits then lead to one of them.
+  agentWaitsAfter(tasks, lane, accepts) {
+    const closing = this.agentWaitsPlaces(tasks);
+    if (!closing.length) return AGENT_WAIT_NONE;
+    const reader = this.agentWaitsReader(null);
+    const locators = new Set(closing.map((place) => reader.locator(place)).filter(Boolean));
+    for (const place of closing) reader.closing.set(reader.task(place), lane);
+    return Object.freeze(this.agentWaitsSnapshot().entries.filter((entry) => {
+      reader.pending = false;
+      const waits = reader.waitsFor(entry.path, entry.line);
+      return waits.some((wait) => locators.has(wait.locator)) && !reader.pending &&
+        accepts(entry, waits, reader, locators);
+    }).map(({ path, line, text, blockId, title }) => Object.freeze({ path, line, text, blockId, title })));
+  }
+
+  // Whether dispatch would take the tagged task of an entry: it carries no
+  // retired tag, no refusal that still stands, and no TODO.
+  agentWaitsCanStart(reader, { path, line, text }) {
+    if (agentWaitTags(text).some(Boolean) || reader.task({ path, line }).refused) return false;
+    const record = taskTodosFromModel(this.agentWaitsNote(path, null)).find((each) => each.line === line + 1);
+    return !record || record.count === 0;
   }
 
   agentWaitsSubscribe(listener) {

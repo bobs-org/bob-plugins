@@ -325,6 +325,7 @@ On several tasks, or a closed task that never had an agent, it is dimmed and say
 | `Launch an agent` | No recipe yet |
 | `Recipe ready · #beau #plan` | A recipe is saved, but `#agent` is not on the task |
 | `◌ Waiting · @apollo` | `#agent` is on the task, and [no agent has picked it up](task-card-agent-runs.md#waiting) |
+| `⧗ after “Fix the parser”` | It [waits for that task](task-card-agent-runs.md#waits-for-a-task) |
 | `⚠ Refused · …` | Dispatch refused the task, with its reason |
 | `● Running · Epic 3/6 · @apollo` | [How its agent is doing](task-card-agent-runs.md) |
 

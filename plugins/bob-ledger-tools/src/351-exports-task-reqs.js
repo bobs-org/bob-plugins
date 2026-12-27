@@ -19,6 +19,9 @@ try {
       taskReqForest,
       taskReqInfoAtLine,
       taskReqHasOnceTag,
+      taskLinkReqStateLabel,
+      taskLinkReqIndex,
+      taskLinkReqSignature,
       parseMovedLine,
       isManagedMovedLine,
     });

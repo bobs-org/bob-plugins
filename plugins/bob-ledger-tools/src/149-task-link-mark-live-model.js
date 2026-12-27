@@ -185,7 +185,7 @@ function taskLinkMarkSwapFor(viewState, key, state, nowMs, allowSwap) {
   }
 }
 
-// Listener-free ring host, shared by the Live Preview widget and the
+// Listener-free host of a ring or a diamond, shared by the Live Preview widget and the
 // Reading-view post-processor, so it survives Dataview's `innerHTML`
 // round-trip. Produces an empty
 // `span.bob-task-link-mark[data-state][role=img][aria-label][data-tooltip-position=top]`
@@ -200,7 +200,10 @@ function buildTaskLinkMarkElement(doc, options) {
     }
     const opts = options && typeof options === "object" ? options : {};
     const state = typeof opts.state === "string" ? opts.state : "";
-    if (!["ready", "next", "in-progress", "blocked", "done", "cancelled"].includes(state)) {
+    if (
+      !["ready", "next", "in-progress", "blocked", "done", "cancelled"].includes(state) &&
+      !taskLinkReqStateLabel(state)
+    ) {
       return null;
     }
     const tooltip = String(

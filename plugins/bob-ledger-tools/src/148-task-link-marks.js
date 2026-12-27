@@ -915,7 +915,7 @@ function taskLinkMarkStateLabel(state) {
     if (state === "cancelled") {
       return "Cancelled";
     }
-    return "Ready";
+    return taskLinkReqStateLabel(state) || "Ready";
   } catch (error) {
     return "Ready";
   }

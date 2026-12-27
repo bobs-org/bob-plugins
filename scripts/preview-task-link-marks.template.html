@@ -58,10 +58,13 @@
   });
   (() => {
     "use strict";
-    const states = ["ready", "next", "in-progress", "blocked", "done", "cancelled"];
+    const taskStates = ["ready", "next", "in-progress", "blocked", "done", "cancelled"];
+    const reqStates = ["pending", "met", "moot", "excluded", "dropped", "carried"];
+    const states = [...taskStates, ...reqStates];
     const labels = {
       ready: "Ready", next: "Next", "in-progress": "In Progress",
       blocked: "Blocked", done: "Done", cancelled: "Cancelled",
+      ...Object.fromEntries(reqStates.map((state) => [state, `Requirement \u00b7 ${state[0].toUpperCase()}${state.slice(1)}`])),
     };
     function mark(state) {
       const span = document.createElement("span");
@@ -95,10 +98,27 @@
       root.replaceChildren();
       root.appendChild(renderCase("Paragraph \u00b7 one ring per state", () => {
         const p = document.createElement("p");
-        states.forEach((state, i) => {
+        taskStates.forEach((state, i) => {
           if (i) p.appendChild(document.createTextNode(" \u00b7 "));
           p.appendChild(linkRow(state, `bob > ^${state}`));
         });
+        return p;
+      }));
+      root.appendChild(renderCase("Paragraph \u00b7 one diamond per requirement state", () => {
+        const p = document.createElement("p");
+        reqStates.forEach((state, i) => {
+          if (i) p.appendChild(document.createTextNode(" \u00b7 "));
+          p.appendChild(linkRow(state, `bob > ^${state}`));
+        });
+        return p;
+      }));
+      root.appendChild(renderCase("Mixed sentence \u00b7 a requirement, its task and a note", () => {
+        const p = document.createElement("p");
+        p.appendChild(document.createTextNode("Start with "));
+        p.appendChild(linkRow("pending", "bob > ^empty-input"));
+        p.appendChild(document.createTextNode(" of "));
+        p.appendChild(linkRow("ready", "bob > ^ship"));
+        p.appendChild(document.createTextNode(", see bob > ^sample."));
         return p;
       }));
       root.appendChild(renderCase("Heading", () => {

@@ -7,7 +7,9 @@
 // because a stale count is worse than none. A miss queues one `cachedRead`
 // per note, outside rendering; when an answer changes, the views that draw
 // counts repaint and `api.taskTodos.onChange` listeners hear about it. A changed
-// request repaints the agent marks alone: it is not a TODO change.
+// request repaints the agent marks alone: it is not a TODO change. The same
+// scan names the note's requirements for the diamonds on links to them
+// (`148a-task-link-req-marks.js`), and a changed one repaints the link marks.
 //
 // A scan uses the contract's fixed `#task` filter and Gmail folder, so no
 // setting can change a cached answer; the marks toggle only hides it.
@@ -19,8 +21,8 @@ const TASK_TODO_STORE_KEEP_MS = 60 * 1000;
 const TASK_TODO_STORE_READS = 8;
 const TASK_TODO_STORE_EDIT_MS = 120;
 const TASK_TODO_STORE_READ_MS = 16;
-// Told the views a request, then lost track of the note. No note signs like
-// this, so the next answer repaints, even one without a request.
+// Told the views a request or a requirement, then lost track of the note. No
+// note signs like this, so the next answer repaints, even one without any.
 const TASK_TODO_REQUESTS_LOST = "\u0000";
 
 // The answers one version of a note gives. Entries are `{ record, text,
@@ -30,8 +32,9 @@ const TASK_TODO_REQUESTS_LOST = "\u0000";
 // shows, and `requestSignature` everything a link's machine tag shows, so equal
 // signatures need no repaint. `blocks` and `lines` come from the task-link
 // marks' note model, which makes an ID ambiguous here exactly when it is for a
-// status ring.
-function taskTodoNoteIndex(records, { blocks, lines }, requests) {
+// status ring. `reqs` is the note's `taskLinkReqIndex`, signed by
+// `reqSignature`.
+function taskTodoNoteIndex(records, { blocks, lines }, requests, reqs) {
   const byId = new Map();
   const byLine = new Map();
   const byText = new Map();
@@ -58,6 +61,7 @@ function taskTodoNoteIndex(records, { blocks, lines }, requests) {
   }
   return Object.freeze({
     byId, byLine, byText, signature: shown.join("\u0000"), requestSignature: requested.join("\n"),
+    reqs, reqSignature: taskLinkReqSignature(reqs),
   });
 }
 
@@ -69,7 +73,9 @@ function taskTodoNoteForText(text, path) {
     const requests = agentRequestsPossible(contents)
       ? agentRequestIndex(model.texts, model.markdown)
       : AGENT_REQUESTS_NONE;
-    return taskTodoNoteIndex(taskTodosFromModel(model), taskLinkMarkLiveDocModel(contents, path), requests);
+    const linkModel = taskLinkMarkLiveDocModel(contents, path);
+    const reqs = taskLinkReqIndex(linkModel, () => model.reqs || taskReqForestRows(contents, model.markdown));
+    return taskTodoNoteIndex(taskTodosFromModel(model), linkModel, requests, reqs);
   } catch (error) {
     return null;
   }
@@ -163,9 +169,11 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (!note) {
       entry.told = null;
       entry.toldRequests = entry.toldRequests ? TASK_TODO_REQUESTS_LOST : null;
+      entry.toldReqs = entry.toldReqs ? TASK_TODO_REQUESTS_LOST : null;
     } else if (entry.told === undefined) {
       entry.told = note.signature;
       entry.toldRequests = note.requestSignature;
+      entry.toldReqs = note.reqSignature;
     }
     return note;
   }
@@ -204,8 +212,9 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (known !== undefined) return known;
     let note = null;
     try {
+      const model = this.taskLinkMarkDocModelFor(doc, path);
       note = taskTodoNoteIndex(
-        taskTodoRecordsForDoc(doc), this.taskLinkMarkDocModelFor(doc, path), agentRequestsForDoc(doc),
+        taskTodoRecordsForDoc(doc), model, agentRequestsForDoc(doc), this.taskLinkReqIndexForDoc(doc, model),
       );
     } catch (error) {
       note = null;
@@ -338,6 +347,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
     const paths = [];
     let repaint = false;
     let repaintAgents = false;
+    let repaintReqs = false;
     for (const path of this.taskTodoChanged) {
       const entry = entries.get(path);
       const note = entry && this.taskTodoCurrentNote(path, entry);
@@ -345,6 +355,9 @@ class BobLedgerToolsTaskTodoStoreMixin {
       const requests = note ? note.requestSignature : null;
       if ((requests || "") !== (entry.toldRequests || "")) repaintAgents = true;
       entry.toldRequests = requests;
+      const reqs = note ? note.reqSignature : null;
+      if ((reqs || "") !== (entry.toldReqs || "")) repaintReqs = true;
+      entry.toldReqs = reqs;
       const signature = note ? note.signature : null;
       const told = entry.told;
       if (signature === told) continue;
@@ -356,6 +369,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
     this.taskTodoChanged.clear();
     if (repaint) this.scheduleTaskTodoLinksRefresh();
     if (repaintAgents) this.scheduleTaskLinkAgentMarksRefresh();
+    if (repaintReqs) this.scheduleTaskLinkMarksRefresh();
     if (!paths.length) return;
     for (const listener of Array.from(this.taskTodoListeners)) {
       try {

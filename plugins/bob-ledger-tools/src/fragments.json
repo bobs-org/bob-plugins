@@ -122,6 +122,7 @@
   "146a-relation-chain-model.js",
   "147-relation-label-model.js",
   "148-task-link-marks.js",
+  "148a-task-link-req-marks.js",
   "149-task-link-mark-live-model.js",
   "149a-task-link-agent-marks.js",
   "150-dependency-element.js",

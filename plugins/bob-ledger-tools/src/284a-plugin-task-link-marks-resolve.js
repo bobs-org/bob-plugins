@@ -5,8 +5,10 @@
 // resolver with three sources, in this order: the live editor document
 // (same-note targets in Live Preview), the Tasks memo through
 // `dependencyTasksIndex()` (with duplicate keys neutral), and the
-// metadata cache. It never reads a file from disk, never throws, and is
-// truthful or neutral: any doubt resolves to null (no ring).
+// metadata cache. A target that is no task may be a requirement: only a
+// note's text can tell, so the same live document or the TODO store's scan of
+// the note answers. It never reads a file from disk, never throws, and is
+// truthful or neutral: any doubt resolves to null (no mark).
 
 // Per-cache-object line indexes for the metadata fallback, so a target
 // note with hundreds of list items is scanned once per cache object.
@@ -265,13 +267,32 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
     }
   }
 
-  // `taskLinkMarkResolve({linkpath, blockId, sourcePath, liveDoc})`
+  // The requirement `^id` names in another note, or null. The metadata cache
+  // only rules targets out: a paragraph, a bullet or a task never makes the
+  // store follow its note. An unread note answers null, and the store asks for
+  // a refresh once it knows better.
+  taskLinkReqFor(path, id) {
+    const metadataCache = this.app && this.app.metadataCache;
+    if (!metadataCache || typeof metadataCache.getCache !== "function") return null;
+    const cache = metadataCache.getCache(path);
+    const line = taskLinkMarkCachedBlockLine(cache, id);
+    const index = line === null ? null : taskLinkMarkCacheLineIndex(cache);
+    const item = index && index.items.get(line);
+    if (!item || typeof item.task !== "string" || item.task === "") return null;
+    const note = this.taskTodoNote(path);
+    return (note && note.reqs.get(id)) || null;
+  }
+
+  // `taskLinkMarkResolve({linkpath, blockId, sourcePath, liveDoc, liveReqs})`
   // returns a frozen `{key, state, title, targetPath}` when the link
-  // provably targets exactly one `#task` line, else null. `liveDoc` is a
+  // provably targets exactly one `#task` line or one requirement, else null.
+  // A requirement's states are `taskLinkReqStateLabel`'s, and `liveReqs()` is
+  // the `taskLinkReqIndex` of `liveDoc`. `liveDoc` is a
   // `taskLinkMarkLiveDocModel` of the editor's own document; when the
   // link targets that same file it is authoritative (a same-note status
   // change shows before any save). The title may come from a description,
   // so only use explicit raw text or a proven cached link for agent marks.
+  // No agent works on a requirement, so agent marks never see one.
   taskLinkMarkResolve(input, includeAgentLinks = false) {
     try {
       const options = input && typeof input === "object" ? input : {};
@@ -287,7 +308,8 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
       const key = targetPath + "\u0000" + id;
       let hit;
       let lineText = "";
-      if (options.liveDoc && sourcePath !== "" && sameVaultPath(targetPath, sourcePath)) {
+      const live = Boolean(options.liveDoc) && sourcePath !== "" && sameVaultPath(targetPath, sourcePath);
+      if (live) {
         hit = taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
           this.taskLinkMarkStatusTypeFor(symbol),
         );
@@ -296,6 +318,11 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         hit = this.taskLinkMarkFromMemo(key);
         if (hit === undefined) hit = this.taskLinkMarkFromCache(targetPath, id);
         if (hit) lineText = hit.lineText || "";
+      }
+      if (!hit && !includeAgentLinks) {
+        hit = live
+          ? typeof options.liveReqs === "function" && options.liveReqs().get(id)
+          : this.taskLinkReqFor(targetPath, id);
       }
       if (!hit) return null;
       const result = { key, state: hit.state, title: hit.title, targetPath };

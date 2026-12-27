@@ -60,6 +60,46 @@ const PROSE_NOTE = [
   "",
 ].join("\n");
 
+// One named requirement per state, and links to each (bob-cli-18w.1.10).
+const REQS_NOTE = [
+  "# Requirements",
+  "",
+  "Own note: [[#^req-open]] of [[#^ship-1]]",
+  "",
+  "- [ ] #task Ship import ^ship-1",
+  "\t- [ ] Accept an empty file ^req-open",
+  "\t\t- Example from support ^req-note",
+  "\t- [-] Benchmarks within 5% ^req-dropped",
+  "\t\t- [ ] Runs on the Mac ^req-excluded",
+  "\t- [>] [[#^docs-1|Docs cover every flag]] ^req-carried",
+  "- [x] #task Write the parser ^parser-1",
+  "\t- [ ] Handles CRLF ^req-met",
+  "- [-] #task Old plan ^old-1",
+  "\t- [ ] Migrate rows ^req-moot",
+  "- [ ] #task Docs cover every flag ^docs-1",
+  "",
+].join("\n");
+
+const REQ_LINKS_NOTE = [
+  "# Links to requirements",
+  "",
+  "Every state: [[areas/reqs#^req-open]] [[areas/reqs#^req-met]] [[areas/reqs#^req-moot]] [[areas/reqs#^req-excluded]] [[areas/reqs#^req-dropped]] [[areas/reqs#^req-carried]]",
+  "",
+  "Beside its task: [[areas/reqs#^req-open|the empty file]] of [[areas/reqs#^ship-1|the import]]",
+  "",
+  "Its note: [[areas/reqs#^req-note]]",
+  "",
+  "Embed: ![[areas/reqs#^req-open]]",
+  "",
+].join("\n");
+const REQ_PROMOTED = [
+  ["\t- [ ] Accept an empty file ^req-open\n\t\t- Example from support ^req-note\n", "\t- [>] [[#^req-open|Accept an empty file]]\n"],
+  ["^docs-1\n", "^docs-1\n- [ ] #task Accept an empty file ^req-open\n\t- Example from support ^req-note\n"],
+].reduce((text, [from, to]) => {
+  const at = text.lastIndexOf(from);
+  return text.slice(0, at) + to + text.slice(at + from.length);
+}, REQS_NOTE);
+
 const MANAGED_NOTE = [
   "# Managed",
   "",
@@ -274,6 +314,8 @@ function findTasksPluginSource() {
 function buildFixture(vaultDir) {
   writeNote(path.join(vaultDir, "areas/work.md"), AREA_NOTE);
   writeNote(path.join(vaultDir, "prose.md"), PROSE_NOTE);
+  writeNote(path.join(vaultDir, "areas/reqs.md"), REQS_NOTE);
+  writeNote(path.join(vaultDir, "req-links.md"), REQ_LINKS_NOTE);
   writeNote(path.join(vaultDir, "managed.md"), MANAGED_NOTE);
   writeNote(path.join(vaultDir, "2026/20261101.md"), DAILY_NOTE);
   writeNote(path.join(vaultDir, "queries.md"), QUERY_NOTE);
@@ -324,6 +366,8 @@ function buildFixture(vaultDir) {
   return {
     area: "areas/work.md",
     prose: "prose.md",
+    reqs: "areas/reqs.md",
+    reqLinks: "req-links.md",
     managed: "managed.md",
     daily: "2026/20261101.md",
     queries: "queries.md",
@@ -1233,6 +1277,51 @@ async function runE2e(parsed) {
     record("reading-checklist-none", statesOf(proseReading, /Plain checklist/).length === 0, statesOf(proseReading, /Plain checklist/).join(","));
     record("reading-embed-none", statesOf(proseReading, /^Embed:/).length === 0, statesOf(proseReading, /^Embed:/).join(","));
     record("reading-struck-ready", statesOf(proseReading, /Struck:/).includes("ready"), statesOf(proseReading, /Struck:/).join(","));
+
+    // --- Links to requirements ---------------------------------------------------
+    // The target note is read after the first paint, so wait for its states.
+    // Then promote the open requirement and bring it back with ordinary writes.
+    const reqWanted = ["carried", "dropped", "excluded", "met", "moot", "pending"].join(",");
+    const reqStates = async (mode, label, needle, wanted) => {
+      const seen = await waitForMarks(client, (value) => statesOf(value, needle).join(",") === wanted, label, 5000)
+        .catch(async () => client.evaluate(MARKS_PROBE));
+      const found = statesOf(seen, needle).join(",");
+      record(`${mode}-${label}`, found === wanted, found || "no marks");
+      return seen;
+    };
+    const writeReqs = (text) => client.evaluate(
+      `(async () => {
+        const file = window.app.vault.getAbstractFileByPath(${JSON.stringify(fixture.reqs)});
+        await window.app.vault.modify(file, ${JSON.stringify(text)});
+      })()`,
+      lib.RPC_TIMEOUT_MS,
+    );
+    const theme = (dark) => client.evaluate(
+      `document.body.classList.toggle("theme-dark", ${dark}); document.body.classList.toggle("theme-light", ${!dark});`,
+    );
+    for (const mode of ["live", "preview"]) {
+      const own = await openAndProbe(fixture.reqs, mode, `reqs-${mode}`);
+      record(`${mode}-req-own-note`, statesOf(own, /^Own note/).join(",") === "pending,ready", statesOf(own, /^Own note/).join(","));
+      await openAndProbe(fixture.reqLinks, mode, `req-links-${mode}`);
+      const seen = await reqStates(mode, "req-six-states", /^Every state/, reqWanted);
+      record(`${mode}-req-note-none`, statesOf(seen, /^Its note/).length === 0, statesOf(seen, /^Its note/).join(","));
+      record(`${mode}-req-embed-none`, statesOf(seen, /^Embed:/).length === 0, statesOf(seen, /^Embed:/).join(","));
+      const label = (seen.marks || []).find((mark) => mark.state === "pending");
+      record(`${mode}-req-tooltip`, Boolean(label) && label.label === "Accept an empty file\nRequirement · Pending · reqs", JSON.stringify(label && label.label));
+      for (const dark of [false, true]) {
+        await theme(dark);
+        await sleep(250);
+        const shot = path.join(outDir, `e2e-task-link-marks-reqs-${mode}-${dark ? "dark" : "light"}.png`);
+        await capturePage(client, shot);
+        report.screenshots.push(shot);
+      }
+      await theme(false);
+      await reqStates(mode, "req-beside-task", /^Beside its task/, "pending,ready");
+      await writeReqs(REQ_PROMOTED);
+      await reqStates(mode, "req-promoted", /^Beside its task/, "ready,ready");
+      await writeReqs(REQS_NOTE);
+      await reqStates(mode, "req-brought-back", /^Beside its task/, "pending,ready");
+    }
 
     const dailyLive = await openAndProbe(fixture.daily, "live", "daily-live");
     const ledgerDedicated = (dailyLive.marks || []).filter((mark) => mark.visible !== false && /areas\/work#\^ready-1|work > \^ready-1/.test(String(mark.context || "")) && !/see |pair with |Related|Follow up|See the six/.test(String(mark.context || "")));

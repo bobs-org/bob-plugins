@@ -54406,7 +54406,7 @@ function taskLinkMarkStateLabel(state) {
     if (state === "cancelled") {
       return "Cancelled";
     }
-    return "Ready";
+    return taskLinkReqStateLabel(state) || "Ready";
   } catch (error) {
     return "Ready";
   }
@@ -54478,6 +54478,75 @@ function taskLinkMarkTooltip(input) {
   } catch (error) {
     return "Ready · this note";
   }
+}
+// ---- src/148a-task-link-req-marks.js ----
+// --- Task link marks: links to requirements -------------------------------
+// Owned by the "Links to requirements" section of bob-cli's
+// `docs/task-link-marks.md`. A link whose target is a requirement wears the
+// requirement's own diamond where a link to a task wears a ring. The states
+// are the ones `139-task-reqs.js` derives, so this fragment only decides which
+// block IDs name a requirement. Pure helpers.
+
+const TASK_LINK_REQ_LABELS = Object.freeze({
+  pending: "Pending",
+  met: "Met",
+  moot: "Moot",
+  excluded: "Excluded",
+  dropped: "Dropped",
+  carried: "Carried",
+});
+const TASK_LINK_REQ_NONE = new Map();
+const TASK_LINK_REQ_CHECKBOX_RE = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+\[[^\]\n]\]/u;
+
+// `Requirement · Pending`, or "" for a state that is not a requirement's.
+function taskLinkReqStateLabel(state) {
+  return Object.hasOwn(TASK_LINK_REQ_LABELS, state)
+    ? `Requirement · ${TASK_LINK_REQ_LABELS[state]}`
+    : "";
+}
+
+// Whether `line` can be a requirement at all: a checkbox without `#task`.
+// Only its place in the note says whether it is one.
+function taskLinkReqLineMayBe(line) {
+  return TASK_LINK_REQ_CHECKBOX_RE.test(line) && !taskLinkMarkParseTaskLine(line).hasTask;
+}
+
+// The requirements a link can name in one note: block ID → `{ state, title }`.
+// `model` is the note's `taskLinkMarkLiveDocModel`. Obsidian resolves IDs
+// ignoring case, so an ID that two rows share in any case names neither.
+// `rowsOf()` gives the note's `taskReqForest`; it runs once per model, and only
+// when a checkbox without `#task` carries an ID, so other notes cost no scan.
+const TASK_LINK_REQ_INDEXES = new WeakMap();
+function taskLinkReqIndex(model, rowsOf) {
+  const known = TASK_LINK_REQ_INDEXES.get(model);
+  if (known) return known;
+  let index = TASK_LINK_REQ_NONE;
+  const named = [];
+  for (const [id, hits] of model.blocks) {
+    if (hits.length === 1 && taskLinkReqLineMayBe(model.lines[hits[0]])) named.push([id, hits[0]]);
+  }
+  if (named.length) {
+    const spellings = new Map();
+    for (const id of model.blocks.keys()) {
+      const folded = id.toLowerCase();
+      spellings.set(folded, (spellings.get(folded) || 0) + 1);
+    }
+    const rows = new Map(rowsOf().map((row) => [row.lineIndex, row]));
+    index = new Map();
+    for (const [id, line] of named) {
+      const row = rows.get(line);
+      if (!row || spellings.get(id.toLowerCase()) !== 1) continue;
+      index.set(id, Object.freeze({ state: row.state, title: model.lines[line] }));
+    }
+  }
+  TASK_LINK_REQ_INDEXES.set(model, index);
+  return index;
+}
+
+// Everything the diamonds of links into one note show. Equal signatures need
+// no repaint.
+function taskLinkReqSignature(index) {
+  return Array.from(index, ([id, { state, title }]) => `${id}\n${state}\n${title}`).join("\u0000");
 }
 // ---- src/149-task-link-mark-live-model.js ----
 // --- Task link marks: Live Preview model, host builder, widget -----------
@@ -54667,7 +54736,7 @@ function taskLinkMarkSwapFor(viewState, key, state, nowMs, allowSwap) {
   }
 }
 
-// Listener-free ring host, shared by the Live Preview widget and the
+// Listener-free host of a ring or a diamond, shared by the Live Preview widget and the
 // Reading-view post-processor, so it survives Dataview's `innerHTML`
 // round-trip. Produces an empty
 // `span.bob-task-link-mark[data-state][role=img][aria-label][data-tooltip-position=top]`
@@ -54682,7 +54751,10 @@ function buildTaskLinkMarkElement(doc, options) {
     }
     const opts = options && typeof options === "object" ? options : {};
     const state = typeof opts.state === "string" ? opts.state : "";
-    if (!["ready", "next", "in-progress", "blocked", "done", "cancelled"].includes(state)) {
+    if (
+      !["ready", "next", "in-progress", "blocked", "done", "cancelled"].includes(state) &&
+      !taskLinkReqStateLabel(state)
+    ) {
       return null;
     }
     const tooltip = String(
@@ -226873,7 +226945,9 @@ function taskTodosForDoc(doc) {
 // because a stale count is worse than none. A miss queues one `cachedRead`
 // per note, outside rendering; when an answer changes, the views that draw
 // counts repaint and `api.taskTodos.onChange` listeners hear about it. A changed
-// request repaints the agent marks alone: it is not a TODO change.
+// request repaints the agent marks alone: it is not a TODO change. The same
+// scan names the note's requirements for the diamonds on links to them
+// (`148a-task-link-req-marks.js`), and a changed one repaints the link marks.
 //
 // A scan uses the contract's fixed `#task` filter and Gmail folder, so no
 // setting can change a cached answer; the marks toggle only hides it.
@@ -226885,8 +226959,8 @@ const TASK_TODO_STORE_KEEP_MS = 60 * 1000;
 const TASK_TODO_STORE_READS = 8;
 const TASK_TODO_STORE_EDIT_MS = 120;
 const TASK_TODO_STORE_READ_MS = 16;
-// Told the views a request, then lost track of the note. No note signs like
-// this, so the next answer repaints, even one without a request.
+// Told the views a request or a requirement, then lost track of the note. No
+// note signs like this, so the next answer repaints, even one without any.
 const TASK_TODO_REQUESTS_LOST = "\u0000";
 
 // The answers one version of a note gives. Entries are `{ record, text,
@@ -226896,8 +226970,9 @@ const TASK_TODO_REQUESTS_LOST = "\u0000";
 // shows, and `requestSignature` everything a link's machine tag shows, so equal
 // signatures need no repaint. `blocks` and `lines` come from the task-link
 // marks' note model, which makes an ID ambiguous here exactly when it is for a
-// status ring.
-function taskTodoNoteIndex(records, { blocks, lines }, requests) {
+// status ring. `reqs` is the note's `taskLinkReqIndex`, signed by
+// `reqSignature`.
+function taskTodoNoteIndex(records, { blocks, lines }, requests, reqs) {
   const byId = new Map();
   const byLine = new Map();
   const byText = new Map();
@@ -226924,6 +226999,7 @@ function taskTodoNoteIndex(records, { blocks, lines }, requests) {
   }
   return Object.freeze({
     byId, byLine, byText, signature: shown.join("\u0000"), requestSignature: requested.join("\n"),
+    reqs, reqSignature: taskLinkReqSignature(reqs),
   });
 }
 
@@ -226935,7 +227011,9 @@ function taskTodoNoteForText(text, path) {
     const requests = agentRequestsPossible(contents)
       ? agentRequestIndex(model.texts, model.markdown)
       : AGENT_REQUESTS_NONE;
-    return taskTodoNoteIndex(taskTodosFromModel(model), taskLinkMarkLiveDocModel(contents, path), requests);
+    const linkModel = taskLinkMarkLiveDocModel(contents, path);
+    const reqs = taskLinkReqIndex(linkModel, () => model.reqs || taskReqForestRows(contents, model.markdown));
+    return taskTodoNoteIndex(taskTodosFromModel(model), linkModel, requests, reqs);
   } catch (error) {
     return null;
   }
@@ -227029,9 +227107,11 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (!note) {
       entry.told = null;
       entry.toldRequests = entry.toldRequests ? TASK_TODO_REQUESTS_LOST : null;
+      entry.toldReqs = entry.toldReqs ? TASK_TODO_REQUESTS_LOST : null;
     } else if (entry.told === undefined) {
       entry.told = note.signature;
       entry.toldRequests = note.requestSignature;
+      entry.toldReqs = note.reqSignature;
     }
     return note;
   }
@@ -227070,8 +227150,9 @@ class BobLedgerToolsTaskTodoStoreMixin {
     if (known !== undefined) return known;
     let note = null;
     try {
+      const model = this.taskLinkMarkDocModelFor(doc, path);
       note = taskTodoNoteIndex(
-        taskTodoRecordsForDoc(doc), this.taskLinkMarkDocModelFor(doc, path), agentRequestsForDoc(doc),
+        taskTodoRecordsForDoc(doc), model, agentRequestsForDoc(doc), this.taskLinkReqIndexForDoc(doc, model),
       );
     } catch (error) {
       note = null;
@@ -227204,6 +227285,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
     const paths = [];
     let repaint = false;
     let repaintAgents = false;
+    let repaintReqs = false;
     for (const path of this.taskTodoChanged) {
       const entry = entries.get(path);
       const note = entry && this.taskTodoCurrentNote(path, entry);
@@ -227211,6 +227293,9 @@ class BobLedgerToolsTaskTodoStoreMixin {
       const requests = note ? note.requestSignature : null;
       if ((requests || "") !== (entry.toldRequests || "")) repaintAgents = true;
       entry.toldRequests = requests;
+      const reqs = note ? note.reqSignature : null;
+      if ((reqs || "") !== (entry.toldReqs || "")) repaintReqs = true;
+      entry.toldReqs = reqs;
       const signature = note ? note.signature : null;
       const told = entry.told;
       if (signature === told) continue;
@@ -227222,6 +227307,7 @@ class BobLedgerToolsTaskTodoStoreMixin {
     this.taskTodoChanged.clear();
     if (repaint) this.scheduleTaskTodoLinksRefresh();
     if (repaintAgents) this.scheduleTaskLinkAgentMarksRefresh();
+    if (repaintReqs) this.scheduleTaskLinkMarksRefresh();
     if (!paths.length) return;
     for (const listener of Array.from(this.taskTodoListeners)) {
       try {
@@ -273764,6 +273850,11 @@ class BobLedgerToolsTaskLinkMarksMixin {
     }
   }
 
+  // The requirements a link can name in `doc`, whose model is `model`.
+  taskLinkReqIndexForDoc(doc, model) {
+    return taskLinkReqIndex(model, () => this.taskReqRowsForDoc(doc));
+  }
+
   // Builds the ring widgets over the visible ranges of one editor.
   // `reason` is `taskLinkMarkRebuildReason`'s verdict (or `init`); only
   // `refresh` and `doc` rebuilds may start the swap animation. Never
@@ -273821,6 +273912,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
           blockId: span.blockId,
           sourcePath: filePath,
           liveDoc: model,
+          liveReqs: () => this.taskLinkReqIndexForDoc(doc, model),
         });
         if (hit) {
           entry = {
@@ -274084,8 +274176,10 @@ class BobLedgerToolsTaskLinkMarksMixin {
 // resolver with three sources, in this order: the live editor document
 // (same-note targets in Live Preview), the Tasks memo through
 // `dependencyTasksIndex()` (with duplicate keys neutral), and the
-// metadata cache. It never reads a file from disk, never throws, and is
-// truthful or neutral: any doubt resolves to null (no ring).
+// metadata cache. A target that is no task may be a requirement: only a
+// note's text can tell, so the same live document or the TODO store's scan of
+// the note answers. It never reads a file from disk, never throws, and is
+// truthful or neutral: any doubt resolves to null (no mark).
 
 // Per-cache-object line indexes for the metadata fallback, so a target
 // note with hundreds of list items is scanned once per cache object.
@@ -274344,13 +274438,32 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
     }
   }
 
-  // `taskLinkMarkResolve({linkpath, blockId, sourcePath, liveDoc})`
+  // The requirement `^id` names in another note, or null. The metadata cache
+  // only rules targets out: a paragraph, a bullet or a task never makes the
+  // store follow its note. An unread note answers null, and the store asks for
+  // a refresh once it knows better.
+  taskLinkReqFor(path, id) {
+    const metadataCache = this.app && this.app.metadataCache;
+    if (!metadataCache || typeof metadataCache.getCache !== "function") return null;
+    const cache = metadataCache.getCache(path);
+    const line = taskLinkMarkCachedBlockLine(cache, id);
+    const index = line === null ? null : taskLinkMarkCacheLineIndex(cache);
+    const item = index && index.items.get(line);
+    if (!item || typeof item.task !== "string" || item.task === "") return null;
+    const note = this.taskTodoNote(path);
+    return (note && note.reqs.get(id)) || null;
+  }
+
+  // `taskLinkMarkResolve({linkpath, blockId, sourcePath, liveDoc, liveReqs})`
   // returns a frozen `{key, state, title, targetPath}` when the link
-  // provably targets exactly one `#task` line, else null. `liveDoc` is a
+  // provably targets exactly one `#task` line or one requirement, else null.
+  // A requirement's states are `taskLinkReqStateLabel`'s, and `liveReqs()` is
+  // the `taskLinkReqIndex` of `liveDoc`. `liveDoc` is a
   // `taskLinkMarkLiveDocModel` of the editor's own document; when the
   // link targets that same file it is authoritative (a same-note status
   // change shows before any save). The title may come from a description,
   // so only use explicit raw text or a proven cached link for agent marks.
+  // No agent works on a requirement, so agent marks never see one.
   taskLinkMarkResolve(input, includeAgentLinks = false) {
     try {
       const options = input && typeof input === "object" ? input : {};
@@ -274366,7 +274479,8 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
       const key = targetPath + "\u0000" + id;
       let hit;
       let lineText = "";
-      if (options.liveDoc && sourcePath !== "" && sameVaultPath(targetPath, sourcePath)) {
+      const live = Boolean(options.liveDoc) && sourcePath !== "" && sameVaultPath(targetPath, sourcePath);
+      if (live) {
         hit = taskLinkMarkLiveLookup(options.liveDoc, id, (symbol) =>
           this.taskLinkMarkStatusTypeFor(symbol),
         );
@@ -274375,6 +274489,11 @@ class BobLedgerToolsTaskLinkMarksResolveMixin {
         hit = this.taskLinkMarkFromMemo(key);
         if (hit === undefined) hit = this.taskLinkMarkFromCache(targetPath, id);
         if (hit) lineText = hit.lineText || "";
+      }
+      if (!hit && !includeAgentLinks) {
+        hit = live
+          ? typeof options.liveReqs === "function" && options.liveReqs().get(id)
+          : this.taskLinkReqFor(targetPath, id);
       }
       if (!hit) return null;
       const result = { key, state: hit.state, title: hit.title, targetPath };
@@ -276172,10 +276291,20 @@ class BobLedgerToolsTaskLinkMarksReadingMixin {
           classes.includes("internal-embed-title") ||
           classes.includes("embed-title")
         ) return true;
+        // The view and the pane around it are the note's surface, not a card:
+        // other Bob plugins class the pane too (bob-wp-active-split, on a split
+        // window), so the climb ends where the note's own content does.
+        if (
+          classes.includes("markdown-reading-view") ||
+          classes.includes("markdown-source-view") ||
+          classes.includes("workspace-leaf")
+        ) return false;
         if (
           tag !== "BODY" &&
           tag !== "HTML" &&
-          classes.some((name) => name.startsWith("bob-") && name !== "bob-daily-note-view")
+          classes.some((name) => name.startsWith("bob-") &&
+            name !== "bob-daily-note-view" &&
+            !name.startsWith("bob-property-card-owns-"))
         ) {
           return true;
         }
@@ -317920,6 +318049,9 @@ try {
       taskReqForest,
       taskReqInfoAtLine,
       taskReqHasOnceTag,
+      taskLinkReqStateLabel,
+      taskLinkReqIndex,
+      taskLinkReqSignature,
       parseMovedLine,
       isManagedMovedLine,
     });

@@ -466,10 +466,20 @@ class BobLedgerToolsTaskLinkMarksReadingMixin {
           classes.includes("internal-embed-title") ||
           classes.includes("embed-title")
         ) return true;
+        // The view and the pane around it are the note's surface, not a card:
+        // other Bob plugins class the pane too (bob-wp-active-split, on a split
+        // window), so the climb ends where the note's own content does.
+        if (
+          classes.includes("markdown-reading-view") ||
+          classes.includes("markdown-source-view") ||
+          classes.includes("workspace-leaf")
+        ) return false;
         if (
           tag !== "BODY" &&
           tag !== "HTML" &&
-          classes.some((name) => name.startsWith("bob-") && name !== "bob-daily-note-view")
+          classes.some((name) => name.startsWith("bob-") &&
+            name !== "bob-daily-note-view" &&
+            !name.startsWith("bob-property-card-owns-"))
         ) {
           return true;
         }

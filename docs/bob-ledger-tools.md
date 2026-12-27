@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.228.0 |
+| Version | 1.229.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -445,11 +445,10 @@ Marks are display-only; session toggles restore source rendering:
   the source field, Mod-click opens the named note, and **Toggle root marks**
   (default on) restores the raw field.
 - [Task link marks](https://bobs-org.github.io/task-link-marks/) add a
-  status ring to links targeting `#task` lines in Live Preview and rendered
-  views (Ready, Next, In Progress, Blocked, Done, Cancelled). Code, `%%`
-  comments and managed Depends-On, BLOCKS, LINKS, LINKED FROM and Sub-projects
-  rows stay plain. Reduced motion disables swaps. **Toggle task link marks**
-  restores plain links.
+  status ring to links to `#task` lines, and a diamond to links to
+  [requirements](https://bobs-org.github.io/task-requirements/), in Live
+  Preview and rendered views. Links to notes stay plain, as do links in code,
+  `%%` comments and managed rows. **Toggle task link marks** hides both marks.
 - [Task TODO marks](task-todo-marks.md) count unfinished TODOs;
   [answered questions](question-tasks.md) wear a pill.
 - [Task link agent marks](agent-chips.md#task-link-agent-marks) add a

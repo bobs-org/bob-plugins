@@ -3690,6 +3690,40 @@ body {
   mask-image: var(--bob-task-link-glyph-cancelled);
 }
 
+/* A link to a requirement wears the requirement's own diamond in the ring's
+   place: the glyphs and opacities of the requirement rows below, always in the
+   identity teal. */
+.bob-task-link-mark:is([data-state="pending"], [data-state="met"], [data-state="moot"], [data-state="excluded"], [data-state="dropped"], [data-state="carried"]) {
+  --bob-task-link-ink: var(--bob-task-link-req-color, var(--bob-task-tag-color, var(--bob-task-tag-hue)));
+  --bob-task-link-glyph: var(--bob-req-glyph-pending);
+  opacity: 0.9;
+}
+
+.bob-task-link-mark[data-state="met"] {
+  --bob-task-link-glyph: var(--bob-req-glyph-met);
+  opacity: 0.62;
+}
+
+.bob-task-link-mark:is([data-state="moot"], [data-state="excluded"]) {
+  opacity: 0.42;
+}
+
+.bob-task-link-mark[data-state="dropped"] {
+  --bob-task-link-glyph: var(--bob-req-glyph-dropped);
+  opacity: 0.55;
+}
+
+.bob-task-link-mark[data-state="carried"] {
+  --bob-task-link-glyph: var(--bob-req-glyph-carried);
+}
+
+.bob-task-link-mark:is([data-state="pending"], [data-state="met"], [data-state="moot"], [data-state="excluded"], [data-state="dropped"], [data-state="carried"])::before {
+  width: 0.92em;
+  height: 0.92em;
+  -webkit-mask-image: var(--bob-task-link-glyph);
+  mask-image: var(--bob-task-link-glyph);
+}
+
 body.bob-task-link-marks .bob-task-link-mark:hover {
   opacity: 1;
   background-color: color-mix(in srgb, var(--bob-task-link-ink) 12%, transparent);

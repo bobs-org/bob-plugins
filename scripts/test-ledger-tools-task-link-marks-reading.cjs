@@ -253,6 +253,30 @@ test("daily-note view wrapper does not suppress prose links", () => {
   assert.ok(hostBefore(anchor));
 });
 
+test("a refresh keeps rings in a split pane and in a note with a property card", () => {
+  const doc = makeDocument();
+  const { plugin } = makePlugin(doc, (input) => hitFor(input));
+  const anchor = link(doc, "target.md#^prose");
+  const carded = link(doc, "target.md#^card");
+  const card = el(doc, "div", { class: "bob-day-card" }, carded);
+  const root = el(doc, "div", {}, anchor, card);
+  // The post-processor sees the section before it is attached.
+  processorFor(plugin)(root, { sourcePath: "notes/source.md" });
+  assert.ok(hostBefore(anchor));
+  // The live page: each wrapper another Bob plugin or feature classes.
+  const preview = el(doc, "div", {
+    class: "markdown-preview-view bob-property-card-owns-title bob-property-card-owns-frontmatter",
+  }, root);
+  const reading = el(doc, "div", { class: "markdown-reading-view" }, preview);
+  const leaf = el(doc, "div", { class: "workspace-leaf" }, reading);
+  const tabs = el(doc, "div", { class: "workspace-tabs bob-wp-active-split" }, leaf);
+  doc.body.appendChild(tabs);
+  plugin.sweepTaskLinkMarksReading({ allowSwap: true });
+  assert.ok(hostBefore(anchor), "the split pane keeps the ring");
+  // A Bob card inside the view is still a card.
+  assert.equal(hostBefore(carded), null);
+});
+
 test("embeds render, while embed headers, metadata, plugin chips, and managed edge rows stay raw", () => {
   const doc = makeDocument();
   const { plugin } = makePlugin(doc, (input) => hitFor(input));

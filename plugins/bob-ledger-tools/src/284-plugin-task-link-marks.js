@@ -401,6 +401,11 @@ class BobLedgerToolsTaskLinkMarksMixin {
     }
   }
 
+  // The requirements a link can name in `doc`, whose model is `model`.
+  taskLinkReqIndexForDoc(doc, model) {
+    return taskLinkReqIndex(model, () => this.taskReqRowsForDoc(doc));
+  }
+
   // Builds the ring widgets over the visible ranges of one editor.
   // `reason` is `taskLinkMarkRebuildReason`'s verdict (or `init`); only
   // `refresh` and `doc` rebuilds may start the swap animation. Never
@@ -458,6 +463,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
           blockId: span.blockId,
           sourcePath: filePath,
           liveDoc: model,
+          liveReqs: () => this.taskLinkReqIndexForDoc(doc, model),
         });
         if (hit) {
           entry = {

@@ -411,6 +411,9 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
     if (!name) {
       return false;
     }
+    if (this.refuseTaskCardTagsStageItem(item)) {
+      return false;
+    }
     const next = taskCardTagsToggleRow(model, name);
     const disabled = next && next.lastAction && next.lastAction.kind === "disabled";
     this.taskCardTagsFlashKey = disabled ? item.key : null;
@@ -419,6 +422,17 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
     }
     this.refreshTaskCardTagsStageModel(next, { highlightKey: item.key });
     return false;
+  }
+
+  // A dimmed row says why it is dimmed, however it is picked.
+  refuseTaskCardTagsStageItem(item) {
+    if (item.state !== "disabled" || !item.disabledReason) {
+      return false;
+    }
+    this.taskCardTagsFlashKey = item.key;
+    new Notice(item.disabledReason);
+    this.refreshTaskCardTagsStageModel(this.taskCardTagsStageModel, { highlightKey: item.key });
+    return true;
   }
 
   taskCardTagsItemKeyForName(name) {
@@ -445,6 +459,9 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
       ? highlighted.tagName || String(highlighted.tag || "").replace(/^#/, "")
       : "";
     if (highlighted && name) {
+      if (this.refuseTaskCardTagsStageItem(highlighted)) {
+        return false;
+      }
       const toggled = taskCardTagsToggleRow(model, name);
       const toggledActionable = typeof taskCardTagsActionableEdits === "function"
         ? taskCardTagsActionableEdits(toggled.editPlan)
@@ -538,6 +555,9 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
   taskCardTagsPreviewSegments(preview) {
     if (!preview || typeof preview.text !== "string") {
       return [];
+    }
+    if (Array.isArray(preview.segments)) {
+      return preview.segments;
     }
     const text = preview.text;
     const inserted = Array.isArray(preview.inserted) ? preview.inserted : [];

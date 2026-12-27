@@ -11,6 +11,16 @@ class BulletPropertyPickerTaskCardAgentTargetMixin extends FilteredPickerModal {
     return this.isLinkSession() ? this.taskCardTagsEditorForPath(path) : this.editor;
   }
 
+  taskCardAgentInInbox(path) {
+    const { plugin } = this;
+    return Boolean(plugin && typeof plugin.isInboxNotePath === "function" && plugin.isInboxNotePath(path));
+  }
+
+  // Tasks in a daily note never carry a freshness stamp.
+  taskCardAgentStampsFor(path) {
+    return canonicalRecoveryDailyDate(path) ? null : taskCardAgentStamps(this.plugin);
+  }
+
   taskCardAgentFile({ path }) {
     const vault = this.app && this.app.vault;
     return (vault && vault.getAbstractFileByPath(path)) || null;
@@ -73,6 +83,26 @@ class BulletPropertyPickerTaskCardAgentTargetMixin extends FilteredPickerModal {
     if (!leaf || typeof leaf.view.save !== "function") return false;
     await leaf.view.save();
     return isSaved();
+  }
+
+  // Tell what was written, and where today's note links the newly tagged
+  // `tasks`, `[{ path, arming }]`. Their notes are saved first, because bob
+  // reads the tag from disk. The card doesn't wait for bob. The notice does, so
+  // it can name the Pomodoro.
+  async announceTaskCardAgentToday(words, tasks) {
+    if (!tasks.length || !taskCardAgentTodayApi(this.app)) {
+      new Notice(words.join(" · "));
+      return;
+    }
+    const saved = new Map();
+    for (const path of new Set(tasks.map((task) => task.path))) {
+      const contents = await this.readTaskCardTagsNote(path);
+      saved.set(path, contents !== null &&
+        await this.saveTaskCardAgentNote({ contents, target: { path } }).catch(() => false));
+    }
+    void taskCardAgentLinkToday(this.app, tasks.map(({ path, arming }) => (
+      { path, blockId: arming.blockId, today: arming.today, saved: saved.get(path) }
+    ))).then((links) => new Notice([...words, taskCardAgentTodaySummary(links)].filter(Boolean).join(" · ")));
   }
 
   // One undo step in an editor. A note that is only on disk has no undo

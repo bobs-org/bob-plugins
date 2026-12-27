@@ -212,6 +212,14 @@ async function makeWaitsEnv(notes, { relations = RELATIONS, links = false } = {}
         });
         return found;
       },
+      // What each one says about its link in today's note.
+      todays() {
+        const found = [];
+        capsules.instance.decorations.between(0, view.state.doc.length, (_from, _to, { spec }) => {
+          if (spec.widget && "tag" in spec.widget) found.push(spec.widget.link);
+        });
+        return found;
+      },
     };
     editors.push(pane);
     return pane;

@@ -136,6 +136,7 @@ function taskCardTagsNormalizeTarget(target, index) {
     isEventTask: source.isEventTask === true || source.eventTask === true,
     isRecurring: source.isRecurring === true || source.recurring === true,
     hasAgentLink: source.hasAgentLink === true,
+    inbox: source.inbox === true,
     _source: source,
     _initialTags: lineTags,
   };
@@ -250,6 +251,7 @@ function taskCardTagsChangeRefusal(target, row, wanted) {
     return null;
   }
   if (!row.listed) return "This tag is not listed in the current catalog";
+  if (row.group === "agent" && target.inbox) return TASK_CARD_AGENT_HOME_HINT;
   if (taskCardTagsKey(row.name) === "hide") {
     const owner = taskCardTagsHideOwner(target);
     if (owner === "Prj") return "bob projects sync owns #hide on ^prj";
@@ -454,6 +456,59 @@ function taskCardTagsPlanEdits(input, rows, targets, catalog, state) {
   return { plan, refusals };
 }
 
+// A new `#agent` tag brings a block ID, a lane and a freshness mark with it.
+// `arming(target, used)` plans those, and `used` keeps two new IDs in one note
+// apart. The edit carries the plan as `arming`.
+function taskCardTagsArmEdits(plan, targets, arming) {
+  if (typeof arming !== "function") return plan;
+  const used = new Map();
+  return plan.map((edit) => {
+    if (edit.refusal || !agentTodoLineArms(edit.before, edit.after)) return edit;
+    const target = targets[edit.targetIndex];
+    if (!used.has(target.path)) used.set(target.path, taskCardAgentUsedIds(target.noteText));
+    const ids = used.get(target.path);
+    const armed = arming(target, ids);
+    ids.add(armed.blockId);
+    return { ...edit, after: taskCardAgentArmLine(edit.after, armed), arming: armed };
+  });
+}
+
+// What arming does besides asking for an agent, on one line for all targets.
+function taskCardTagsArmingClause(armings) {
+  const linked = armings.filter(({ today }) => today && today.outcome === "linked");
+  const names = [...new Set(linked.map(({ today }) => today.pomodoro || "Unnamed Pomodoro"))];
+  const ids = armings.filter(({ mints }) => mints).map(({ blockId }) => blockId);
+  return [...new Set([
+    linked.length ? `🍅 ${names.join(", ")} · today` : "",
+    ...armings.filter((item) => !linked.includes(item)).map(({ today }) => taskCardAgentTodayPlanned(today)),
+    armings.some(({ next }) => next) ? "Ready → Next" : "",
+    ids.length > 1 ? `adds ${ids.length} block IDs` : ids.length ? `adds ^${ids[0]}` : "",
+  ])].filter(Boolean).join(" · ");
+}
+
+// The line after an arming edit in order, word by word, because a lane, a
+// freshness mark and an ID change in different places: `{ kind: same |
+// removed | inserted, text }`.
+function taskCardTagsWordSegments(before, after) {
+  const words = (line) => line.match(/\[.\](?=\s)|\s+|\S+/g) || [];
+  const [old, now] = [words(before), words(after)];
+  const pairs = editorLineMyersPairs(old, now, EDITOR_LINE_DIFF_MAX_EDITS) || [];
+  const segments = [];
+  const push = (kind, text) => {
+    const last = segments.at(-1);
+    if (last && last.kind === kind) last.text += text;
+    else if (text) segments.push({ kind, text });
+  };
+  let [oldAt, nowAt] = [0, 0];
+  for (const [oldIndex, nowIndex] of [...pairs, [old.length, now.length]]) {
+    push("removed", old.slice(oldAt, oldIndex).join(""));
+    push("inserted", now.slice(nowAt, nowIndex).join(""));
+    if (nowIndex < now.length) push("same", now[nowIndex]);
+    [oldAt, nowAt] = [oldIndex + 1, nowIndex + 1];
+  }
+  return segments;
+}
+
 function taskCardTagsDiffRanges(before, after) {
   let start = 0;
   const limit = Math.min(before.length, after.length);
@@ -561,7 +616,7 @@ function taskCardTagsGhostRows(rows, targets, input, catalog) {
   });
 }
 
-function taskCardTagsConsequenceClauses(rows, targets, catalog, state, resolvesWalk, input) {
+function taskCardTagsConsequenceClauses(rows, targets, catalog, state, resolvesWalk, input, armings = []) {
   const clauses = [];
   const push = (text) => {
     if (text && !clauses.includes(text) && clauses.length < 3) clauses.push(text);
@@ -595,6 +650,7 @@ function taskCardTagsConsequenceClauses(rows, targets, catalog, state, resolvesW
         push(blocked
           ? "🤖 request waits · Blocked tasks are not dispatched"
           : "🤖 shows in bob agents requests");
+        push(taskCardTagsArmingClause(armings));
       }
       if (removed) {
         const running = changes.some(({ target, change }) => !change.after && target.hasAgentLink);

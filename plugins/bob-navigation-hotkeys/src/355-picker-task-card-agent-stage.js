@@ -21,7 +21,11 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   readTaskCardAgentSession(contents, target, runs) {
     return taskCardAgentSession({
-      contents, target, linked: runs.list.length > 0,
+      contents, target, linked: runs.list.length > 0, inbox: this.taskCardAgentInInbox(target.path),
+      arming: () => taskCardAgentArming({
+        rawLine: target.rawLine, used: taskCardAgentUsedIds(contents), stamps: this.taskCardAgentStampsFor(target.path),
+        today: taskCardAgentToday(this.app, { path: target.path, line: target.line, contents }),
+      }),
       catalog: taskCardAgentRecipeCatalog(this.taskCardAgentConfigOptions()),
       machines: taskSaseMachinesRead(this.plugin && this.plugin.saseMachineOptions),
     });
@@ -197,7 +201,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   async runTaskCardAgentCheck(check) {
     const { session, lost } = this.taskCardAgent;
     // Nothing here could launch, whatever the preview says.
-    if (lost || session.broken || (session.fresh && !session.catalog.recipes.length)) return;
+    if (lost || session.inbox || session.broken || (session.fresh && !session.catalog.recipes.length)) return;
     let message = "";
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => window.setTimeout(resolve, TASK_CARD_AGENT_RETRY_MS));
@@ -561,16 +565,22 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     );
     if (!applied) return false;
     const machine = taskCardAgentMachineName(session.choices.machine, session.machines);
-    new Notice([
+    const words = [
       `${session.armed ? "Updated" : "Armed"}${machine ? ` for @${machine}` : ""}`, taskCardAgentSummary(session),
       waits && waits.chip,
-    ].filter(Boolean).join(" · "));
-    await this.settleTaskCardAgentWalk();
+    ].filter(Boolean);
+    const { arming, target } = session;
+    await this.announceTaskCardAgentToday(words, arming ? [{ path: target.path, arming }] : []);
+    await this.settleTaskCardAgentWalk(arming);
     return true;
   }
 
-  async settleTaskCardAgentWalk() {
-    if (this.reviewOrigin) await this.settleReviewOrigin("tags", { hideAdded: false });
+  // A new tag that also stamps the task pulled it into today by hand, which
+  // answers for it in a review walk.
+  async settleTaskCardAgentWalk(arming = null) {
+    if (this.reviewOrigin) {
+      await this.settleReviewOrigin(arming && arming.stamp ? "link-today" : "tags", { hideAdded: false });
+    }
   }
 
   // At most one write for each press.
@@ -608,8 +618,10 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
         new Notice(plan.message);
         return false;
       }
+      const { contents, target } = session;
+      const still = taskCardAgentStillLinked(taskCardAgentToday(this.app, { path: target.path, line: target.line, contents }));
       if (!(await this.commitTaskCardAgent("take back agent", session, plan))) return false;
-      new Notice("Request taken back · An agent that already picked it up keeps running");
+      new Notice(["Request taken back", still, "An agent that already picked it up keeps running"].filter(Boolean).join(" · "));
       await this.settleTaskCardAgentWalk();
       return true;
     });

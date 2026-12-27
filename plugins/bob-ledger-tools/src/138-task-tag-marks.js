@@ -760,7 +760,8 @@ function buildTaskTagMarkElement(doc, kind, identity, inheritedEnabled) {
     }
     try {
       if (kind === "agent") {
-        annotateAgentTagMark(span, identity);
+        // Here the last two arguments are the machine tag and the link's words.
+        annotateAgentTagMark(span, identity, inheritedEnabled || "");
         span.setAttribute("role", "img");
         return span;
       }

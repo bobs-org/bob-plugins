@@ -129,6 +129,7 @@ now Notice, with the destination-name segment omitted.
 | `agentStops` | 1 | Name the agents that stop when the given tasks are canceled, for the previews that ask first. |
 | `taskAgents` | 1 | List the agents one task line links, most urgent first, say which allow a new run, and open the Agent Card: [`taskAgents` v1](#taskagents-v1). |
 | `agentWaits` | 2 | Tell which tasks hold a task's agent, which agents wait for a task, and what a link, a completion or a cancel would do to them: [`agentWaits` v2](#agentwaits-v2). |
+| `agentToday` | 1 | Tell where today's note links an agent task, and let Bob add that link: [`agentToday` v1](#agenttoday-v1). |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -486,6 +487,32 @@ each waiting task. `waitingOn` adds to that:
 | `startsNext` | Checking this task off is all that the agent still needs. False while the waiting task is Blocked or waits for another task too |
 
 Titles and lines come from notes, so render them as text, never as HTML or Markdown.
+
+### `agentToday` v1
+
+`agentToday` tells what tagging a task with `#agent` does to today's note, by the rule of
+[today links](https://bobs-org.github.io/agents/#today). It mirrors `bob agents today`
+and runs the same test vectors. Only Bob writes the link.
+
+| Member | Result |
+| --- | --- |
+| `forTask({ path, line, text })` | What happens to the task on the one-based `line` of `text`, the whole note. Read-only and synchronous, and it never throws. `null` while today's note is still being read |
+| `link({ path, blockId })` | A promise of the same answer after `bob agents today -w -t` ran for that task. `null` when Bob could not run or refused, and always on mobile. It never rejects |
+
+Save the note before you call `link`: Bob reads the tag from disk. Link several tasks one
+after another, because they can share one new Pomodoro.
+
+| Field | Meaning |
+| --- | --- |
+| `outcome` | `linked`, `present`, `blocked`, `deferred`, `settled`, `closed` or `missing` |
+| `reason` | Why a link is `deferred`, or `null` |
+| `pomodoro` | The Pomodoro that has or gets the link. `null` when it has no name |
+| `created` | The link goes into a new Pomodoro |
+| `snoozedUntil` | `HH:MM` when the task is snoozed until later today, or `null` |
+| `text` | The line to show, such as `🍅 links under FIX`, or `null` when there is nothing to say |
+
+Pomodoro names come from the daily note, so render them as text, never as HTML or
+Markdown.
 
 ### `taskMerge` v1
 

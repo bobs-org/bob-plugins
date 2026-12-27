@@ -36,6 +36,15 @@ try {
       taskCardAgentRunLine,
       taskCardAgentRunAgain,
       taskCardAgentRunView,
+      TASK_CARD_AGENT_HOME_HINT,
+      TASK_CARD_AGENT_LINKS_LATER,
+      taskCardAgentArming,
+      taskCardAgentArmLine,
+      taskCardAgentArmingParts,
+      taskCardAgentLinkToday,
+      taskCardAgentTodayDone,
+      taskCardAgentTodaySummary,
+      taskCardAgentStillLinked,
       BulletPropertyPickerTaskCardAgentStageMixin,
     });
   }

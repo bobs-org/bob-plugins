@@ -1,7 +1,9 @@
 // Task Card Tags commit: one guarded write per note for a staged draft.
 // Mirrors applyTaskCardThemeChoice's generation lock, then splices only the
-// target lines through an editor transaction or Vault.process. Never stamps
-// freshness, relocates a Task Link ledger, or changes lane/status.
+// target lines through an editor transaction or Vault.process. Never relocates
+// a Task Link ledger. A tag alone never stamps freshness or changes the lane:
+// only a new `#agent` does, together with a missing block ID, and then bob
+// links the task in today's note (319k).
 
 function taskCardTagsBuiltinReport() {
   const catalog = typeof taskLineTagsBuiltinCatalog === "function"
@@ -153,6 +155,12 @@ function taskCardTagsSplice(content, path, group) {
   const nextLines = lines.slice();
   const claimed = new Set();
   const written = [];
+  const minted = group.filter(({ arming }) => arming && arming.mints);
+  if (minted.length) {
+    // An ID planned from an older copy of the note can be taken by now.
+    const used = taskCardAgentUsedIds(content);
+    if (minted.some(({ arming }) => used.has(arming.blockId))) return null;
+  }
   for (const edit of group) {
     const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
     if (index < 0) return null;
@@ -250,6 +258,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       rawLine: target.rawLine,
       noteText: target.content || target.noteText || content,
       closed: target.closed === true,
+      inbox: this.taskCardAgentInInbox(target.path || defaultPath),
       landed: Number.isInteger(this.reviewLineIndex) && target.line === this.reviewLineIndex,
     }));
     const origin = this.reviewOrigin;
@@ -265,8 +274,20 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
           targets,
           review,
           effectiveClock,
+          arming: this.taskCardTagsArming(),
         })
       : null;
+  }
+
+  // What a new `#agent` does to each target. The stage asks again on every
+  // key, so today's answer is kept for as long as its draft lives.
+  taskCardTagsArming() {
+    const answers = new Map();
+    return ({ path, line, rawLine, noteText }, used) => {
+      const key = `${path}\0${line}`;
+      if (!answers.has(key)) answers.set(key, taskCardAgentToday(this.app, { path, line, contents: noteText }));
+      return taskCardAgentArming({ rawLine, today: answers.get(key), used, stamps: this.taskCardAgentStampsFor(path) });
+    };
   }
 
   taskCardTagsEditorForPath(path) {
@@ -316,6 +337,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     const isCurrent = () =>
       this.taskCardTagsCommitGeneration === commitGeneration && this.pickerOpen;
     this.taskCardTagsLastHideAdded = false;
+    this.taskCardTagsLastPulled = false;
     try {
       const edits = taskCardTagsActionableEdits(plan);
       const skips = taskCardTagsPlanSkips(plan);
@@ -345,9 +367,8 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       if (!isCurrent()) return false;
       if (result !== true) return false;
       if (this.reviewOrigin && typeof this.settleReviewOrigin === "function") {
-        await this.settleReviewOrigin("tags", {
-          hideAdded: this.taskCardTagsLastHideAdded === true,
-        });
+        const hideAdded = this.taskCardTagsLastHideAdded === true;
+        await this.settleReviewOrigin(this.taskCardTagsLastPulled && !hideAdded ? "link-today" : "tags", { hideAdded });
       }
       if (isCurrent()) this.close();
       return true;
@@ -483,12 +504,11 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       return stale ? false : true;
     }
     const landed = taskCardTagsLandedKeys(this, model);
-    this.taskCardTagsLastHideAdded = written.some((edit) => {
-      if (!taskCardTagsLineGainedHide(edit.before, edit.after)) return false;
-      if (edit.landed === true) return true;
-      return landed.has(taskCardTagsEditKey(edit, defaultPath));
-    });
-    new Notice(taskCardTagsCommitNotice(written, skips));
+    const isLanded = (edit) => edit.landed === true || landed.has(taskCardTagsEditKey(edit, defaultPath));
+    this.taskCardTagsLastHideAdded = written.some((edit) =>
+      taskCardTagsLineGainedHide(edit.before, edit.after) && isLanded(edit));
+    this.taskCardTagsLastPulled = written.some((edit) => edit.arming && edit.arming.stamp && isLanded(edit));
+    await this.announceTaskCardAgentToday([taskCardTagsCommitNotice(written, skips)], written.filter(({ arming }) => arming));
     return true;
   }
 

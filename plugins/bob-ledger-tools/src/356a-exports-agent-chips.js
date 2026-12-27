@@ -135,6 +135,10 @@ try {
       agentWaitChipOffset,
       buildAgentWaitMark,
       taskAnatomyNoteModel,
+      agentTodayCapsuleLine,
+      agentTodayPlan,
+      agentTodayStanding,
+      agentTodayText,
     });
   }
 } catch (error) {

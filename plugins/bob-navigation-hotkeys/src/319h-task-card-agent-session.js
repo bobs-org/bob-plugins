@@ -6,13 +6,16 @@ const TASK_CARD_AGENT_AS_WRITTEN = "as-written";
 // Refusals that are about the saved recipe or its machine, not the task.
 const TASK_CARD_AGENT_SAVED_RECIPE_CODES = /^(?:sase_block|unknown_sase_machine|old_client_machine|dispatch_directive|invalid)/;
 
-// `input` is `{ contents, target, catalog, machines, linked }`. The session
-// starts from the task's own state and never from an earlier choice. `linked`
-// says the task already has an agent.
-function taskCardAgentSession({ contents, target, catalog, machines, linked = false }) {
+// `input` is `{ contents, target, catalog, machines, linked, inbox, arming }`.
+// The session starts from the task's own state and never from an earlier
+// choice. `linked` says the task already has an agent, and `inbox` that it has
+// no home yet. `arming()` plans what the new tag does to the task and to today.
+function taskCardAgentSession({
+  contents, target, catalog, machines, linked = false, inbox = false, arming = () => null,
+}) {
   if (!OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(target.rawLine))) {
     // Only its agents are shown, so nothing in the note is read or written.
-    return { ok: true, contents, target, catalog, machines, linked, closed: true, armed: false };
+    return { ok: true, contents, target, catalog, machines, linked, inbox, closed: true, armed: false, arming: null };
   }
   const block = taskCardAgentSavedRecipe(contents, target);
   if (!block.ok && block.code !== "sase_invalid") return block;
@@ -35,8 +38,10 @@ function taskCardAgentSession({ contents, target, catalog, machines, linked = fa
     saved,
     read,
     linked,
+    inbox,
     closed: false,
     armed,
+    arming: armed || inbox ? null : arming(),
     fresh,
     asWritten,
     broken: block.ok ? "" : block.message,
@@ -162,18 +167,22 @@ function taskCardAgentSegments(saved, text, edits, marked = true) {
   return segments;
 }
 
-// What the Writes box shows: the tag, the machine and the recipe.
+// What the Writes box shows: the tag, the machine and the recipe, then what
+// arming the task does besides. An inbox task can't take the tag.
 function taskCardAgentWrites(session, draft) {
-  const { saved, armed, fresh, retired } = session;
+  const { saved, armed, fresh, retired, inbox, arming } = session;
   const tags = [];
   if (retired) tags.push({ kind: "remove", text: retired });
-  tags.push({ kind: armed || fresh ? "keep" : "add", text: "#agent" });
+  tags.push({ kind: inbox && !armed ? "dim" : armed || fresh ? "keep" : "add", text: "#agent" });
   const machines = [];
   if (saved.machine && saved.machine !== draft.machine) machines.push({ kind: "remove", name: saved.machine });
   if (draft.machine) {
     machines.push({ kind: fresh || saved.machine === draft.machine ? "keep" : "add", name: draft.machine });
   }
-  return { tags, machines, recipe: taskCardAgentSegments(saved.payload, draft.text, draft.edits, !fresh) };
+  return {
+    tags, machines, recipe: taskCardAgentSegments(saved.payload, draft.text, draft.edits, !fresh),
+    also: arming ? taskCardAgentArmingParts(arming) : [],
+  };
 }
 
 // The recipe checks a launch waits for: the draft's own text. An empty recipe
@@ -192,6 +201,7 @@ function taskCardAgentVerdict(session, draft, check) {
   const done = (state, message = "", extra = {}) => ({
     state, message, eligibility: null, retry: false, unchecked: false, ...extra,
   });
+  if (session.inbox) return done("blocked", TASK_CARD_AGENT_HOME_HINT);
   if (session.broken) return done("blocked", session.broken);
   if (session.fresh && !session.catalog.recipes.length) {
     return done("blocked", "No recipe is configured. Edit in the note instead");
@@ -226,15 +236,17 @@ function taskCardAgentVerdict(session, draft, check) {
   return done(idle ? "idle" : "ready", "", { eligibility, unchecked: recipe.state === "unavailable" });
 }
 
-// The task's tagged line, and the note with that line in it.
-function taskCardAgentTagged({ contents, target }, arm) {
+// The task's tagged line, and the note with that line in it. A new tag brings
+// the rest of `arming` with it.
+function taskCardAgentTagged({ contents, target, arming }, arm) {
   const tag = taskCardAgentTagEdit(target.rawLine, arm);
   if (!tag.ok) return tag;
+  const line = arm && arming ? taskCardAgentArmLine(tag.line, arming) : tag.line;
   const { start } = taskReqLineSpans(contents)[target.line];
   return {
     ok: true,
-    updated: contents.slice(0, start) + tag.line + contents.slice(start + target.rawLine.length),
-    target: { ...target, rawLine: tag.line },
+    updated: contents.slice(0, start) + line + contents.slice(start + target.rawLine.length),
+    target: { ...target, rawLine: line },
   };
 }
 

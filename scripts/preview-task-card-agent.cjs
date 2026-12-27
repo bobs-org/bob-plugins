@@ -12,7 +12,7 @@ const { spawn } = require("node:child_process");
 const { CdpClient, cdpTarget, escapeHtml, freePort, sleep } = require("./preview-property-cards.cjs");
 const harness = require("./task-card-agent-harness.cjs");
 const { ElementStub, flushDeferred } = require("./modal-harness.cjs");
-const { ARMED, PLAIN, ago, agentNote, fence, linked, openAgent, openCard, refuse, row, settle } = harness;
+const { ARMED, PLAIN, ago, agentNote, fence, linked, openAgent, openCard, refuse, row, settle, today } = harness;
 
 const DEFAULT_OBSIDIAN = "/snap/obsidian/current/app/obsidian";
 const USAGE = "Usage: node scripts/preview-task-card-agent.cjs --out DIRECTORY [-e OBSIDIAN] [-c CASE-PREFIX]\n";
@@ -39,6 +39,11 @@ function recipePainter() {
   Object.defineProperty(prototype, "dataset", { get() { return {}; }, configurable: true });
   prototype.createSpan = function createSpan(options = {}) {
     return this.createEl("span", options);
+  };
+  // The Tags stage finds its footer again by its parent, and mixes text with spans.
+  Object.defineProperty(prototype, "parentElement", { get() { return this.parent || null; }, configurable: true });
+  prototype.appendText = function appendText(value) {
+    this.createSpan({ text: String(value) });
   };
   prototype.append = function appendNodes(...nodes) {
     for (const node of nodes) typeof node === "string" ? this.createSpan({ text: node }) : append.call(this, node);
@@ -157,6 +162,20 @@ const LINKED_CASES = [
   { name: "linked-run", options: run(runningEpic("Epic · 4/6"), { link: {} }) },
   { name: "linked-changed", options: { link: {}, disk: "# Login\n" } },
 ];
+// What arming does besides the tag. Every other case shows the usual line.
+const BARE = "- [ ] #task Fix login redirect";
+const TODAY_CASES = [
+  { name: "today-new-id", options: { contents: BARE }, keys: ["b", "@"] },
+  { name: "today-blocked", options: { contents: "- [?] #task Fix login redirect", today: today("blocked") } },
+  { name: "today-present", options: { today: today("present", { pomodoro: "FIX" }) } },
+  { name: "today-not-ready", options: { contents: BARE, today: today("deferred", { reason: "note_missing" }) } },
+  { name: "today-long", options: {
+    contents: "- [ ] #task Reconcile quarterly statements against archived receipts", today: today("linked", { pomodoro: "ADMINISTRATION AND PAPERWORK" }),
+  } },
+  { name: "today-inbox", options: { contents: BARE, inbox: true } },
+  { name: "tags-agent", options: { contents: BARE }, card: true, keys: ["g", "g"] },
+  { name: "tags-agent-inbox", options: { contents: BARE, inbox: true }, card: true, keys: ["g"] },
+];
 const CASES = [
   { name: "composer-checking", options: { preview: never } },
   { name: "composer-ready", keys: ["b"] },
@@ -185,6 +204,7 @@ const CASES = [
   ...RUN_CASES,
   ...LINKED_CASES,
   ...WAIT_CASES,
+  ...TODAY_CASES,
 ];
 const MODES = [
   { name: "light", theme: "light", width: 1000 },
@@ -196,10 +216,16 @@ const MODES = [
 async function renderCases(prefix) {
   const paint = recipePainter();
   const rendered = [];
-  for (const { name, options = {}, keys = [], card = false } of CASES.filter((item) => item.name.startsWith(prefix))) {
+  for (const { name, options: given = {}, keys = [], card = false } of CASES.filter((item) => item.name.startsWith(prefix))) {
+    const options = given.agents === null ? given : { today: today("linked", { pomodoro: "FIX" }), ...given };
     if (card) {
-      // The first screen, for the Agent row's own line.
-      const { picker } = openCard(options);
+      // The first screen, for the Agent row's own line, or the stage behind `keys`.
+      const stage = openCard(options);
+      const { picker } = stage;
+      for (const key of keys) {
+        stage.key(key);
+        await settle();
+      }
       rendered.push({ name, html: html(picker.contentEl) });
       picker.close();
       continue;

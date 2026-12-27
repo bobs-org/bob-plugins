@@ -171,6 +171,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     this.resetAgentWalk();
     this.resetTaskAgents();
     this.resetAgentWaits();
+    this.resetAgentToday();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     if (

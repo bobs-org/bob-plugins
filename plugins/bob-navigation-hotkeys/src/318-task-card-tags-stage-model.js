@@ -71,7 +71,8 @@ function taskCardTagsBuildModel(input, state) {
       annotation,
     });
   });
-  const { plan, refusals } = taskCardTagsPlanEdits(preparedInput, listedOrPresent, targets, catalog, state);
+  const { plan: tagPlan, refusals } = taskCardTagsPlanEdits(preparedInput, listedOrPresent, targets, catalog, state);
+  const plan = taskCardTagsArmEdits(tagPlan, targets, source.arming);
   const diffChips = taskCardTagsBuildDiffChips(listedOrPresent, liveTargets, catalog, state);
   const previewTarget = plan.find((entry) => !entry.refusal && entry.before !== entry.after) || plan[0] || null;
   let linePreview = null;
@@ -81,6 +82,8 @@ function taskCardTagsBuildModel(input, state) {
       text: previewTarget.after,
       inserted: ranges.inserted,
       removed: ranges.removed,
+      ...(previewTarget.arming
+        ? { segments: taskCardTagsWordSegments(previewTarget.before, previewTarget.after) } : {}),
       targetCount: targets.length,
       moreCount: Math.max(0, targets.length - 1),
       moreLabel: targets.length > 1 ? `+${targets.length - 1} more` : null,
@@ -88,7 +91,8 @@ function taskCardTagsBuildModel(input, state) {
   }
   const resolvesWalk = available && taskCardTagsResolveReview(preparedInput, plan);
   const consequences = available
-    ? taskCardTagsConsequenceClauses(listedOrPresent, liveTargets, catalog, state, resolvesWalk, preparedInput)
+    ? taskCardTagsConsequenceClauses(listedOrPresent, liveTargets, catalog, state, resolvesWalk, preparedInput,
+        plan.flatMap(({ arming }) => (arming ? [arming] : [])))
     : [];
   const addAgentTargets = new Set();
   for (const edit of plan) {

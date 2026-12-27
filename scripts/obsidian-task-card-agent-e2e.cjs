@@ -2,7 +2,9 @@
 // Real Obsidian, isolated scratch vault/profile. Never opens the live vault.
 // `sase` is a stand-in on PATH that answers `sase bob preview` from the saved
 // note, so the stage still saves, starts a process and reads its reply.
-// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked|speed]
+// So is `bob agents today`, unless BOB_AGENT_TODAY_BOB=PATH names a real one, which
+// then runs with the scratch vault, config and state.
+// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|speed]
 // BOB_TODO_CARD_SHOTS=DIR also saves the TODO card in light, dark and forced colors.
 "use strict";
 
@@ -15,6 +17,13 @@ const { CONFIG, MACHINES, agentNote, fence, previewReport, refuse, row } = requi
 const { key, waitFor, readEditor } = base;
 const task = "- [ ] #task Compare parsers ^parser";
 const armed = task.replace(" ^", " #agent ^");
+const pad = (value) => String(value).padStart(2, "0");
+const now = new Date();
+const TODAY = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join("-");
+const DAILY = `${now.getFullYear()}/${TODAY.replaceAll("-", "")}.md`;
+// A Ready task that was just launched: it is Next now, and confirmed for today.
+const pulled = (line) => line.replace("- [ ]", "- [*]").replace(/ (?=(?:#agent )?\^)/, ` [fresh:: ${TODAY}] `);
+const launched = pulled(armed);
 const link = "\n\t- 🪢 **LINKS:** [[#^b]]";
 const req = "\n\t- [ ] Keep comments\n- [ ] #task Sibling ^b";
 // With its mirror in place, Bob has nothing of its own to add to the note.
@@ -39,9 +48,10 @@ const refusal = "\n\t- ⚠️ AGENT: unknown machine apolo · use one of: athena
 const cases = [
   { name: "An empty task launches with an extra, a model and a machine", input: task + link + linked,
     keys: ["b", "m", at, at, "Enter"], shows: ["%m:opus #beau #plan"],
-    output: armed + link + fence("%m:opus #beau #plan", "apollo") + linked, notice: "Armed for @apollo · Plan · Beautiful · opus" },
+    output: launched + link + fence("%m:opus #beau #plan", "apollo") + linked,
+    notice: "Armed for @apollo · Plan · Beautiful · opus · 🍅 links in once today's note is ready" },
   { name: "Enter during the check launches once when it passes", input: task + req, delay: 1500,
-    keys: ["3", "Enter"], queued: true, output: armed + fence("#research_swarm(plan=true)") + req },
+    keys: ["3", "Enter"], queued: true, output: launched + fence("#research_swarm(plan=true)") + req },
   { name: "Edit inserts a Zone 3 skeleton and focuses it", input: task + link + linked, keys: ["1", "e"],
     output: task + link + fence("") + linked, cursor: [3, 1] },
   { name: "Edit focuses the existing payload", input: task + fence(plan), keys: ["e"],
@@ -51,17 +61,17 @@ const cases = [
     preview: { route: null, modes: { direct: retired, plan: retired, research: retired } }, check: "Blocked",
     shows: ["Press e to remove the old tag, then launch"], keys: ["e"], output: task + fence("#plan") + req, cursor: [2, 1] },
   { name: "A changed recipe launches as one undo, and Tags g disarms without touching it",
-    input: task + fence(plan) + req, keys: ["3", "Enter"], output: armed + fence(research) + req, disarm: task + fence(research) + req },
+    input: task + fence(plan) + req, keys: ["3", "Enter"], output: launched + fence(research) + req, disarm: pulled(task) + fence(research) + req },
   { name: "A framed research recipe launches as Plan without its ::",
     input: task + fence("#research_swarm(plan=true):: Keep the prose") + req, keys: ["2", "Enter"],
-    output: armed + fence("#plan Keep the prose") + req },
+    output: launched + fence("#plan Keep the prose") + req },
   { name: "Take back removes the request and keeps the recipe", input: armed + fence("#plan", "apollo") + req,
     check: "Checked", shows: ["Waiting for @apollo"], keys: ["x"], output: task + fence("#plan", "apollo") + req },
   { name: "Update sends a changed request", input: armed + fence("#plan") + req, check: "Checked",
     keys: ["g", "Enter"], output: armed + fence("#grill #plan") + req },
   { name: "A desktop that doesn't dispatch launches for the machine that does", input: apollo,
     preview: elsewhere({ allowed: true, refusal: null }), keys: ["Enter"],
-    output: armed + fence("#plan", "apollo") + req, notice: "Armed for @apollo · Plan" },
+    output: launched + fence("#plan", "apollo") + req, notice: "Armed for @apollo · Plan · 🍅 links in once today's note is ready" },
   { name: "There, the refusal behind the wrong machine still blocks", input: apollo, check: "Blocked",
     preview: elsewhere({ allowed: false, refusal: { code: "blocked", message: "Task is blocked · finish its prerequisites" } }),
     shows: ["Task is blocked · finish its prerequisites"], keys: ["Enter"], stays: true, output: apollo },
@@ -77,22 +87,22 @@ const cases = [
 const todoCases = [
   { name: "Agent asks before arming a task with a TODO, and Enter keeps it untagged",
     input: task + todo + req, stage: "a", keys: ["1"], commit: "Enter", keep: "Enter",
-    title: "Arm #agent with 1 TODO?", rows: ["TODO: pick a host"], output: armed + todo + req },
+    title: "Arm #agent with 1 TODO?", rows: ["TODO: pick a host"], output: launched + todo + req },
   { name: "Agent asks about a changed recipe once",
     input: task + fence(plan) + todo + req, stage: "a", keys: ["3"], commit: "Enter", keep: "Escape",
     title: "Arm #agent with 1 TODO?", rows: ["TODO: pick a host"], shots: "agent",
-    output: armed + fence(research) + todo + req },
+    output: launched + fence(research) + todo + req },
   { name: "Agent counts a TODO inside the recipe",
     input: task + fence("#plan\nTODO: name the repo") + req, stage: "a", keys: [], commit: "Enter", keep: "q",
     title: "Arm #agent with 1 TODO?", rows: ["TODO: name the repo"],
-    output: armed + fence("#plan\nTODO: name the repo") + req },
+    output: launched + fence("#plan\nTODO: name the repo") + req },
   { name: "Tags asks before arming, a click outside keeps the draft, and y arms",
     input: task + todo + "\n\t- TODO(bryan): choose the timeout" + req, stage: "g", keys: ["g"], commit: "Enter",
     keep: "outside", title: "Arm #agent with 2 TODOs?", shots: "tags",
     rows: ["TODO: pick a host", "TODO(bryan): choose the timeout"],
-    output: armed + todo + "\n\t- TODO(bryan): choose the timeout" + req },
+    output: launched + todo + "\n\t- TODO(bryan): choose the timeout" + req },
   { name: "Tags stays quiet for a task without a TODO",
-    input: task + req, stage: "g", keys: ["g"], commit: "Enter", output: armed + req },
+    input: task + req, stage: "g", keys: ["g"], commit: "Enter", output: launched + req },
   { name: "Tags removes the tag from a task with a TODO without asking",
     input: armed + todo + req, stage: "g", keys: ["g"], commit: "Enter", output: task + todo + req },
   { name: "Agent skips a task whose TODO changed while the card was open",
@@ -111,7 +121,7 @@ const runCases = [
     shows: [/Review *abc-12/, /@apollo/], card: true, keys: [], output: bound + fence("#plan") + req },
   { name: "The run face follows the agent, then Run again keeps the link", state: "running", then: "failed",
     input: bound + fence("#plan") + req, shows: [/Running *abc-12/, /After this run ends/], thenShows: /Failed/,
-    keys: ["n"], launch: true, output: boundArmed + fence("#plan") + req },
+    keys: ["n"], launch: true, output: pulled(boundArmed) + fence("#plan") + req },
   { name: "A running epic counts its phases, and Run again waits", state: "running", note: { mode: "plan", size: "large", progress: "Epic · 4/6" },
     then: "running", thenNote: { mode: "plan", size: "large", progress: "Epic · 5/6" }, line: "● Running · Epic · 4/6 · @apollo",
     input: bound + req, shows: [/Running *abc-12/, /Epic *4 of 6/, /After this run ends/], thenShows: /Epic *5 of 6/, keys: ["n"], output: bound + req },
@@ -128,7 +138,7 @@ const runCases = [
 async function openCard(client, stage, line = "") {
   await client.evaluate('window.app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")');
   await waitFor(client, 'document.querySelector(".bob-task-card-title")?.textContent',
-    (title) => title?.includes("Compare parsers"), "Task Card");
+    (title) => title?.includes("Compare "), "Task Card");
   if (line) {
     await waitFor(client, `[...document.querySelectorAll(".bob-task-card-row-detail")].map((el) => el.textContent)`,
       (details) => details.includes(line), `Agent row "${line}"`);
@@ -144,19 +154,59 @@ function installSase() {
 const fs = require("node:fs");
 const path = require("node:path");
 const args = process.argv.slice(2);
-if (args.slice(0, 3).join(" ") !== "bob preview --task") process.exit(2);
+if (!["bob preview --task", "bob preview --note"].includes(args.slice(0, 3).join(" "))) process.exit(2);
 const { previewReport } = require(${JSON.stringify(path.join(__dirname, "task-card-agent-harness.cjs"))});
 const { delay = 0, preview = {} } = JSON.parse(fs.readFileSync(path.join(__dirname, "reply.json"), "utf8"));
 fs.appendFileSync(path.join(__dirname, "started"), Math.round(Date.now() - process.uptime() * 1000) + "\\n");
+// A task without a block ID is named by its line: --note <path> --line <n>.
 const [note, id] = args[3].split("#^");
 const contents = fs.readFileSync(path.join(process.env.BOB_DIR, note), "utf8");
-const line = contents.split("\\n").findIndex((text) => text.endsWith(" ^" + id));
+const line = id ? contents.split("\\n").findIndex((text) => text.endsWith(" ^" + id)) : Number(args[5]) - 1;
 setTimeout(() => console.log(JSON.stringify(previewReport(contents, line, preview))), delay);
 `, { mode: 0o755 });
   process.env.PATH = dir + path.delimiter + process.env.PATH;
   return dir;
 }
 let saseDir = null;
+
+// The stand-in for `bob agents today -w`. It links the task under the first
+// Pomodoro that has not started, and says what bob says.
+function installBob(dir) {
+  const file = path.join(dir, "bob-today");
+  fs.writeFileSync(file, `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+if (args.slice(0, 4).join(" ") !== "agents today -w -t") process.exit(2);
+const daily = path.join(process.env.BOB_DIR, ${JSON.stringify(DAILY)});
+const say = (outcome, pomodoro, text) => {
+  console.log(JSON.stringify({ schema_version: 1, tasks: [{ outcome, pomodoro, text }] }));
+  process.exit(0);
+};
+if (!fs.existsSync(daily)) say("deferred", null, "🍅 links in once today's note is ready");
+const lines = fs.readFileSync(daily, "utf8").split("\\n");
+const at = lines.findIndex((line) => line.startsWith("- [ ] () — "));
+const name = lines[at].slice("- [ ] () — ".length);
+if (lines.some((line) => line.includes(args[4]))) say("present", name, "🍅 already under " + name);
+lines.splice(at + 1, 0, "\\t- " + args[4]);
+fs.writeFileSync(daily, lines.join("\\n"));
+say("linked", name, "🍅 linked under " + name);
+`, { mode: 0o755 });
+  return process.env.BOB_AGENT_TODAY_BOB || file;
+}
+
+// Bob Ledger Tools looks for bob in the home folder first, so name the one to
+// run. A real bob gets state and a lock of its own.
+const useBob = (client) => client.evaluate(`(() => {
+  const { execFile } = require("child_process");
+  const env = ${JSON.stringify({ XDG_STATE_HOME: path.join(saseDir, "state"), BOB_VAULT_SYNC_LOCK_FILE: path.join(saseDir, "lock") })};
+  window.app.plugins.plugins["bob-ledger-tools"].agentTodayExecFile = (_file, args, options, done) =>
+    execFile(${JSON.stringify(installBob(saseDir))}, args, { ...options, env: { ...options.env, ...env } }, done);
+  return true;
+})()`);
+
+const showsNotice = (client, notice) => waitFor(client,
+  'Array.from(document.querySelectorAll(".notice")).map((el) => el.textContent)', (texts) => texts.includes(notice), notice);
 
 const readStage = (client) => client.evaluate('document.querySelector(".bob-task-card-agent")?.textContent || ""');
 
@@ -170,6 +220,7 @@ async function openAgent(client, { check = "Ready" } = {}) {
 
 async function start(client, entry) {
   await base.closeStrayModals(client);
+  await useBob(client);
   await base.setMode(client, false, true);
   await base.setDoc(client, entry.input, [0, 12]);
   fs.writeFileSync(path.join(saseDir, "reply.json"), JSON.stringify({ delay: entry.delay, preview: entry.preview }));
@@ -199,7 +250,7 @@ async function run(client, entry) {
   await base.waitForGone(client, ".bob-cnp-modal", "Agent");
   const result = await readEditor(client);
   assert.equal(result.doc, entry.output, "Agent output " + JSON.stringify(result));
-  if (entry.notice) assert.ok(result.notices.includes(entry.notice), JSON.stringify(result.notices));
+  if (entry.notice) await showsNotice(client, entry.notice);
   if (entry.cursor) {
     assert.deepEqual(result.caret, entry.cursor);
     assert.ok(await client.evaluate('document.activeElement?.classList.contains("cm-content")'));
@@ -217,6 +268,69 @@ async function run(client, entry) {
     await key(client, { key: "z", modifiers: base.CTRL });
     const undone = (await readEditor(client)).doc;
     assert.equal(undone, entry.input, "One undo restores the task, not " + JSON.stringify(undone));
+  }
+}
+
+// Today's note has an open FIX Pomodoro, and the task has no block ID yet.
+const BARE = "- [ ] #task Compare parsers";
+const DAY = "## Pomodoros\n\n- [ ] () — FIX\n";
+// Each case has a task of its own, because Bob links a task once a day.
+const todayCases = [
+  { name: "Agent gives the task an ID and a lane, and bob links it under FIX", stage: "a", keys: [], shows: "🍅 FIX · todayReady → Next^compare-parsers",
+    line: `- [*] #task Compare parsers [fresh:: ${TODAY}] #agent ^compare-parsers`, rest: fence("#plan"), notice: "Armed for @athena · Plan · 🍅 FIX" },
+  { name: "Tags does the same", task: "Compare lexers", stage: "g", keys: ["g"], shows: "🍅 FIX · today · Ready → Next · adds ^compare-lexers",
+    line: `- [*] #task Compare lexers [fresh:: ${TODAY}] #agent ^compare-lexers`, rest: "", notice: "🏷 #agent added · 🍅 FIX" },
+];
+
+const readDaily = (client) => client.evaluate(`(async () => {
+  const file = window.app.vault.getAbstractFileByPath(${JSON.stringify(DAILY)});
+  return file ? window.app.vault.read(file) : null;
+})()`);
+
+// Source mode or Live Preview, with the caret on the last line.
+const setSource = (client, source) => client.evaluate(`(async () => {
+  const { view } = window.app.workspace.activeLeaf;
+  await view.setState({ ...view.getState(), source: ${source} }, { history: false });
+  view.editor.setCursor(view.editor.lastLine(), 0);
+  view.editor.focus();
+})()`);
+
+async function runToday(client, entry) {
+  const task = entry.task ? BARE.replace("Compare parsers", entry.task) : BARE;
+  const note = (await client.evaluate("window.app.workspace.activeLeaf.view.file.path")).replace(/\.md$/, "");
+  await client.evaluate(`(async () => {
+    const { vault } = window.app;
+    if (!vault.getAbstractFileByPath("${DAILY.slice(0, 4)}")) await vault.createFolder("${DAILY.slice(0, 4)}");
+    await vault.create(${JSON.stringify(DAILY)}, ${JSON.stringify(DAY)});
+  })()`);
+  try {
+    // The caret is on the task, and the tag's capsule shows from the line below.
+    await start(client, { input: `${task}\nBelow` });
+    await waitFor(client, `window.app.plugins.plugins["bob-ledger-tools"].api.agentToday.forTask({ path: ${JSON.stringify(`${note}.md`)}, line: 1, text: ${JSON.stringify(task)} })?.pomodoro`,
+      (name) => name === "FIX", "today's note in memory");
+    if (entry.stage === "a") await openAgent(client, entry);
+    else await openCard(client, entry.stage);
+    for (const pressed of entry.keys) await key(client, pressed);
+    const text = await client.evaluate('document.querySelector(".bob-task-card-root").textContent');
+    assert.ok(text.includes(entry.shows), text);
+    assert.equal(await readDaily(client), DAY, "Looking writes nothing");
+    await key(client, "Enter");
+    await base.waitForGone(client, ".bob-cnp-modal", "Task Card");
+    assert.equal((await readEditor(client)).doc, `${entry.line}${entry.rest}\nBelow`);
+    await showsNotice(client, entry.notice);
+    const linked = DAY.replace("— FIX\n", `— FIX\n\t- [[${note}#^${entry.line.split(" ^")[1]}]]\n`);
+    await waitFor(client, `(async () => window.app.vault.read(window.app.vault.getAbstractFileByPath(${JSON.stringify(DAILY)})))()`,
+      (daily) => daily === linked, "bob's link in today's note");
+    // Live Preview draws the capsule, once the caret has left the tag.
+    await setSource(client, false);
+    await waitFor(client, 'document.querySelector(".cm-content .bob-agent-tag-mark")?.getAttribute("aria-label") || ""',
+      (label) => label.includes("Linked under FIX today"), "the capsule's tooltip");
+    await key(client, { key: "z", modifiers: base.CTRL });
+    assert.equal((await readEditor(client)).doc, `${task}\nBelow`, "One undo restores the task");
+    assert.equal(await readDaily(client), linked, "and leaves today's link");
+  } finally {
+    await setSource(client, true);
+    await client.evaluate(`window.app.vault.delete(window.app.vault.getAbstractFileByPath(${JSON.stringify(DAILY)}))`);
   }
 }
 
@@ -379,9 +493,9 @@ const LINK_LINE = "- [ ] 🍅 Morning\n\t- [[linked/target#^parser|Compare parse
 const before = Array.from({ length: 150 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n") + "\n\n";
 const linkedCases = [
   { name: "A linked task launches in its own note, which has no tab", input: task + req, keys: ["b", "Enter"],
-    output: armed + fence("#beau #plan") + req, notice: "Armed for @athena · Plan · Beautiful" },
+    output: launched + fence("#beau #plan") + req, notice: "Armed for @athena · Plan · Beautiful · 🍅 links in once today's note is ready" },
   { name: "A linked task launches in its own tab as one undo", open: true, input: task + req, keys: ["Enter"],
-    output: armed + fence("#plan") + req },
+    output: launched + fence("#plan") + req },
   { name: "Take back works through the link", input: armed + fence("#plan", "apollo") + req, check: "Checked",
     shows: ["Waiting for @apollo"], keys: ["x"], output: task + fence("#plan", "apollo") + req },
   { name: "Edit opens the linked note on the recipe", input: task + fence("#plan") + req, keys: ["e"],
@@ -390,11 +504,11 @@ const linkedCases = [
     output: task + fence("#research_swarm(plan=true)") + req, cursor: [2, 1] },
   { name: "A linked note that changes on disk is shown before it is written", input: task + req, keys: [],
     change: task.replace("Compare", "Weigh") + fence("#epic") + req, thenShows: /#epic/,
-    output: armed.replace("Compare", "Weigh") + fence("#epic") + req },
+    output: launched.replace("Compare", "Weigh") + fence("#epic") + req },
   { name: "A deleted linked note stops the launch", input: task + req, keys: [], change: null,
     thenShows: /This task moved or changed\. Reopen the card/, output: null },
   { name: "A link in the task's own note writes that note", same: true, input: task + req, keys: ["Enter"],
-    output: armed + fence("#plan") + req },
+    output: launched + fence("#plan") + req },
 ];
 
 const readTarget = (client) => client.evaluate(`(async () => {
@@ -491,7 +605,7 @@ async function runLinked(client, entry) {
       return window.app.vault.read(file);
     })()`, (text) => text === before + entry.output, "the linked note on disk");
     assert.equal(target, before + entry.output);
-    if (entry.notice) assert.ok((await readEditor(client)).notices.includes(entry.notice));
+    if (entry.notice) await showsNotice(client, entry.notice);
     const text = await client.evaluate(`(async () => window.app.vault.read(window.app.vault.getAbstractFileByPath(${JSON.stringify(home)})))()`);
     assert.equal(text, source, "The note with the link is as it was");
     if (entry.open && !entry.cursor) {
@@ -564,13 +678,13 @@ async function runSpeed(client, entry) {
 
 async function main() {
   const args = base.parseArgs(process.argv.slice(2));
-  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|todos|runs|linked|speed]");
+  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|speed]");
   if (args.selfTest) return base.selfTest();
   saseDir = installSase();
   try {
     await base.runE2e(args, {
-      defaultGroups: ["agent", "todos", "runs", "linked", "speed"],
-      groups: { agent: { cases, run }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns },
+      defaultGroups: ["agent", "today", "todos", "runs", "linked", "speed"],
+      groups: { agent: { cases, run }, today: { cases: todayCases, run: runToday }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns },
         linked: { cases: linkedCases, run: runLinked }, speed: { cases: speedCases, run: runSpeed } },
       // JSON is YAML too, and one line each keeps the fixture's list form.
       configLines: [`agent_card: ${JSON.stringify(CONFIG)}`, `agents: ${JSON.stringify(MACHINES.agents)}`],

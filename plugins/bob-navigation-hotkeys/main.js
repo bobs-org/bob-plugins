@@ -87645,6 +87645,7 @@ function taskCardTagsNormalizeTarget(target, index) {
     isEventTask: source.isEventTask === true || source.eventTask === true,
     isRecurring: source.isRecurring === true || source.recurring === true,
     hasAgentLink: source.hasAgentLink === true,
+    inbox: source.inbox === true,
     _source: source,
     _initialTags: lineTags,
   };
@@ -87759,6 +87760,7 @@ function taskCardTagsChangeRefusal(target, row, wanted) {
     return null;
   }
   if (!row.listed) return "This tag is not listed in the current catalog";
+  if (row.group === "agent" && target.inbox) return TASK_CARD_AGENT_HOME_HINT;
   if (taskCardTagsKey(row.name) === "hide") {
     const owner = taskCardTagsHideOwner(target);
     if (owner === "Prj") return "bob projects sync owns #hide on ^prj";
@@ -87963,6 +87965,59 @@ function taskCardTagsPlanEdits(input, rows, targets, catalog, state) {
   return { plan, refusals };
 }
 
+// A new `#agent` tag brings a block ID, a lane and a freshness mark with it.
+// `arming(target, used)` plans those, and `used` keeps two new IDs in one note
+// apart. The edit carries the plan as `arming`.
+function taskCardTagsArmEdits(plan, targets, arming) {
+  if (typeof arming !== "function") return plan;
+  const used = new Map();
+  return plan.map((edit) => {
+    if (edit.refusal || !agentTodoLineArms(edit.before, edit.after)) return edit;
+    const target = targets[edit.targetIndex];
+    if (!used.has(target.path)) used.set(target.path, taskCardAgentUsedIds(target.noteText));
+    const ids = used.get(target.path);
+    const armed = arming(target, ids);
+    ids.add(armed.blockId);
+    return { ...edit, after: taskCardAgentArmLine(edit.after, armed), arming: armed };
+  });
+}
+
+// What arming does besides asking for an agent, on one line for all targets.
+function taskCardTagsArmingClause(armings) {
+  const linked = armings.filter(({ today }) => today && today.outcome === "linked");
+  const names = [...new Set(linked.map(({ today }) => today.pomodoro || "Unnamed Pomodoro"))];
+  const ids = armings.filter(({ mints }) => mints).map(({ blockId }) => blockId);
+  return [...new Set([
+    linked.length ? `🍅 ${names.join(", ")} · today` : "",
+    ...armings.filter((item) => !linked.includes(item)).map(({ today }) => taskCardAgentTodayPlanned(today)),
+    armings.some(({ next }) => next) ? "Ready → Next" : "",
+    ids.length > 1 ? `adds ${ids.length} block IDs` : ids.length ? `adds ^${ids[0]}` : "",
+  ])].filter(Boolean).join(" · ");
+}
+
+// The line after an arming edit in order, word by word, because a lane, a
+// freshness mark and an ID change in different places: `{ kind: same |
+// removed | inserted, text }`.
+function taskCardTagsWordSegments(before, after) {
+  const words = (line) => line.match(/\[.\](?=\s)|\s+|\S+/g) || [];
+  const [old, now] = [words(before), words(after)];
+  const pairs = editorLineMyersPairs(old, now, EDITOR_LINE_DIFF_MAX_EDITS) || [];
+  const segments = [];
+  const push = (kind, text) => {
+    const last = segments.at(-1);
+    if (last && last.kind === kind) last.text += text;
+    else if (text) segments.push({ kind, text });
+  };
+  let [oldAt, nowAt] = [0, 0];
+  for (const [oldIndex, nowIndex] of [...pairs, [old.length, now.length]]) {
+    push("removed", old.slice(oldAt, oldIndex).join(""));
+    push("inserted", now.slice(nowAt, nowIndex).join(""));
+    if (nowIndex < now.length) push("same", now[nowIndex]);
+    [oldAt, nowAt] = [oldIndex + 1, nowIndex + 1];
+  }
+  return segments;
+}
+
 function taskCardTagsDiffRanges(before, after) {
   let start = 0;
   const limit = Math.min(before.length, after.length);
@@ -88070,7 +88125,7 @@ function taskCardTagsGhostRows(rows, targets, input, catalog) {
   });
 }
 
-function taskCardTagsConsequenceClauses(rows, targets, catalog, state, resolvesWalk, input) {
+function taskCardTagsConsequenceClauses(rows, targets, catalog, state, resolvesWalk, input, armings = []) {
   const clauses = [];
   const push = (text) => {
     if (text && !clauses.includes(text) && clauses.length < 3) clauses.push(text);
@@ -88104,6 +88159,7 @@ function taskCardTagsConsequenceClauses(rows, targets, catalog, state, resolvesW
         push(blocked
           ? "🤖 request waits · Blocked tasks are not dispatched"
           : "🤖 shows in bob agents requests");
+        push(taskCardTagsArmingClause(armings));
       }
       if (removed) {
         const running = changes.some(({ target, change }) => !change.after && target.hasAgentLink);
@@ -88215,7 +88271,8 @@ function taskCardTagsBuildModel(input, state) {
       annotation,
     });
   });
-  const { plan, refusals } = taskCardTagsPlanEdits(preparedInput, listedOrPresent, targets, catalog, state);
+  const { plan: tagPlan, refusals } = taskCardTagsPlanEdits(preparedInput, listedOrPresent, targets, catalog, state);
+  const plan = taskCardTagsArmEdits(tagPlan, targets, source.arming);
   const diffChips = taskCardTagsBuildDiffChips(listedOrPresent, liveTargets, catalog, state);
   const previewTarget = plan.find((entry) => !entry.refusal && entry.before !== entry.after) || plan[0] || null;
   let linePreview = null;
@@ -88225,6 +88282,8 @@ function taskCardTagsBuildModel(input, state) {
       text: previewTarget.after,
       inserted: ranges.inserted,
       removed: ranges.removed,
+      ...(previewTarget.arming
+        ? { segments: taskCardTagsWordSegments(previewTarget.before, previewTarget.after) } : {}),
       targetCount: targets.length,
       moreCount: Math.max(0, targets.length - 1),
       moreLabel: targets.length > 1 ? `+${targets.length - 1} more` : null,
@@ -88232,7 +88291,8 @@ function taskCardTagsBuildModel(input, state) {
   }
   const resolvesWalk = available && taskCardTagsResolveReview(preparedInput, plan);
   const consequences = available
-    ? taskCardTagsConsequenceClauses(listedOrPresent, liveTargets, catalog, state, resolvesWalk, preparedInput)
+    ? taskCardTagsConsequenceClauses(listedOrPresent, liveTargets, catalog, state, resolvesWalk, preparedInput,
+        plan.flatMap(({ arming }) => (arming ? [arming] : [])))
     : [];
   const addAgentTargets = new Set();
   for (const edit of plan) {
@@ -90422,13 +90482,16 @@ const TASK_CARD_AGENT_AS_WRITTEN = "as-written";
 // Refusals that are about the saved recipe or its machine, not the task.
 const TASK_CARD_AGENT_SAVED_RECIPE_CODES = /^(?:sase_block|unknown_sase_machine|old_client_machine|dispatch_directive|invalid)/;
 
-// `input` is `{ contents, target, catalog, machines, linked }`. The session
-// starts from the task's own state and never from an earlier choice. `linked`
-// says the task already has an agent.
-function taskCardAgentSession({ contents, target, catalog, machines, linked = false }) {
+// `input` is `{ contents, target, catalog, machines, linked, inbox, arming }`.
+// The session starts from the task's own state and never from an earlier
+// choice. `linked` says the task already has an agent, and `inbox` that it has
+// no home yet. `arming()` plans what the new tag does to the task and to today.
+function taskCardAgentSession({
+  contents, target, catalog, machines, linked = false, inbox = false, arming = () => null,
+}) {
   if (!OPEN_OBSIDIAN_TASK_STATUSES.has(getObsidianTaskCheckboxStatus(target.rawLine))) {
     // Only its agents are shown, so nothing in the note is read or written.
-    return { ok: true, contents, target, catalog, machines, linked, closed: true, armed: false };
+    return { ok: true, contents, target, catalog, machines, linked, inbox, closed: true, armed: false, arming: null };
   }
   const block = taskCardAgentSavedRecipe(contents, target);
   if (!block.ok && block.code !== "sase_invalid") return block;
@@ -90451,8 +90514,10 @@ function taskCardAgentSession({ contents, target, catalog, machines, linked = fa
     saved,
     read,
     linked,
+    inbox,
     closed: false,
     armed,
+    arming: armed || inbox ? null : arming(),
     fresh,
     asWritten,
     broken: block.ok ? "" : block.message,
@@ -90578,18 +90643,22 @@ function taskCardAgentSegments(saved, text, edits, marked = true) {
   return segments;
 }
 
-// What the Writes box shows: the tag, the machine and the recipe.
+// What the Writes box shows: the tag, the machine and the recipe, then what
+// arming the task does besides. An inbox task can't take the tag.
 function taskCardAgentWrites(session, draft) {
-  const { saved, armed, fresh, retired } = session;
+  const { saved, armed, fresh, retired, inbox, arming } = session;
   const tags = [];
   if (retired) tags.push({ kind: "remove", text: retired });
-  tags.push({ kind: armed || fresh ? "keep" : "add", text: "#agent" });
+  tags.push({ kind: inbox && !armed ? "dim" : armed || fresh ? "keep" : "add", text: "#agent" });
   const machines = [];
   if (saved.machine && saved.machine !== draft.machine) machines.push({ kind: "remove", name: saved.machine });
   if (draft.machine) {
     machines.push({ kind: fresh || saved.machine === draft.machine ? "keep" : "add", name: draft.machine });
   }
-  return { tags, machines, recipe: taskCardAgentSegments(saved.payload, draft.text, draft.edits, !fresh) };
+  return {
+    tags, machines, recipe: taskCardAgentSegments(saved.payload, draft.text, draft.edits, !fresh),
+    also: arming ? taskCardAgentArmingParts(arming) : [],
+  };
 }
 
 // The recipe checks a launch waits for: the draft's own text. An empty recipe
@@ -90608,6 +90677,7 @@ function taskCardAgentVerdict(session, draft, check) {
   const done = (state, message = "", extra = {}) => ({
     state, message, eligibility: null, retry: false, unchecked: false, ...extra,
   });
+  if (session.inbox) return done("blocked", TASK_CARD_AGENT_HOME_HINT);
   if (session.broken) return done("blocked", session.broken);
   if (session.fresh && !session.catalog.recipes.length) {
     return done("blocked", "No recipe is configured. Edit in the note instead");
@@ -90642,15 +90712,17 @@ function taskCardAgentVerdict(session, draft, check) {
   return done(idle ? "idle" : "ready", "", { eligibility, unchecked: recipe.state === "unavailable" });
 }
 
-// The task's tagged line, and the note with that line in it.
-function taskCardAgentTagged({ contents, target }, arm) {
+// The task's tagged line, and the note with that line in it. A new tag brings
+// the rest of `arming` with it.
+function taskCardAgentTagged({ contents, target, arming }, arm) {
   const tag = taskCardAgentTagEdit(target.rawLine, arm);
   if (!tag.ok) return tag;
+  const line = arm && arming ? taskCardAgentArmLine(tag.line, arming) : tag.line;
   const { start } = taskReqLineSpans(contents)[target.line];
   return {
     ok: true,
-    updated: contents.slice(0, start) + tag.line + contents.slice(start + target.rawLine.length),
-    target: { ...target, rawLine: tag.line },
+    updated: contents.slice(0, start) + line + contents.slice(start + target.rawLine.length),
+    target: { ...target, rawLine: line },
   };
 }
 
@@ -91078,6 +91150,137 @@ function taskCardAgentRunView(session, stage) {
       { id: "back", key: "Esc", label: "Back", enabled: true },
     ],
   };
+}
+// ---- src/319k-task-card-agent-today.js ----
+// What a new `#agent` tag does besides asking for an agent: the task gets a
+// block ID, a Ready task becomes Next, and today's note links to it. Both ways
+// to add the tag, the Agent stage and the Tags stage, plan that here. Bob
+// Ledger Tools says where the link goes, and only `bob` writes it.
+
+const TASK_CARD_AGENT_HOME_HINT = "Give it a home first · Ctrl+Shift+M";
+const TASK_CARD_AGENT_LINKS_LATER = "🍅 links in when the agent starts";
+const TASK_CARD_AGENT_UNNAMED = "an unnamed Pomodoro";
+
+// `api.agentToday` v1, or null. Without it a tag is only a tag.
+function taskCardAgentTodayApi(app) {
+  const plugins = app && app.plugins && app.plugins.plugins;
+  const api = plugins && plugins["bob-ledger-tools"] && plugins["bob-ledger-tools"].api;
+  return api && api.agentToday && api.agentToday.version >= 1 ? api.agentToday : null;
+}
+
+// Today's answer for the task on the zero-based `line`, or null when nobody
+// knows. Reads memory only, so it can run before the first paint.
+function taskCardAgentToday(app, { path, line, contents }) {
+  try {
+    const api = taskCardAgentTodayApi(app);
+    return (api && api.forTask({ path, line: line + 1, text: contents })) || null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function taskCardAgentUsedIds(contents) {
+  return new Set([...String(contents).matchAll(/(?:^|\s)\^([A-Za-z0-9-]+)(?=\s|$)/g)].map(([, id]) => id));
+}
+
+// How the plugin stamps a task that somebody pulls into today by hand.
+function taskCardAgentStamps(plugin) {
+  const call = (name) => (plugin && typeof plugin[name] === "function" ? plugin[name]() : undefined);
+  return { date: call("getFreshnessDateText"), stamp: call("getFreshnessStampLine"), keep: freshnessUncountedKeepLine(plugin) };
+}
+
+// What arming the task on `rawLine` adds to that line: `{ today, blockId,
+// mints, next, stamp }`. `used` holds the note's block IDs. `stamps` is null on
+// a line that never takes a stamp.
+//
+// A held task keeps its lane. So does every task while nobody can say what
+// today's note does with it.
+function taskCardAgentArming({ rawLine, today, used, stamps }) {
+  const own = getTrailingBlockId(rawLine);
+  const isReady = getObsidianTaskCheckboxStatus(rawLine) === " ";
+  const next = isReady && today !== null && today.outcome !== "blocked";
+  // A pull by hand confirms the task: a new lane stamps it, and a task that
+  // was already Next or In Progress is kept.
+  const stamp = next ? stamps && stamps.stamp : today && today.outcome === "linked" ? stamps && stamps.keep : null;
+  return Object.freeze({
+    today, next, mints: !own, blockId: own || mintDependentBlockId(stripAgentLinks(rawLine), used),
+    stamp: stamp ? (line) => applyFreshStampLine(line, stamp, stamps.date) : null,
+  });
+}
+
+// `line` is the task's line with its new tag.
+function taskCardAgentArmLine(line, { next, mints, blockId, stamp }) {
+  let armed = next ? taskReqWriteRewriteCheckbox(line, "*") || line : line;
+  if (mints) armed = appendBlockIdToLine(armed, blockId);
+  return stamp ? stamp(armed) : armed;
+}
+
+// The planned link as a value: `🍅 FIX · today`. Everything else is a sentence
+// of Bob's own, and a link you took out today says nothing.
+function taskCardAgentTodayPlanned(today) {
+  if (!today) return "";
+  if (today.outcome !== "linked") return today.text || "";
+  return `🍅 ${today.pomodoro || "Unnamed Pomodoro"} · today`;
+}
+
+// The rest of what arming writes, for the Agent stage: the link, the lane and
+// the new ID, each as `{ kind, text }`.
+function taskCardAgentArmingParts({ today, next, mints, blockId }) {
+  const planned = taskCardAgentTodayPlanned(today);
+  return [
+    ...(planned ? [{ kind: "today", text: planned }] : []),
+    ...(next ? [{ kind: "lane", text: "Ready → Next" }] : []),
+    ...(mints ? [{ kind: "id", text: `^${blockId}` }] : []),
+  ];
+}
+
+// What the notice says once the link is in, or why it is not. `null` is a bob
+// that could not run: the pickup check adds the link then.
+function taskCardAgentTodayDone(today) {
+  if (!today) return TASK_CARD_AGENT_LINKS_LATER;
+  if (today.outcome === "linked") return `🍅 ${today.pomodoro || "Unnamed Pomodoro"}`;
+  return today.text || "";
+}
+
+// The Pomodoro that still links to a task, for taking its request back.
+function taskCardAgentStillLinked(today) {
+  return today && today.outcome === "present" && !today.snoozedUntil
+    ? `still linked under ${today.pomodoro || TASK_CARD_AGENT_UNNAMED}` : "";
+}
+
+// Ask bob for the links of newly tagged tasks, one at a time, because they can
+// share one new Pomodoro. `tasks` is `[{ path, blockId, today, saved }]`:
+// `today` is the plan, and `saved` says bob can read the tag on disk. Only a
+// task that can still get a link needs bob. Resolves to one answer for each
+// task, or to none without Bob Ledger Tools. Never rejects.
+async function taskCardAgentLinkToday(app, tasks) {
+  const api = taskCardAgentTodayApi(app);
+  if (!api) return [];
+  const done = [];
+  for (const { path, blockId, today, saved } of tasks) {
+    if (today && today.outcome !== "linked" && today.outcome !== "deferred") {
+      done.push(today);
+      continue;
+    }
+    try {
+      done.push((saved && (await api.link({ path, blockId }))) || null);
+    } catch (_error) {
+      done.push(null);
+    }
+  }
+  return done;
+}
+
+// The notice of a batch: `🍅 FIX` for one task, `🍅 linked 2 under FIX, RSCH`
+// for more, then whatever else happened, once each.
+function taskCardAgentTodaySummary(links) {
+  if (!links.length) return "";
+  if (links.length === 1) return taskCardAgentTodayDone(links[0]);
+  const linked = links.filter((link) => link && link.outcome === "linked");
+  const names = [...new Set(linked.map(({ pomodoro }) => pomodoro || TASK_CARD_AGENT_UNNAMED))];
+  const others = links.filter((link) => !linked.includes(link)).map(taskCardAgentTodayDone);
+  return [...new Set([linked.length ? `🍅 linked ${linked.length} under ${names.join(", ")}` : "", ...others])]
+    .filter(Boolean).join(" · ");
 }
 // ---- src/320-task-card-header.js ----
 function buildTaskCardHeader(details = {}) {
@@ -95409,8 +95612,10 @@ class BulletPropertyPickerTaskCardThemeExpansionMixin extends FilteredPickerModa
 // ---- src/353-picker-task-card-tags-commit.js ----
 // Task Card Tags commit: one guarded write per note for a staged draft.
 // Mirrors applyTaskCardThemeChoice's generation lock, then splices only the
-// target lines through an editor transaction or Vault.process. Never stamps
-// freshness, relocates a Task Link ledger, or changes lane/status.
+// target lines through an editor transaction or Vault.process. Never relocates
+// a Task Link ledger. A tag alone never stamps freshness or changes the lane:
+// only a new `#agent` does, together with a missing block ID, and then bob
+// links the task in today's note (319k).
 
 function taskCardTagsBuiltinReport() {
   const catalog = typeof taskLineTagsBuiltinCatalog === "function"
@@ -95562,6 +95767,12 @@ function taskCardTagsSplice(content, path, group) {
   const nextLines = lines.slice();
   const claimed = new Set();
   const written = [];
+  const minted = group.filter(({ arming }) => arming && arming.mints);
+  if (minted.length) {
+    // An ID planned from an older copy of the note can be taken by now.
+    const used = taskCardAgentUsedIds(content);
+    if (minted.some(({ arming }) => used.has(arming.blockId))) return null;
+  }
   for (const edit of group) {
     const index = taskCardTagsLocateLine(nextLines, edit.before, edit.line, claimed);
     if (index < 0) return null;
@@ -95659,6 +95870,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       rawLine: target.rawLine,
       noteText: target.content || target.noteText || content,
       closed: target.closed === true,
+      inbox: this.taskCardAgentInInbox(target.path || defaultPath),
       landed: Number.isInteger(this.reviewLineIndex) && target.line === this.reviewLineIndex,
     }));
     const origin = this.reviewOrigin;
@@ -95674,8 +95886,20 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
           targets,
           review,
           effectiveClock,
+          arming: this.taskCardTagsArming(),
         })
       : null;
+  }
+
+  // What a new `#agent` does to each target. The stage asks again on every
+  // key, so today's answer is kept for as long as its draft lives.
+  taskCardTagsArming() {
+    const answers = new Map();
+    return ({ path, line, rawLine, noteText }, used) => {
+      const key = `${path}\0${line}`;
+      if (!answers.has(key)) answers.set(key, taskCardAgentToday(this.app, { path, line, contents: noteText }));
+      return taskCardAgentArming({ rawLine, today: answers.get(key), used, stamps: this.taskCardAgentStampsFor(path) });
+    };
   }
 
   taskCardTagsEditorForPath(path) {
@@ -95725,6 +95949,7 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
     const isCurrent = () =>
       this.taskCardTagsCommitGeneration === commitGeneration && this.pickerOpen;
     this.taskCardTagsLastHideAdded = false;
+    this.taskCardTagsLastPulled = false;
     try {
       const edits = taskCardTagsActionableEdits(plan);
       const skips = taskCardTagsPlanSkips(plan);
@@ -95754,9 +95979,8 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       if (!isCurrent()) return false;
       if (result !== true) return false;
       if (this.reviewOrigin && typeof this.settleReviewOrigin === "function") {
-        await this.settleReviewOrigin("tags", {
-          hideAdded: this.taskCardTagsLastHideAdded === true,
-        });
+        const hideAdded = this.taskCardTagsLastHideAdded === true;
+        await this.settleReviewOrigin(this.taskCardTagsLastPulled && !hideAdded ? "link-today" : "tags", { hideAdded });
       }
       if (isCurrent()) this.close();
       return true;
@@ -95892,12 +96116,11 @@ class BulletPropertyPickerTaskCardTagsCommitMixin extends FilteredPickerModal {
       return stale ? false : true;
     }
     const landed = taskCardTagsLandedKeys(this, model);
-    this.taskCardTagsLastHideAdded = written.some((edit) => {
-      if (!taskCardTagsLineGainedHide(edit.before, edit.after)) return false;
-      if (edit.landed === true) return true;
-      return landed.has(taskCardTagsEditKey(edit, defaultPath));
-    });
-    new Notice(taskCardTagsCommitNotice(written, skips));
+    const isLanded = (edit) => edit.landed === true || landed.has(taskCardTagsEditKey(edit, defaultPath));
+    this.taskCardTagsLastHideAdded = written.some((edit) =>
+      taskCardTagsLineGainedHide(edit.before, edit.after) && isLanded(edit));
+    this.taskCardTagsLastPulled = written.some((edit) => edit.arming && edit.arming.stamp && isLanded(edit));
+    await this.announceTaskCardAgentToday([taskCardTagsCommitNotice(written, skips)], written.filter(({ arming }) => arming));
     return true;
   }
 
@@ -96386,6 +96609,9 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
     if (!name) {
       return false;
     }
+    if (this.refuseTaskCardTagsStageItem(item)) {
+      return false;
+    }
     const next = taskCardTagsToggleRow(model, name);
     const disabled = next && next.lastAction && next.lastAction.kind === "disabled";
     this.taskCardTagsFlashKey = disabled ? item.key : null;
@@ -96394,6 +96620,17 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
     }
     this.refreshTaskCardTagsStageModel(next, { highlightKey: item.key });
     return false;
+  }
+
+  // A dimmed row says why it is dimmed, however it is picked.
+  refuseTaskCardTagsStageItem(item) {
+    if (item.state !== "disabled" || !item.disabledReason) {
+      return false;
+    }
+    this.taskCardTagsFlashKey = item.key;
+    new Notice(item.disabledReason);
+    this.refreshTaskCardTagsStageModel(this.taskCardTagsStageModel, { highlightKey: item.key });
+    return true;
   }
 
   taskCardTagsItemKeyForName(name) {
@@ -96420,6 +96657,9 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
       ? highlighted.tagName || String(highlighted.tag || "").replace(/^#/, "")
       : "";
     if (highlighted && name) {
+      if (this.refuseTaskCardTagsStageItem(highlighted)) {
+        return false;
+      }
       const toggled = taskCardTagsToggleRow(model, name);
       const toggledActionable = typeof taskCardTagsActionableEdits === "function"
         ? taskCardTagsActionableEdits(toggled.editPlan)
@@ -96513,6 +96753,9 @@ class BulletPropertyPickerTaskCardTagsStageMixin extends FilteredPickerModal {
   taskCardTagsPreviewSegments(preview) {
     if (!preview || typeof preview.text !== "string") {
       return [];
+    }
+    if (Array.isArray(preview.segments)) {
+      return preview.segments;
     }
     const text = preview.text;
     const inserted = Array.isArray(preview.inserted) ? preview.inserted : [];
@@ -96779,7 +97022,11 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 
   readTaskCardAgentSession(contents, target, runs) {
     return taskCardAgentSession({
-      contents, target, linked: runs.list.length > 0,
+      contents, target, linked: runs.list.length > 0, inbox: this.taskCardAgentInInbox(target.path),
+      arming: () => taskCardAgentArming({
+        rawLine: target.rawLine, used: taskCardAgentUsedIds(contents), stamps: this.taskCardAgentStampsFor(target.path),
+        today: taskCardAgentToday(this.app, { path: target.path, line: target.line, contents }),
+      }),
       catalog: taskCardAgentRecipeCatalog(this.taskCardAgentConfigOptions()),
       machines: taskSaseMachinesRead(this.plugin && this.plugin.saseMachineOptions),
     });
@@ -96955,7 +97202,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
   async runTaskCardAgentCheck(check) {
     const { session, lost } = this.taskCardAgent;
     // Nothing here could launch, whatever the preview says.
-    if (lost || session.broken || (session.fresh && !session.catalog.recipes.length)) return;
+    if (lost || session.inbox || session.broken || (session.fresh && !session.catalog.recipes.length)) return;
     let message = "";
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => window.setTimeout(resolve, TASK_CARD_AGENT_RETRY_MS));
@@ -97319,16 +97566,22 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     );
     if (!applied) return false;
     const machine = taskCardAgentMachineName(session.choices.machine, session.machines);
-    new Notice([
+    const words = [
       `${session.armed ? "Updated" : "Armed"}${machine ? ` for @${machine}` : ""}`, taskCardAgentSummary(session),
       waits && waits.chip,
-    ].filter(Boolean).join(" · "));
-    await this.settleTaskCardAgentWalk();
+    ].filter(Boolean);
+    const { arming, target } = session;
+    await this.announceTaskCardAgentToday(words, arming ? [{ path: target.path, arming }] : []);
+    await this.settleTaskCardAgentWalk(arming);
     return true;
   }
 
-  async settleTaskCardAgentWalk() {
-    if (this.reviewOrigin) await this.settleReviewOrigin("tags", { hideAdded: false });
+  // A new tag that also stamps the task pulled it into today by hand, which
+  // answers for it in a review walk.
+  async settleTaskCardAgentWalk(arming = null) {
+    if (this.reviewOrigin) {
+      await this.settleReviewOrigin(arming && arming.stamp ? "link-today" : "tags", { hideAdded: false });
+    }
   }
 
   // At most one write for each press.
@@ -97366,8 +97619,10 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
         new Notice(plan.message);
         return false;
       }
+      const { contents, target } = session;
+      const still = taskCardAgentStillLinked(taskCardAgentToday(this.app, { path: target.path, line: target.line, contents }));
       if (!(await this.commitTaskCardAgent("take back agent", session, plan))) return false;
-      new Notice("Request taken back · An agent that already picked it up keeps running");
+      new Notice(["Request taken back", still, "An agent that already picked it up keeps running"].filter(Boolean).join(" · "));
       await this.settleTaskCardAgentWalk();
       return true;
     });
@@ -97488,7 +97743,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
 // The Agent stage's DOM. The skeleton is built once, and a repaint replaces
 // only the regions whose content changed, so focus, scroll and height stay put.
 
-const TASK_CARD_AGENT_RECIPE_TAGS = Object.freeze({ keep: "span", add: "ins", remove: "del" });
+const TASK_CARD_AGENT_RECIPE_TAGS = Object.freeze({ keep: "span", dim: "span", add: "ins", remove: "del" });
 
 function taskCardAgentControl(el, act) {
   // The list keeps the focus, so every letter stays a key after a click.
@@ -97537,10 +97792,11 @@ function renderTaskCardAgentSkeleton(contentEl, { title, place, act }) {
   });
   boxEl.createDiv({ cls: "bob-task-card-agent-writes-label", text: "Writes", attr: { "aria-hidden": "true" } });
   const writesEl = boxEl.createDiv({ cls: "bob-task-card-agent-writes-body" });
+  const alsoEl = boxEl.createDiv({ cls: "bob-task-card-agent-also" });
   const checkEl = rootEl.createDiv({ cls: "bob-task-card-agent-check", attr: { role: "status" } });
   const issuesEl = rootEl.createDiv({ cls: "bob-task-card-agent-issues" });
   const footerEl = rootEl.createDiv({ cls: "bob-cnp-footer bob-task-card-agent-footer" });
-  return { rootEl, backEl, statusEl, listEl, optionsEl, writesEl, checkEl, issuesEl, footerEl, act, painted: {} };
+  return { rootEl, backEl, statusEl, listEl, optionsEl, writesEl, alsoEl, checkEl, issuesEl, footerEl, act, painted: {} };
 }
 
 function taskCardAgentRegion(els, name, value, draw) {
@@ -97655,7 +97911,9 @@ function drawTaskCardAgentWrites(el, { writes, pills, issues }, recipes) {
   }
   const lineEl = el.createDiv({ cls: "bob-task-card-agent-tags" });
   for (const { kind, text } of writes.tags) {
-    lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind], { cls: "bob-task-card-agent-tag", text });
+    lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind], {
+      cls: `bob-task-card-agent-tag${kind === "dim" ? " is-dimmed" : ""}`, text,
+    });
   }
   writes.machines.forEach(({ kind }, index) => {
     drawTaskCardAgentPill(lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind]), pills[index]);
@@ -97674,6 +97932,12 @@ function drawTaskCardAgentWrites(el, { writes, pills, issues }, recipes) {
     if (kind !== "remove") at += text.length;
   }
   if (!writes.recipe.length) recipeEl.createSpan({ cls: "bob-task-card-agent-empty", text: "No recipe" });
+}
+
+// Today's link, the new lane and the new block ID, on one line.
+function drawTaskCardAgentAlso(el, parts) {
+  el.className = `bob-task-card-agent-also${parts.length ? "" : " is-off"}`;
+  for (const { kind, text } of parts) el.createSpan({ cls: `bob-task-card-agent-also-part is-${kind}`, text });
 }
 
 function drawTaskCardAgentCheck(el, { destination, state, waits, message }) {
@@ -97713,6 +97977,8 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
   const box = { writes, pills, issues };
   taskCardAgentRegion(els, "writes", { ...box, painted: Boolean(recipes) },
     (el) => drawTaskCardAgentWrites(el, box, recipes));
+  const also = writes ? writes.also : [];
+  taskCardAgentRegion(els, "also", also, (el) => drawTaskCardAgentAlso(el, also));
   const check = { destination: view.destination, state: view.state, waits: view.waits, message: view.message };
   taskCardAgentRegion(els, "check", check, (el) => drawTaskCardAgentCheck(el, check));
   taskCardAgentRegion(els, "issues", view.issues, (el) => {
@@ -98007,6 +98273,16 @@ class BulletPropertyPickerTaskCardAgentTargetMixin extends FilteredPickerModal {
     return this.isLinkSession() ? this.taskCardTagsEditorForPath(path) : this.editor;
   }
 
+  taskCardAgentInInbox(path) {
+    const { plugin } = this;
+    return Boolean(plugin && typeof plugin.isInboxNotePath === "function" && plugin.isInboxNotePath(path));
+  }
+
+  // Tasks in a daily note never carry a freshness stamp.
+  taskCardAgentStampsFor(path) {
+    return canonicalRecoveryDailyDate(path) ? null : taskCardAgentStamps(this.plugin);
+  }
+
   taskCardAgentFile({ path }) {
     const vault = this.app && this.app.vault;
     return (vault && vault.getAbstractFileByPath(path)) || null;
@@ -98069,6 +98345,26 @@ class BulletPropertyPickerTaskCardAgentTargetMixin extends FilteredPickerModal {
     if (!leaf || typeof leaf.view.save !== "function") return false;
     await leaf.view.save();
     return isSaved();
+  }
+
+  // Tell what was written, and where today's note links the newly tagged
+  // `tasks`, `[{ path, arming }]`. Their notes are saved first, because bob
+  // reads the tag from disk. The card doesn't wait for bob. The notice does, so
+  // it can name the Pomodoro.
+  async announceTaskCardAgentToday(words, tasks) {
+    if (!tasks.length || !taskCardAgentTodayApi(this.app)) {
+      new Notice(words.join(" · "));
+      return;
+    }
+    const saved = new Map();
+    for (const path of new Set(tasks.map((task) => task.path))) {
+      const contents = await this.readTaskCardTagsNote(path);
+      saved.set(path, contents !== null &&
+        await this.saveTaskCardAgentNote({ contents, target: { path } }).catch(() => false));
+    }
+    void taskCardAgentLinkToday(this.app, tasks.map(({ path, arming }) => (
+      { path, blockId: arming.blockId, today: arming.today, saved: saved.get(path) }
+    ))).then((links) => new Notice([...words, taskCardAgentTodaySummary(links)].filter(Boolean).join(" · ")));
   }
 
   // One undo step in an editor. A note that is only on disk has no undo
@@ -188802,6 +189098,15 @@ try {
       taskCardAgentRunLine,
       taskCardAgentRunAgain,
       taskCardAgentRunView,
+      TASK_CARD_AGENT_HOME_HINT,
+      TASK_CARD_AGENT_LINKS_LATER,
+      taskCardAgentArming,
+      taskCardAgentArmLine,
+      taskCardAgentArmingParts,
+      taskCardAgentLinkToday,
+      taskCardAgentTodayDone,
+      taskCardAgentTodaySummary,
+      taskCardAgentStillLinked,
       BulletPropertyPickerTaskCardAgentStageMixin,
     });
   }

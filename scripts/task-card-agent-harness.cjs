@@ -99,6 +99,12 @@ function previewReport(contents, line, overrides = {}) {
 }
 
 const NOW = Date.UTC(2026, 11, 17, 12);
+const TODAY = "2026-12-17";
+// One answer of `api.agentToday`, with Bob's own words.
+const today = (outcome, extra = {}) => {
+  const link = { outcome, reason: null, pomodoro: null, created: false, snoozedUntil: null, ...extra };
+  return { ...link, text: ledger.agentTodayText(link) };
+};
 const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString();
 const agentLink = (name, folder = "agents") => `[[${folder}/2026/${name}|🤖 ${name}]]`;
 // A task with these agents, armed or not.
@@ -211,6 +217,11 @@ function linkSession(contents, ids, path) {
 // `preview` is an object of overrides, a function `(report, call) => report`,
 // or a function returning a promise. `check` is the recipe checker.
 //
+// `today` is what `api.agentToday.forTask` plans: one answer, or a function of
+// the task it is asked about. It also turns the real freshness stamps on.
+// `bob` is what `link` resolves to, or a function; the plan itself by default.
+// `inbox` puts the note in an inbox.
+//
 // `link` opens the card on a Task Link instead: `contents` is then the note of
 // the linked task. `link.open` says whether that note has an editor, `link.ids`
 // the linked tasks, and `link.same` the line of a link in that very note.
@@ -306,11 +317,32 @@ function openCard(options = {}) {
       },
     } } };
   }
+  if (options.today !== undefined) {
+    const bobToday = options.bob === undefined ? options.today : options.bob;
+    const answer = (value, task) => (typeof value === "function" ? value(task) : value);
+    const { api } = app.plugins.plugins["bob-ledger-tools"];
+    api.agentToday = {
+      version: 1,
+      forTask: (task) => answer(options.today, task),
+      async link(task) {
+        log.push(["link", `${task.path}#^${task.blockId}`, disk.text]);
+        return answer(bobToday, task);
+      },
+    };
+  }
   const config = JSON.stringify({ agent_card: { ...CONFIG, ...options.config }, ...MACHINES, ...options.shared });
   configs += 1;
   const plugin = {
     app,
-    getFreshnessApi: () => ({ setRefreshLine() {}, config: () => ({ interval: 7 }) }),
+    getFreshnessApi: () => ({
+      setRefreshLine() {}, config: () => ({ interval: 7 }),
+      ...(options.today === undefined ? {} : { keepLine: (...args) => ledger.freshnessKeepLine(...args).line }),
+    }),
+    ...(options.today === undefined ? {} : {
+      getFreshnessStampLine: () => (...args) => ledger.freshnessStampLine(...args).line,
+      getFreshnessDateText: () => TODAY,
+    }),
+    isInboxNotePath: () => options.inbox === true,
     getVaultBasePath: () => "/vault",
     getOpenMarkdownEditorForPath: (wanted) => (leaves.find((leaf) => leaf.view.file.path === wanted) || { view: {} }).view.editor || null,
     getActiveMarkdownView: () => active,
@@ -426,6 +458,8 @@ function screen({ picker }) {
     selected: text(find(root, "bob-task-card-agent-row").find((el) => el.classes.includes("is-selected"))),
     options: find(root, "bob-task-card-agent-option").map((el) => text(el)),
     writes: one("writes-body"),
+    // Only when arming the task does more than add the tag.
+    ...(one("also") ? { also: one("also") } : {}),
     destination: one("destination"),
     state: one("state"),
     ...waits,
@@ -442,5 +476,5 @@ const deferred = () => {
 
 module.exports = {
   ARMED, CONFIG, MACHINES, NOW, PLAIN, SOURCE, ago, agentLink, agentNote, createAgents, deferred, fence, find, helpers, linked, notices, openAgent, openCard, openedModals,
-  previewReport, refuse, row, screen, settle, text,
+  TODAY, previewReport, refuse, row, screen, settle, text, today,
 };

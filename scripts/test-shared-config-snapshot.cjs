@@ -239,6 +239,8 @@ test("source audit: every config read routes through the shared loader", () => {
   const allowedNonConfig = new Set([
     "plugins/bob-command-mode/src/050-run-store.js",
     "plugins/bob-command-mode/src/060-runner.js",
+    // Bob's once-a-day receipt of today's links: state, not config.
+    "plugins/bob-ledger-tools/src/271s-plugin-agent-today.js",
   ]);
   const offenders = [];
   for (const plugin of plugins) {

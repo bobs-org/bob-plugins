@@ -290,11 +290,15 @@ clear a non-empty query first, then back out one layer. Nothing is
 highlighted on open. Rows use the listbox pattern with
 `aria-multiselectable`, and mixed rows announce `mixed, 3 of 5`.
 
+`#agent` also [links the task in today's note](task-card-agent-runs.md#today).
+In an inbox its row is dimmed: the task needs a home first.
+
 `#hide` cannot be toggled on an open `^prj` (bob projects sync owns it
 there). On ordinary tasks in a dated project, adding `#hide` is refused and
 removing it is allowed. Closed tasks are skipped and listed. On a resolving
-`]s` landing, adding newly effective `#hide` advances the walk once;
-everything else stays, and freshness is never stamped. Without bob, the
+`]s` landing, adding newly effective `#hide` advances the walk once, and so
+does an `#agent` that pulls the task into today. Everything else stays, and
+stamps no freshness. Without bob, the
 footer reads `bob unavailable · showing built-in tags`, and writes still
 work because the twin is pure JS.
 
@@ -309,16 +313,16 @@ pills.
 
 ## Agent
 
-`a` opens the Agent stage. It picks a recipe for an agent, shows exactly what will be
+`a` opens the Agent stage. It picks a recipe for an agent, shows what will be
 written, and launches it by adding `#agent`. Once the task has an agent, the same key
-shows [how it's going](task-card-agent-runs.md). It replaced Delegate and its `d` key.
+shows [how it's going](task-card-agent-runs.md).
 
 The stage is off until you set `agent_card.delegate: true` in
 `~/.config/bob/config.yml`. While it is off, the Task Card has no Agent row and `a`
 does nothing.
 
 The row works on one task at a time, also [through a Task Link](task-card-agent-runs.md#task-link).
-On several tasks, or a closed task that never had an agent, it is dimmed and says why. Its detail tells you what the task already has:
+On several tasks, or a closed task that never had an agent, it is dimmed and says why. Its detail says what the task has:
 
 | Detail | Meaning |
 | --- | --- |
@@ -344,6 +348,7 @@ Fix login redirect
 
    Writes
    #agent    #beau #plan
+   🍅 FIX · today    Ready → Next    ^fix-login-redirect
 
    🔒 dev · private · large · estimate                    ✓ Ready
 
@@ -363,19 +368,19 @@ Fix login redirect
 | `Esc`, `q`, `Ctrl+[`, **Back** | Return to the card without writing |
 
 **Writes** is the exact tag and recipe. Against a saved recipe, removed text is struck
-through and added text is underlined. The tag and the recipe are written together, and
-one undo takes both back.
+through and added text is underlined. The last line is
+[what else a launch does](task-card-agent-runs.md#today). One undo takes it all back.
 
 The stage starts from the task, never your last choices. A new task starts on the
 default workflow. A saved recipe that is more than your configured parts gets a first
 row, `0` **As written**, which keeps it word for word. Changing the workflow replaces
 its macro and arguments. Your prose, text after `::`, `+project`, and other macros stay.
 
-Some recipes can't be changed safely, for example one with two workflows. Their other
-rows are dimmed with the reason. You can launch them **As written** or press `e`.
+A recipe that can't be changed safely, such as one with two workflows, dims the other
+rows and says why. Launch it **As written** or press `e`.
 
 The retired tags `#agent_plan` and `#agent_research` are never offered. If the task
-line still has one, the stage asks you to press `e`, which removes it. Then launch.
+line still has one, press `e` to remove it, then launch.
 
 If the task has [TODOs](https://bobs-org.github.io/task-todos/), the stage says so, for
 example `⚠ 2 TODOs in this task`. Launching then opens the [TODO card](#todo-card).
@@ -383,10 +388,10 @@ example `⚠ 2 TODOs in this task`. Launching then opens the [TODO card](#todo-c
 ### What the check says {#agent-check}
 
 The stage opens at once and checks the task behind it. It saves the note, then runs
-`sase bob preview` once. That reads your saved recipe, never your unsaved choices.
-Those get a separate macro check through Bob SASE.
+`sase bob preview` once, on your saved recipe. Unsaved choices get a separate macro
+check through Bob SASE.
 
-You don't have to wait. Press `Enter` during the check and the stage says
+You don't have to wait. Press `Enter` early and the stage says
 `Launches when the check passes · Esc cancels`. Changing a choice, editing, or going
 back cancels that launch too.
 
@@ -402,7 +407,7 @@ back cancels that launch too.
 The line also names the project, whether its plans and beads are private (`🔒`) or
 public (`🌐`), and the size. `estimate` means the choices are not saved yet, so the
 size and destination come from the workflow's configured `mode`. Dispatch has the last
-word on every launch.
+word.
 
 Any computer can launch a task, even one that another machine dispatches. When a launch
 is blocked, the reason is usually dispatch's own. The stage adds these:
@@ -415,7 +420,7 @@ is blocked, the reason is usually dispatch's own. The stage adds these:
 | `This task runs on apollo. Update sase-bob to launch it from here` | Update sase-bob on this computer, or launch from apollo |
 
 If the note changes while the stage is open, nothing is written. The stage shows the
-task as it is now and says `This note changed. Check and press Enter again.`
+new text, and you press `Enter` again.
 
 Launching needs the desktop app. On mobile, add `#agent` with [Tags](#tags) instead.
 

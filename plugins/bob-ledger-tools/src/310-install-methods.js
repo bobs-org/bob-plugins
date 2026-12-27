@@ -210,6 +210,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskAgentsMixin,
   BobLedgerToolsAgentWaitsMixin,
   BobLedgerToolsAgentWaitMarksMixin,
+  BobLedgerToolsAgentTodayMixin,
   BobLedgerToolsAgentGatewayMixin,
   BobLedgerToolsAgentPlanLoadMixin,
   BobLedgerToolsKeepMovingMarksMixin,

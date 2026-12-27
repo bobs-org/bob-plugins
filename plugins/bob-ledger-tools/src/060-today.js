@@ -218,6 +218,15 @@ function todayEachOpenEntry(content, visit) {
   if (typeof visit !== "function") {
     return;
   }
+  todayEachEntry(content, (entry) => {
+    if (entry.parsed.state === "open") {
+      visit(entry);
+    }
+  });
+}
+
+// Every Pomodoro of the ledger, open or closed.
+function todayEachEntry(content, visit) {
   const lines = String(content || "").replace(/\r\n/g, "\n").split("\n");
   const section = planSectionRange(lines);
   if (!section) {
@@ -233,7 +242,7 @@ function todayEachOpenEntry(content, visit) {
       continue;
     }
     const parsed = planParseEntry(line);
-    if (!parsed || parsed.state !== "open") {
+    if (!parsed) {
       continue;
     }
     // The entry's sub-bullet range: following non-empty indented list

@@ -263,6 +263,7 @@ class BobLedgerToolsPlugin extends Plugin {
     this.resetAgentWalk();
     this.resetTaskAgents();
     this.resetAgentWaits();
+    this.resetAgentToday();
     this.todayEnteredAt = new Map();
     this.todayRevalidateAt = 0;
     this.statsAppendQueue = Promise.resolve();
@@ -321,6 +322,7 @@ class BobLedgerToolsPlugin extends Plugin {
       agentStops: this.agentStopsApi(),
       taskAgents: this.taskAgentsApi(),
       agentWaits: this.agentWaitsApi(),
+      agentToday: this.agentTodayApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),

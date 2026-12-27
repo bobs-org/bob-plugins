@@ -1,7 +1,7 @@
 // The Agent stage's DOM. The skeleton is built once, and a repaint replaces
 // only the regions whose content changed, so focus, scroll and height stay put.
 
-const TASK_CARD_AGENT_RECIPE_TAGS = Object.freeze({ keep: "span", add: "ins", remove: "del" });
+const TASK_CARD_AGENT_RECIPE_TAGS = Object.freeze({ keep: "span", dim: "span", add: "ins", remove: "del" });
 
 function taskCardAgentControl(el, act) {
   // The list keeps the focus, so every letter stays a key after a click.
@@ -50,10 +50,11 @@ function renderTaskCardAgentSkeleton(contentEl, { title, place, act }) {
   });
   boxEl.createDiv({ cls: "bob-task-card-agent-writes-label", text: "Writes", attr: { "aria-hidden": "true" } });
   const writesEl = boxEl.createDiv({ cls: "bob-task-card-agent-writes-body" });
+  const alsoEl = boxEl.createDiv({ cls: "bob-task-card-agent-also" });
   const checkEl = rootEl.createDiv({ cls: "bob-task-card-agent-check", attr: { role: "status" } });
   const issuesEl = rootEl.createDiv({ cls: "bob-task-card-agent-issues" });
   const footerEl = rootEl.createDiv({ cls: "bob-cnp-footer bob-task-card-agent-footer" });
-  return { rootEl, backEl, statusEl, listEl, optionsEl, writesEl, checkEl, issuesEl, footerEl, act, painted: {} };
+  return { rootEl, backEl, statusEl, listEl, optionsEl, writesEl, alsoEl, checkEl, issuesEl, footerEl, act, painted: {} };
 }
 
 function taskCardAgentRegion(els, name, value, draw) {
@@ -168,7 +169,9 @@ function drawTaskCardAgentWrites(el, { writes, pills, issues }, recipes) {
   }
   const lineEl = el.createDiv({ cls: "bob-task-card-agent-tags" });
   for (const { kind, text } of writes.tags) {
-    lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind], { cls: "bob-task-card-agent-tag", text });
+    lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind], {
+      cls: `bob-task-card-agent-tag${kind === "dim" ? " is-dimmed" : ""}`, text,
+    });
   }
   writes.machines.forEach(({ kind }, index) => {
     drawTaskCardAgentPill(lineEl.createEl(TASK_CARD_AGENT_RECIPE_TAGS[kind]), pills[index]);
@@ -187,6 +190,12 @@ function drawTaskCardAgentWrites(el, { writes, pills, issues }, recipes) {
     if (kind !== "remove") at += text.length;
   }
   if (!writes.recipe.length) recipeEl.createSpan({ cls: "bob-task-card-agent-empty", text: "No recipe" });
+}
+
+// Today's link, the new lane and the new block ID, on one line.
+function drawTaskCardAgentAlso(el, parts) {
+  el.className = `bob-task-card-agent-also${parts.length ? "" : " is-off"}`;
+  for (const { kind, text } of parts) el.createSpan({ cls: `bob-task-card-agent-also-part is-${kind}`, text });
 }
 
 function drawTaskCardAgentCheck(el, { destination, state, waits, message }) {
@@ -226,6 +235,8 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
   const box = { writes, pills, issues };
   taskCardAgentRegion(els, "writes", { ...box, painted: Boolean(recipes) },
     (el) => drawTaskCardAgentWrites(el, box, recipes));
+  const also = writes ? writes.also : [];
+  taskCardAgentRegion(els, "also", also, (el) => drawTaskCardAgentAlso(el, also));
   const check = { destination: view.destination, state: view.state, waits: view.waits, message: view.message };
   taskCardAgentRegion(els, "check", check, (el) => drawTaskCardAgentCheck(el, check));
   taskCardAgentRegion(els, "issues", view.issues, (el) => {

@@ -1,6 +1,6 @@
 ---
 title: "Task agents on the Task Card"
-description: "See how a task's agent is doing from the Task Card, take back a request, open the Agent Card, and run it again."
+description: "See how a task's agent is doing from the Task Card, what a launch does to today's note, how to take back a request, and how to run it again."
 ---
 
 On a task with a 🤖 link, press `a` on the [Task Card](task-card.md#agent) to see how its
@@ -56,7 +56,8 @@ When `#agent` is on the task and no agent has picked it up, the stage shows the
 [recipe](task-card.md#agent) with a line on top, such as `◌ Waiting for @apollo`.
 **Update** stays dimmed until you change a choice.
 
-- **Take back** (`x`) removes `#agent` and keeps the recipe.
+- **Take back** (`x`) removes `#agent` and keeps the recipe. A link in
+  [today's note](#today) stays too.
 - **Take back and edit** (`e`) does the same and puts the caret in the recipe, so
   dispatch can't pick it up while you type.
 
@@ -77,6 +78,43 @@ Once `#agent` is on the task, the line on top reads `⧗ after “Fix the parser
 instead of `◌ Waiting for @apollo`, with the same sentence under it. It turns amber when
 that task needs you or can never land. The stage follows the other task while it is open.
 
+## In today's note {#today}
+
+Handing a task to an agent puts it in today's plan. When you add `#agent` from the Task
+Card, with [Agent](task-card.md#agent) or [Tags](task-card.md#tags), three more things
+happen:
+
+- **A link.** Bob adds the task to today's note, under the first open Pomodoro of its
+  type that hasn't started, or under a new one. The
+  [rules](https://bobs-org.github.io/agents/#today) are the same for every launch.
+- **The Next lane.** A Ready task becomes Next and is
+  [confirmed for today](https://bobs-org.github.io/freshness/#today-links). A task that
+  was already Next or In Progress keeps its lane.
+- **A block ID.** A task without one gets one made from its words, such as
+  `^fix-login-redirect`, so the link can find it.
+
+**Writes** shows all three before you press `Enter`, and the notice names the Pomodoro:
+`Armed for @athena · Plan · 🍅 FIX`.
+
+| Shown | Meaning |
+| --- | --- |
+| `🍅 FIX · today` | The link goes under **FIX** |
+| `🍅 already under FIX` | Today's note has the link, so nothing is added |
+| `⏰ later today · 15:30` | The task is snoozed until then, and stays snoozed |
+| `🍅 links in when the agent starts` | The task is Blocked, scheduled for a later day, or has an open prerequisite. It keeps its lane, and the link comes when an agent picks it up |
+| `🍅 links in once today's note is ready` | Today's note doesn't exist yet, or has no `## Pomodoros` |
+| No 🍅 | The task was in today's note before and you took it out. It stays out |
+
+If the notice says `🍅 links in when the agent starts` after a normal launch, Bob could
+not add the link right away. This is always so on mobile. The request still stands, and
+the link comes when an agent picks up the task.
+
+An inbox task can't take `#agent`: the tag is dimmed, and `Enter` only repeats
+`Give it a home first · Ctrl+Shift+M`. Move the task, then launch it from its new note.
+
+**Take back** (`x`) leaves the link where it is and says so: `still linked under FIX`.
+Updating a waiting request changes only its recipe.
+
 ## Several agents
 
 A task with more than one 🤖 link lists them all, the most urgent first. Pick one with its
@@ -89,6 +127,7 @@ note under the title. The line with the link never changes.
 
 - If the note is open in a tab, the change lands there, and one undo in that tab takes it
   back.
+- Either way, the task is also [linked in today's note](#today).
 - If the note isn't open, Bob writes its file. Undo can't take that back, but **Take back**
   (`x`) removes `#agent` again.
 - `e` opens the note, with the caret in the recipe.

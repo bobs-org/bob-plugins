@@ -409,7 +409,8 @@ class BobLedgerToolsTaskTagMarksMixin {
                                   ? new AgentTagMarkWidget(agentTagFor(
                                     agentRequestsForDoc(doc).get(line.number - 1),
                                     this.agentWaitsForDoc(filePath, doc).get(line.number - 1),
-                                  ))
+                                  ), agentRequestsForDoc(doc).has(line.number - 1)
+                                    ? this.agentTodayCapsuleLine(filePath, line.text) : "")
                                   : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
@@ -649,7 +650,8 @@ class BobLedgerToolsTaskTagMarksMixin {
       if (!tracked.has(row)) continue;
       const { request, path, text } = this.agentTagReadingRequest(row, root, ctx) || {};
       if (this.taskTagMarksEnabled) {
-        annotateAgentTagMark(anchor, agentTagFor(request, request && this.agentWaitsOf(path, { text })));
+        annotateAgentTagMark(anchor, agentTagFor(request, request && this.agentWaitsOf(path, { text })),
+          request ? this.agentTodayCapsuleLine(path, text) : "");
       }
       count++;
     }

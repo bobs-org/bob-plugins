@@ -3956,6 +3956,36 @@ button.bob-cnp-send-chip.is-hidden,
   color: color-mix(in srgb, var(--tag-color, var(--text-accent)) var(--bob-agent-ink-share), var(--text-normal));
 }
 
+/* An inbox task can't take the tag yet. The line below says what to do. */
+.bob-task-card-agent-tag.is-dimmed {
+  color: var(--text-muted);
+}
+
+/* What arming does besides: today's link, the new lane and the new ID. */
+.bob-task-card-agent-also {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 2px;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+  user-select: text;
+}
+
+.bob-task-card-agent-also.is-off {
+  display: none;
+}
+
+.bob-task-card-agent-also-part:not(.is-today) {
+  color: var(--text-muted);
+}
+
+.bob-task-card-agent-also-part.is-id {
+  font-family: var(--font-monospace);
+  overflow-wrap: anywhere;
+}
+
 .bob-task-card-agent-recipe {
   flex: 1 1 auto;
   min-width: 0;

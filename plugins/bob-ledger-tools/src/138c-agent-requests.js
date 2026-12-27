@@ -166,21 +166,23 @@ function paintAgentMachineTag(host, machine) {
 
 // --- The `#agent` capsule ----------------------------------------------------
 
-function agentTagMarkTooltip(tag) {
+// `link` is what the capsule says about the task's link in today's note
+// (`142w`), or "".
+function agentTagMarkTooltip(tag, link = "") {
   const [armed, toggle] = AGENT_TAG_MARK_TOOLTIP.split("\n");
-  return tag ? [armed, tag.sentence, toggle].join("\n") : AGENT_TAG_MARK_TOOLTIP;
+  return [armed, tag && tag.sentence, link, toggle].filter(Boolean).join("\n");
 }
 
 // Dress a native `a.tag` or a widget host as the capsule. `tag` names the
 // machine; without one the capsule stands alone.
-function annotateAgentTagMark(el, tag = null) {
+function annotateAgentTagMark(el, tag = null, link = "") {
   if (el.classList) {
     el.classList.add("bob-task-tag-mark");
     el.classList.add(AGENT_TAG_MARK_CLASS);
   } else {
     el.setAttribute("class", "bob-task-tag-mark " + AGENT_TAG_MARK_CLASS);
   }
-  const tooltip = agentTagMarkTooltip(tag);
+  const tooltip = agentTagMarkTooltip(tag, link);
   el.setAttribute("aria-label", tooltip);
   el.setAttribute("title", tooltip);
   el.setAttribute("data-tooltip-position", "top");
@@ -199,15 +201,17 @@ function agentTagDirtyLineNumbers(update, currentSet) {
 }
 
 // Two capsules are equal only when they name the same machine, in the same
-// color and words. The tooltip holds the name, so a rename is covered too.
+// color and words. The tooltip holds the name and the link, so a rename and a
+// new link are covered too.
 let AgentTagMarkWidget = null;
 if (WidgetType && typeof WidgetType === "function") {
   AgentTagMarkWidget = class extends WidgetType {
-    constructor(tag) {
+    constructor(tag, link = "") {
       super();
       this.tag = tag || null;
+      this.link = link;
       const { kind = "", color = "" } = (tag && tag.machine) || {};
-      this.key = [kind, color || "", agentTagMarkTooltip(tag)].join("|");
+      this.key = [kind, color || "", agentTagMarkTooltip(tag, link)].join("|");
     }
 
     eq(other) {
@@ -216,7 +220,7 @@ if (WidgetType && typeof WidgetType === "function") {
 
     toDOM(view) {
       if (typeof document === "undefined") return null;
-      const dom = buildTaskTagMarkElement(document, "agent", this.tag);
+      const dom = buildTaskTagMarkElement(document, "agent", this.tag, this.link);
       addTaskTagMarkReveal(dom, view);
       return dom;
     }

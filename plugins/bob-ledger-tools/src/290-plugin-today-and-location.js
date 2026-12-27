@@ -122,6 +122,7 @@ class BobLedgerToolsTodayLocationMixin {
       ...fields,
     };
     this.pomodoroThemeCacheTodayLedger(content, dailyPath);
+    if (typeof this.agentTodayLedgerChanged === "function") this.agentTodayLedgerChanged();
     const becameReady = !wasReady && this.isTodayCacheReady(clock);
     if (changed || becameReady) {
       try {

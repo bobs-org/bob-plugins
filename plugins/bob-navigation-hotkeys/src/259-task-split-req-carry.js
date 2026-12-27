@@ -795,7 +795,8 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
 
 // --- Pure carry planner (`carry::carry_req`) --------------------------------
 // Plans one requirement carry without touching the vault: `files` holds the
-// owner note plus any already-read destination note, `args` carries the
+// owner note, any already-read destination note, and the notes that link to
+// the requirement (`args.notePaths` lists the whole vault), `args` carries the
 // 1-based `line`, the `expectedLine` digest the caller saw, an optional
 // exact `expectedOwnerPreimage` owner-block guard, and the optional birth
 // `minute` plus `taskInstants` resolver (bob-cli-y6). Returns `{ok: true,
@@ -870,7 +871,7 @@ function taskSplitPlanCarryReq(files, args) {
     today: String(input.today || ""),
     minute: input.minute,
     settings: input.settings || {},
-  }, { taskInstants: input.taskInstants });
+  }, { taskInstants: input.taskInstants, notePaths: input.notePaths });
   if (!plan.ok) {
     return plan;
   }
@@ -896,8 +897,9 @@ function taskSplitPlanCarryReq(files, args) {
 }
 
 // `plan::split_notice`: names requirements when every pick is one and
-// bullets when notes and requirements mix.
-function taskSplitNoticeFor(tasks) {
+// bullets when notes and requirements mix. Each renamed ID follows as
+// `^old is now ^new`.
+function taskSplitNoticeFor(tasks, renames = []) {
   const list = Array.isArray(tasks) ? tasks : [];
   const reqs = list.filter(
     (task) => task && task.req_depth !== undefined && task.req_depth !== null,
@@ -910,8 +912,9 @@ function taskSplitNoticeFor(tasks) {
   } else {
     noun = "bullets";
   }
-  const displayTitles = list
-    .map((task) => `◯ ${taskSplitShortNoticeTitle(task.title)}`)
-    .join(" · ");
-  return `✂ Split ${list.length} ${noun} into tasks · ${displayTitles}`;
+  const details = [
+    ...list.map((task) => `◯ ${taskSplitShortNoticeTitle(task.title)}`),
+    ...renames.map((rename) => `^${rename.old_block_id} is now ^${rename.new_block_id}`),
+  ].join(" · ");
+  return `✂ Split ${list.length} ${noun} into tasks · ${details}`;
 }

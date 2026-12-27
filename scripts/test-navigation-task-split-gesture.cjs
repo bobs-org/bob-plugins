@@ -714,3 +714,68 @@ test("a task picker lists requirements with their depth", () => {
     ],
   );
 });
+
+// The command itself, over a vault of three notes.
+function liveSplit(files) {
+  const sourcePath = "2026/20261103.md";
+  const vaultFiles = new Map(Object.entries(files).map(([path, content]) => [path, { path, content }]));
+  const editor = new TransactionEditor(files[sourcePath], { line: 1, ch: 4 });
+  const view = { file: vaultFiles.get(sourcePath), editor };
+  const plugin = new NavigationHotkeysPlugin();
+  plugin.app = {
+    vault: {
+      getAbstractFileByPath: (path) => vaultFiles.get(path) || null,
+      getMarkdownFiles: () => [...vaultFiles.values()],
+      cachedRead: async (file) => file.content,
+      process: async (file, transform) => { file.content = transform(file.content); },
+    },
+  };
+  plugin.isMarkdownFile = (file) => Boolean(file && file.path.endsWith(".md"));
+  plugin.getOpenMarkdownEditorForPath = (path) => path === sourcePath ? editor : null;
+  plugin.getActiveMarkdownView = () => view;
+  plugin.openMarkdownFileWithLeafReuse = async () => false;
+  const undo = [];
+  plugin.showGuardedUndoNotice = (...args) => { undo.push(args); };
+  const read = (path) => path === sourcePath ? editor.getValue() : vaultFiles.get(path).content;
+  return { plugin, editor, view, undo, read };
+}
+
+test("Ctrl+Shift+T across notes renames taken IDs and repairs links everywhere", async () => {
+  const files = {
+    "2026/20261103.md": [
+      "- [ ] #task Deploy the release [created:: 2026-11-03] [root:: projects/launch] ^deploy",
+      "  - Run the checks ^qa",
+      "    - Start with [[#^deploy]]",
+      "  - After [[#^qa]], tell everyone",
+      "",
+    ].join("\n"),
+    "projects/launch.md": "# Launch\n\n## Tasks\n- [ ] #task Test it ^QA\n  - Then [[2026/20261103#^qa]]\n",
+    "notes.md": "See [[20261103#^qa|the checks]], not [[projects/launch#^QA]].\r\nDone.\n",
+  };
+  const { plugin, editor, view, undo, read } = liveSplit(files);
+  assert.equal(await plugin.splitBulletsIntoTasks(editor, view), true, notices.at(-1));
+  const launch = read("projects/launch.md");
+  assert.match(launch, /- \[ \] #task Run the checks .*\^qa-1\n/);
+  assert.match(launch, /- Start with \[\[2026\/20261103#\^deploy\]\]\n/);
+  assert.match(launch, /- Then \[\[projects\/launch#\^qa-1\]\]\n/);
+  assert.match(read("2026/20261103.md"), /- After \[\[projects\/launch#\^qa-1\]\], tell everyone\n/);
+  assert.equal(
+    read("notes.md"),
+    "See [[projects/launch#^qa-1|the checks]], not [[projects/launch#^QA]].\r\nDone.\n",
+  );
+  const [message, restores] = undo[0];
+  assert.equal(message, "✂ Split 1 note into tasks · ◯ Run the checks · ^qa is now ^qa-1");
+  assert.equal(await plugin.restoreGuardedUndoChanges(restores, { failureLabel: "Could not undo split" }), true);
+  for (const [path, text] of Object.entries(files)) assert.equal(read(path), text, path);
+});
+
+test("Ctrl+Shift+T on a note whose ID another row has names both lines and writes nothing", async () => {
+  const files = {
+    "2026/20261103.md": "- [ ] #task Deploy [root:: projects/launch] ^deploy\n  - Ping Alice ^ping\n- Pinged ^ping\n",
+    "projects/launch.md": "## Tasks\n",
+  };
+  const { plugin, editor, view, read } = liveSplit(files);
+  assert.equal(await plugin.splitBulletsIntoTasks(editor, view), false);
+  assert.equal(notices.at(-1), "Lines 2 and 3 both end in ^ping — rename one first");
+  for (const [path, text] of Object.entries(files)) assert.equal(read(path), text, path);
+});

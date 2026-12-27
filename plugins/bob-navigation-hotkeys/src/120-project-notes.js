@@ -164,6 +164,18 @@ function collectBlockIdBacklinkRewrites(backlinksData, blockId) {
     .map((rewrite) => Object.freeze(rewrite));
 }
 
+// Links to any of `blockIds`, one entry per note.
+function collectBlockIdsBacklinkRewrites(backlinksData, blockIds) {
+  const originalsByPath = new Map();
+  for (const blockId of blockIds) {
+    for (const { path, originals } of collectBlockIdBacklinkRewrites(backlinksData, blockId)) {
+      originalsByPath.set(path, new Set([...(originalsByPath.get(path) || []), ...originals]));
+    }
+  }
+  return [...originalsByPath].map(([path, originals]) =>
+    Object.freeze({ path, originals: Object.freeze([...originals]) }));
+}
+
 function collectBacklinkOriginalStrings(value, originals, depth = 0) {
   if (depth > 5 || value === null || value === undefined) {
     return;
@@ -200,11 +212,13 @@ function collectBacklinkOriginalStrings(value, originals, depth = 0) {
   }
 }
 
-function collectProjectNoteBacklinkClassification(backlinksData, excludePath) {
-  const blockRewrites = collectBlockIdBacklinkRewrites(backlinksData, "prj");
-  const prjOriginalsByPath = new Map();
+// `blockIds` are the IDs whose links can follow their rows. Any other link to
+// the note, such as a plain one, puts its note in `otherPaths`.
+function collectProjectNoteBacklinkClassification(backlinksData, excludePath, blockIds = ["prj"]) {
+  const blockRewrites = collectBlockIdsBacklinkRewrites(backlinksData, blockIds);
+  const rewriteOriginalsByPath = new Map();
   for (const rewrite of blockRewrites) {
-    prjOriginalsByPath.set(rewrite.path, new Set(rewrite.originals));
+    rewriteOriginalsByPath.set(rewrite.path, new Set(rewrite.originals));
   }
 
   const excluded = new Set();
@@ -234,9 +248,9 @@ function collectProjectNoteBacklinkClassification(backlinksData, excludePath) {
 
     const allOriginals = new Set();
     collectBacklinkOriginalStrings(value, allOriginals);
-    const prjOriginals = prjOriginalsByPath.get(entryPath) || new Set();
+    const rewriteOriginals = rewriteOriginalsByPath.get(entryPath) || new Set();
     const hasOther = Array.from(allOriginals).some(
-      (original) => !prjOriginals.has(original),
+      (original) => !rewriteOriginals.has(original),
     );
     if (hasOther) {
       otherPaths.push(entryPath);
@@ -273,6 +287,26 @@ function rewriteBlockIdLinkOriginal(original, newBasename, blockId = "prj") {
   }
 
   return null;
+}
+
+// The block ID a link names, or null.
+function linkOriginalBlockId(original) {
+  const match = /#\^([A-Za-z0-9-]+)/.exec(String(original || ""));
+  return match ? match[1] : null;
+}
+
+// Replacements that point every link of `rewrite` at `newBasename`. `blockId`
+// is one ID for all of them, or a Map from the ID a link names now to the one
+// it should name.
+function planLinkOriginalReplacements(rewrite, newBasename, blockId) {
+  const originals = rewrite && Array.isArray(rewrite.originals) ? rewrite.originals : [];
+  const replacements = [];
+  for (const original of originals) {
+    const target = blockId instanceof Map ? blockId.get(linkOriginalBlockId(original)) : blockId;
+    const replacement = target ? rewriteBlockIdLinkOriginal(original, newBasename, target) : null;
+    if (replacement) replacements.push({ original, replacement });
+  }
+  return { replacements, failedLinkCount: originals.length - replacements.length };
 }
 
 function replaceLinkOriginalsInContent(content, replacements) {

@@ -99,14 +99,19 @@ class BobNavigationHotkeysProjectConversionMixin {
       return false;
     }
 
-    if (restored.blockId) {
-      const existingIds = collectTaskMoveBlockIds(parentContent);
-      if (existingIds.has(restored.blockId)) {
-        new Notice(
-          `Parent note already contains block ID: ${restored.blockId}`,
-        );
-        return false;
-      }
+    if (restored.blockId && BlockIdsInUse.inNote(parentContent).has(restored.blockId)) {
+      new Notice(
+        `Parent note already contains block ID: ${restored.blockId}`,
+      );
+      return false;
+    }
+    const duplicateRefusal = duplicateBlockIdRefusal(
+      BlockIdsInUse.inNote(content),
+      [{ start: 0, end: Infinity }],
+    );
+    if (duplicateRefusal) {
+      new Notice(duplicateRefusal);
+      return false;
     }
 
     const parentProjectBlocked =
@@ -193,6 +198,13 @@ class BobNavigationHotkeysProjectConversionMixin {
       });
     }
 
+    const placed = placeProjectReversalRows(parentContent, restoredLines, restored.blockId, {
+      projectPath: normalizeVaultRelativePath(sourceFile.path),
+      parentPath: normalizeVaultRelativePath(parentFile.path),
+    });
+    restoredLines = placed.lines;
+    const { finalIds } = placed;
+
     const finalInsertion = insertTaskMoveBlocks(
       parentContent,
       [restoredLines],
@@ -205,9 +217,6 @@ class BobNavigationHotkeysProjectConversionMixin {
       return false;
     }
 
-    const finalBlockIds = new Set(
-      restoredLines.map((line) => getTrailingBlockId(line)).filter(Boolean),
-    );
     const projectDependencyBlock = collectProjectSourceDependencyBlock(
       content,
       findProjectLifecycleTaskIndex(content),
@@ -226,13 +235,11 @@ class BobNavigationHotkeysProjectConversionMixin {
         return false;
       }
       const targetPath = normalizeVaultRelativePath(targetFile.path);
+      const moves = targetPath === normalizeVaultRelativePath(sourceFile.path) &&
+        finalIds.has(target.blockId);
       dependencyRefs.push({
-        path:
-          targetPath === normalizeVaultRelativePath(sourceFile.path) &&
-          finalBlockIds.has(target.blockId)
-            ? normalizeVaultRelativePath(parentFile.path)
-            : targetPath,
-        blockId: target.blockId,
+        path: moves ? normalizeVaultRelativePath(parentFile.path) : targetPath,
+        blockId: moves ? finalIds.get(target.blockId) : target.blockId,
       });
     }
 
@@ -287,6 +294,7 @@ class BobNavigationHotkeysProjectConversionMixin {
     const classification = this.getProjectNoteBacklinkClassification(
       sourceFile,
       parentFile.path,
+      new Set(["prj", ...finalIds.keys()]),
     );
     if (classification.otherPaths.length > 0) {
       new Notice(
@@ -294,14 +302,18 @@ class BobNavigationHotkeysProjectConversionMixin {
       );
       return false;
     }
-    if (classification.blockRewrites.length > 0 && !restored.blockId) {
+    if (
+      !restored.blockId &&
+      classification.blockRewrites.some((rewrite) =>
+        rewrite.originals.some((original) => linkOriginalBlockId(original) === "prj"))
+    ) {
       new Notice(
         "Could not derive a task block ID for the links that point at ^prj",
       );
       return false;
     }
 
-    // Plan `#^prj` rewrites in memory and write the parent first. Writing
+    // Plan the link rewrites in memory and write the parent first. Writing
     // other files before the parent (a7fafed) edited Health.md when it
     // linked to the project's `^prj`, then the parent write saw changed
     // content and aborted with dangling links. A rewrite failure still
@@ -346,14 +358,14 @@ class BobNavigationHotkeysProjectConversionMixin {
       rewritePlan = planBlockIdLinkContentRewrites(
         classification.blockRewrites,
         parentBasename,
-        restored.blockId,
+        finalIds,
         rewriteContents,
       );
     }
     const updatedLinkCount = rewritePlan.updatedLinkCount;
     if (classification.blockRewrites.length > 0 && rewritePlan.failed) {
       new Notice(
-        `Could not update every link to "^prj" (${rewritePlan.failedLinkCount} failed); nothing was converted`,
+        `Could not update every link to "${noteBasename}" (${rewritePlan.failedLinkCount} failed); nothing was converted`,
       );
       return false;
     }
@@ -535,6 +547,7 @@ class BobNavigationHotkeysProjectConversionMixin {
       reversedBlockedCount,
       reversedRecoveredCount,
     );
+    notice += movedBlockIdRenameNotice(placed.renames);
     if (dailyCleanupFailed) notice += " · Pomodoro links not removed";
     new Notice(notice);
     return true;

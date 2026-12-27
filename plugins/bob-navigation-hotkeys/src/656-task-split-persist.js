@@ -11,6 +11,7 @@
 // writer refuses a plan whose approval does not cover it.
 
 const TASK_SPLIT_TODOS_CHANGED = "The task's TODOs changed; nothing was split";
+const TASK_SPLIT_LINKS_UNREAD = "Could not read every note that may link here; nothing was split";
 
 // Every new task of a plan that a live tag would arm. A requirement keeps its
 // own word on the card; a mixed selection is a split.
@@ -36,6 +37,41 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
       return { confirmed: false, approval: null };
     }
     return { confirmed, approval };
+  }
+
+  // Plan a split together with the notes that link to a row it carries into
+  // another note, so one write repairs them all. `planWith(files, notePaths)`
+  // plans: the first pass says which IDs leave the note. Returns the plan and
+  // the preimages of every note it reads or changes. Throws when a note cannot
+  // be read, before anything is written.
+  async planTaskSplitWithLinks(files, planWith) {
+    const planOf = (planned) => planned.plan || planned;
+    const first = planWith(files, []);
+    const { relocated_block_ids: ids = [], owner_path: ownerPath } = planOf(first);
+    if (ids.length === 0) {
+      return { planned: first, files };
+    }
+    const { paths, notes } = await this.readTaskSplitLinkingNotes(ownerPath, ids, files);
+    const planned = planWith({ ...files, ...notes }, paths);
+    const changed = planOf(planned).files || {};
+    const linked = Object.entries(notes).filter(([path]) => Object.hasOwn(changed, path));
+    return { planned, files: { ...files, ...Object.fromEntries(linked) } };
+  }
+
+  // Every note path of the vault, and the text of each note outside `files`
+  // that names one of `ids`. An open note's editor is ahead of its file.
+  async readTaskSplitLinkingNotes(ownerPath, ids, files) {
+    const { vault } = this.app;
+    const names = ids.flatMap((id) => [`#^${id}`, tryDependencyId(ownerPath, id)]).filter(Boolean);
+    const paths = [];
+    const notes = {};
+    for (const file of typeof vault.getMarkdownFiles === "function" ? vault.getMarkdownFiles() : []) {
+      paths.push(file.path);
+      if (Object.hasOwn(files, file.path)) continue;
+      const { content } = await this.getTaskMoveFileSnapshot(file);
+      if (names.some((name) => content.includes(name))) notes[file.path] = content;
+    }
+    return { paths, notes };
   }
 
   async taskSplitNotesHold(before, { sourcePath, sourceEditor } = {}) {
@@ -723,20 +759,29 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
     } catch (_error) {
       // The pure planner reports the failure with its typed refusal.
     }
-    const planned = taskSplitPlanCarryReq(files, {
-      notePath,
-      line,
-      expectedLine: input.expectedLine,
-      expectedOwnerPreimage: input.expectedOwnerPreimage,
-      today,
-      minute: clock.minute,
-      taskInstants: clock.api,
-      settings,
-    });
+    let linked;
+    try {
+      linked = await this.planTaskSplitWithLinks(files, (texts, notePaths) =>
+        taskSplitPlanCarryReq(texts, {
+          notePath,
+          line,
+          expectedLine: input.expectedLine,
+          expectedOwnerPreimage: input.expectedOwnerPreimage,
+          today,
+          minute: clock.minute,
+          taskInstants: clock.api,
+          settings,
+          notePaths,
+        }),
+      );
+    } catch (_error) {
+      return taskSplitError("split_unavailable", TASK_SPLIT_LINKS_UNREAD);
+    }
+    const { planned } = linked;
     if (!planned.ok) {
       return planned;
     }
-    return { ok: true, planned, files, sourceEditor, today };
+    return { ok: true, planned, files: linked.files, sourceEditor, today };
   }
 }
 

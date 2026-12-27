@@ -57,6 +57,11 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(sourceDependencyBlock.error);
       return false;
     }
+    const blockIds = readProjectPromotionBlockIds(String(editor.getValue() || ""), sourceBlock, parsedTask.blockId);
+    if (blockIds.refusal) {
+      new Notice(blockIds.refusal);
+      return false;
+    }
     const promotionLinks = splitProjectPromotionManagedLinks(
       sourceBlock.lines[0],
       sourceBlock.childLines,
@@ -88,7 +93,6 @@ class BobNavigationHotkeysProjectPromotionMixin {
     }
     const sourceBasename = sourceFile.basename || getVaultPathBasenameWithoutExtension(sourceFile.path);
     let projectBasename = null;
-    let blockIdBacklinkRewrites = [];
     if (parsedTask.blockId) {
       projectBasename = getProjectBasenameFromTaskBlockId(sourceBasename, parsedTask.blockId);
       if (!projectBasename) {
@@ -99,8 +103,8 @@ class BobNavigationHotkeysProjectPromotionMixin {
         new Notice(`Note "${projectBasename}" already exists; rename it first`);
         return false;
       }
-      blockIdBacklinkRewrites = this.getProjectTaskBlockIdBacklinkRewrites(sourceFile, parsedTask.blockId);
     }
+    const blockIdBacklinkRewrites = this.getProjectTaskBlockIdBacklinkRewrites(sourceFile, blockIds.moved);
     const sourcePath = normalizeVaultRelativePath(sourceFile.path);
     const childBlockIds = new Set(convertedChildTaskLines.map((line) => getTrailingBlockId(line)).filter(Boolean));
     const dependencyRefs = [];
@@ -152,25 +156,25 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(trashed ? `${message}; nothing was promoted` : `${message}; delete ${createdFile.basename} before retrying`);
       return true;
     };
-    const convertedManagedLinkLines = rebaseProjectPromotionManagedLinkLines(
-      promotionLinks.carried,
-      {
-        sourcePath,
-        destinationPath: createdPath,
-        movedBlockIds: childBlockIds,
-        sourceBlockIds: collectTaskMoveBlockIds(sourceSnapshot),
-      },
-    );
+    const convertedManagedLinkLines = rebaseProjectPromotionManagedLinkLines(promotionLinks.carried);
     let seedResult = null;
+    let placed = null;
     try {
       await this.app.vault.process(createdFile, (content) => {
-        seedResult = buildProjectContentFromTask(content, parsedTask, {
-          projectPath: createdFile.path,
-          today: new Date(),
-          childTaskLines: convertedChildTaskLines,
+        placed = placeProjectPromotionRows(content, {
+          description: parsedTask.description,
+          taskLines: convertedChildTaskLines,
           sections: convertedChildSections,
           managedLogLines: convertedManagedLogLines,
           managedLinkLines: convertedManagedLinkLines,
+        }, blockIds, { sourcePath, destinationPath: createdPath });
+        seedResult = buildProjectContentFromTask(content, { ...parsedTask, description: placed.description }, {
+          projectPath: createdFile.path,
+          today: new Date(),
+          childTaskLines: placed.taskLines,
+          sections: placed.sections,
+          managedLogLines: placed.managedLogLines,
+          managedLinkLines: placed.managedLinkLines,
         });
         return seedResult.content;
       });
@@ -200,6 +204,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
       return true;
     }
     let projectContent = seedResult.content;
+    const landedIds = projectPromotionLandedIds(projectContent, placed.finalIds);
     // Tie audit (§22): Depends-On is inserted as the first `^prj` child after
     // any carried LINKS / MOVED lines are already on the seeded note.
     if (dependencyRefs.length > 0) {
@@ -344,7 +349,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
             if (occurrence.struck) continue;
             const resolved = resolveProjectPromotionLinkTarget(occurrence.target, anchor.dailyPath, fileIndex);
             if (resolved && normalizeVaultRelativePath(resolved) === sourcePath && childBlockIds.has(occurrence.blockId)) {
-              liveLinkedChildIds.add(occurrence.blockId);
+              liveLinkedChildIds.add(landedIds.get(occurrence.blockId));
             }
           }
         }
@@ -500,7 +505,6 @@ class BobNavigationHotkeysProjectPromotionMixin {
       }
       projectContent = projectApplied;
     }
-    const childIdsForHistory = [...childBlockIds];
     const ledgerResults = [];
     if (parsedTask.blockId) {
       const anchorDailyPath = anchor ? anchor.dailyPath : null;
@@ -536,6 +540,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
             sourcePath,
             projectPath: createdPath,
             childIds: childBlockIds,
+            landedIds,
             fileIndex,
           });
         }
@@ -543,7 +548,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
           sourcePath,
           sourceBlockId: parsedTask.blockId,
           projectBasename: createdFile.basename,
-          childBlockIds: childIdsForHistory,
+          movedBlockIds: landedIds,
           fileIndex,
         });
         after = history.content;
@@ -572,13 +577,13 @@ class BobNavigationHotkeysProjectPromotionMixin {
           }
           replanned = this.consumeAllPromotionPlannedLinks(replanned, consumeTargets, { dailyPath, sourcePath, sourceBlockId: parsedTask.blockId, fileIndex });
           if (!projectIsBlocked && pickedRows.length > 0) {
-            replanned = this.repointPromotionChildLinks(replanned, dailyPath, { sourcePath, projectPath: createdPath, childIds: childBlockIds, fileIndex });
+            replanned = this.repointPromotionChildLinks(replanned, dailyPath, { sourcePath, projectPath: createdPath, childIds: childBlockIds, landedIds, fileIndex });
           }
           replanned = planPromotionHistoryRewrites(replanned, dailyPath, {
             sourcePath,
             sourceBlockId: parsedTask.blockId,
             projectBasename: createdFile.basename,
-            childBlockIds: childIdsForHistory,
+            movedBlockIds: landedIds,
             fileIndex,
           }).content;
           if (replanned === fresh) continue;
@@ -595,15 +600,15 @@ class BobNavigationHotkeysProjectPromotionMixin {
     }
     let updatedLinkCount = pickedRows.length;
     const writtenPaths = new Set(ledgerResults.map((entry) => entry.path));
-    const remaining = parsedTask.blockId && blockIdBacklinkRewrites.length > 0
-      ? blockIdBacklinkRewrites.filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)))
-      : [];
+    const remaining = projectPromotionLandedRewrites(blockIdBacklinkRewrites, landedIds)
+      .filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)));
     const sourceWrite = await writeProjectPromotionSourceNote(this, {
       sourceFile,
       sourcePath,
       sourceBlock,
       remaining,
       createdBasename: createdFile.basename,
+      targetIds: landedIds,
       projectIsBlocked,
     });
     updatedLinkCount += sourceWrite.updatedLinkCount;
@@ -655,6 +660,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
     } catch (_error) {
       // The Created-project notice stays when receipt helpers are unavailable.
     }
+    notice += movedBlockIdRenameNotice(placed.renames);
     if (droppedResidentDependencyCount > 0) notice += ` · dropped ${formatCountLabel(droppedResidentDependencyCount, "prerequisite")} that became project residents`;
     if (parsedTask.blockId) {
       const anchorLabel = (anchor && anchor.destinationLabel) || "Pomodoro";
@@ -700,7 +706,8 @@ class BobNavigationHotkeysProjectPromotionMixin {
     const reserved = new Set(["prj"]);
     for (let index = 0; index < nextLines.length; index += 1) {
       const id = getTrailingBlockId(String(nextLines[index] || ""));
-      if (id) reserved.add(id);
+      // Minted IDs are lower case, and `^QA` takes `^qa` too.
+      if (id) reserved.add(blockIdsFold(id));
     }
     const digestTable = new Map();
     for (const row of pickedRows) {
@@ -913,6 +920,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
     const projectPath = normalizeVaultRelativePath(options.projectPath || "");
     const fileIndex = options.fileIndex || null;
     const childIds = options.childIds instanceof Set ? options.childIds : new Set(options.childIds || []);
+    const landedIds = options.landedIds instanceof Map ? options.landedIds : new Map();
     if (!sourcePath || !projectPath || childIds.size === 0) return text;
     const filePath = normalizeVaultRelativePath(dailyPath || "");
     const splitted = splitMarkdownContent(text);
@@ -940,7 +948,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
       if (!childIds.has(parsed.blockId)) continue;
       const resolved = resolveProjectPromotionLinkTarget(parsed.target, filePath, fileIndex);
       if (!resolved || normalizeVaultRelativePath(resolved) !== sourcePath) continue;
-      const link = promotionSuccessorLinkForId(projectPath, parsed.blockId, fileIndex);
+      const link = promotionSuccessorLinkForId(projectPath, landedIds.get(parsed.blockId) || parsed.blockId, fileIndex);
       const prefixMatch = /^(\s*(?:[-*+]|\d+[.)])\s+)(.*)$/.exec(lineText);
       if (!prefixMatch) continue;
       const checkboxText = parsed.checkbox !== null ? `[${parsed.checkbox}] ` : "";

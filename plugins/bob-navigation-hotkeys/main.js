@@ -2436,6 +2436,133 @@ function taskSaseFences(contents, globalFilter = "#task") {
   }
   return spans;
 }
+// ---- src/014d-block-ids-in-use-twin.js ----
+// The one "is this block ID taken?" check for writers that carry rows between
+// places, shared verbatim (scripts/test-block-ids-in-use-twin-copies.cjs).
+// Mirrors bob-cli src/native/block_ids_in_use.rs. Needs only the task fences
+// twin.
+//
+// An ID is in use when any live row of the note ends in it, ignoring case,
+// because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link.
+// Frontmatter, code fences, and multiline comments are not live. A quoted row
+// is, since a link opens it too. Line indexes are zero-based.
+
+const BLOCK_IDS_TRAILING_RE = /(?:^|\p{White_Space})\^([A-Za-z0-9-]+)\p{White_Space}*$/u;
+const BLOCK_IDS_COMMENTS = [["%%", "%%"], ["<!--", "-->"]];
+
+function blockIdsFold(id) {
+  return String(id == null ? "" : id).toLowerCase();
+}
+
+// The block ID `line` ends in, as spelled, or null.
+function blockIdsTrailing(line) {
+  const match = BLOCK_IDS_TRAILING_RE.exec(String(line == null ? "" : line));
+  return match ? match[1] : null;
+}
+
+// The note's physical lines, without terminators.
+function blockIdsLines(contents) {
+  return Array.isArray(contents) ? contents : String(contents == null ? "" : contents).split(/\r?\n/);
+}
+
+// Lines whose text is never a link target: closed frontmatter, fences, and
+// comments that span lines.
+function blockIdsHiddenLines(lines) {
+  const frontmatterEnd = taskFenceFrontmatterEnd(lines);
+  const hidden = new Set(taskMarkdownIndex(lines, null).fenced);
+  for (let i = 0; frontmatterEnd !== null && i <= frontmatterEnd; i += 1) hidden.add(i);
+  const visible = lines.map((line, index) => hidden.has(index) ? "" : line);
+  for (const [open, close] of BLOCK_IDS_COMMENTS) {
+    let inside = false;
+    visible.forEach((line, index) => {
+      if (inside) {
+        hidden.add(index);
+        if (line.includes(close)) inside = false;
+        return;
+      }
+      const start = line.indexOf(open);
+      if (start < 0 || line.includes(close, start + open.length)) return;
+      inside = true;
+      hidden.add(index);
+    });
+  }
+  return hidden;
+}
+
+// Each live line that ends in a block ID, with the ID as spelled.
+function blockIdsLiveRows(contents) {
+  const lines = blockIdsLines(contents);
+  const rows = [];
+  lines.forEach((line, index) => {
+    const id = line.includes("^") ? blockIdsTrailing(line) : null;
+    if (id !== null) rows.push({ id, line: index });
+  });
+  if (rows.length === 0) return rows;
+  const hidden = blockIdsHiddenLines(lines);
+  return rows.filter((row) => !hidden.has(row.line));
+}
+
+// Every block ID a note uses, folded to lower case, with its rows. An ID that
+// is claimed before its row is written has no row yet.
+class BlockIdsInUse {
+  constructor(ids = []) {
+    this.rowsById = new Map();
+    for (const id of ids) this.claim(id);
+  }
+
+  static inNote(contents) {
+    const inUse = new BlockIdsInUse();
+    for (const { id, line } of blockIdsLiveRows(contents)) inUse.addRow(id, line);
+    return inUse;
+  }
+
+  clone() {
+    const copy = new BlockIdsInUse();
+    for (const [folded, rows] of this.rowsById) copy.rowsById.set(folded, rows.slice());
+    return copy;
+  }
+
+  // Record that the row at `line` ends in `id`.
+  addRow(id, line) {
+    this.claim(id);
+    const rows = this.rowsById.get(blockIdsFold(id));
+    if (rows.every((row) => row.line !== line)) rows.push({ id: String(id), line });
+  }
+
+  // Take `id` for a row that is not written yet.
+  claim(id) {
+    const folded = blockIdsFold(id);
+    if (!this.rowsById.has(folded)) this.rowsById.set(folded, []);
+  }
+
+  has(id) {
+    return this.rowsById.has(blockIdsFold(id));
+  }
+
+  // Every ID in use, in lower case, which is how Bob mints new ones.
+  foldedIds() {
+    return [...this.rowsById.keys()];
+  }
+
+  // The rows in `ranges`, each `{ start, end }` with `end` inclusive.
+  rowsIn(ranges) {
+    return [...this.rowsById.values()].flat()
+      .filter((row) => ranges.some(({ start, end }) => row.line >= start && row.line <= end))
+      .sort((left, right) => left.line - right.line);
+  }
+
+  // The first row from `start` to `end` whose ID another row of the note also
+  // ends in, together with that other row.
+  duplicateIn({ start, end }) {
+    let first = null;
+    for (const rows of this.rowsById.values()) {
+      const row = rows.find((entry) => entry.line >= start && entry.line <= end);
+      const other = row && rows.find((entry) => entry !== row);
+      if (other && (!first || row.line < first.row.line)) first = { row, other };
+    }
+    return first;
+  }
+}
 // ---- src/015-prompt-block-id-naming.js ----
 // Prompt block-ID naming contract (plan 202610/task_block_id_prefill.md).
 // Pure functions only: no vault reads, no editor writes. Copy-small-helpers:
@@ -13161,16 +13288,17 @@ function rewriteDependsOnIdsInLine(line, replacements) {
 
 function rewriteDependsOnIdsInContent(content, replacements) {
   const text = String(content || "");
-  const newline = text.includes("\r\n") ? "\r\n" : "\n";
   const lineContexts = getMarkdownLineContexts(text);
   const sourceLines = text.split(/\r?\n/);
-  const next = sourceLines
-    .map((line, lineIndex) =>
+  // Each line keeps its own ending.
+  const next = text
+    .split("\n")
+    .map((raw, lineIndex) =>
       isObsidianTaskAtLine(text, lineIndex, lineContexts, sourceLines)
-        ? rewriteDependsOnIdsInLine(line, replacements)
-        : line,
+        ? `${rewriteDependsOnIdsInLine(sourceLines[lineIndex], replacements)}${raw.endsWith("\r") ? "\r" : ""}`
+        : raw,
     )
-    .join(newline);
+    .join("\n");
   return Object.freeze({ content: next, changed: next !== text });
 }
 
@@ -26247,6 +26375,18 @@ function collectBlockIdBacklinkRewrites(backlinksData, blockId) {
     .map((rewrite) => Object.freeze(rewrite));
 }
 
+// Links to any of `blockIds`, one entry per note.
+function collectBlockIdsBacklinkRewrites(backlinksData, blockIds) {
+  const originalsByPath = new Map();
+  for (const blockId of blockIds) {
+    for (const { path, originals } of collectBlockIdBacklinkRewrites(backlinksData, blockId)) {
+      originalsByPath.set(path, new Set([...(originalsByPath.get(path) || []), ...originals]));
+    }
+  }
+  return [...originalsByPath].map(([path, originals]) =>
+    Object.freeze({ path, originals: Object.freeze([...originals]) }));
+}
+
 function collectBacklinkOriginalStrings(value, originals, depth = 0) {
   if (depth > 5 || value === null || value === undefined) {
     return;
@@ -26283,11 +26423,13 @@ function collectBacklinkOriginalStrings(value, originals, depth = 0) {
   }
 }
 
-function collectProjectNoteBacklinkClassification(backlinksData, excludePath) {
-  const blockRewrites = collectBlockIdBacklinkRewrites(backlinksData, "prj");
-  const prjOriginalsByPath = new Map();
+// `blockIds` are the IDs whose links can follow their rows. Any other link to
+// the note, such as a plain one, puts its note in `otherPaths`.
+function collectProjectNoteBacklinkClassification(backlinksData, excludePath, blockIds = ["prj"]) {
+  const blockRewrites = collectBlockIdsBacklinkRewrites(backlinksData, blockIds);
+  const rewriteOriginalsByPath = new Map();
   for (const rewrite of blockRewrites) {
-    prjOriginalsByPath.set(rewrite.path, new Set(rewrite.originals));
+    rewriteOriginalsByPath.set(rewrite.path, new Set(rewrite.originals));
   }
 
   const excluded = new Set();
@@ -26317,9 +26459,9 @@ function collectProjectNoteBacklinkClassification(backlinksData, excludePath) {
 
     const allOriginals = new Set();
     collectBacklinkOriginalStrings(value, allOriginals);
-    const prjOriginals = prjOriginalsByPath.get(entryPath) || new Set();
+    const rewriteOriginals = rewriteOriginalsByPath.get(entryPath) || new Set();
     const hasOther = Array.from(allOriginals).some(
-      (original) => !prjOriginals.has(original),
+      (original) => !rewriteOriginals.has(original),
     );
     if (hasOther) {
       otherPaths.push(entryPath);
@@ -26356,6 +26498,26 @@ function rewriteBlockIdLinkOriginal(original, newBasename, blockId = "prj") {
   }
 
   return null;
+}
+
+// The block ID a link names, or null.
+function linkOriginalBlockId(original) {
+  const match = /#\^([A-Za-z0-9-]+)/.exec(String(original || ""));
+  return match ? match[1] : null;
+}
+
+// Replacements that point every link of `rewrite` at `newBasename`. `blockId`
+// is one ID for all of them, or a Map from the ID a link names now to the one
+// it should name.
+function planLinkOriginalReplacements(rewrite, newBasename, blockId) {
+  const originals = rewrite && Array.isArray(rewrite.originals) ? rewrite.originals : [];
+  const replacements = [];
+  for (const original of originals) {
+    const target = blockId instanceof Map ? blockId.get(linkOriginalBlockId(original)) : blockId;
+    const replacement = target ? rewriteBlockIdLinkOriginal(original, newBasename, target) : null;
+    if (replacement) replacements.push({ original, replacement });
+  }
+  return { replacements, failedLinkCount: originals.length - replacements.length };
 }
 
 function replaceLinkOriginalsInContent(content, replacements) {
@@ -27046,8 +27208,9 @@ function buildPromotionSuccessorModel(offerPlan, options = {}) {
   });
 }
 
-// Extracted legacy history pass: every non-planned reference to the source or a
-// moved child becomes <project>#^prj. Pure; past daily notes get only this rewrite.
+// History pass: a non-planned reference to the source becomes <project>#^prj, and
+// one to a row that moved with it follows that row. `movedBlockIds` maps those IDs
+// to the ones they have in the project. Pure; past daily notes get only this rewrite.
 function planPromotionHistoryRewrites(content, filePath, options = {}) {
   const text = String(content || "");
   const sourcePath = normalizeVaultRelativePath(options.sourcePath || "");
@@ -27059,11 +27222,9 @@ function planPromotionHistoryRewrites(content, filePath, options = {}) {
   const index = options.fileIndex && typeof options.fileIndex === "object"
     ? options.fileIndex
     : createProjectPromotionLinkIndex(options.files || []);
-  const childIds = new Set(
-    (Array.isArray(options.childBlockIds) ? options.childBlockIds : [])
-      .map((id) => String(id || "").trim())
-      .filter(Boolean),
-  );
+  // Each moved ID, with the one it has in the project.
+  const targetIds = new Map(options.movedBlockIds || []);
+  targetIds.set(sourceBlockId, "prj");
   const lines = text.split(/\r?\n/);
   const ending = text.includes("\r\n") ? "\r\n" : "\n";
   let count = 0;
@@ -27073,19 +27234,15 @@ function planPromotionHistoryRewrites(content, filePath, options = {}) {
     const wikiOccurrences = collectPomodoroBlockLinkOccurrences(lineText);
     const wikiReplacements = [];
     for (const occurrence of wikiOccurrences) {
-      const id = occurrence.blockId;
-      const isSource = id === sourceBlockId;
-      const isChild = childIds.has(id);
-      if (!isSource && !isChild) continue;
+      const targetId = targetIds.get(occurrence.blockId);
+      if (!targetId) continue;
       const resolved = resolveProjectPromotionLinkTarget(occurrence.target, filePath, index);
-      if (!resolved) continue;
-      const resolvedPath = normalizeVaultRelativePath(resolved);
-      if (isSource && resolvedPath !== sourcePath) continue;
+      if (!resolved || normalizeVaultRelativePath(resolved) !== sourcePath) continue;
       let linkOnlyStart = occurrence.start;
       const markerMatch = /^(?:🍅[ \t]+)*/.exec(lineText.slice(occurrence.start, occurrence.end));
       if (markerMatch) linkOnlyStart = occurrence.start + markerMatch[0].length;
       const originalLink = lineText.slice(linkOnlyStart, occurrence.end);
-      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, "prj");
+      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, targetId);
       if (!replacementLink) continue;
       wikiReplacements.push({ start: linkOnlyStart, end: occurrence.end, replacementLink });
     }
@@ -27099,16 +27256,13 @@ function planPromotionHistoryRewrites(content, filePath, options = {}) {
     const markdownReplacements = [];
     while ((markdownMatch = markdownLinkRe.exec(lineText)) !== null) {
       const targetText = String(markdownMatch[2] || "").trim();
-      const blockId = markdownMatch[3];
-      const isSource = blockId === sourceBlockId;
-      const isChild = childIds.has(blockId);
-      if (!isSource && !isChild) continue;
+      const targetId = targetIds.get(markdownMatch[3]);
+      if (!targetId) continue;
       const strippedTarget = targetText.replace(/\.md$/i, "");
       const resolved = resolveProjectPromotionLinkTarget(strippedTarget || targetText, filePath, index);
-      if (!resolved) continue;
-      if (isSource && normalizeVaultRelativePath(resolved) !== sourcePath) continue;
+      if (!resolved || normalizeVaultRelativePath(resolved) !== sourcePath) continue;
       const originalLink = markdownMatch[0];
-      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, "prj");
+      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, targetId);
       if (!replacementLink) continue;
       markdownReplacements.push({ start: markdownMatch.index, end: markdownMatch.index + originalLink.length, replacementLink });
     }
@@ -56667,19 +56821,9 @@ function planBlockIdLinkContentRewrites(
       failedLinkCount += originals.length || 1;
       continue;
     }
-    const replacements = [];
-    originals.forEach((original) => {
-      const replacement = rewriteBlockIdLinkOriginal(
-        original,
-        newBasename,
-        blockId,
-      );
-      if (!replacement) {
-        failedLinkCount += 1;
-        return;
-      }
-      replacements.push({ original, replacement });
-    });
+    const planned = planLinkOriginalReplacements(rewrite, newBasename, blockId);
+    const { replacements } = planned;
+    failedLinkCount += planned.failedLinkCount;
     if (replacements.length === 0) {
       continue;
     }
@@ -63286,6 +63430,7 @@ function prepareTaskMoveBlockIdentities(blocks, sourcePath, destinationPath) {
     Array.isArray(block) ? block.map(String) : [],
   );
   const movedBlockIds = new Set();
+  const seen = new BlockIdsInUse();
   const idReplacements = new Map();
 
   for (const block of nextBlocks) {
@@ -63295,9 +63440,10 @@ function prepareTaskMoveBlockIdentities(blocks, sourcePath, destinationPath) {
       if (!blockId) {
         continue;
       }
-      if (movedBlockIds.has(blockId)) {
+      if (seen.has(blockId)) {
         return Object.freeze({ valid: false, error: `Moved task block ID is duplicated: ${blockId}` });
       }
+      seen.claim(blockId);
       movedBlockIds.add(blockId);
 
       if (!isObsidianTaskLine(line)) {
@@ -64938,6 +65084,9 @@ function taskLinkLanePromptState(summary, options = {}) {
   });
 }
 // ---- src/250-task-move.js ----
+// Point links to moved rows at their new note. `renamedBlockIds` maps the IDs
+// that changed on the way, and `linksToSource` says whether a link's note part
+// names the source note.
 function rewriteTaskMoveBlockLinks(content, options = {}) {
   const text = String(content || "");
   const sourcePath = normalizeVaultRelativePath(options.sourcePath);
@@ -64952,58 +65101,68 @@ function rewriteTaskMoveBlockLinks(content, options = {}) {
     options.sourceBlockIds instanceof Set
       ? options.sourceBlockIds
       : new Set(options.sourceBlockIds || []);
+  const renamedBlockIds = options.renamedBlockIds instanceof Map
+    ? options.renamedBlockIds
+    : new Map();
+  const linksToSource = typeof options.linksToSource === "function"
+    ? options.linksToSource
+    : (note) => taskMoveLinkNoteMatchesPath(note, sourcePath);
   const sourceNote = sourcePath.replace(MARKDOWN_EXTENSION_RE, "");
   const destinationNote = destinationPath.replace(MARKDOWN_EXTENSION_RE, "");
 
-  const nextNote = (note, blockId, markdown) => {
+  // The `note#^id` a link should name.
+  const nextTarget = (note, blockId, markdown) => {
     const pathless = !String(note || "").trim();
+    const finalId = renamedBlockIds.get(blockId) || blockId;
     if (role === "moved" && pathless) {
-      if (movedBlockIds.has(blockId)) {
-        return note;
+      if (movedBlockIds.has(blockId) || renamedBlockIds.has(blockId)) {
+        return `${note}#^${finalId}`;
       }
       if (sourceBlockIds.has(blockId)) {
-        return markdown ? sourcePath : sourceNote;
+        return `${markdown ? sourcePath : sourceNote}#^${blockId}`;
       }
-      return note;
+      return `${note}#^${blockId}`;
     }
 
     const targetsSource = pathless
       ? currentPath === sourcePath
-      : taskMoveLinkNoteMatchesPath(note, sourcePath);
-    if (targetsSource && movedBlockIds.has(blockId)) {
-      return markdown ? destinationPath : destinationNote;
-    }
-    return note;
+      : linksToSource(note);
+    return targetsSource && movedBlockIds.has(blockId)
+      ? `${markdown ? destinationPath : destinationNote}#^${finalId}`
+      : `${note}#^${blockId}`;
   };
 
-  const rewriteLine = (line) => {
-    let nextLine = String(line || "").replace(
-      /(!?)\[\[([^\]\n|#]*?)#\^([A-Za-z0-9-]+)(\|[^\]\n]*)?\]\]/g,
-      (match, embed, note, blockId, alias = "") => {
-        const replacementNote = nextNote(note, blockId, false);
-        return replacementNote === note
-          ? match
-          : `${embed}[[${replacementNote}#^${blockId}${alias || ""}]]`;
-      },
-    );
-    nextLine = nextLine.replace(
-      /(!?\[[^\]\n]*(?:\\.[^\]\n]*)*\]\()([^\s)#]*?)#\^([A-Za-z0-9-]+)([^)]*)\)/g,
-      (match, prefix, note, blockId, suffix = "") => {
-        const replacementNote = nextNote(note, blockId, true);
-        return replacementNote === note
-          ? match
-          : `${prefix}${replacementNote}#^${blockId}${suffix || ""})`;
-      },
-    );
-    return nextLine;
+  // A link inside inline code is text, not a link.
+  const rewriteOutsideCode = (line, pattern, replaceLink) => {
+    const code = line.includes("`") ? renderedInlineCodeRanges(line) : [];
+    return line.replace(pattern, (match, ...rest) => {
+      const start = rest.find((value) => typeof value === "number");
+      return code.some((range) => start < range.end && start + match.length > range.start)
+        ? match
+        : replaceLink(match, ...rest);
+    });
   };
-  const source = splitMarkdownContent(text);
+  const wikiLinks = /(!?)\[\[([^\]\n|#]*?)#\^([A-Za-z0-9-]+)(\|[^\]\n]*)?\]\]/g;
+  const markdownLinks = /(!?\[[^\]\n]*(?:\\.[^\]\n]*)*\]\()([^\s)#]*?)#\^([A-Za-z0-9-]+)([^)]*)\)/g;
+  const rewriteLine = (line) => rewriteOutsideCode(
+    rewriteOutsideCode(
+      String(line || ""),
+      wikiLinks,
+      (_match, embed, note, blockId, alias) =>
+        `${embed}[[${nextTarget(note, blockId, false)}${alias || ""}]]`,
+    ),
+    markdownLinks,
+    (_match, prefix, note, blockId, suffix) =>
+      `${prefix}${nextTarget(note, blockId, true)}${suffix || ""})`,
+  );
   const contexts = getMarkdownLineContexts(text);
-  const next = source.lines
+  // Each line keeps its own ending.
+  const next = text
+    .split("\n")
     .map((line, index) =>
       contexts[index] && contexts[index].inFence ? line : rewriteLine(line),
     )
-    .join(source.lineEnding);
+    .join("\n");
   return Object.freeze({ content: next, changed: next !== text });
 }
 
@@ -65050,7 +65209,7 @@ function planTaskMoveAcrossFiles(options = {}) {
   if (!identities.valid) {
     return Object.freeze({ valid: false, error: identities.error });
   }
-  const destinationBlockIds = collectTaskMoveBlockIds(destinationContent);
+  const destinationBlockIds = BlockIdsInUse.inNote(destinationContent);
   for (const blockId of identities.movedBlockIds) {
     if (destinationBlockIds.has(blockId)) {
       return Object.freeze({
@@ -65716,6 +65875,91 @@ function replaceMarkdownLine(content, lineIndex, nextLine) {
   return source.lines.join(source.lineEnding);
 }
 
+// ---- src/250a-block-id-transplant.js ----
+// Block IDs on rows that Bob carries from one note into another, for the
+// split, project promotion, and project reversal. Mirrors the rename rules of
+// bob-cli `src/native/task_move/transplant.rs`.
+
+function replaceTrailingBlockId(line, id) {
+  const text = String(line || "");
+  const old = blockIdsTrailing(text);
+  if (old === null) return text;
+  const start = text.lastIndexOf("^") + 1;
+  return `${text.slice(0, start)}${id}${text.slice(start + old.length)}`;
+}
+
+// Give each row of `blocks` whose ID `inUse` already has the next free number
+// suffix. `blocks` are arrays of lines. An ID that is free keeps its name, and
+// no renamed row takes it. Returns the rows, the renames in row order, and the
+// final ID of every row by its old one.
+function renameIncomingBlockIds(blocks, inUse) {
+  const used = inUse.clone();
+  const rows = blocks.map((lines) => blockIdsLiveRows(lines.map((line) => line.replace(/\r?\n$/, ""))));
+  const reserved = new BlockIdsInUse(rows.flat().map((row) => row.id).filter((id) => !used.has(id)));
+  const renames = [];
+  const finalIds = new Map();
+  const nextFree = (id) => {
+    for (let number = 1; ; number += 1) {
+      const candidate = `${id}-${number}`;
+      if (!used.has(candidate) && !reserved.has(candidate)) return candidate;
+    }
+  };
+  const renamed = blocks.map((lines, block) => {
+    const next = lines.slice();
+    for (const { id, line } of rows[block]) {
+      const finalId = used.has(id) ? nextFree(id) : id;
+      used.claim(finalId);
+      finalIds.set(id, finalId);
+      if (finalId === id) continue;
+      renames.push({ old_block_id: id, new_block_id: finalId });
+      next[line] = replaceTrailingBlockId(next[line], finalId);
+    }
+    return next;
+  });
+  return { blocks: renamed, renames, finalIds };
+}
+
+function changedBlockIds(finalIds) {
+  return new Map([...finalIds].filter(([id, finalId]) => id !== finalId));
+}
+
+// ` · ^qa is now ^qa-1`, for the end of a notice.
+function movedBlockIdRenameNotice(renames) {
+  return renames.map((rename) => ` · ^${rename.old_block_id} is now ^${rename.new_block_id}`).join("");
+}
+
+// Why rows in `ranges` cannot move: another row of the note ends in the same
+// ID, so nobody could say which of the two a link means afterwards.
+function duplicateBlockIdRefusal(inUse, ranges) {
+  for (const range of ranges) {
+    const found = inUse.duplicateIn(range);
+    if (!found) continue;
+    const [first, second] = [found.row, found.other].sort((left, right) => left.line - right.line);
+    const ids = first.id === second.id
+      ? `both end in ^${first.id}`
+      : `end in ^${first.id} and ^${second.id}, the same ID to Obsidian`;
+    return `Lines ${first.line + 1} and ${second.line + 1} ${ids} — rename one first`;
+  }
+  return null;
+}
+
+// Does a link's note part name `sourcePath`? An exact path wins. Otherwise the
+// file name decides, and only when one note has it: `notePaths` are the
+// vault's notes. Mirrors bob-cli `NoteIndex::resolve`.
+function blockIdLinkMatcher(sourcePath, notePaths) {
+  const plain = (path) => normalizeVaultRelativePath(path).replace(MARKDOWN_EXTENSION_RE, "");
+  const nameOf = (path) => path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  const source = plain(sourcePath);
+  const paths = new Set([...notePaths].map(plain));
+  paths.add(source);
+  const namesakes = [...paths].filter((path) => nameOf(path) === nameOf(source));
+  return (note) => {
+    const target = plain(note);
+    if (!target || !source) return false;
+    if (paths.has(target)) return target === source;
+    return nameOf(target) === nameOf(source) && namesakes.length === 1;
+  };
+}
 // ---- src/251-task-move-residence.js ----
 // Pure JavaScript twin of bob-cli's ref_residence::apply_residence_text.
 // Keep this byte-preserving rule pinned by the mirrored golden vectors.
@@ -69413,18 +69657,6 @@ function taskSplitTrailingBlockId(text) {
   return id;
 }
 
-function taskSplitBlockIdsInMarkdown(contents) {
-  const ids = [];
-  for (const line of taskSplitLines(contents)) {
-    const [content] = taskSplitSplitEnding(line);
-    const id = taskSplitTrailingBlockId(content);
-    if (id !== null) {
-      ids.push(id);
-    }
-  }
-  return ids;
-}
-
 function taskSplitSetTrailingBlockId(line, id) {
   if (taskSplitTrailingBlockId(taskSplitStripEnding(line)) !== null) {
     return String(line || "");
@@ -70136,14 +70368,11 @@ function taskSplitRebaseChildren(childLines, sourceIndent, destIndent) {
   });
 }
 
+// The line of the row that ends in `^id`. An example in a fence is no row.
 function taskSplitLocateLine(contents, id) {
-  const lines = taskSplitLines(contents);
-  for (let index = 0; index < lines.length; index += 1) {
-    if (taskSplitTrailingBlockId(taskSplitStripEnding(lines[index])) === id) {
-      return index;
-    }
-  }
-  return -1;
+  const lines = blockIdsLines(contents);
+  const fenced = taskMarkdownIndex(lines, null).fenced;
+  return lines.findIndex((line, index) => !fenced.has(index) && blockIdsTrailing(line) === id);
 }
 
 // A split task line, born with `[created_at:: M]` when the witnessed
@@ -70160,6 +70389,10 @@ function taskSplitBornTaskLine(baseIndent, title, today, id, minute, api) {
   return `${dateOnly}\n`;
 }
 
+// `files` holds the owner's note, the destination, and every note whose links
+// must follow a moved row. `options.notePaths` lists the vault's notes when
+// `files` does not, so a link by file name is only followed when one note has
+// that name.
 function planSplitBullets(files, request, options) {
   const sourceFiles = files && typeof files === "object" ? files : {};
   const ownerPath = String((request || {}).ownerPath || "");
@@ -70241,11 +70474,41 @@ function planSplitBullets(files, request, options) {
     ? String(sourceFiles[destinationPath])
     : "";
   const destinationIsSource = destinationPath === ownerPath;
-  const usedSource = new Set(taskSplitBlockIdsInMarkdown(source));
-  const usedDest = new Set(taskSplitBlockIdsInMarkdown(destinationBefore));
-  const used = new Set(destinationIsSource ? usedSource : usedDest);
+  const sourceInUse = BlockIdsInUse.inNote(source);
+  // Bob also reads an ID that stands before inline fields. The owner's stays,
+  // and a bullet's is about to become a real one.
+  const anchors = selected.map((candidateIndex) =>
+    blockIdsTrailing(taskSplitWithoutInlineFields(
+      taskSplitStripEnding(candidates[candidateIndex].rawBody),
+    )),
+  );
   if (owner.blockId) {
-    used.add(owner.blockId);
+    sourceInUse.addRow(owner.blockId, owner.line);
+  }
+  selected.forEach((candidateIndex, position) => {
+    if (anchors[position] !== null) {
+      sourceInUse.addRow(anchors[position], candidates[candidateIndex].line);
+    }
+  });
+  const branches = selected.map((candidateIndex) => ({
+    start: candidates[candidateIndex].line,
+    end: candidates[candidateIndex].end,
+  }));
+  const duplicate = duplicateBlockIdRefusal(sourceInUse, branches);
+  if (duplicate) {
+    return taskSplitError("split_duplicate_id", duplicate);
+  }
+  const destinationInUse = destinationIsSource
+    ? sourceInUse
+    : BlockIdsInUse.inNote(destinationBefore);
+  // A minted ID must be free where it lands, and must not take the name of a
+  // row that travels there with it.
+  const used = destinationInUse.clone();
+  for (const row of sourceInUse.rowsIn(branches)) {
+    used.claim(row.id);
+  }
+  if (owner.blockId) {
+    used.claim(owner.blockId);
   }
   let ownerMintedId = null;
   if (
@@ -70254,8 +70517,12 @@ function planSplitBullets(files, request, options) {
     linkedFromLines &&
     linkedFromMentions
   ) {
-    ownerMintedId = taskSplitMintBlockId(owner.title, used);
-    used.add(ownerMintedId);
+    // The owner stays in its own note, so its ID must be free there too.
+    ownerMintedId = taskSplitMintBlockId(
+      owner.title,
+      new Set([...used.foldedIds(), ...sourceInUse.foldedIds()]),
+    );
+    used.claim(ownerMintedId);
   }
   const mentionId = owner.blockId || ownerMintedId;
 
@@ -70267,28 +70534,47 @@ function planSplitBullets(files, request, options) {
       ownerMintedId,
     );
   }
-  const generated = [];
+  const baseIndent = taskSplitOwnerIndent(sourceLines[owner.line] || "");
+  const drafts = selected.map((candidateIndex, position) => {
+    const candidate = candidates[candidateIndex];
+    const title = candidate.title.trim();
+    const anchorReused = anchors[position] !== null;
+    const id = anchorReused
+      ? anchors[position]
+      : taskSplitMintBlockId(taskSplitFlattenLinks(title), new Set(used.foldedIds()));
+    used.claim(id);
+    return {
+      title,
+      id,
+      anchorReused,
+      taskLine: taskSplitBornTaskLine(baseIndent, title, today, id, birthMinute, instantsApi),
+      children: taskSplitRebaseChildren(candidate.childLines, candidate.indent, baseIndent),
+    };
+  });
+  // Every row that enters another note takes a free name there, before the
+  // stub, the back-link, or any repaired link spells it.
+  const incoming = destinationIsSource
+    ? { renames: [], finalIds: new Map() }
+    : renameIncomingBlockIds(
+      drafts.map((draft) => [draft.taskLine, ...draft.children]),
+      destinationInUse,
+    );
+  if (!destinationIsSource) {
+    drafts.forEach((draft, position) => {
+      [draft.taskLine, ...draft.children] = incoming.blocks[position];
+      draft.id = incoming.finalIds.get(draft.id) || draft.id;
+    });
+  }
+
+  // One text per new task, with its children.
+  const generatedBlocks = [];
   const plannedTasks = [];
   // Per planned task: the carried req's head line and its in-block moves.
   const plannedMoves = [];
   const stubs = [];
-  for (const candidateIndex of selected) {
+  for (const [position, candidateIndex] of selected.entries()) {
     const candidate = candidates[candidateIndex];
-    const title = candidate.title.trim();
-    const anchor = taskSplitTrailingBlockId(
-      taskSplitWithoutInlineFields(
-        taskSplitStripEnding(candidate.rawBody),
-      ).trimEnd(),
-    );
-    let id;
-    if (anchor !== null) {
-      used.add(anchor);
-      id = anchor;
-    } else {
-      const flat = taskSplitFlattenLinks(title);
-      id = taskSplitMintBlockId(flat, used);
-      used.add(id);
-    }
+    const { title, id, anchorReused, taskLine, children } = drafts[position];
     const alias = taskSplitAliasFor(title);
     const link =
       destinationPath === ownerPath
@@ -70314,13 +70600,6 @@ function planSplitBullets(files, request, options) {
       line: candidate.line + 1,
       text: stub.trim(),
     });
-    const baseIndent = taskSplitOwnerIndent(sourceLines[owner.line] || "");
-    const taskLine = taskSplitBornTaskLine(baseIndent, title, today, id, birthMinute, instantsApi);
-    const children = taskSplitRebaseChildren(
-      candidate.childLines,
-      candidate.indent,
-      baseIndent,
-    );
     let backLink = null;
     if (
       linkedFromLines &&
@@ -70340,7 +70619,7 @@ function planSplitBullets(files, request, options) {
       line: 0,
       block_id: id,
       title,
-      anchor_reused: anchor !== null,
+      anchor_reused: anchorReused,
       child_lines: childCount,
     };
     if (candidate.req) {
@@ -70357,36 +70636,27 @@ function planSplitBullets(files, request, options) {
       );
       plannedMoves.push({ head: candidate.line, moves: carried.moves });
       plannedTasks.push(planned);
-      for (const carriedLine of carried.lines) {
-        generated.push(carriedLine);
-      }
+      generatedBlocks.push(carried.lines.join(""));
       continue;
     }
     if (backLink) {
       // A plain split's back-link lands in the managed-link zone, as the
       // req-carry path does, so the fresh block is already tidy-clean.
       const unit = taskSplitNestingUnit(sourceLines, candidate);
-      const scratch = taskSplitInsertManagedBackLink(
+      generatedBlocks.push(taskSplitInsertManagedBackLink(
         `${taskLine}${children.join("")}`,
         backLink,
         `${baseIndent}${unit}`,
-      );
-      plannedMoves.push(null);
-      plannedTasks.push(planned);
-      for (const placed of taskSplitLines(scratch)) {
-        generated.push(placed);
-      }
+      ));
     } else {
-      plannedMoves.push(null);
-      plannedTasks.push(planned);
-      generated.push(taskLine);
-      for (const child of children) {
-        generated.push(child);
-      }
+      generatedBlocks.push(`${taskLine}${children.join("")}`);
     }
+    plannedMoves.push(null);
+    plannedTasks.push(planned);
   }
 
   let sourceAfter = transformedSource.join("");
+  let relocatedIds = [];
   const nextFiles = {};
   for (const key of Object.keys(sourceFiles)) {
     nextFiles[key] = String(sourceFiles[key]);
@@ -70403,17 +70673,38 @@ function planSplitBullets(files, request, options) {
       sourceAfter = taskSplitInsertAfterBlock(
         sourceAfter,
         owner.end - removed,
-        generated,
+        generatedBlocks.flatMap(taskSplitLines),
       );
     } else {
-      sourceAfter = taskSplitInsertTasksSectionString(sourceAfter, generated);
+      sourceAfter = taskSplitInsertTasksSectionString(
+        sourceAfter,
+        generatedBlocks.flatMap(taskSplitLines),
+      );
     }
     nextFiles[ownerPath] = sourceAfter;
   } else {
-    nextFiles[ownerPath] = sourceAfter;
+    const { repair, relocated } = taskSplitReferenceRepair({
+      source,
+      sourceAfter,
+      ownerPath,
+      destinationPath,
+      finalIds: incoming.finalIds,
+      notePaths: [
+        ...(options && options.notePaths || []),
+        ...Object.keys(sourceFiles),
+        destinationPath,
+      ],
+    });
+    relocatedIds = relocated;
+    for (const path of Object.keys(sourceFiles)) {
+      if (path !== ownerPath && path !== destinationPath) {
+        nextFiles[path] = repair(nextFiles[path], "external", path);
+      }
+    }
+    nextFiles[ownerPath] = repair(sourceAfter, "source", ownerPath);
     nextFiles[destinationPath] = taskSplitInsertTasksSectionString(
-      destinationBefore,
-      generated,
+      repair(destinationBefore, "destination", destinationPath),
+      generatedBlocks.flatMap((block) => taskSplitLines(repair(block, "moved", ownerPath))),
     );
   }
   if (ownerMintedId && nextFiles[ownerPath] !== undefined) {
@@ -70453,7 +70744,7 @@ function planSplitBullets(files, request, options) {
     }
   }
   const first = plannedTasks[0];
-  const notice = taskSplitNoticeFor(plannedTasks);
+  const notice = taskSplitNoticeFor(plannedTasks, incoming.renames);
   let cursorLine = taskSplitLocateLine(nextFiles[destinationPath], first.block_id);
   cursorLine = (cursorLine === -1 ? 0 : cursorLine) + 1;
   let clamped = null;
@@ -70468,6 +70759,11 @@ function planSplitBullets(files, request, options) {
     placement: { kind: placement.kind, path: placement.path },
     notice,
     cursor: { path: destinationPath, line: cursorLine },
+    // IDs the destination already used, with the names their rows took there.
+    renamed_block_ids: incoming.renames.map((rename) => ({ destination_path: destinationPath, ...rename })),
+    // IDs that left the owner's note, by their old names. Links to them may
+    // stand in notes that `files` did not hold.
+    relocated_block_ids: relocatedIds,
   };
   if (clamped) {
     result.clamped = clamped;
@@ -70540,6 +70836,54 @@ function listTaskSplitCandidates(files, request) {
         : {}),
     })),
   };
+}
+// ---- src/257a-task-split-links.js ----
+// Links and dependency IDs that follow rows a split carries into another
+// note. Mirrors the relocation pass of bob-cli `src/native/task_split/plan.rs`.
+
+// `sourceAfter` is the owner's note without the moved rows, and `finalIds`
+// maps each moved row's ID to the one it has in the destination. Returns the
+// IDs that left the note, and `repair`, which fixes one text by its role:
+// `moved` rows, or the `source`, `destination`, or an `external` note at
+// `currentPath`.
+function taskSplitReferenceRepair(options) {
+  const { source, sourceAfter, ownerPath, destinationPath, finalIds, notePaths } = options;
+  const sourceIds = new Set(blockIdsLiveRows(source).map((row) => row.id));
+  const stayedIds = new Set(blockIdsLiveRows(sourceAfter).map((row) => row.id));
+  const relocated = [...finalIds.keys()].filter((id) => sourceIds.has(id) && !stayedIds.has(id));
+  const idReplacements = new Map();
+  for (const id of relocated) {
+    const before = tryDependencyId(ownerPath, id);
+    const after = tryDependencyId(destinationPath, finalIds.get(id));
+    if (before && after) idReplacements.set(before, after);
+  }
+  const linkOptions = {
+    sourcePath: ownerPath,
+    destinationPath,
+    movedBlockIds: new Set(relocated),
+    sourceBlockIds: stayedIds,
+    renamedBlockIds: changedBlockIds(finalIds),
+    linksToSource: blockIdLinkMatcher(ownerPath, notePaths),
+    idReplacements,
+  };
+  const repair = (text, role, currentPath) => {
+    const repaired = rewriteTaskMoveReferences(text, { ...linkOptions, role, currentPath }).content;
+    return role === "moved" ? taskSplitMovedDependencyIds(repaired, idReplacements) : repaired;
+  };
+  return { relocated, repair };
+}
+
+// A nested task moves with its own `[id::]`, which spells its note and ID.
+function taskSplitMovedDependencyIds(text, idReplacements) {
+  if (idReplacements.size === 0 || !text.includes("[id::")) return text;
+  const fenced = taskMarkdownIndex(blockIdsLines(text), null).fenced;
+  return taskSplitLines(text).map((raw, index) => {
+    if (fenced.has(index)) return raw;
+    const [line, ending] = taskSplitSplitEnding(raw);
+    const field = parseBulletPropertyFields(line).find((entry) => entry.key === "id");
+    const next = field && idReplacements.get(normalizeBulletPropertyValue(field.value));
+    return next ? `${upsertBulletProperty(line, "id", next).line}${ending}` : raw;
+  }).join("");
 }
 // ---- src/258-req-line-guard.js ----
 // Requirement-line guard for nav task gestures (bob-cli-on.10.1.5).
@@ -71481,7 +71825,8 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
 
 // --- Pure carry planner (`carry::carry_req`) --------------------------------
 // Plans one requirement carry without touching the vault: `files` holds the
-// owner note plus any already-read destination note, `args` carries the
+// owner note, any already-read destination note, and the notes that link to
+// the requirement (`args.notePaths` lists the whole vault), `args` carries the
 // 1-based `line`, the `expectedLine` digest the caller saw, an optional
 // exact `expectedOwnerPreimage` owner-block guard, and the optional birth
 // `minute` plus `taskInstants` resolver (bob-cli-y6). Returns `{ok: true,
@@ -71556,7 +71901,7 @@ function taskSplitPlanCarryReq(files, args) {
     today: String(input.today || ""),
     minute: input.minute,
     settings: input.settings || {},
-  }, { taskInstants: input.taskInstants });
+  }, { taskInstants: input.taskInstants, notePaths: input.notePaths });
   if (!plan.ok) {
     return plan;
   }
@@ -71582,8 +71927,9 @@ function taskSplitPlanCarryReq(files, args) {
 }
 
 // `plan::split_notice`: names requirements when every pick is one and
-// bullets when notes and requirements mix.
-function taskSplitNoticeFor(tasks) {
+// bullets when notes and requirements mix. Each renamed ID follows as
+// `^old is now ^new`.
+function taskSplitNoticeFor(tasks, renames = []) {
   const list = Array.isArray(tasks) ? tasks : [];
   const reqs = list.filter(
     (task) => task && task.req_depth !== undefined && task.req_depth !== null,
@@ -71596,10 +71942,11 @@ function taskSplitNoticeFor(tasks) {
   } else {
     noun = "bullets";
   }
-  const displayTitles = list
-    .map((task) => `◯ ${taskSplitShortNoticeTitle(task.title)}`)
-    .join(" · ");
-  return `✂ Split ${list.length} ${noun} into tasks · ${displayTitles}`;
+  const details = [
+    ...list.map((task) => `◯ ${taskSplitShortNoticeTitle(task.title)}`),
+    ...renames.map((rename) => `^${rename.old_block_id} is now ^${rename.new_block_id}`),
+  ].join(" · ");
+  return `✂ Split ${list.length} ${noun} into tasks · ${details}`;
 }
 // ---- src/260-project-schedules.js ----
 function isDueInlineScheduledValue(value, today = new Date()) {
@@ -161511,7 +161858,7 @@ class BobNavigationHotkeysTaskSplitMixin {
     // One clock sample: the split's `created` date and its birth minute.
     const clock = navTaskInstantClock(this);
     const today = clock.date;
-    const files = { [sourceFile.path]: sourceContent };
+    let files = { [sourceFile.path]: sourceContent };
     let placement;
     try {
       const ownerForPlacement = {
@@ -161545,14 +161892,22 @@ class BobNavigationHotkeysTaskSplitMixin {
       new Notice("Could not read the split destination; nothing was changed");
       return false;
     }
-    const plan = planSplitBullets(files, {
-      ownerPath: sourceFile.path,
-      ownerLine: described.ownerLine + 1,
-      selection,
-      today,
-      minute: clock.minute,
-      settings,
-    }, { taskInstants: clock.api });
+    let plan;
+    try {
+      ({ planned: plan, files } = await this.planTaskSplitWithLinks(files, (texts, notePaths) =>
+        planSplitBullets(texts, {
+          ownerPath: sourceFile.path,
+          ownerLine: described.ownerLine + 1,
+          selection,
+          today,
+          minute: clock.minute,
+          settings,
+        }, { taskInstants: clock.api, notePaths }),
+      ));
+    } catch (_error) {
+      new Notice(TASK_SPLIT_LINKS_UNREAD);
+      return false;
+    }
     if (!plan.ok) {
       new Notice(plan.message);
       return false;
@@ -162862,6 +163217,7 @@ class BobNavigationHotkeysInboxRouteMixin {
 // writer refuses a plan whose approval does not cover it.
 
 const TASK_SPLIT_TODOS_CHANGED = "The task's TODOs changed; nothing was split";
+const TASK_SPLIT_LINKS_UNREAD = "Could not read every note that may link here; nothing was split";
 
 // Every new task of a plan that a live tag would arm. A requirement keeps its
 // own word on the card; a mixed selection is a split.
@@ -162887,6 +163243,41 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
       return { confirmed: false, approval: null };
     }
     return { confirmed, approval };
+  }
+
+  // Plan a split together with the notes that link to a row it carries into
+  // another note, so one write repairs them all. `planWith(files, notePaths)`
+  // plans: the first pass says which IDs leave the note. Returns the plan and
+  // the preimages of every note it reads or changes. Throws when a note cannot
+  // be read, before anything is written.
+  async planTaskSplitWithLinks(files, planWith) {
+    const planOf = (planned) => planned.plan || planned;
+    const first = planWith(files, []);
+    const { relocated_block_ids: ids = [], owner_path: ownerPath } = planOf(first);
+    if (ids.length === 0) {
+      return { planned: first, files };
+    }
+    const { paths, notes } = await this.readTaskSplitLinkingNotes(ownerPath, ids, files);
+    const planned = planWith({ ...files, ...notes }, paths);
+    const changed = planOf(planned).files || {};
+    const linked = Object.entries(notes).filter(([path]) => Object.hasOwn(changed, path));
+    return { planned, files: { ...files, ...Object.fromEntries(linked) } };
+  }
+
+  // Every note path of the vault, and the text of each note outside `files`
+  // that names one of `ids`. An open note's editor is ahead of its file.
+  async readTaskSplitLinkingNotes(ownerPath, ids, files) {
+    const { vault } = this.app;
+    const names = ids.flatMap((id) => [`#^${id}`, tryDependencyId(ownerPath, id)]).filter(Boolean);
+    const paths = [];
+    const notes = {};
+    for (const file of typeof vault.getMarkdownFiles === "function" ? vault.getMarkdownFiles() : []) {
+      paths.push(file.path);
+      if (Object.hasOwn(files, file.path)) continue;
+      const { content } = await this.getTaskMoveFileSnapshot(file);
+      if (names.some((name) => content.includes(name))) notes[file.path] = content;
+    }
+    return { paths, notes };
   }
 
   async taskSplitNotesHold(before, { sourcePath, sourceEditor } = {}) {
@@ -163574,20 +163965,29 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
     } catch (_error) {
       // The pure planner reports the failure with its typed refusal.
     }
-    const planned = taskSplitPlanCarryReq(files, {
-      notePath,
-      line,
-      expectedLine: input.expectedLine,
-      expectedOwnerPreimage: input.expectedOwnerPreimage,
-      today,
-      minute: clock.minute,
-      taskInstants: clock.api,
-      settings,
-    });
+    let linked;
+    try {
+      linked = await this.planTaskSplitWithLinks(files, (texts, notePaths) =>
+        taskSplitPlanCarryReq(texts, {
+          notePath,
+          line,
+          expectedLine: input.expectedLine,
+          expectedOwnerPreimage: input.expectedOwnerPreimage,
+          today,
+          minute: clock.minute,
+          taskInstants: clock.api,
+          settings,
+          notePaths,
+        }),
+      );
+    } catch (_error) {
+      return taskSplitError("split_unavailable", TASK_SPLIT_LINKS_UNREAD);
+    }
+    const { planned } = linked;
     if (!planned.ok) {
       return planned;
     }
-    return { ok: true, planned, files, sourceEditor, today };
+    return { ok: true, planned, files: linked.files, sourceEditor, today };
   }
 }
 
@@ -163813,7 +164213,8 @@ class BobNavigationHotkeysProjectNoteMixin {
     );
   }
 
-  getProjectTaskBlockIdBacklinkRewrites(file, blockId) {
+  // Links to any of `blockIds` in `file`, from other notes and from itself.
+  getProjectTaskBlockIdBacklinkRewrites(file, blockIds) {
     const metadataCache = this.app.metadataCache;
     if (
       !metadataCache ||
@@ -163824,16 +164225,17 @@ class BobNavigationHotkeysProjectNoteMixin {
 
     try {
       const backlinks = metadataCache.getBacklinksForFile(file);
-      return collectBlockIdBacklinkRewrites(
+      return collectBlockIdsBacklinkRewrites(
         backlinks && backlinks.data,
-        blockId,
+        blockIds,
       );
     } catch (error) {
       return [];
     }
   }
 
-  getProjectNoteBacklinkClassification(file, parentPath) {
+  // Links in the project note itself move with its rows, so they are left out.
+  getProjectNoteBacklinkClassification(file, parentPath, blockIds) {
     const empty = Object.freeze({
       blockRewrites: Object.freeze([]),
       otherPaths: Object.freeze([]),
@@ -163851,10 +164253,13 @@ class BobNavigationHotkeysProjectNoteMixin {
       const classified = collectProjectNoteBacklinkClassification(
         backlinks && backlinks.data,
         parentPath,
+        blockIds,
       );
       const filePath = normalizeVaultRelativePath(file && file.path);
       return Object.freeze({
-        blockRewrites: classified.blockRewrites,
+        blockRewrites: Object.freeze(classified.blockRewrites.filter(
+          (rewrite) => normalizeVaultRelativePath(rewrite.path) !== filePath,
+        )),
         otherPaths: Object.freeze(
           classified.otherPaths.filter((path) => path !== filePath),
         ),
@@ -163864,6 +164269,7 @@ class BobNavigationHotkeysProjectNoteMixin {
     }
   }
 
+  // `blockId` is one target ID, or a Map from old to new IDs.
   async applyBlockIdLinkRewrites(rewrites, newBasename, blockId = "prj") {
     let updatedLinkCount = 0;
     let failedLinkCount = 0;
@@ -163885,23 +164291,9 @@ class BobNavigationHotkeysProjectNoteMixin {
         continue;
       }
 
-      const replacements = [];
-      originals.forEach((original) => {
-        const replacement = rewriteBlockIdLinkOriginal(
-          original,
-          newBasename,
-          blockId,
-        );
-        if (!replacement) {
-          failedLinkCount += 1;
-          return;
-        }
-
-        replacements.push({
-          original,
-          replacement,
-        });
-      });
+      const planned = planLinkOriginalReplacements(rewrite, newBasename, blockId);
+      const { replacements } = planned;
+      failedLinkCount += planned.failedLinkCount;
 
       if (replacements.length === 0) {
         continue;
@@ -164094,14 +164486,19 @@ class BobNavigationHotkeysProjectConversionMixin {
       return false;
     }
 
-    if (restored.blockId) {
-      const existingIds = collectTaskMoveBlockIds(parentContent);
-      if (existingIds.has(restored.blockId)) {
-        new Notice(
-          `Parent note already contains block ID: ${restored.blockId}`,
-        );
-        return false;
-      }
+    if (restored.blockId && BlockIdsInUse.inNote(parentContent).has(restored.blockId)) {
+      new Notice(
+        `Parent note already contains block ID: ${restored.blockId}`,
+      );
+      return false;
+    }
+    const duplicateRefusal = duplicateBlockIdRefusal(
+      BlockIdsInUse.inNote(content),
+      [{ start: 0, end: Infinity }],
+    );
+    if (duplicateRefusal) {
+      new Notice(duplicateRefusal);
+      return false;
     }
 
     const parentProjectBlocked =
@@ -164188,6 +164585,13 @@ class BobNavigationHotkeysProjectConversionMixin {
       });
     }
 
+    const placed = placeProjectReversalRows(parentContent, restoredLines, restored.blockId, {
+      projectPath: normalizeVaultRelativePath(sourceFile.path),
+      parentPath: normalizeVaultRelativePath(parentFile.path),
+    });
+    restoredLines = placed.lines;
+    const { finalIds } = placed;
+
     const finalInsertion = insertTaskMoveBlocks(
       parentContent,
       [restoredLines],
@@ -164200,9 +164604,6 @@ class BobNavigationHotkeysProjectConversionMixin {
       return false;
     }
 
-    const finalBlockIds = new Set(
-      restoredLines.map((line) => getTrailingBlockId(line)).filter(Boolean),
-    );
     const projectDependencyBlock = collectProjectSourceDependencyBlock(
       content,
       findProjectLifecycleTaskIndex(content),
@@ -164221,13 +164622,11 @@ class BobNavigationHotkeysProjectConversionMixin {
         return false;
       }
       const targetPath = normalizeVaultRelativePath(targetFile.path);
+      const moves = targetPath === normalizeVaultRelativePath(sourceFile.path) &&
+        finalIds.has(target.blockId);
       dependencyRefs.push({
-        path:
-          targetPath === normalizeVaultRelativePath(sourceFile.path) &&
-          finalBlockIds.has(target.blockId)
-            ? normalizeVaultRelativePath(parentFile.path)
-            : targetPath,
-        blockId: target.blockId,
+        path: moves ? normalizeVaultRelativePath(parentFile.path) : targetPath,
+        blockId: moves ? finalIds.get(target.blockId) : target.blockId,
       });
     }
 
@@ -164282,6 +164681,7 @@ class BobNavigationHotkeysProjectConversionMixin {
     const classification = this.getProjectNoteBacklinkClassification(
       sourceFile,
       parentFile.path,
+      new Set(["prj", ...finalIds.keys()]),
     );
     if (classification.otherPaths.length > 0) {
       new Notice(
@@ -164289,14 +164689,18 @@ class BobNavigationHotkeysProjectConversionMixin {
       );
       return false;
     }
-    if (classification.blockRewrites.length > 0 && !restored.blockId) {
+    if (
+      !restored.blockId &&
+      classification.blockRewrites.some((rewrite) =>
+        rewrite.originals.some((original) => linkOriginalBlockId(original) === "prj"))
+    ) {
       new Notice(
         "Could not derive a task block ID for the links that point at ^prj",
       );
       return false;
     }
 
-    // Plan `#^prj` rewrites in memory and write the parent first. Writing
+    // Plan the link rewrites in memory and write the parent first. Writing
     // other files before the parent (a7fafed) edited Health.md when it
     // linked to the project's `^prj`, then the parent write saw changed
     // content and aborted with dangling links. A rewrite failure still
@@ -164341,14 +164745,14 @@ class BobNavigationHotkeysProjectConversionMixin {
       rewritePlan = planBlockIdLinkContentRewrites(
         classification.blockRewrites,
         parentBasename,
-        restored.blockId,
+        finalIds,
         rewriteContents,
       );
     }
     const updatedLinkCount = rewritePlan.updatedLinkCount;
     if (classification.blockRewrites.length > 0 && rewritePlan.failed) {
       new Notice(
-        `Could not update every link to "^prj" (${rewritePlan.failedLinkCount} failed); nothing was converted`,
+        `Could not update every link to "${noteBasename}" (${rewritePlan.failedLinkCount} failed); nothing was converted`,
       );
       return false;
     }
@@ -164530,13 +164934,35 @@ class BobNavigationHotkeysProjectConversionMixin {
       reversedBlockedCount,
       reversedRecoveredCount,
     );
+    notice += movedBlockIdRenameNotice(placed.renames);
     if (dailyCleanupFailed) notice += " · Pomodoro links not removed";
     new Notice(notice);
     return true;
   }
 }
 // ---- src/666-project-reversal-rewrites.js ----
-// Post-write `#^prj` rewrite application for project reversal (§13.10).
+// The rows a reversal puts into the parent note. A nested ID the parent
+// already uses gets a number suffix, and links inside the rows are repaired.
+// `finalIds` maps each ID that leaves the project to the one it has in the
+// parent; `^prj` becomes the restored task's ID.
+function placeProjectReversalRows(parentContent, restoredLines, blockId, { projectPath, parentPath }) {
+  const inUse = BlockIdsInUse.inNote(parentContent);
+  if (blockId) inUse.claim(blockId);
+  const [taskLine, ...childLines] = restoredLines;
+  const { blocks, finalIds, renames } = renameIncomingBlockIds([childLines], inUse);
+  if (blockId) finalIds.set("prj", blockId);
+  const lines = rewriteTaskMoveBlockLinks([taskLine, ...blocks[0]].join("\n"), {
+    sourcePath: projectPath,
+    destinationPath: parentPath,
+    currentPath: projectPath,
+    role: "moved",
+    movedBlockIds: new Set(finalIds.keys()),
+    renamedBlockIds: changedBlockIds(finalIds),
+  }).content.split("\n");
+  return { lines, finalIds, renames };
+}
+
+// Post-write link rewrite application for project reversal (§13.10).
 // Rewrites are planned in memory and the parent is written first; each
 // rewrite that throws or finds changed content then counts its planned
 // links as failed, so the caller keeps the project note and reports it
@@ -164665,6 +165091,11 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(sourceDependencyBlock.error);
       return false;
     }
+    const blockIds = readProjectPromotionBlockIds(String(editor.getValue() || ""), sourceBlock, parsedTask.blockId);
+    if (blockIds.refusal) {
+      new Notice(blockIds.refusal);
+      return false;
+    }
     const promotionLinks = splitProjectPromotionManagedLinks(
       sourceBlock.lines[0],
       sourceBlock.childLines,
@@ -164696,7 +165127,6 @@ class BobNavigationHotkeysProjectPromotionMixin {
     }
     const sourceBasename = sourceFile.basename || getVaultPathBasenameWithoutExtension(sourceFile.path);
     let projectBasename = null;
-    let blockIdBacklinkRewrites = [];
     if (parsedTask.blockId) {
       projectBasename = getProjectBasenameFromTaskBlockId(sourceBasename, parsedTask.blockId);
       if (!projectBasename) {
@@ -164707,8 +165137,8 @@ class BobNavigationHotkeysProjectPromotionMixin {
         new Notice(`Note "${projectBasename}" already exists; rename it first`);
         return false;
       }
-      blockIdBacklinkRewrites = this.getProjectTaskBlockIdBacklinkRewrites(sourceFile, parsedTask.blockId);
     }
+    const blockIdBacklinkRewrites = this.getProjectTaskBlockIdBacklinkRewrites(sourceFile, blockIds.moved);
     const sourcePath = normalizeVaultRelativePath(sourceFile.path);
     const childBlockIds = new Set(convertedChildTaskLines.map((line) => getTrailingBlockId(line)).filter(Boolean));
     const dependencyRefs = [];
@@ -164760,25 +165190,25 @@ class BobNavigationHotkeysProjectPromotionMixin {
       new Notice(trashed ? `${message}; nothing was promoted` : `${message}; delete ${createdFile.basename} before retrying`);
       return true;
     };
-    const convertedManagedLinkLines = rebaseProjectPromotionManagedLinkLines(
-      promotionLinks.carried,
-      {
-        sourcePath,
-        destinationPath: createdPath,
-        movedBlockIds: childBlockIds,
-        sourceBlockIds: collectTaskMoveBlockIds(sourceSnapshot),
-      },
-    );
+    const convertedManagedLinkLines = rebaseProjectPromotionManagedLinkLines(promotionLinks.carried);
     let seedResult = null;
+    let placed = null;
     try {
       await this.app.vault.process(createdFile, (content) => {
-        seedResult = buildProjectContentFromTask(content, parsedTask, {
-          projectPath: createdFile.path,
-          today: new Date(),
-          childTaskLines: convertedChildTaskLines,
+        placed = placeProjectPromotionRows(content, {
+          description: parsedTask.description,
+          taskLines: convertedChildTaskLines,
           sections: convertedChildSections,
           managedLogLines: convertedManagedLogLines,
           managedLinkLines: convertedManagedLinkLines,
+        }, blockIds, { sourcePath, destinationPath: createdPath });
+        seedResult = buildProjectContentFromTask(content, { ...parsedTask, description: placed.description }, {
+          projectPath: createdFile.path,
+          today: new Date(),
+          childTaskLines: placed.taskLines,
+          sections: placed.sections,
+          managedLogLines: placed.managedLogLines,
+          managedLinkLines: placed.managedLinkLines,
         });
         return seedResult.content;
       });
@@ -164808,6 +165238,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
       return true;
     }
     let projectContent = seedResult.content;
+    const landedIds = projectPromotionLandedIds(projectContent, placed.finalIds);
     // Tie audit (§22): Depends-On is inserted as the first `^prj` child after
     // any carried LINKS / MOVED lines are already on the seeded note.
     if (dependencyRefs.length > 0) {
@@ -164952,7 +165383,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
             if (occurrence.struck) continue;
             const resolved = resolveProjectPromotionLinkTarget(occurrence.target, anchor.dailyPath, fileIndex);
             if (resolved && normalizeVaultRelativePath(resolved) === sourcePath && childBlockIds.has(occurrence.blockId)) {
-              liveLinkedChildIds.add(occurrence.blockId);
+              liveLinkedChildIds.add(landedIds.get(occurrence.blockId));
             }
           }
         }
@@ -165108,7 +165539,6 @@ class BobNavigationHotkeysProjectPromotionMixin {
       }
       projectContent = projectApplied;
     }
-    const childIdsForHistory = [...childBlockIds];
     const ledgerResults = [];
     if (parsedTask.blockId) {
       const anchorDailyPath = anchor ? anchor.dailyPath : null;
@@ -165144,6 +165574,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
             sourcePath,
             projectPath: createdPath,
             childIds: childBlockIds,
+            landedIds,
             fileIndex,
           });
         }
@@ -165151,7 +165582,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
           sourcePath,
           sourceBlockId: parsedTask.blockId,
           projectBasename: createdFile.basename,
-          childBlockIds: childIdsForHistory,
+          movedBlockIds: landedIds,
           fileIndex,
         });
         after = history.content;
@@ -165180,13 +165611,13 @@ class BobNavigationHotkeysProjectPromotionMixin {
           }
           replanned = this.consumeAllPromotionPlannedLinks(replanned, consumeTargets, { dailyPath, sourcePath, sourceBlockId: parsedTask.blockId, fileIndex });
           if (!projectIsBlocked && pickedRows.length > 0) {
-            replanned = this.repointPromotionChildLinks(replanned, dailyPath, { sourcePath, projectPath: createdPath, childIds: childBlockIds, fileIndex });
+            replanned = this.repointPromotionChildLinks(replanned, dailyPath, { sourcePath, projectPath: createdPath, childIds: childBlockIds, landedIds, fileIndex });
           }
           replanned = planPromotionHistoryRewrites(replanned, dailyPath, {
             sourcePath,
             sourceBlockId: parsedTask.blockId,
             projectBasename: createdFile.basename,
-            childBlockIds: childIdsForHistory,
+            movedBlockIds: landedIds,
             fileIndex,
           }).content;
           if (replanned === fresh) continue;
@@ -165203,15 +165634,15 @@ class BobNavigationHotkeysProjectPromotionMixin {
     }
     let updatedLinkCount = pickedRows.length;
     const writtenPaths = new Set(ledgerResults.map((entry) => entry.path));
-    const remaining = parsedTask.blockId && blockIdBacklinkRewrites.length > 0
-      ? blockIdBacklinkRewrites.filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)))
-      : [];
+    const remaining = projectPromotionLandedRewrites(blockIdBacklinkRewrites, landedIds)
+      .filter((rewrite) => !writtenPaths.has(normalizeVaultRelativePath(rewrite.path)));
     const sourceWrite = await writeProjectPromotionSourceNote(this, {
       sourceFile,
       sourcePath,
       sourceBlock,
       remaining,
       createdBasename: createdFile.basename,
+      targetIds: landedIds,
       projectIsBlocked,
     });
     updatedLinkCount += sourceWrite.updatedLinkCount;
@@ -165263,6 +165694,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
     } catch (_error) {
       // The Created-project notice stays when receipt helpers are unavailable.
     }
+    notice += movedBlockIdRenameNotice(placed.renames);
     if (droppedResidentDependencyCount > 0) notice += ` · dropped ${formatCountLabel(droppedResidentDependencyCount, "prerequisite")} that became project residents`;
     if (parsedTask.blockId) {
       const anchorLabel = (anchor && anchor.destinationLabel) || "Pomodoro";
@@ -165308,7 +165740,8 @@ class BobNavigationHotkeysProjectPromotionMixin {
     const reserved = new Set(["prj"]);
     for (let index = 0; index < nextLines.length; index += 1) {
       const id = getTrailingBlockId(String(nextLines[index] || ""));
-      if (id) reserved.add(id);
+      // Minted IDs are lower case, and `^QA` takes `^qa` too.
+      if (id) reserved.add(blockIdsFold(id));
     }
     const digestTable = new Map();
     for (const row of pickedRows) {
@@ -165521,6 +165954,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
     const projectPath = normalizeVaultRelativePath(options.projectPath || "");
     const fileIndex = options.fileIndex || null;
     const childIds = options.childIds instanceof Set ? options.childIds : new Set(options.childIds || []);
+    const landedIds = options.landedIds instanceof Map ? options.landedIds : new Map();
     if (!sourcePath || !projectPath || childIds.size === 0) return text;
     const filePath = normalizeVaultRelativePath(dailyPath || "");
     const splitted = splitMarkdownContent(text);
@@ -165548,7 +165982,7 @@ class BobNavigationHotkeysProjectPromotionMixin {
       if (!childIds.has(parsed.blockId)) continue;
       const resolved = resolveProjectPromotionLinkTarget(parsed.target, filePath, fileIndex);
       if (!resolved || normalizeVaultRelativePath(resolved) !== sourcePath) continue;
-      const link = promotionSuccessorLinkForId(projectPath, parsed.blockId, fileIndex);
+      const link = promotionSuccessorLinkForId(projectPath, landedIds.get(parsed.blockId) || parsed.blockId, fileIndex);
       const prefixMatch = /^(\s*(?:[-*+]|\d+[.)])\s+)(.*)$/.exec(lineText);
       if (!prefixMatch) continue;
       const checkboxText = parsed.checkbox !== null ? `[${parsed.checkbox}] ` : "";
@@ -166138,20 +166572,9 @@ function applyProjectPromotionSourceLinkRewrites(
     });
   }
 
-  const replacements = [];
-  let failedLinkCount = 0;
-  originals.forEach((original) => {
-    const replacement = rewriteBlockIdLinkOriginal(
-      original,
-      newBasename,
-      blockId,
-    );
-    if (!replacement) {
-      failedLinkCount += 1;
-      return;
-    }
-    replacements.push({ original, replacement });
-  });
+  const planned = planLinkOriginalReplacements(rewrite, newBasename, blockId);
+  const { replacements } = planned;
+  let { failedLinkCount } = planned;
 
   const ignoreIn = String(options.ignoreOriginalsIn || "");
   const result = replaceLinkOriginalsInContent(text, replacements);
@@ -166188,19 +166611,31 @@ function applyProjectPromotionSourceWrite(content, options = {}) {
     options.blockId || "prj",
     { ignoreOriginalsIn: removed ? removedText : "" },
   );
+  // The note's own links can be newer than the metadata cache.
+  const repaired = removed && options.blockId instanceof Map
+    ? rewriteTaskMoveBlockLinks(linkResult.content, {
+      sourcePath: options.sourcePath,
+      destinationPath: `${options.newBasename}.md`,
+      currentPath: options.sourcePath,
+      role: "source",
+      movedBlockIds: new Set(options.blockId.keys()),
+      renamedBlockIds: changedBlockIds(options.blockId),
+    }).content
+    : linkResult.content;
   return Object.freeze({
-    content: linkResult.content,
+    content: repaired,
     removed: remove ? removed : false,
     updatedLinkCount: linkResult.updatedLinkCount,
     failedLinkCount: linkResult.failedLinkCount,
   });
 }
 
+// `args.targetIds` maps each moved ID to the one it has in the project.
 async function writeProjectPromotionSourceNote(plugin, args = {}) {
   const sourcePath = normalizeVaultRelativePath(args.sourcePath);
   const split = splitProjectPromotionBacklinkRewrites(args.remaining, sourcePath);
   const newBasename = args.createdBasename;
-  const blockId = "prj";
+  const blockId = args.targetIds;
   let updatedLinkCount = 0;
 
   if (split.otherRewrites.length > 0) {
@@ -166239,6 +166674,7 @@ async function writeProjectPromotionSourceNote(plugin, args = {}) {
   try {
     await plugin.app.vault.process(args.sourceFile, (content) => {
       const result = applyProjectPromotionSourceWrite(content, {
+        sourcePath,
         sourceBlock: args.sourceBlock,
         rewrite: split.sourceRewrite,
         newBasename,
@@ -166266,6 +166702,79 @@ async function writeProjectPromotionSourceNote(plugin, args = {}) {
     keptBecauseRewritesFailed: false,
     errorNotice: null,
   });
+}
+// ---- src/667e-project-promotion-block-ids.js ----
+// Block IDs that follow a task into its new project note. Every row of the
+// task's block that ends in an ID moves with it, so links to each of them
+// must follow, not only links to the task.
+
+// What the block at `sourceBlock` holds. `ownerId` is the task's own ID,
+// which becomes `^prj`. `refusal` is set when a row's ID is on another row
+// too, since nobody could say afterwards which of the two a link means.
+function readProjectPromotionBlockIds(sourceContent, sourceBlock, ownerId) {
+  const inUse = BlockIdsInUse.inNote(sourceContent);
+  const block = { start: sourceBlock.startLine, end: sourceBlock.endLineExclusive - 1 };
+  if (ownerId) inUse.addRow(ownerId, block.start);
+  const moved = new Set(inUse.rowsIn([block]).map((row) => row.id));
+  return {
+    refusal: duplicateBlockIdRefusal(inUse, [block]),
+    ownerId: ownerId || null,
+    moved,
+    staying: new Set(inUse.rowsIn([
+      { start: 0, end: block.start - 1 },
+      { start: block.end + 1, end: Infinity },
+    ]).map((row) => row.id)),
+  };
+}
+
+// The rows a promotion writes into `template`, ready to insert. An ID the
+// template already uses gets a number suffix, and links inside the rows are
+// repaired. `finalIds` maps each moved ID to the one it has in the project.
+function placeProjectPromotionRows(template, seed, blockIds, { sourcePath, destinationPath }) {
+  const inUse = BlockIdsInUse.inNote(template);
+  inUse.claim("prj");
+  const placed = renameIncomingBlockIds(
+    [seed.taskLines, seed.managedLogLines, seed.managedLinkLines, ...seed.sections.map((section) => section.noteLines)],
+    inUse,
+  );
+  const { finalIds, renames } = placed;
+  if (blockIds.ownerId) finalIds.set(blockIds.ownerId, "prj");
+  const repair = (lines) => lines.length === 0 ? [] : rewriteTaskMoveBlockLinks(lines.join("\n"), {
+    sourcePath,
+    destinationPath,
+    currentPath: sourcePath,
+    role: "moved",
+    movedBlockIds: new Set(finalIds.keys()),
+    renamedBlockIds: changedBlockIds(finalIds),
+    sourceBlockIds: blockIds.staying,
+  }).content.split("\n");
+  const [taskLines, managedLogLines, managedLinkLines, ...noteLines] = placed.blocks.map(repair);
+  return {
+    description: repair([seed.description])[0],
+    taskLines,
+    managedLogLines,
+    managedLinkLines,
+    sections: seed.sections.map((section, index) => ({ ...section, noteLines: noteLines[index] })),
+    finalIds,
+    renames,
+  };
+}
+
+// The moved IDs that `projectContent` has a row for. A drawer that became a
+// heading, for example, has no row left to link to.
+function projectPromotionLandedIds(projectContent, finalIds) {
+  const landed = BlockIdsInUse.inNote(projectContent);
+  return new Map([...finalIds].filter(([, finalId]) => finalId === "prj" || landed.has(finalId)));
+}
+
+// `rewrites` without the links whose row did not land.
+function projectPromotionLandedRewrites(rewrites, landedIds) {
+  return rewrites
+    .map((rewrite) => ({
+      ...rewrite,
+      originals: rewrite.originals.filter((original) => landedIds.has(linkOriginalBlockId(original))),
+    }))
+    .filter((rewrite) => rewrite.originals.length > 0);
 }
 // ---- src/670-plugin-project-files.js ----
 class BobNavigationHotkeysProjectFileMixin {
@@ -185980,6 +186489,9 @@ try {
       taskReqCleanDescription,
       taskReqNoteTasks,
       taskMarkdownIndex,
+      blockIdsTrailing,
+      blockIdsLiveRows,
+      BlockIdsInUse,
       taskSaseFences,
       taskReqForest,
       taskReqForestForOwner,

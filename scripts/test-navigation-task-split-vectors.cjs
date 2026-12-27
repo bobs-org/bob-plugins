@@ -1,8 +1,9 @@
 // Task-split vectors: the copied `scripts/fixtures/task_split/vectors.json`
-// (SP1–SP77, bob-cli source of truth) drives `planSplitBullets`
+// (SP1–SP90, bob-cli source of truth) drives `planSplitBullets`
 // byte-for-byte, including the requirement-carry cases (SP32–SP50), the
-// birth-minute cases (SP70–SP74), and the `[>]` stub keeping a carried
-// req's birth minute (SP75–SP77). Like the Rust conformance test, an
+// birth-minute cases (SP70–SP74), the `[>]` stub keeping a carried
+// req's birth minute (SP75–SP77), and block IDs that repeat in the note or are
+// taken in the other one (SP80–SP90). Like the Rust conformance test, an
 // optional `input.now` is the gesture's witnessed minute (absent = date-only),
 // checked through the real bob-ledger-tools `taskInstants` resolver; optional
 // `stubs`, `placement`, `owner_minted_id`, and `clamped` expectations are only
@@ -93,6 +94,11 @@ test("task-split vectors pin planSplitBullets byte-for-byte", () => {
     }
     assert.deepEqual(plan.cursor, expected.cursor, `${vector.id} cursor`);
     assert.equal(plan.notice, expected.notice, `${vector.id} notice`);
+    assert.deepEqual(
+      plan.renamed_block_ids,
+      expected.renamed_block_ids || [],
+      `${vector.id} renamed_block_ids`,
+    );
     if (expected.clamped !== undefined) {
       assert.deepEqual(plan.clamped, expected.clamped, `${vector.id} clamped`);
     }

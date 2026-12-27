@@ -324,7 +324,6 @@ test("promotion history rewrites references one-to-one to #^prj", () => {
     sourcePath: "Areas/Work.md",
     sourceBlockId: "ship",
     projectBasename: "Work_ship",
-    childBlockIds: [],
     fileIndex: index,
   });
   assert.equal(result.changed, true);
@@ -965,4 +964,225 @@ test("promotion seeds reqs as tasks born at the gesture's minute", async () => {
   const legacy = await promote(false);
   assert.ok(legacy.includes("- [ ] #task Design [created::2026-09-30]"));
   assert.ok(!legacy.some((line) => line.includes("created_at")));
+});
+
+// Links follow every row that moves (bob-cli-18w.1.2). These tests read
+// backlinks from the notes themselves, as Obsidian's metadata cache does.
+const LINK_RE = /!?\[\[([^\]|#]*)#?([^\]|]*)(?:\|[^\]]*)?\]\]|!?\[[^\]]*\]\(([^)#\s]*)#?([^)\s]*)\)/g;
+
+function linksIn(harness, notePath) {
+  const { fileByPath, contents, plugin } = harness;
+  return [...String(contents[notePath] || "").matchAll(LINK_RE)].map((match) => {
+    const target = match[1] ?? match[3];
+    const file = target === ""
+      ? fileByPath[notePath]
+      : fileByPath[`${target.replace(/\.md$/, "")}.md`] || plugin.app.metadataCache.getFirstLinkpathDest(target, notePath);
+    const subpath = match[2] ?? match[4];
+    return { original: match[0], link: subpath ? `${target}#${subpath}` : target, subpath, path: file ? file.path : null };
+  });
+}
+
+function useLiveBacklinks(harness) {
+  harness.plugin.app.metadataCache.getBacklinksForFile = (file) => {
+    const data = new Map();
+    for (const notePath of Object.keys(harness.contents)) {
+      const links = linksIn(harness, notePath).filter((link) => link.path === file.path);
+      if (links.length > 0) data.set(notePath, links.map(({ link, original }) => ({ link, original })));
+    }
+    return { data };
+  };
+  return harness;
+}
+
+// The one row each block link of `notePath` opens, without its indent. Obsidian
+// ignores case, so two matching rows would make the link ambiguous.
+function linkedRows(harness, notePath) {
+  return linksIn(harness, notePath).filter((link) => link.subpath.startsWith("^")).map((link) => {
+    const rows = String(harness.contents[link.path] || "").split(/\r?\n/)
+      .filter((line) => line.toLowerCase().endsWith(` ${link.subpath.toLowerCase()}`));
+    assert.equal(rows.length, 1, `${link.original} in ${notePath} opens ${rows.length} rows`);
+    return rows[0].trim();
+  });
+}
+
+async function reverseProject(harness, projectPath) {
+  const { plugin, contents, fileByPath } = harness;
+  const editor = new TransactionEditor(contents[projectPath], {
+    line: contents[projectPath].split("\n").findIndex((line) => line.endsWith(" ^prj")),
+    ch: 0,
+  });
+  const cacheOf = plugin.app.metadataCache.getFileCache;
+  plugin.app.metadataCache.getFileCache = (file) => file && file.path === projectPath
+    ? { frontmatter: { type: "[[project]]", ...parseFrontmatterFromContent(contents[projectPath]) } }
+    : cacheOf(file);
+  const view = { file: fileByPath[projectPath], editor, save: async () => { contents[projectPath] = editor.getValue(); } };
+  assert.equal(await plugin.createProjectNoteFromTask(editor, view), true, notices.at(-1));
+}
+
+function area(...rows) {
+  return ["---", 'type: "[[area]]"', "---", "", "## Tasks", "", ...rows].join("\n");
+}
+
+const PROJECT_TEMPLATE = [
+  "---", 'parent: "[[Work]]"', 'type: "[[project]]"', "status: wip", "created: 2026-09-01T09:00:00-04:00", "---", "",
+  "- [ ] #task #prj (REPLACE WITH PROJECT COMPLETION CRITERIA) #hide ^prj", "", "## Tasks", "", "- [ ] #task (REPLACE WITH TASK DESCRIPTION)",
+].join("\n");
+
+test("promotion points links at every row that moved, wherever they are", async () => {
+  notices.length = 0;
+  const today = new Date(2026, 8, 30);
+  const past = promotionDailyPath(new Date(2026, 8, 29));
+  const harness = useLiveBacklinks(createProjectForwardHarness({
+    today,
+    sourceContent: area(
+      "- [ ] #task Ship it after [[#^stay]] ^ship",
+      "\t- [ ] Design, then [[#^qa]] ^design",
+      "\t\t- Sketch for [[Areas/Work#^ship|the launch]] ^sketch",
+      "\t- **QA**",
+      "\t\t- Try [[#^stay]] and `[[#^qa]]` ^qa",
+      "- [ ] #task Later, see [[#^qa]] and [[#^ship]] ^stay",
+    ),
+    extraFiles: [
+      { path: "Refs/notes.md", content: "[[Work#^design]] ![[Work#^sketch|s]] [qa](Areas/Work.md#^qa) [[Work#^stay]] [[Work]]" },
+      { path: past, content: "## Pomodoros\n\n- [x] (**0900-0930**)\n  - [[Areas/Work#^design]]\n  - [[Areas/Work#^ship]]" },
+    ],
+  }));
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  const project = harness.contents["Work_ship.md"].split("\n");
+  const row = (id) => project.find((line) => line.endsWith(` ^${id}`)).trim();
+  const stay = harness.contents["Areas/Work.md"].split("\n").at(-1);
+  assert.deepEqual(linkedRows(harness, "Refs/notes.md"), [row("design"), row("sketch"), row("qa"), stay]);
+  assert.deepEqual(linkedRows(harness, past), [row("design"), row("prj")]);
+  assert.deepEqual(linkedRows(harness, "Areas/Work.md"), [row("qa"), row("prj")]);
+  assert.match(row("prj"), /Ship it after \[\[Areas\/Work#\^stay\]\]/);
+  assert.match(row("design"), /\[\[#\^qa\]\]/);
+  assert.match(row("sketch"), /\[\[Work_ship#\^prj\|the launch\]\]/);
+  assert.match(row("qa"), /\[\[Areas\/Work#\^stay\]\] and `\[\[#\^qa\]\]`/);
+  assert.match(harness.contents["Refs/notes.md"], / \[\[Work\]\]$/, "a plain note link stays");
+});
+
+test("promotion repairs nested links when the task itself has no ID", async () => {
+  notices.length = 0;
+  const harness = useLiveBacklinks(createProjectForwardHarness({
+    sourceContent: area("- [ ] #task Ship it", "\t- [ ] Design ^design"),
+    extraFiles: [{ path: "notes.md", content: "[[Work#^design]]" }],
+  }));
+  harness.plugin.promptForProjectName = async () => "ship";
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  assert.equal(harness.createdArgs.length, 1, notices.at(-1));
+  assert.match(linkedRows(harness, "notes.md")[0], /Design .*\^design$/);
+  assert.notEqual(linksIn(harness, "notes.md")[0].path, "Areas/Work.md");
+});
+
+test("promotion renames a nested ID the project note already uses, and says so", async () => {
+  notices.length = 0;
+  const harness = useLiveBacklinks(createProjectForwardHarness({
+    sourceContent: area("- [ ] #task Ship it ^ship", "\t- [ ] Old plan ^PRJ", "\t- [ ] Next one ^prj-1"),
+    extraFiles: [{ path: "notes.md", content: "[[Work#^PRJ]] [[Work#^prj-1]] [[Work#^ship]]" }],
+  }));
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  assert.match(linkedRows(harness, "notes.md").join("\n"), /Old plan .*\^PRJ-2\n.*Next one .*\^prj-1\n.*Ship it .*\^prj$/);
+  assert.match(notices.at(-1), / · \^PRJ is now \^PRJ-2/);
+});
+
+test("promotion refuses a row whose ID is on another row, and writes nothing", async () => {
+  notices.length = 0;
+  const sourceContent = area("- [ ] #task Ship it ^ship", "\t- [ ] Design ^QA", "- [ ] #task Other ^qa");
+  const harness = useLiveBacklinks(createProjectForwardHarness({ sourceContent }));
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), false);
+  assert.equal(notices.at(-1), "Lines 8 and 9 end in ^QA and ^qa, the same ID to Obsidian — rename one first");
+  assert.equal(harness.contents["Areas/Work.md"], sourceContent);
+  assert.deepEqual(harness.createdArgs, []);
+});
+
+test("promotion then reversal brings every link back to its own row", async () => {
+  notices.length = 0;
+  const harness = useLiveBacklinks(createProjectForwardHarness({
+    sourcePath: "Work.md",
+    sourceContent: area(
+      "- [ ] #task Later, see [[#^qa]] and [[#^ship]] ^stay",
+      "- [ ] #task Ship it after [[#^stay]] ^ship",
+      "\t- [ ] #task Design, then [[#^qa]] ^design",
+      "\t- **QA**",
+      "\t\t- Try [[#^stay]] and [[#^ship]] ^qa",
+    ),
+    cursorLine: 7,
+    extraFiles: [{ path: "notes.md", content: "[[Work#^design]] ![[Work#^qa|q]] [s](Work.md#^ship) [[Work#^stay]]" }],
+  }));
+  harness.contents["_templates/new_project.md"] = PROJECT_TEMPLATE;
+  const notesBefore = harness.contents["notes.md"];
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  assert.equal((harness.contents["notes.md"].match(/Work_ship/g) || []).length, 3);
+  linkedRows(harness, "notes.md");
+  await reverseProject(harness, "Work_ship.md");
+  assert.equal(harness.contents["Work_ship.md"], undefined, notices.at(-1));
+  assert.equal(harness.contents["notes.md"], notesBefore);
+  assert.match(linkedRows(harness, "notes.md").join("\n"), /Design.*\^design\n.*Try.*\^qa\n.*Ship it.*\^ship\n.*Later.*\^stay$/);
+  assert.match(linkedRows(harness, "Work.md").join("\n"), /Try.*\^qa\n.*Ship it.*\^ship\n/);
+  assert.doesNotMatch(harness.contents["Work.md"], /prj|Work_ship/);
+});
+
+test("reversal renames a nested ID the parent took meanwhile, and links follow it", async () => {
+  notices.length = 0;
+  const projectContent = PROJECT_TEMPLATE
+    .replace("(REPLACE WITH PROJECT COMPLETION CRITERIA)", "Ship it")
+    .replace("- [ ] #task (REPLACE WITH TASK DESCRIPTION)", "- [ ] #task Design for [[#^prj]] ^qa\n- [ ] #task Test [[#^qa]] ^ship");
+  const harness = useLiveBacklinks(createProjectForwardHarness({
+    sourcePath: "Work.md",
+    sourceContent: area("- [ ] #task Mine, see [[Work_ship#^qa]] ^QA"),
+    extraFiles: [
+      { path: "Work_ship.md", content: projectContent },
+      { path: "notes.md", content: "[[Work_ship#^qa]] [[Work_ship#^ship]] [[Work_ship#^prj]] [[Work#^QA]]" },
+    ],
+  }));
+  await reverseProject(harness, "Work_ship.md");
+  assert.equal(harness.contents["Work_ship.md"], undefined, notices.at(-1));
+  assert.equal(harness.contents["notes.md"], "[[Work#^qa-1]] [[Work#^ship-1]] [[Work#^ship]] [[Work#^QA]]");
+  assert.match(linkedRows(harness, "notes.md").join("\n"), /Design.*\n.*Test.*\n.*Ship it.*\n.*Mine/);
+  assert.match(harness.contents["Work.md"], /Mine, see \[\[Work#\^qa-1\]\]/);
+  assert.match(harness.contents["Work.md"], /Design for \[\[#\^ship\]\].*\^qa-1/);
+  assert.match(harness.contents["Work.md"], /Test \[\[#\^qa-1\]\].*\^ship-1/);
+  assert.match(notices.at(-1), / · \^qa is now \^qa-1 · \^ship is now \^ship-1/);
+});
+
+test("reversal refuses a project where two rows share an ID", async () => {
+  notices.length = 0;
+  const projectContent = PROJECT_TEMPLATE
+    .replace("(REPLACE WITH PROJECT COMPLETION CRITERIA)", "Ship it")
+    .replace("- [ ] #task (REPLACE WITH TASK DESCRIPTION)", "- [ ] #task One ^qa\n- [ ] #task Two ^qa");
+  const parent = area("- [ ] #task Mine ^mine");
+  const harness = createProjectForwardHarness({
+    sourcePath: "Work.md",
+    sourceContent: parent,
+    extraFiles: [{ path: "Work_ship.md", content: projectContent }],
+  });
+  await assert.rejects(reverseProject(harness, "Work_ship.md"), /both end in \^qa/);
+  assert.equal(harness.contents["Work.md"], parent);
+  assert.equal(harness.contents["Work_ship.md"], projectContent);
+});
+
+test("a child planned today keeps its plan under its new name", async () => {
+  notices.length = 0;
+  const today = new Date(2026, 8, 30);
+  const daily = promotionDailyPath(today);
+  let folded = null;
+  const harness = useLiveBacklinks(createProjectForwardHarness({
+    today,
+    sourceContent: area("- [ ] #task Ship it ^ship", "\t- [ ] Design ^prj", "\t- [ ] Test"),
+    extraFiles: [{ path: daily, content: [
+      "## Pomodoros", "", "- [x] (**0800-0830**)", "  - [[Areas/Work#^prj]]",
+      "- [ ] (**0930-1000**)", "  - [[Areas/Work#^ship]]", "  - [[Areas/Work#^prj]]",
+    ].join("\n") }],
+    pickSuccessorOffers: async (model) => {
+      folded = model.groups[0].folded;
+      return { picks: model.groups[0].rows.filter((row) => row.selectable).map((row) => ({ key: row.key })) };
+    },
+  }));
+  assert.equal(await harness.plugin.createProjectNoteFromTask(harness.editor, harness.view), true);
+  assert.equal(folded.alreadyPlanned, 1);
+  assert.equal(harness.contents[daily], [
+    "## Pomodoros", "", "- [x] (**0800-0830**)", "  - [[Work_ship#^prj-1]]",
+    "- [ ] (**0930-1000**)", "  - [[Work_ship#^test]]", "  - [[Work_ship#^prj-1]]",
+  ].join("\n"));
+  linkedRows(harness, daily);
 });

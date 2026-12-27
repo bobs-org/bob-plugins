@@ -867,6 +867,7 @@ function prepareTaskMoveBlockIdentities(blocks, sourcePath, destinationPath) {
     Array.isArray(block) ? block.map(String) : [],
   );
   const movedBlockIds = new Set();
+  const seen = new BlockIdsInUse();
   const idReplacements = new Map();
 
   for (const block of nextBlocks) {
@@ -876,9 +877,10 @@ function prepareTaskMoveBlockIdentities(blocks, sourcePath, destinationPath) {
       if (!blockId) {
         continue;
       }
-      if (movedBlockIds.has(blockId)) {
+      if (seen.has(blockId)) {
         return Object.freeze({ valid: false, error: `Moved task block ID is duplicated: ${blockId}` });
       }
+      seen.claim(blockId);
       movedBlockIds.add(blockId);
 
       if (!isObsidianTaskLine(line)) {

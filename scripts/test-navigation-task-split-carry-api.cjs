@@ -49,7 +49,13 @@ const SOURCE = [
 function fakeVault(files, hooks = {}) {
   return {
     getAbstractFileByPath: (filePath) => files.get(filePath) || null,
-    cachedRead: async (file) => file.content,
+    getMarkdownFiles: () => [...files.values()],
+    cachedRead: async (file) => {
+      if (hooks.failReads && hooks.failReads.has(file.path)) {
+        throw new Error(`injected read failure: ${file.path}`);
+      }
+      return file.content;
+    },
     process: async (file, transform) => {
       if (hooks.failPaths && hooks.failPaths.has(file.path)) {
         throw new Error(`injected write failure: ${file.path}`);
@@ -680,4 +686,117 @@ test("splitRequirementCarry opens a cross-note carry with one guarded Undo", asy
     line: 4,
     ch: 0,
   });
+});
+
+// The shared vector for a carry into another note: two IDs are taken there,
+// and the owner's note, the moved rows, and `notes.md` all link to them.
+const RENAMED_CARRY = JSON.parse(fs.readFileSync(path.join(
+  __dirname, "../plugins/bob-navigation-hotkeys/scripts/fixtures/task_split/vectors.json",
+), "utf8")).cases.find((entry) => entry.id === "SP80");
+const DAILY = "2026/20261103.md";
+
+function renamedCarryHarness(hooks = {}, extra = {}) {
+  const files = { ...RENAMED_CARRY.input.files, ...extra };
+  const harness = carryPlugin(files, hooks);
+  harness.plugin.now = () => new Date(2026, 10, 3, 9, 30);
+  const editor = openSource(harness, DAILY, files[DAILY], { line: 1, ch: 2 });
+  const read = (filePath) => harness.editors.has(filePath)
+    ? harness.editors.get(filePath).getValue()
+    : harness.files.get(filePath).content;
+  return { ...harness, sources: files, editor, read };
+}
+
+// The vault's clock is not the vector's, so compare without birth fields.
+function undated(text) {
+  return text.replace(/ \[(?:created|created_at):: [^\]]*\]/g, "");
+}
+
+test("a carry into another note repairs links in every note, and Undo restores them", async () => {
+  const { plugin, sources, files, editor, editors, read, undoNotices } = renamedCarryHarness();
+  // An open note's unsaved text is ahead of its file.
+  const unsaved = `${sources["notes.md"]}Unsaved words.\n`;
+  editors.set("notes.md", new TransactionEditor(unsaved, { line: 0, ch: 0 }));
+  const leaves = [DAILY, "notes.md"].map((filePath) => ({
+    view: { file: files.get(filePath), editor: editors.get(filePath) },
+  }));
+  plugin.app.workspace = { getLeavesOfType: () => leaves, iterateAllLeaves: (visit) => leaves.forEach(visit) };
+  assert.equal(
+    await plugin.splitRequirementCarry(editor, { path: DAILY }, sources[DAILY], { line: 1, ch: 2 }),
+    true,
+    notices.at(-1),
+  );
+  const expected = RENAMED_CARRY.expect.files;
+  assert.equal(undated(read(DAILY)), undated(expected[DAILY]));
+  assert.equal(undated(read("projects/launch.md")), undated(expected["projects/launch.md"]));
+  assert.equal(read("notes.md"), `${expected["notes.md"]}Unsaved words.\n`);
+
+  const [message, restores] = undoNotices[0];
+  assert.equal(message, RENAMED_CARRY.expect.notice);
+  assert.deepEqual(restores.map((entry) => entry.path).sort(), [DAILY, "notes.md", "projects/launch.md"]);
+  assert.equal(await plugin.restoreGuardedUndoChanges(restores, { failureLabel: "Could not undo split" }), true);
+  assert.equal(read(DAILY), sources[DAILY]);
+  assert.equal(read("notes.md"), unsaved);
+  assert.equal(files.get("projects/launch.md").content, sources["projects/launch.md"]);
+});
+
+test("a carry whose last write fails puts every linking note back", async () => {
+  const { plugin, sources, editors, read } = renamedCarryHarness({ failPaths: new Set([DAILY]) });
+  editors.clear();
+  const result = await plugin.taskSplitCarryReq({ notePath: DAILY, line: 2 });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "split_write_failed");
+  for (const [filePath, text] of Object.entries(sources)) assert.equal(read(filePath), text, filePath);
+});
+
+test("a carry is refused when a note that may link to it cannot be read", async () => {
+  const { plugin, sources, read } = renamedCarryHarness({ failReads: new Set(["notes.md"]) });
+  const result = await plugin.taskSplitCarryReq({ notePath: DAILY, line: 2 });
+  assert.equal(result.ok, false);
+  assert.equal(result.message, "Could not read every note that may link here; nothing was split");
+  assert.equal(read(DAILY), sources[DAILY]);
+  assert.equal(read("projects/launch.md"), sources["projects/launch.md"]);
+});
+
+test("a link by file name is left alone when two notes have that name", async () => {
+  const { plugin, read } = renamedCarryHarness({}, { "archive/20261103.md": "- Another day ^bucket\n" });
+  const result = await plugin.taskSplitCarryReq({ notePath: DAILY, line: 2 });
+  assert.equal(result.ok, true, result.message);
+  assert.equal(
+    read("notes.md"),
+    "See [[projects/launch#^backups-1]], [[20261103#^bucket|bucket]], and [[projects/launch#^drill]], not [[projects/launch#^bucket]].\n",
+  );
+  assert.equal(result.restores.some((restore) => restore.path === "archive/20261103.md"), false);
+});
+
+test("repaired notes keep code, line endings, and dependency IDs in step", () => {
+  const plan = helpers.planSplitBullets({
+    "2026/20261103.md": [
+      "- [ ] #task Deploy [root:: launch] ^deploy",
+      "  - Get ready",
+      "    - [ ] #task Back up [id:: 2026__20261103__backups] ^backups",
+      "",
+    ].join("\r\n"),
+    "launch.md": "- Old ^backups\n",
+    "notes.md": [
+      "- [ ] #task Later [dependsOn:: 2026__20261103__backups, other] ^later\r",
+      "`[[20261103#^backups]]` is [here](2026/20261103.md#^backups) and ![[20261103#^backups]]",
+      "```",
+      "[[20261103#^backups]]",
+      "```\r",
+      "",
+    ].join("\n"),
+  }, {
+    ownerPath: "2026/20261103.md", ownerLine: 1, selection: { kind: "cursor", line: 2 },
+    today: TODAY, settings: SETTINGS,
+  });
+  assert.equal(plan.ok, true, plan.message);
+  assert.match(plan.files["launch.md"], /- \[ \] #task Back up \[id:: launch__backups-1\] \^backups-1/);
+  assert.equal(plan.files["notes.md"], [
+    "- [ ] #task Later [dependsOn:: launch__backups-1, other] ^later\r",
+    "`[[20261103#^backups]]` is [here](launch.md#^backups-1) and ![[launch#^backups-1]]",
+    "```",
+    "[[20261103#^backups]]",
+    "```\r",
+    "",
+  ].join("\n"));
 });

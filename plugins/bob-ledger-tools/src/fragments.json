@@ -29,6 +29,7 @@
   "080-freshness-placement.js",
   "080a-freshness-trailing-run.js",
   "080b-task-fences-twin.js",
+  "080c-block-ids-in-use-twin.js",
   "081-task-instants.js",
   "081a-req-instants-twin.js",
   "081b-req-instants-api.js",

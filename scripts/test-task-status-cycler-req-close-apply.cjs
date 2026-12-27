@@ -295,6 +295,36 @@ test("partial live carry reports failures and never claims the unapplied row", a
   );
 });
 
+test("Undo knows the old text of notes that only the carry read", async () => {
+  const testCase = writesCase("RV20");
+  const notes = writesCaseNotes(vectors, testCase);
+  const files = writesCaseFiles(notes);
+  const { owners } = collectCase(helpers, { notes });
+  const others = [
+    { path: "projects/launch.md", before: "# Launch\n", after: "# Launch\n- [ ] #task Carried ^carried\n", created: false },
+    { path: "notes.md", before: "[[Tasks#^carried]]\n", after: "[[projects/launch#^carried]]\n", created: false },
+    { path: "new.md", before: "", after: "- a link\n", created: true },
+  ];
+  const result = await applyPlugin(files).applyReqCloseWrites({
+    notes: files,
+    owners,
+    requests: testCase.input.requests,
+    today: "2026-11-22",
+    date: "2026-11-22",
+    stamp: "2026-11-22 14:32",
+    sha256Hex,
+    carryReq: async () => ({
+      ok: true,
+      task: { path: "projects/launch.md", line: 2, blockId: "carried", text: "Carried" },
+      moveMap: { moves: [] },
+      restores: others,
+    }),
+    persistDrop: async () => ({ ok: true }),
+  });
+  const byPath = new Map(result.restores.map((restore) => [restore.path, restore]));
+  for (const other of others) assert.deepEqual(byPath.get(other.path), other);
+});
+
 test("post-close Done owner still carries an open requirement", () => {
   const pre = [
     "- [ ] #task Ship the exporter ^export",

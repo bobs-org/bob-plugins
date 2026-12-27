@@ -151,6 +151,56 @@ test("pristine reopen reversal matches the lifecycle vectors", () => {
   }
 });
 
+// The dropped step makes the first branch a reset copy, and the second branch
+// moves as it is.
+test("a reset copy drops every row's ID and keeps its line breaks", () => {
+  const branch = [
+    "\t- [ ] Clear the inbox [created_at:: 2026-12-10T09:00] ^inbox",
+    "\t\t- Start with receipts ^receipts",
+    "",
+    "\t\t\t```text",
+    "\t\t\t- an example ^example",
+    "\t\t\t```",
+    "\t\t- [-] Skim newsletters ^skim",
+    "\t\t- [ ] File the rest ^rest [created_at:: 2026-12-10T09:00]",
+    "\t\t^inbox-block",
+  ];
+  const moves = ["\t- [ ] Plan the week ^plan", "\t\t- Use the board ^board"];
+  const copy = [
+    "\t- [ ] Clear the inbox",
+    "\t\t- Start with receipts",
+    "",
+    "\t\t\t```text",
+    "\t\t\t- an example ^example",
+    "\t\t\t```",
+    "\t\t- [ ] Skim newsletters",
+    "\t\t- [ ] File the rest",
+  ];
+  const task = "- [ ] #task Review [repeat:: every week] [due:: 2026-12-16] ^review";
+  for (const eol of ["\n", "\r\n"]) {
+    const note = [task, ...branch, ...moves, ""].join(eol);
+    const input = { contents: note, taskLine: 0, kind: "done", at: "2026-12-16T10:00", autoLink: "off" };
+    const closed = helpers.taskRecurPlanClose(input);
+    assert.equal(closed.ok, true);
+    const rows = closed.postimage.split(eol);
+    assert.ok(rows.every((row) => !/[\r\n]/u.test(row)));
+    assert.deepEqual(rows.filter((row) => !row.includes("#task")), [...copy, ...moves, ...branch, ""]);
+    const inUse = helpers.BlockIdsInUse.inNote(closed.postimage);
+    assert.equal(inUse.duplicateIn({ start: 0, end: rows.length }), null);
+
+    // Reopening drops the copy, unless it was edited since.
+    const reopen = (contents) => helpers.taskRecurPlanReopenReversal({
+      contents, closedLine: contents.split(eol).findIndex((row) => row.startsWith("- [x]")), at: "2026-12-16T11:00",
+    });
+    const pristine = reopen(closed.postimage);
+    assert.equal(pristine.state, "pristine");
+    assert.deepEqual(pristine.postimage.split(eol).filter((row) => row && !/#task|REOPEN|reopened/u.test(row)),
+      [...moves, ...branch.filter(Boolean)]);
+    const edited = reopen(closed.postimage.replace("\t\t- [ ] Skim newsletters", "\t\t- [ ] Skim two newsletters"));
+    assert.ok(edited.postimage.includes("\t\t- [ ] Skim two newsletters"));
+  }
+});
+
 test("archive and config readers follow the shared v1 contract", async () => {
   assert.equal(helpers.taskRecurArchivePath("Areas/Org.md", "---\ndone_tasks: \"[[done/archive]]\"\n---\n"), "done/archive.md");
   assert.equal(helpers.taskRecurArchivePath("Areas/Org.md", "# Org\n"), "done/Areas/Org_done.md");
@@ -164,4 +214,30 @@ test("archive and config readers follow the shared v1 contract", async () => {
   assert.equal(api.version, 1);
   assert.deepEqual(await api.archiveUsedIds({ path: "Areas/Org.md", contents: "# Org\n" }), ["more", "past"]);
   for (const name of ["parseRule", "normalizeShorthand", "describe", "nextDates", "upcoming", "firstOnOrAfter", "planClose", "planReopenReversal", "mintOccurrenceId", "archiveUsedIds", "autoLinkScope", "commitClose", "commitReopenReversal", "formatCloseNotice"]) assert.equal(typeof api[name], "function", `${name} is public`);
+});
+
+test("the new occurrence takes only the task's own rows, each on its own line", () => {
+  const task = "- [ ] #task Pack [repeat:: every week] [due:: 2026-12-16] ^pack\n\t- [ ] One";
+  const close = (contents) => {
+    const plan = helpers.taskRecurPlanClose(closeInput(lifecycleVectors, { contents, auto_link: "smart" }, lifecycleVectors.clock));
+    assert.equal(plan.ok, true);
+    const lines = plan.postimage.split("\n");
+    const closedLine = lines.findIndex((line) => line.startsWith("- [x] #task Pack"));
+    const reversal = helpers.taskRecurPlanReopenReversal({
+      contents: plan.postimage, closedLine, at: lifecycleVectors.reopen_clock, autoLink: "smart", usedIds: [],
+    });
+    assert.equal(reversal.state, "pristine");
+    return { spawn: lines.slice(0, closedLine), rest: lines.slice(closedLine + 2), reopened: reversal.postimage };
+  };
+  // A heading right after the task used to travel with its last child.
+  for (const after of ["\n## Next\n\nSome prose\n", "\n\n## Next\n- [ ] #task Other\n", "\n\n- [ ] #task Other\n"]) {
+    const { spawn, rest, reopened } = close(`${task}${after}`);
+    assert.deepEqual(spawn.slice(1), ["\t- [ ] One", "\t- 🪢 **LINKS:** recurred from [[#^pack]]"]);
+    assert.equal(rest.join("\n"), after.slice(1));
+    assert.ok(reopened.endsWith(after));
+  }
+  // The last row of a note with no final newline used to join the next one.
+  const { spawn, rest } = close(`${task}\n\t- [-] Two ^two`);
+  assert.deepEqual(spawn.slice(1), ["\t- [ ] One", "\t- [ ] Two", "\t- 🪢 **LINKS:** recurred from [[#^pack]]"]);
+  assert.deepEqual(rest, ["\t- [-] Two ^two"]);
 });

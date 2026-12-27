@@ -414,7 +414,7 @@ function taskRecurSuggestionStem(description) {
 }
 function taskRecurMintOccurrenceId(description, existingId, occurrenceDate, usedIds = []) {
   if (!taskRecurDateParts(occurrenceDate)) return null;
-  const used = usedIds instanceof Set ? new Set(usedIds) : new Set(Array.isArray(usedIds) ? usedIds : []);
+  const used = new BlockIdsInUse(usedIds instanceof Set || Array.isArray(usedIds) ? usedIds : []);
   const validExisting = taskRecurIsValidId(existingId) ? existingId : null;
   const stem = validExisting ? validExisting.replace(TASK_RECUR_DATED_ID, "$1") : taskRecurSuggestionStem(description);
   const date = occurrenceDate.replace(/-/gu, "");

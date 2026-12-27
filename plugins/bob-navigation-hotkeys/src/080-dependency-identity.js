@@ -975,16 +975,17 @@ function rewriteDependsOnIdsInLine(line, replacements) {
 
 function rewriteDependsOnIdsInContent(content, replacements) {
   const text = String(content || "");
-  const newline = text.includes("\r\n") ? "\r\n" : "\n";
   const lineContexts = getMarkdownLineContexts(text);
   const sourceLines = text.split(/\r?\n/);
-  const next = sourceLines
-    .map((line, lineIndex) =>
+  // Each line keeps its own ending.
+  const next = text
+    .split("\n")
+    .map((raw, lineIndex) =>
       isObsidianTaskAtLine(text, lineIndex, lineContexts, sourceLines)
-        ? rewriteDependsOnIdsInLine(line, replacements)
-        : line,
+        ? `${rewriteDependsOnIdsInLine(sourceLines[lineIndex], replacements)}${raw.endsWith("\r") ? "\r" : ""}`
+        : raw,
     )
-    .join(newline);
+    .join("\n");
   return Object.freeze({ content: next, changed: next !== text });
 }
 

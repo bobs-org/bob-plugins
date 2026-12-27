@@ -176,7 +176,8 @@ class BobNavigationHotkeysProjectNoteMixin {
     );
   }
 
-  getProjectTaskBlockIdBacklinkRewrites(file, blockId) {
+  // Links to any of `blockIds` in `file`, from other notes and from itself.
+  getProjectTaskBlockIdBacklinkRewrites(file, blockIds) {
     const metadataCache = this.app.metadataCache;
     if (
       !metadataCache ||
@@ -187,16 +188,17 @@ class BobNavigationHotkeysProjectNoteMixin {
 
     try {
       const backlinks = metadataCache.getBacklinksForFile(file);
-      return collectBlockIdBacklinkRewrites(
+      return collectBlockIdsBacklinkRewrites(
         backlinks && backlinks.data,
-        blockId,
+        blockIds,
       );
     } catch (error) {
       return [];
     }
   }
 
-  getProjectNoteBacklinkClassification(file, parentPath) {
+  // Links in the project note itself move with its rows, so they are left out.
+  getProjectNoteBacklinkClassification(file, parentPath, blockIds) {
     const empty = Object.freeze({
       blockRewrites: Object.freeze([]),
       otherPaths: Object.freeze([]),
@@ -214,10 +216,13 @@ class BobNavigationHotkeysProjectNoteMixin {
       const classified = collectProjectNoteBacklinkClassification(
         backlinks && backlinks.data,
         parentPath,
+        blockIds,
       );
       const filePath = normalizeVaultRelativePath(file && file.path);
       return Object.freeze({
-        blockRewrites: classified.blockRewrites,
+        blockRewrites: Object.freeze(classified.blockRewrites.filter(
+          (rewrite) => normalizeVaultRelativePath(rewrite.path) !== filePath,
+        )),
         otherPaths: Object.freeze(
           classified.otherPaths.filter((path) => path !== filePath),
         ),
@@ -227,6 +232,7 @@ class BobNavigationHotkeysProjectNoteMixin {
     }
   }
 
+  // `blockId` is one target ID, or a Map from old to new IDs.
   async applyBlockIdLinkRewrites(rewrites, newBasename, blockId = "prj") {
     let updatedLinkCount = 0;
     let failedLinkCount = 0;
@@ -248,23 +254,9 @@ class BobNavigationHotkeysProjectNoteMixin {
         continue;
       }
 
-      const replacements = [];
-      originals.forEach((original) => {
-        const replacement = rewriteBlockIdLinkOriginal(
-          original,
-          newBasename,
-          blockId,
-        );
-        if (!replacement) {
-          failedLinkCount += 1;
-          return;
-        }
-
-        replacements.push({
-          original,
-          replacement,
-        });
-      });
+      const planned = planLinkOriginalReplacements(rewrite, newBasename, blockId);
+      const { replacements } = planned;
+      failedLinkCount += planned.failedLinkCount;
 
       if (replacements.length === 0) {
         continue;

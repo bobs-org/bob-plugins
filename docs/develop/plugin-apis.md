@@ -1101,9 +1101,14 @@ resolves `{ ok: true, task, moveMap, restores, notice, cursor }` or
 destination paths plus one-based line moves. `restores` holds exact before /
 after snapshots and `created` flags for guarded Undo. The expected line digest
 and exact owner preimage refuse stale requests as `split_stale_ref`; missing
-owners (`split_owner_missing`), non-requirements (`not_a_req`), and unavailable
-writes (`split_unavailable`) return typed refusals. It does not navigate or
+owners (`split_owner_missing`), non-requirements (`not_a_req`), rows whose block
+ID is on another row too (`split_duplicate_id`), and unavailable writes
+(`split_unavailable`) return typed refusals. It does not navigate or
 show a notice. Feature-detect `Number(api.taskSplit?.version) >= 1`.
+
+A carry into another note repairs links to the moved rows, so `restores` can
+name any note. `notice` ends with each
+[changed ID](https://bobs-org.github.io/task-split/#block-ids).
 
 A carry that would arm an `#agent` task with TODOs opens the
 [TODO card](#agenttodoguard-v2) and refuses as `split_todos_kept` on a no. To

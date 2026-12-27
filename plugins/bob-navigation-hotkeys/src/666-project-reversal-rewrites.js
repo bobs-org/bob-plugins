@@ -1,4 +1,25 @@
-// Post-write `#^prj` rewrite application for project reversal (§13.10).
+// The rows a reversal puts into the parent note. A nested ID the parent
+// already uses gets a number suffix, and links inside the rows are repaired.
+// `finalIds` maps each ID that leaves the project to the one it has in the
+// parent; `^prj` becomes the restored task's ID.
+function placeProjectReversalRows(parentContent, restoredLines, blockId, { projectPath, parentPath }) {
+  const inUse = BlockIdsInUse.inNote(parentContent);
+  if (blockId) inUse.claim(blockId);
+  const [taskLine, ...childLines] = restoredLines;
+  const { blocks, finalIds, renames } = renameIncomingBlockIds([childLines], inUse);
+  if (blockId) finalIds.set("prj", blockId);
+  const lines = rewriteTaskMoveBlockLinks([taskLine, ...blocks[0]].join("\n"), {
+    sourcePath: projectPath,
+    destinationPath: parentPath,
+    currentPath: projectPath,
+    role: "moved",
+    movedBlockIds: new Set(finalIds.keys()),
+    renamedBlockIds: changedBlockIds(finalIds),
+  }).content.split("\n");
+  return { lines, finalIds, renames };
+}
+
+// Post-write link rewrite application for project reversal (§13.10).
 // Rewrites are planned in memory and the parent is written first; each
 // rewrite that throws or finds changed content then counts its planned
 // links as failed, so the caller keeps the project note and reports it

@@ -1,3 +1,6 @@
+// Point links to moved rows at their new note. `renamedBlockIds` maps the IDs
+// that changed on the way, and `linksToSource` says whether a link's note part
+// names the source note.
 function rewriteTaskMoveBlockLinks(content, options = {}) {
   const text = String(content || "");
   const sourcePath = normalizeVaultRelativePath(options.sourcePath);
@@ -12,58 +15,68 @@ function rewriteTaskMoveBlockLinks(content, options = {}) {
     options.sourceBlockIds instanceof Set
       ? options.sourceBlockIds
       : new Set(options.sourceBlockIds || []);
+  const renamedBlockIds = options.renamedBlockIds instanceof Map
+    ? options.renamedBlockIds
+    : new Map();
+  const linksToSource = typeof options.linksToSource === "function"
+    ? options.linksToSource
+    : (note) => taskMoveLinkNoteMatchesPath(note, sourcePath);
   const sourceNote = sourcePath.replace(MARKDOWN_EXTENSION_RE, "");
   const destinationNote = destinationPath.replace(MARKDOWN_EXTENSION_RE, "");
 
-  const nextNote = (note, blockId, markdown) => {
+  // The `note#^id` a link should name.
+  const nextTarget = (note, blockId, markdown) => {
     const pathless = !String(note || "").trim();
+    const finalId = renamedBlockIds.get(blockId) || blockId;
     if (role === "moved" && pathless) {
-      if (movedBlockIds.has(blockId)) {
-        return note;
+      if (movedBlockIds.has(blockId) || renamedBlockIds.has(blockId)) {
+        return `${note}#^${finalId}`;
       }
       if (sourceBlockIds.has(blockId)) {
-        return markdown ? sourcePath : sourceNote;
+        return `${markdown ? sourcePath : sourceNote}#^${blockId}`;
       }
-      return note;
+      return `${note}#^${blockId}`;
     }
 
     const targetsSource = pathless
       ? currentPath === sourcePath
-      : taskMoveLinkNoteMatchesPath(note, sourcePath);
-    if (targetsSource && movedBlockIds.has(blockId)) {
-      return markdown ? destinationPath : destinationNote;
-    }
-    return note;
+      : linksToSource(note);
+    return targetsSource && movedBlockIds.has(blockId)
+      ? `${markdown ? destinationPath : destinationNote}#^${finalId}`
+      : `${note}#^${blockId}`;
   };
 
-  const rewriteLine = (line) => {
-    let nextLine = String(line || "").replace(
-      /(!?)\[\[([^\]\n|#]*?)#\^([A-Za-z0-9-]+)(\|[^\]\n]*)?\]\]/g,
-      (match, embed, note, blockId, alias = "") => {
-        const replacementNote = nextNote(note, blockId, false);
-        return replacementNote === note
-          ? match
-          : `${embed}[[${replacementNote}#^${blockId}${alias || ""}]]`;
-      },
-    );
-    nextLine = nextLine.replace(
-      /(!?\[[^\]\n]*(?:\\.[^\]\n]*)*\]\()([^\s)#]*?)#\^([A-Za-z0-9-]+)([^)]*)\)/g,
-      (match, prefix, note, blockId, suffix = "") => {
-        const replacementNote = nextNote(note, blockId, true);
-        return replacementNote === note
-          ? match
-          : `${prefix}${replacementNote}#^${blockId}${suffix || ""})`;
-      },
-    );
-    return nextLine;
+  // A link inside inline code is text, not a link.
+  const rewriteOutsideCode = (line, pattern, replaceLink) => {
+    const code = line.includes("`") ? renderedInlineCodeRanges(line) : [];
+    return line.replace(pattern, (match, ...rest) => {
+      const start = rest.find((value) => typeof value === "number");
+      return code.some((range) => start < range.end && start + match.length > range.start)
+        ? match
+        : replaceLink(match, ...rest);
+    });
   };
-  const source = splitMarkdownContent(text);
+  const wikiLinks = /(!?)\[\[([^\]\n|#]*?)#\^([A-Za-z0-9-]+)(\|[^\]\n]*)?\]\]/g;
+  const markdownLinks = /(!?\[[^\]\n]*(?:\\.[^\]\n]*)*\]\()([^\s)#]*?)#\^([A-Za-z0-9-]+)([^)]*)\)/g;
+  const rewriteLine = (line) => rewriteOutsideCode(
+    rewriteOutsideCode(
+      String(line || ""),
+      wikiLinks,
+      (_match, embed, note, blockId, alias) =>
+        `${embed}[[${nextTarget(note, blockId, false)}${alias || ""}]]`,
+    ),
+    markdownLinks,
+    (_match, prefix, note, blockId, suffix) =>
+      `${prefix}${nextTarget(note, blockId, true)}${suffix || ""})`,
+  );
   const contexts = getMarkdownLineContexts(text);
-  const next = source.lines
+  // Each line keeps its own ending.
+  const next = text
+    .split("\n")
     .map((line, index) =>
       contexts[index] && contexts[index].inFence ? line : rewriteLine(line),
     )
-    .join(source.lineEnding);
+    .join("\n");
   return Object.freeze({ content: next, changed: next !== text });
 }
 
@@ -110,7 +123,7 @@ function planTaskMoveAcrossFiles(options = {}) {
   if (!identities.valid) {
     return Object.freeze({ valid: false, error: identities.error });
   }
-  const destinationBlockIds = collectTaskMoveBlockIds(destinationContent);
+  const destinationBlockIds = BlockIdsInUse.inNote(destinationContent);
   for (const blockId of identities.movedBlockIds) {
     if (destinationBlockIds.has(blockId)) {
       return Object.freeze({

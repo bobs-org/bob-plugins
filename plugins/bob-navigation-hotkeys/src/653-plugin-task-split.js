@@ -622,7 +622,7 @@ class BobNavigationHotkeysTaskSplitMixin {
     // One clock sample: the split's `created` date and its birth minute.
     const clock = navTaskInstantClock(this);
     const today = clock.date;
-    const files = { [sourceFile.path]: sourceContent };
+    let files = { [sourceFile.path]: sourceContent };
     let placement;
     try {
       const ownerForPlacement = {
@@ -656,14 +656,22 @@ class BobNavigationHotkeysTaskSplitMixin {
       new Notice("Could not read the split destination; nothing was changed");
       return false;
     }
-    const plan = planSplitBullets(files, {
-      ownerPath: sourceFile.path,
-      ownerLine: described.ownerLine + 1,
-      selection,
-      today,
-      minute: clock.minute,
-      settings,
-    }, { taskInstants: clock.api });
+    let plan;
+    try {
+      ({ planned: plan, files } = await this.planTaskSplitWithLinks(files, (texts, notePaths) =>
+        planSplitBullets(texts, {
+          ownerPath: sourceFile.path,
+          ownerLine: described.ownerLine + 1,
+          selection,
+          today,
+          minute: clock.minute,
+          settings,
+        }, { taskInstants: clock.api, notePaths }),
+      ));
+    } catch (_error) {
+      new Notice(TASK_SPLIT_LINKS_UNREAD);
+      return false;
+    }
     if (!plan.ok) {
       new Notice(plan.message);
       return false;

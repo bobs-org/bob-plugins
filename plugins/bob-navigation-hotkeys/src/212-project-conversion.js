@@ -257,19 +257,9 @@ function planBlockIdLinkContentRewrites(
       failedLinkCount += originals.length || 1;
       continue;
     }
-    const replacements = [];
-    originals.forEach((original) => {
-      const replacement = rewriteBlockIdLinkOriginal(
-        original,
-        newBasename,
-        blockId,
-      );
-      if (!replacement) {
-        failedLinkCount += 1;
-        return;
-      }
-      replacements.push({ original, replacement });
-    });
+    const planned = planLinkOriginalReplacements(rewrite, newBasename, blockId);
+    const { replacements } = planned;
+    failedLinkCount += planned.failedLinkCount;
     if (replacements.length === 0) {
       continue;
     }

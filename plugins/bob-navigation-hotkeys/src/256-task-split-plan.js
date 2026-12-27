@@ -575,18 +575,6 @@ function taskSplitTrailingBlockId(text) {
   return id;
 }
 
-function taskSplitBlockIdsInMarkdown(contents) {
-  const ids = [];
-  for (const line of taskSplitLines(contents)) {
-    const [content] = taskSplitSplitEnding(line);
-    const id = taskSplitTrailingBlockId(content);
-    if (id !== null) {
-      ids.push(id);
-    }
-  }
-  return ids;
-}
-
 function taskSplitSetTrailingBlockId(line, id) {
   if (taskSplitTrailingBlockId(taskSplitStripEnding(line)) !== null) {
     return String(line || "");

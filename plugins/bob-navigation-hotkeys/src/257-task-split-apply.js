@@ -364,14 +364,11 @@ function taskSplitRebaseChildren(childLines, sourceIndent, destIndent) {
   });
 }
 
+// The line of the row that ends in `^id`. An example in a fence is no row.
 function taskSplitLocateLine(contents, id) {
-  const lines = taskSplitLines(contents);
-  for (let index = 0; index < lines.length; index += 1) {
-    if (taskSplitTrailingBlockId(taskSplitStripEnding(lines[index])) === id) {
-      return index;
-    }
-  }
-  return -1;
+  const lines = blockIdsLines(contents);
+  const fenced = taskMarkdownIndex(lines, null).fenced;
+  return lines.findIndex((line, index) => !fenced.has(index) && blockIdsTrailing(line) === id);
 }
 
 // A split task line, born with `[created_at:: M]` when the witnessed
@@ -388,6 +385,10 @@ function taskSplitBornTaskLine(baseIndent, title, today, id, minute, api) {
   return `${dateOnly}\n`;
 }
 
+// `files` holds the owner's note, the destination, and every note whose links
+// must follow a moved row. `options.notePaths` lists the vault's notes when
+// `files` does not, so a link by file name is only followed when one note has
+// that name.
 function planSplitBullets(files, request, options) {
   const sourceFiles = files && typeof files === "object" ? files : {};
   const ownerPath = String((request || {}).ownerPath || "");
@@ -469,11 +470,41 @@ function planSplitBullets(files, request, options) {
     ? String(sourceFiles[destinationPath])
     : "";
   const destinationIsSource = destinationPath === ownerPath;
-  const usedSource = new Set(taskSplitBlockIdsInMarkdown(source));
-  const usedDest = new Set(taskSplitBlockIdsInMarkdown(destinationBefore));
-  const used = new Set(destinationIsSource ? usedSource : usedDest);
+  const sourceInUse = BlockIdsInUse.inNote(source);
+  // Bob also reads an ID that stands before inline fields. The owner's stays,
+  // and a bullet's is about to become a real one.
+  const anchors = selected.map((candidateIndex) =>
+    blockIdsTrailing(taskSplitWithoutInlineFields(
+      taskSplitStripEnding(candidates[candidateIndex].rawBody),
+    )),
+  );
   if (owner.blockId) {
-    used.add(owner.blockId);
+    sourceInUse.addRow(owner.blockId, owner.line);
+  }
+  selected.forEach((candidateIndex, position) => {
+    if (anchors[position] !== null) {
+      sourceInUse.addRow(anchors[position], candidates[candidateIndex].line);
+    }
+  });
+  const branches = selected.map((candidateIndex) => ({
+    start: candidates[candidateIndex].line,
+    end: candidates[candidateIndex].end,
+  }));
+  const duplicate = duplicateBlockIdRefusal(sourceInUse, branches);
+  if (duplicate) {
+    return taskSplitError("split_duplicate_id", duplicate);
+  }
+  const destinationInUse = destinationIsSource
+    ? sourceInUse
+    : BlockIdsInUse.inNote(destinationBefore);
+  // A minted ID must be free where it lands, and must not take the name of a
+  // row that travels there with it.
+  const used = destinationInUse.clone();
+  for (const row of sourceInUse.rowsIn(branches)) {
+    used.claim(row.id);
+  }
+  if (owner.blockId) {
+    used.claim(owner.blockId);
   }
   let ownerMintedId = null;
   if (
@@ -482,8 +513,12 @@ function planSplitBullets(files, request, options) {
     linkedFromLines &&
     linkedFromMentions
   ) {
-    ownerMintedId = taskSplitMintBlockId(owner.title, used);
-    used.add(ownerMintedId);
+    // The owner stays in its own note, so its ID must be free there too.
+    ownerMintedId = taskSplitMintBlockId(
+      owner.title,
+      new Set([...used.foldedIds(), ...sourceInUse.foldedIds()]),
+    );
+    used.claim(ownerMintedId);
   }
   const mentionId = owner.blockId || ownerMintedId;
 
@@ -495,28 +530,47 @@ function planSplitBullets(files, request, options) {
       ownerMintedId,
     );
   }
-  const generated = [];
+  const baseIndent = taskSplitOwnerIndent(sourceLines[owner.line] || "");
+  const drafts = selected.map((candidateIndex, position) => {
+    const candidate = candidates[candidateIndex];
+    const title = candidate.title.trim();
+    const anchorReused = anchors[position] !== null;
+    const id = anchorReused
+      ? anchors[position]
+      : taskSplitMintBlockId(taskSplitFlattenLinks(title), new Set(used.foldedIds()));
+    used.claim(id);
+    return {
+      title,
+      id,
+      anchorReused,
+      taskLine: taskSplitBornTaskLine(baseIndent, title, today, id, birthMinute, instantsApi),
+      children: taskSplitRebaseChildren(candidate.childLines, candidate.indent, baseIndent),
+    };
+  });
+  // Every row that enters another note takes a free name there, before the
+  // stub, the back-link, or any repaired link spells it.
+  const incoming = destinationIsSource
+    ? { renames: [], finalIds: new Map() }
+    : renameIncomingBlockIds(
+      drafts.map((draft) => [draft.taskLine, ...draft.children]),
+      destinationInUse,
+    );
+  if (!destinationIsSource) {
+    drafts.forEach((draft, position) => {
+      [draft.taskLine, ...draft.children] = incoming.blocks[position];
+      draft.id = incoming.finalIds.get(draft.id) || draft.id;
+    });
+  }
+
+  // One text per new task, with its children.
+  const generatedBlocks = [];
   const plannedTasks = [];
   // Per planned task: the carried req's head line and its in-block moves.
   const plannedMoves = [];
   const stubs = [];
-  for (const candidateIndex of selected) {
+  for (const [position, candidateIndex] of selected.entries()) {
     const candidate = candidates[candidateIndex];
-    const title = candidate.title.trim();
-    const anchor = taskSplitTrailingBlockId(
-      taskSplitWithoutInlineFields(
-        taskSplitStripEnding(candidate.rawBody),
-      ).trimEnd(),
-    );
-    let id;
-    if (anchor !== null) {
-      used.add(anchor);
-      id = anchor;
-    } else {
-      const flat = taskSplitFlattenLinks(title);
-      id = taskSplitMintBlockId(flat, used);
-      used.add(id);
-    }
+    const { title, id, anchorReused, taskLine, children } = drafts[position];
     const alias = taskSplitAliasFor(title);
     const link =
       destinationPath === ownerPath
@@ -542,13 +596,6 @@ function planSplitBullets(files, request, options) {
       line: candidate.line + 1,
       text: stub.trim(),
     });
-    const baseIndent = taskSplitOwnerIndent(sourceLines[owner.line] || "");
-    const taskLine = taskSplitBornTaskLine(baseIndent, title, today, id, birthMinute, instantsApi);
-    const children = taskSplitRebaseChildren(
-      candidate.childLines,
-      candidate.indent,
-      baseIndent,
-    );
     let backLink = null;
     if (
       linkedFromLines &&
@@ -568,7 +615,7 @@ function planSplitBullets(files, request, options) {
       line: 0,
       block_id: id,
       title,
-      anchor_reused: anchor !== null,
+      anchor_reused: anchorReused,
       child_lines: childCount,
     };
     if (candidate.req) {
@@ -585,36 +632,27 @@ function planSplitBullets(files, request, options) {
       );
       plannedMoves.push({ head: candidate.line, moves: carried.moves });
       plannedTasks.push(planned);
-      for (const carriedLine of carried.lines) {
-        generated.push(carriedLine);
-      }
+      generatedBlocks.push(carried.lines.join(""));
       continue;
     }
     if (backLink) {
       // A plain split's back-link lands in the managed-link zone, as the
       // req-carry path does, so the fresh block is already tidy-clean.
       const unit = taskSplitNestingUnit(sourceLines, candidate);
-      const scratch = taskSplitInsertManagedBackLink(
+      generatedBlocks.push(taskSplitInsertManagedBackLink(
         `${taskLine}${children.join("")}`,
         backLink,
         `${baseIndent}${unit}`,
-      );
-      plannedMoves.push(null);
-      plannedTasks.push(planned);
-      for (const placed of taskSplitLines(scratch)) {
-        generated.push(placed);
-      }
+      ));
     } else {
-      plannedMoves.push(null);
-      plannedTasks.push(planned);
-      generated.push(taskLine);
-      for (const child of children) {
-        generated.push(child);
-      }
+      generatedBlocks.push(`${taskLine}${children.join("")}`);
     }
+    plannedMoves.push(null);
+    plannedTasks.push(planned);
   }
 
   let sourceAfter = transformedSource.join("");
+  let relocatedIds = [];
   const nextFiles = {};
   for (const key of Object.keys(sourceFiles)) {
     nextFiles[key] = String(sourceFiles[key]);
@@ -631,17 +669,38 @@ function planSplitBullets(files, request, options) {
       sourceAfter = taskSplitInsertAfterBlock(
         sourceAfter,
         owner.end - removed,
-        generated,
+        generatedBlocks.flatMap(taskSplitLines),
       );
     } else {
-      sourceAfter = taskSplitInsertTasksSectionString(sourceAfter, generated);
+      sourceAfter = taskSplitInsertTasksSectionString(
+        sourceAfter,
+        generatedBlocks.flatMap(taskSplitLines),
+      );
     }
     nextFiles[ownerPath] = sourceAfter;
   } else {
-    nextFiles[ownerPath] = sourceAfter;
+    const { repair, relocated } = taskSplitReferenceRepair({
+      source,
+      sourceAfter,
+      ownerPath,
+      destinationPath,
+      finalIds: incoming.finalIds,
+      notePaths: [
+        ...(options && options.notePaths || []),
+        ...Object.keys(sourceFiles),
+        destinationPath,
+      ],
+    });
+    relocatedIds = relocated;
+    for (const path of Object.keys(sourceFiles)) {
+      if (path !== ownerPath && path !== destinationPath) {
+        nextFiles[path] = repair(nextFiles[path], "external", path);
+      }
+    }
+    nextFiles[ownerPath] = repair(sourceAfter, "source", ownerPath);
     nextFiles[destinationPath] = taskSplitInsertTasksSectionString(
-      destinationBefore,
-      generated,
+      repair(destinationBefore, "destination", destinationPath),
+      generatedBlocks.flatMap((block) => taskSplitLines(repair(block, "moved", ownerPath))),
     );
   }
   if (ownerMintedId && nextFiles[ownerPath] !== undefined) {
@@ -681,7 +740,7 @@ function planSplitBullets(files, request, options) {
     }
   }
   const first = plannedTasks[0];
-  const notice = taskSplitNoticeFor(plannedTasks);
+  const notice = taskSplitNoticeFor(plannedTasks, incoming.renames);
   let cursorLine = taskSplitLocateLine(nextFiles[destinationPath], first.block_id);
   cursorLine = (cursorLine === -1 ? 0 : cursorLine) + 1;
   let clamped = null;
@@ -696,6 +755,11 @@ function planSplitBullets(files, request, options) {
     placement: { kind: placement.kind, path: placement.path },
     notice,
     cursor: { path: destinationPath, line: cursorLine },
+    // IDs the destination already used, with the names their rows took there.
+    renamed_block_ids: incoming.renames.map((rename) => ({ destination_path: destinationPath, ...rename })),
+    // IDs that left the owner's note, by their old names. Links to them may
+    // stand in notes that `files` did not hold.
+    relocated_block_ids: relocatedIds,
   };
   if (clamped) {
     result.clamped = clamped;

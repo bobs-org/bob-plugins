@@ -278,8 +278,9 @@ function buildPromotionSuccessorModel(offerPlan, options = {}) {
   });
 }
 
-// Extracted legacy history pass: every non-planned reference to the source or a
-// moved child becomes <project>#^prj. Pure; past daily notes get only this rewrite.
+// History pass: a non-planned reference to the source becomes <project>#^prj, and
+// one to a row that moved with it follows that row. `movedBlockIds` maps those IDs
+// to the ones they have in the project. Pure; past daily notes get only this rewrite.
 function planPromotionHistoryRewrites(content, filePath, options = {}) {
   const text = String(content || "");
   const sourcePath = normalizeVaultRelativePath(options.sourcePath || "");
@@ -291,11 +292,9 @@ function planPromotionHistoryRewrites(content, filePath, options = {}) {
   const index = options.fileIndex && typeof options.fileIndex === "object"
     ? options.fileIndex
     : createProjectPromotionLinkIndex(options.files || []);
-  const childIds = new Set(
-    (Array.isArray(options.childBlockIds) ? options.childBlockIds : [])
-      .map((id) => String(id || "").trim())
-      .filter(Boolean),
-  );
+  // Each moved ID, with the one it has in the project.
+  const targetIds = new Map(options.movedBlockIds || []);
+  targetIds.set(sourceBlockId, "prj");
   const lines = text.split(/\r?\n/);
   const ending = text.includes("\r\n") ? "\r\n" : "\n";
   let count = 0;
@@ -305,19 +304,15 @@ function planPromotionHistoryRewrites(content, filePath, options = {}) {
     const wikiOccurrences = collectPomodoroBlockLinkOccurrences(lineText);
     const wikiReplacements = [];
     for (const occurrence of wikiOccurrences) {
-      const id = occurrence.blockId;
-      const isSource = id === sourceBlockId;
-      const isChild = childIds.has(id);
-      if (!isSource && !isChild) continue;
+      const targetId = targetIds.get(occurrence.blockId);
+      if (!targetId) continue;
       const resolved = resolveProjectPromotionLinkTarget(occurrence.target, filePath, index);
-      if (!resolved) continue;
-      const resolvedPath = normalizeVaultRelativePath(resolved);
-      if (isSource && resolvedPath !== sourcePath) continue;
+      if (!resolved || normalizeVaultRelativePath(resolved) !== sourcePath) continue;
       let linkOnlyStart = occurrence.start;
       const markerMatch = /^(?:🍅[ \t]+)*/.exec(lineText.slice(occurrence.start, occurrence.end));
       if (markerMatch) linkOnlyStart = occurrence.start + markerMatch[0].length;
       const originalLink = lineText.slice(linkOnlyStart, occurrence.end);
-      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, "prj");
+      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, targetId);
       if (!replacementLink) continue;
       wikiReplacements.push({ start: linkOnlyStart, end: occurrence.end, replacementLink });
     }
@@ -331,16 +326,13 @@ function planPromotionHistoryRewrites(content, filePath, options = {}) {
     const markdownReplacements = [];
     while ((markdownMatch = markdownLinkRe.exec(lineText)) !== null) {
       const targetText = String(markdownMatch[2] || "").trim();
-      const blockId = markdownMatch[3];
-      const isSource = blockId === sourceBlockId;
-      const isChild = childIds.has(blockId);
-      if (!isSource && !isChild) continue;
+      const targetId = targetIds.get(markdownMatch[3]);
+      if (!targetId) continue;
       const strippedTarget = targetText.replace(/\.md$/i, "");
       const resolved = resolveProjectPromotionLinkTarget(strippedTarget || targetText, filePath, index);
-      if (!resolved) continue;
-      if (isSource && normalizeVaultRelativePath(resolved) !== sourcePath) continue;
+      if (!resolved || normalizeVaultRelativePath(resolved) !== sourcePath) continue;
       const originalLink = markdownMatch[0];
-      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, "prj");
+      const replacementLink = rewriteBlockIdLinkOriginal(originalLink, projectBasename, targetId);
       if (!replacementLink) continue;
       markdownReplacements.push({ start: markdownMatch.index, end: markdownMatch.index + originalLink.length, replacementLink });
     }

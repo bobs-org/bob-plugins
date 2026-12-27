@@ -33,7 +33,14 @@ function taskRecurBlockId(line) {
 function taskRecurStripTrailingId(line) {
   return String(line || "").replace(/\s+\^[A-Za-z0-9-]+\s*$/u, "").trimEnd();
 }
-function taskRecurRemoveTrailingId(line) { return taskRecurStripTrailingId(line); }
+// A raw row without the block ID it ends in. The line ending stays, and a row
+// that held only the ID goes with it.
+function taskRecurDropRowId(raw) {
+  const line = taskRecurLogical(raw);
+  if (blockIdsTrailing(line) === null) return raw;
+  const kept = line.slice(0, line.lastIndexOf("^")).trimEnd();
+  return kept.trim() ? `${kept}${taskRecurEol(raw)}` : "";
+}
 function taskRecurAppendId(line, id) { return `${String(line || "").trimEnd()} ^${id}`; }
 function taskRecurTags(line) { return [...String(line || "").matchAll(/(^|\s)#([\p{L}\p{N}_-]+)/gu)].map((match) => match[2].toLowerCase()); }
 function taskRecurIsChecklist(line) {
@@ -63,12 +70,17 @@ function taskRecurRuleFromLine(line) {
   const emoji = String(line || "").match(/🔁\s*([^\[]*?)(?=\s+\[|\s+\^|$)/u);
   return emoji ? emoji[1].trim() : null;
 }
+// The last row of the block at `start`, as bob-cli bounds a task: the first
+// filled line indented no deeper ends it, a heading included, and blank lines
+// after the last row stay outside.
 function taskRecurBlockEnd(lines, start, indent) {
+  let end = start;
   for (let i = start + 1; i < lines.length; i += 1) {
-    const item = taskRecurListItem(lines[i]);
-    if (item && item.indent <= indent) return i - 1;
+    if (!lines[i].trim()) continue;
+    if (taskRecurIndent(lines[i]) <= indent) break;
+    end = i;
   }
-  return lines.length - 1;
+  return end;
 }
 function taskRecurChildren(lines, ownerIndex) {
   const ownerItem = taskRecurListItem(lines[ownerIndex]);
@@ -131,15 +143,19 @@ function taskRecurReqBranch(lines, child) {
   }
   return nodes;
 }
-function taskRecurResetReqChunk(rawChunk, lines, child, nodes) {
-  const output = rawChunk.slice();
+// Copy a branch that stays behind as the record, with its requirements open
+// again. The closed occurrence keeps every row's ID, so the copy drops them
+// all: `idLines` are the note's live lines that end in one.
+function taskRecurResetReqChunk(rawChunk, child, nodes, idLines) {
+  const output = rawChunk.map((row, index) => idLines.has(child.line + index) ? taskRecurDropRowId(row) : row);
   const onceRoots = nodes.filter((node) => node.once);
   let reset = 0;
   for (const node of nodes) {
     if (onceRoots.some((once) => node.line >= once.line && node.line <= once.end)) continue;
     reset += 1;
     const index = node.line - child.line;
-    if (output[index] !== undefined) output[index] = taskRecurRemoveTrailingId(taskRecurRemoveField(taskRecurSetCheckbox(output[index], " "), "created_at"));
+    // An ID that stood before the field is at the end once the field is gone.
+    if (output[index] !== undefined) output[index] = taskRecurDropRowId(taskRecurRemoveField(taskRecurSetCheckbox(output[index], " "), "created_at"));
   }
   let once = 0;
   for (const root of onceRoots) {
@@ -333,6 +349,7 @@ function taskRecurPlanClose(input = {}) {
     next = nextResult.dates;
   }
   const children = taskRecurChildren(lines, taskLine);
+  const idLines = new Set(blockIdsLiveRows(lines).map((row) => row.line));
   const summary = { spawn_line: "", next_dates: next, still_due: stillDue, skipped: kind.type === "skip", stopped: false, moved_requirements: 0, moved_drawers: [], moved_subtasks: 0, reset_requirements: 0, kept_notes: 0, kept_logs: 0, kept_stubs: 0, kept_once: 0, chain_target: null, minted_ids: [] };
   const moved = new Map(); const removeRanges = [];
   const addMoved = (zone, rows) => { if (!moved.has(zone)) moved.set(zone, []); moved.get(zone).push(rows); };
@@ -347,9 +364,9 @@ function taskRecurPlanClose(input = {}) {
       else if (allOpen && !hasOnce) {
         summary.moved_requirements += nodes.length; addMoved("reqs", chunk); removeRanges.push([child.line, child.end]);
       } else {
-        const copy = taskRecurResetReqChunk(chunk.map(taskRecurLogical), lines, child, nodes);
+        const copy = taskRecurResetReqChunk(chunk, child, nodes, idLines);
         summary.reset_requirements += copy.reset; summary.kept_once += copy.once; summary.moved_requirements += copy.reset;
-        if (copy.output.some((line) => line.trim())) addMoved("reqs", copy.output.map((line, index) => line && raw[child.line + index] ? line + (raw[child.line + index].endsWith("\r\n") ? "\r\n" : raw[child.line + index].endsWith("\n") ? "\n" : "") : line));
+        if (copy.output.some((line) => line.trim())) addMoved("reqs", copy.output);
       }
       summary.kept_stubs += nodes.filter((node) => ["-", ">"].includes(node.mark)).length;
     } else if (zone === "drawer") {
@@ -391,8 +408,11 @@ function taskRecurPlanClose(input = {}) {
   }
   const zoneOrder = ["reqs", "drawers", "authored", "managed"];
   const spawnRows = [];
-  for (const zone of zoneOrder) for (const chunk of moved.get(zone) || []) spawnRows.push(...chunk);
   const eol = contents.includes("\r\n") ? "\r\n" : "\n";
+  // A row that was last in a note with no final newline is not last any more.
+  for (const zone of zoneOrder) for (const chunk of moved.get(zone) || []) {
+    spawnRows.push(...chunk.map((row) => row && !taskRecurEol(row) ? `${row}${eol}` : row));
+  }
   const insertion = [`${spawnLine}${eol}`, ...spawnRows];
   const output = raw.slice();
   for (const [start, end] of removeRanges) for (let i = start; i <= Math.min(end, output.length - 1); i += 1) output[i] = "";
@@ -447,6 +467,19 @@ function taskRecurReopenLog(contents, rootLine, stamp) {
   }
   return raw.join("");
 }
+// The requirement copies that closing wrote for the branches still on the
+// closed row. A copy that was edited since does not match, and is kept.
+function taskRecurResetCopies(raw, lines, closedChildren) {
+  const idLines = new Set(blockIdsLiveRows(lines).map((row) => row.line));
+  const copies = new Set();
+  for (const child of closedChildren) {
+    if (taskRecurZone(lines[child.line]) !== "req") continue;
+    const nodes = taskRecurReqBranch(lines, child);
+    if (nodes[0] && nodes[0].once) continue;
+    copies.add(taskRecurResetReqChunk(taskRecurChildRows(raw, child), child, nodes, idLines).output.join("").trimEnd());
+  }
+  return copies;
+}
 function taskRecurPlanReopenReversal(input = {}) {
   const contents = String(input.contents || ""); const raw = taskRecurRawLines(contents); const lines = raw.map(taskRecurLogical);
   const closedLine = Number.isInteger(input.closedLine) ? input.closedLine : Number.isInteger(input.closed_line) ? input.closed_line : 0;
@@ -460,7 +493,7 @@ function taskRecurPlanReopenReversal(input = {}) {
   const tasks = taskRecurTaskRows(lines);
   if (spawnId) spawn = tasks.find((task) => task.line < closedLine && taskRecurBlockId(lines[task.line]) === spawnId && !["x", "X", "-"].includes(task.status)) || null;
   if (!spawn) {
-    spawn = tasks.slice().reverse().find((task) => task.line < closedLine && task.indent === closed.indent && !["x", "X", "-"].includes(task.status) && task.description === closed.description && task.rule === closed.rule && taskRecurBlockEnd(lines, task.line, task.indent) + 1 >= closedLine) || null;
+    spawn = tasks.slice().reverse().find((task) => task.line < closedLine && task.indent === closed.indent && !["x", "X", "-"].includes(task.status) && task.description === closed.description && task.rule === closed.rule && lines.slice(taskRecurBlockEnd(lines, task.line, task.indent) + 1, closedLine).every((line) => !line.trim())) || null;
   }
   if (!spawn) return { state: "no_spawn" };
   if (spawn.description !== closed.description || spawn.rule !== closed.rule) return { state: "spawn_edited" };
@@ -475,9 +508,11 @@ function taskRecurPlanReopenReversal(input = {}) {
   // Pull the recipe from the next occurrence, dropping only the two halves of
   // the edge being reversed. Any other relation rows on either occurrence stay.
   const movingRows = [];
+  const copies = taskRecurResetCopies(raw, lines, closedChildren);
   for (const child of spawnChildren) {
     const zone = taskRecurZone(lines[child.line]);
     const rows = raw.slice(child.line, child.end + 1);
+    if (zone === "req" && copies.has(rows.join("").trimEnd())) continue;
     if (zone === "links" && ownerId && taskRecurRelationTargets(lines[child.line], "recurred from", ownerId)) continue;
     if (zone === "linkedFrom" && ownerId) {
       const remaining = taskRecurWithoutLinkedFromTarget(lines[child.line], ownerId);

@@ -290,6 +290,11 @@ class TaskStatusCyclerReqCloseApplyMixin {
       if (restores.length > 0) {
         for (const restore of restores) {
           if (!restore || typeof restore.path !== "string") continue;
+          // A carry also writes notes the card never read: its destination,
+          // and every note with a link to repair. Undo needs their old text.
+          if (!original.has(restore.path) && restore.created !== true) {
+            original.set(restore.path, String(restore.before || ""));
+          }
           working.set(restore.path, String(restore.after || ""));
         }
       } else {

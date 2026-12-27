@@ -192,20 +192,9 @@ function applyProjectPromotionSourceLinkRewrites(
     });
   }
 
-  const replacements = [];
-  let failedLinkCount = 0;
-  originals.forEach((original) => {
-    const replacement = rewriteBlockIdLinkOriginal(
-      original,
-      newBasename,
-      blockId,
-    );
-    if (!replacement) {
-      failedLinkCount += 1;
-      return;
-    }
-    replacements.push({ original, replacement });
-  });
+  const planned = planLinkOriginalReplacements(rewrite, newBasename, blockId);
+  const { replacements } = planned;
+  let { failedLinkCount } = planned;
 
   const ignoreIn = String(options.ignoreOriginalsIn || "");
   const result = replaceLinkOriginalsInContent(text, replacements);
@@ -242,19 +231,31 @@ function applyProjectPromotionSourceWrite(content, options = {}) {
     options.blockId || "prj",
     { ignoreOriginalsIn: removed ? removedText : "" },
   );
+  // The note's own links can be newer than the metadata cache.
+  const repaired = removed && options.blockId instanceof Map
+    ? rewriteTaskMoveBlockLinks(linkResult.content, {
+      sourcePath: options.sourcePath,
+      destinationPath: `${options.newBasename}.md`,
+      currentPath: options.sourcePath,
+      role: "source",
+      movedBlockIds: new Set(options.blockId.keys()),
+      renamedBlockIds: changedBlockIds(options.blockId),
+    }).content
+    : linkResult.content;
   return Object.freeze({
-    content: linkResult.content,
+    content: repaired,
     removed: remove ? removed : false,
     updatedLinkCount: linkResult.updatedLinkCount,
     failedLinkCount: linkResult.failedLinkCount,
   });
 }
 
+// `args.targetIds` maps each moved ID to the one it has in the project.
 async function writeProjectPromotionSourceNote(plugin, args = {}) {
   const sourcePath = normalizeVaultRelativePath(args.sourcePath);
   const split = splitProjectPromotionBacklinkRewrites(args.remaining, sourcePath);
   const newBasename = args.createdBasename;
-  const blockId = "prj";
+  const blockId = args.targetIds;
   let updatedLinkCount = 0;
 
   if (split.otherRewrites.length > 0) {
@@ -293,6 +294,7 @@ async function writeProjectPromotionSourceNote(plugin, args = {}) {
   try {
     await plugin.app.vault.process(args.sourceFile, (content) => {
       const result = applyProjectPromotionSourceWrite(content, {
+        sourcePath,
         sourceBlock: args.sourceBlock,
         rewrite: split.sourceRewrite,
         newBasename,

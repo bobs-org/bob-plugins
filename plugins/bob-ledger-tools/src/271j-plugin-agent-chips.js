@@ -415,6 +415,11 @@ class BobLedgerToolsAgentChipsMixin {
         // Task-link agent marks refresh is best-effort.
       }
       try {
+        this.refreshAgentWaitMarks();
+      } catch (error) {
+        // The waiting marks also hide behind the gate class.
+      }
+      try {
         new Notice(this.agentChipsEnabled ? "Agent chips and agent marks on" : "Agent chips and agent marks off");
       } catch (error) {}
       return this.agentChipsEnabled;

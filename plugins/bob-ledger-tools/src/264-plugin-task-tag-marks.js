@@ -406,7 +406,10 @@ class BobLedgerToolsTaskTagMarksMixin {
                               : source && source.kind === "hide"
                                 ? new HideTagMarkWidget()
                                 : source.kind === "agent"
-                                  ? new AgentTagMarkWidget(agentTagFor(agentRequestsForDoc(doc).get(line.number - 1)))
+                                  ? new AgentTagMarkWidget(agentTagFor(
+                                    agentRequestsForDoc(doc).get(line.number - 1),
+                                    this.agentWaitsForDoc(filePath, doc).get(line.number - 1),
+                                  ))
                                   : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
@@ -589,9 +592,9 @@ class BobLedgerToolsTaskTagMarksMixin {
     return null;
   }
 
-  // The request a rendered row makes, or null when its source line is not
-  // certain. Only a post-processor's `ctx` can map a row, so its answer is kept
-  // for a later toggle.
+  // The request a rendered row makes, as `{ request, path, text }`, or null when
+  // its source line is not certain. Only a post-processor's `ctx` can map a row,
+  // so its answer is kept for a later toggle.
   agentTagReadingRequest(row, root, ctx) {
     if (!(this.agentTagRequests instanceof WeakMap)) this.agentTagRequests = new WeakMap();
     if (ctx && typeof ctx.getSectionInfo === "function") {
@@ -600,7 +603,8 @@ class BobLedgerToolsTaskTagMarksMixin {
         const info = ctx.getSectionInfo(row) || ctx.getSectionInfo(root);
         const { lines, requests } = agentRequestsForText(info.text);
         const at = this.taskAnatomyReadingSectionLine(row, info, lines);
-        request = (at && requests.get(at.lineIndex)) || null;
+        const found = at && requests.get(at.lineIndex);
+        request = found ? { request: found, path: ctx.sourcePath, text: at.sourceLine } : null;
       } catch (error) {
         request = null;
       }
@@ -643,8 +647,10 @@ class BobLedgerToolsTaskTagMarksMixin {
     let count = 0;
     for (const { anchor, row } of agents) {
       if (!tracked.has(row)) continue;
-      const request = this.agentTagReadingRequest(row, root, ctx);
-      if (this.taskTagMarksEnabled) annotateAgentTagMark(anchor, agentTagFor(request));
+      const { request, path, text } = this.agentTagReadingRequest(row, root, ctx) || {};
+      if (this.taskTagMarksEnabled) {
+        annotateAgentTagMark(anchor, agentTagFor(request, request && this.agentWaitsOf(path, { text })));
+      }
       count++;
     }
     return count;

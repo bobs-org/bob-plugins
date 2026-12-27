@@ -62,6 +62,7 @@ class BobLedgerToolsTaskLinkMarksMixin {
     } catch (error) {
       // Task-link agent marks are best-effort.
     }
+    this.setupAgentWaitMarks();
     try {
       if (typeof this.setupKeepMovingMarks === "function") this.setupKeepMovingMarks();
     } catch (error) {

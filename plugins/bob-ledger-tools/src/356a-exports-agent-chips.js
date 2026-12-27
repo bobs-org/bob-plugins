@@ -118,6 +118,21 @@ try {
       BobLedgerToolsTaskAgentsMixin,
       taskAgentProgress,
       taskAgentsFromLine,
+      AGENT_WAIT_REASONS,
+      AGENT_WAIT_STATES,
+      AgentWaits,
+      agentWaitChip,
+      agentWaitNoteIndex,
+      agentWaitResolve,
+      agentWaitRule,
+      AGENT_NEXT_MARK_CLASS,
+      AGENT_WAIT_CHIP_CLASS,
+      agentNextMarkModel,
+      agentNextMarkOffset,
+      agentWaitChipModel,
+      agentWaitChipOffset,
+      buildAgentWaitMark,
+      taskAnatomyNoteModel,
     });
   }
 } catch (error) {

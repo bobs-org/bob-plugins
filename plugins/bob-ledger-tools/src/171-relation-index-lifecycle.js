@@ -575,9 +575,12 @@ class BobLedgerToolsRelationIndexMixin {
     if (file && after) this.relationIndexScheduleFileRead(file);
   }
 
+  // The text being edited, or null. In Reading view the hidden editor keeps
+  // what it last showed, even after the note changes, so the saved note counts.
   relationIndexActiveEditor() {
     try {
       const view = getActiveMarkdownView(this.app);
+      if (view && typeof view.getMode === "function" && view.getMode() === "preview") return null;
       const file = view && view.file;
       const editor = view && view.editor;
       if (!file || typeof file.path !== "string" || !editor || typeof editor.getValue !== "function") return null;
@@ -937,6 +940,8 @@ class BobLedgerToolsRelationIndexMixin {
     if (workspace && typeof workspace.on === "function") {
       this.registerEvent(workspace.on("active-leaf-change", () => this.scheduleRelationIndexOverlayRefresh()));
       this.registerEvent(workspace.on("file-open", () => this.scheduleRelationIndexOverlayRefresh()));
+      // A switch between Live Preview and Reading view.
+      this.registerEvent(workspace.on("layout-change", () => this.scheduleRelationIndexOverlayRefresh()));
     }
     this.setupRelationLabelsJournal();
   }

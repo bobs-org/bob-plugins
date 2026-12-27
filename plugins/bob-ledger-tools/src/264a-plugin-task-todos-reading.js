@@ -11,7 +11,7 @@ const TASK_TODO_READING_SKIP_TAGS = new Set([
   "UL", "OL", "PRE", "TABLE", "BLOCKQUOTE", "BUTTON", "INPUT", "SVG", "SCRIPT", "STYLE",
 ]);
 const TASK_TODO_READING_SKIP_CLASS_RE =
-  /(?:^|\s)(?:list-bullet|(?:list-)?collapse-indicator|bob-todo-pill|bob-answered-pill)(?:\s|$)/;
+  /(?:^|\s)(?:list-bullet|(?:list-)?collapse-indicator|bob-todo-pill|bob-answered-pill|bob-agent-(?:wait|next))(?:\s|$)/;
 const TASK_TODO_READING_INLINE_TAGS = new Set([
   "A", "B", "CODE", "DEL", "EM", "I", "MARK", "S", "STRONG", "U",
 ]);

@@ -99,7 +99,8 @@ The shape and the state word carry each state; color only tints. The tooltip
 names the agent, the state, any reason, the evidence count, and the return
 summary. Forced colors draw the chip in system colors, with Checking still
 dashed, and chips never animate or pulse, whatever the motion setting. **Toggle agent
-chips** hides the chips, the robot glyph, and the task-link agent marks for the session.
+chips** hides chips, robot glyphs, task-link agent marks, and
+[waiting marks](agent-waits.md) for the session.
 
 **Task changes.** `● Running · 12m ✎` means that the agent has not read your last change
 yet, `✎ not sent` that the change could not reach it, and `✓ Review · 1 change missed`

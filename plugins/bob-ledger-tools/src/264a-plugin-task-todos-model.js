@@ -143,7 +143,12 @@ function taskTodoRecipeItems(texts, fence) {
 // Markdown links, and wikilinks hide a tag, because a link's label can be the
 // subject of a stranger's email. Near misses and retired spellings never arm.
 function taskTodoHasAgentTag(line) {
-  if (!/#agent/i.test(line)) return false;
+  return /#agent/i.test(line) &&
+    /(?:^|\p{White_Space})#agent(?=$|[\p{White_Space}\])}:.,;!?])/iu.test(taskTodoVisibleTagText(line));
+}
+
+// The line with everything that hides a tag blanked out.
+function taskTodoVisibleTagText(line) {
   let shown = "";
   for (let at = 0; at < line.length; ) {
     let end = -1;
@@ -167,7 +172,7 @@ function taskTodoHasAgentTag(line) {
       at = end;
     }
   }
-  return /(?:^|\p{White_Space})#agent(?=$|[\p{White_Space}\])}:.,;!?])/iu.test(shown);
+  return shown;
 }
 
 // Whether a write newly arms a task: it is armed afterwards, and before the

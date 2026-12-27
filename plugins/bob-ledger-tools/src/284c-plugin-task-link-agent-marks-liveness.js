@@ -30,6 +30,7 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
       const request = machines ? this.taskLinkAgentMarkRequest(hit, link) : null;
       mark = taskLinkAgentMarkModel({
         agents, request, machines, now: now || this.taskLinkAgentMarksNow(), clickPolicy: "every_run",
+        waits: request ? this.agentWaitsOf(hit.targetPath, { blockId }) : null,
       });
     } catch (error) {
       // A link without its mark is still a link.

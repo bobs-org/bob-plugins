@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.223.0 |
+| Version | 1.224.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -401,9 +401,10 @@ Marks are display-only; session toggles restore source rendering:
 - An exact `#agent` on a `#task` row shows a violet robot capsule labeled
   **agent** for [SASE dispatch](https://bobs-org.github.io/task-tag-marks/#agent-dispatch).
   It names the agent's machine (`@apollo`), as do
-  [links to the task](agent-chips.md#task-link-agent-marks).
-  It fades on closed rows. In Live Preview the cursor reveals the raw tag.
-  In Reading view, click it to search for `#agent`. **Toggle task
+  [links to the task](agent-chips.md#task-link-agent-marks), and
+  [what it waits for](agent-waits.md).
+  Closed rows fade it. The Live Preview cursor reveals the raw tag;
+  a Reading view click searches for `#agent`. **Toggle task
   tag marks** restores native tags. Retired `#agent_plan` and
   `#agent_research` are plain text.
 - Requirements wear constant-width, owner-colored diamonds: hollow pending,

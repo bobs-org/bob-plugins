@@ -128,6 +128,7 @@ now Notice, with the destination-name segment omitted.
 | `agentWalk` | 1 | Serve the read-only, memoized queue of open tasks whose agent needs Bryan, behind `]a` / `[a`, `]A` / `[A`, the `a` count, and the `a` walker footer. |
 | `agentStops` | 1 | Name the agents that stop when the given tasks are canceled, for the previews that ask first. |
 | `taskAgents` | 1 | List the agents one task line links, most urgent first, say which allow a new run, and open the Agent Card: [`taskAgents` v1](#taskagents-v1). |
+| `agentWaits` | 1 | Tell which tasks hold a task's agent, and which agents wait for a task: [`agentWaits` v1](#agentwaits-v1). |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -428,6 +429,48 @@ later link wins a tie, so the first waiting entry is the one `]a` lands on.
 A new run is safe only when the list is not empty and every entry has `canRunAgain`.
 Dispatch still has the last word. Every string comes from a note that an agent can
 write, so render it as text, never as HTML or Markdown.
+
+### `agentWaits` v1
+
+`agentWaits` tells which tasks hold a task's agent, by the rule of
+[agent wait labels](https://bobs-org.github.io/task-relations/#24-agent-wait-labels). It
+is read-only and synchronous, it never throws, and it reads unsaved edits.
+
+| Member | Result |
+| --- | --- |
+| `labels()` | The labels that hold an agent, as the config spells them. Empty when the feature is off or the config can't be read |
+| `forTask({ path, text })` | What a task waits for, tagged or not. `null` when no label holds an agent, when there is no such task, or while a note is still being read |
+| `waitingOn({ path, text })` | The open tagged tasks that still wait for this task. Empty when there are none |
+| `subscribe(listener)` | Calls `listener()` after any wait changes, and returns an unsubscribe function |
+
+Both task calls also take `{ path, blockId }`. A line that occurs twice in its note names
+no task.
+
+`forTask` returns:
+
+| Field | Meaning |
+| --- | --- |
+| `ready` | Nothing holds the agent. Dispatch still has the last word |
+| `chip` | `{ text, amber }`, the words of the waiting chip, or `null` when `ready` |
+| `waits` | One entry per link, in link order, finished ones too |
+
+Each entry of `waits` has bob's own `label`, `state`, `reason`, `locator`, `title` and
+`through`, and also:
+
+| Field | Meaning |
+| --- | --- |
+| `words` | The reason in plain words, such as `Its agent failed` |
+| `path`, `blockId`, `text` | The task that was judged and its line, or `null` when the link finds none |
+
+`waitingOn` returns one entry per task:
+
+| Field | Meaning |
+| --- | --- |
+| `path`, `line`, `blockId`, `text`, `title` | The waiting task. `line` is zero-based, and `blockId` may be empty |
+| `state` | How this task holds it: `waiting`, `not_started`, `needs_you` or `refused` |
+| `startsNext` | Checking this task off is all that the agent still needs. False while the waiting task is Blocked or waits for another task too |
+
+Titles and lines come from notes, so render them as text, never as HTML or Markdown.
 
 ### `taskMerge` v1
 

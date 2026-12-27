@@ -752,6 +752,9 @@ const EXPANDED_HOTSPOTS = [
   // Checks visible rows for a block link and reads the ring's document model
   // only when there is one. It also tells the count store about every edit.
   "createTaskTodoLinkExtension",
+  // Rebuilds on a document change only, and stops at once while no relation
+  // label holds an agent.
+  "createAgentWaitMarksExtension",
   "createPomodoroHomeChipExtension",
   // Registered by setupBlockMarks in both workloads (timed before it was named).
   "createBlockMarkFoldExtension",
@@ -1145,6 +1148,7 @@ test("expanded editor workload registers and paints migrated renderer families",
     "createSnoozeWokenPillExtension",
     "createTaskLinkMarkExtension",
     "createTaskLinkAgentMarkExtension",
+    "createAgentWaitMarksExtension",
     "createOffClockLinkChipsExtension",
     "createFreesMarksExtension",
     "createKeepMovingMarksExtension",

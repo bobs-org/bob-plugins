@@ -91,31 +91,35 @@ function agentRequestMachine(request, config) {
   }
 }
 
-function agentRequestSentence(request, machine) {
+// `waits` is everything the task waits for (`142u`), or nothing.
+function agentRequestSentence(request, machine, waits) {
   if (machine.kind === "unknown") {
     return `Unknown machine "${machine.name}" · fix the name on the sase block`;
   }
+  const lands = agentWaitLands(waits);
   return "Will run on " + machine.name +
     (machine.kind === "default" ? " (default machine)" : "") +
-    (request.blocked ? " once unblocked" : "");
+    (request.blocked ? " once unblocked" : "") +
+    (lands ? (request.blocked ? " and " : " after ") + lands : "");
 }
 
 // What a surface draws for a request: its machine and the tooltip sentence,
-// or null for no tag.
-function agentRequestTag(request, config) {
+// or null for no tag. `waits` is what the task waits for, or nothing.
+function agentRequestTag(request, config, waits) {
   try {
     const machine = agentRequestMachine(request, config);
-    return machine ? Object.freeze({ machine, sentence: agentRequestSentence(request, machine) }) : null;
+    return machine ? Object.freeze({ machine, sentence: agentRequestSentence(request, machine, waits) }) : null;
   } catch (error) {
     return null;
   }
 }
 
-// `request → tag` for one paint pass, which reads the machine list at most once.
+// `(request, waits) → tag` for one paint pass, which reads the machine list at
+// most once.
 function agentRequestTagger(plugin) {
   const memo = new Map();
-  return (request) => request && typeof plugin.agentMachines === "function"
-    ? agentRequestTag(request, plugin.agentMachines(memo))
+  return (request, waits) => request && typeof plugin.agentMachines === "function"
+    ? agentRequestTag(request, plugin.agentMachines(memo), waits)
     : null;
 }
 

@@ -1,0 +1,74 @@
+---
+title: "Agents that wait for another task"
+description: "The ⧗ chip on a task whose agent waits for another task's work, and the ↳ count on the task it waits for."
+---
+
+A task tagged `#agent` can wait for the work of another task: link it with a label from
+`relations.agent_wait_labels`, such as **starts after**. Its agent then starts once that
+work has landed. [Agent wait labels](https://bobs-org.github.io/task-relations/#24-agent-wait-labels)
+has the rule. Both tasks show the wait, in Live Preview and Reading view.
+
+## On the waiting task {#waiting}
+
+The waiting task gets an outlined chip with an hourglass after its `#agent` capsule:
+
+| Chip | Meaning |
+| --- | --- |
+| `⧗ after “Fix the parser”` | An agent is on it, or is about to be |
+| `⧗ after “Fix the parser” · not started` | Nobody works on it yet |
+| `⧗ after “Fix the parser” · needs you`, in amber | Its agent asks something, or stopped short of the goal |
+| `⧗ after “Fix the parser” · can't start`, in amber | The link can never be satisfied: the task was canceled, is gone, or waits for this one too |
+| `⧗ after “Fix the parser” +1` | One more task is unfinished. The chip names the most urgent one |
+
+The tooltip gives the full title and the reason, such as `Its agent failed`. The
+[capsule's tooltip](https://bobs-org.github.io/task-tag-marks/#agent-dispatch) says it in
+one sentence: `Will run on apollo after “Fix the parser” lands`.
+
+## On the task it waits for {#next}
+
+That task gets a quiet count after its [agent chip](agent-chips.md), or after its title when
+it has none:
+
+| Count | Meaning |
+| --- | --- |
+| `↳ 1 agent next` | One agent starts when this lands |
+| `↳ 1 agent waits`, in amber | The same, but this task needs you first |
+
+## What you can do
+
+- **Click** the chip to open the task it names. Click the count to open the waiting task,
+  or, when there are several, the LINKED FROM row that lists them. `Enter` and `Space`
+  work too, and `Cmd` (`Ctrl`) opens a new tab.
+- **To start the agent now,** remove the link. **To accept unfinished work,** check the
+  other task off. **To cancel the agent,** remove its tag.
+
+## When the marks show
+
+- **A waiting task never needs you.** Only the task it waits for counts in the
+  [agent walk](agent-walk.md), REVIEW and Agents Dash.
+- **Toggle agent chips** hides both marks. They are display-only: copying a line never
+  copies them.
+- **They stay current.** Editing either task, the link or an agent note repaints both ends
+  at once, and an edit of the setting shows within a minute.
+- **Nothing is drawn** while no label is listed, or without a readable
+  `~/.config/bob/config.yml`, as on mobile.
+
+Shape and words carry the meaning; amber only tints. Both marks keep 4.5:1 contrast on
+plain and lane-tinted rows, never make a line taller and never animate.
+`scripts/preview-agent-waits.cjs` draws and measures them, and
+`npm run test:e2e:agent-waits` drives them in a real Obsidian.
+
+## Limits
+
+- Asking for changes after the waiting agent has started doesn't reach that agent.
+- Between machines, the vault sync sets the pace.
+- In a project that lands work by pull request, "landed" can mean that the pull request
+  is open. Use `Depends On` to wait for the merge.
+- An agent that you bound by hand often ends as `unknown`. The other one then waits until
+  you check the task off.
+
+## Related
+
+- [Agent chips](agent-chips.md)
+- [Agent walk](agent-walk.md)
+- [`agentWaits` v1](https://bobs-org.github.io/develop/plugins/plugin-apis/#agentwaits-v1) for other plugins

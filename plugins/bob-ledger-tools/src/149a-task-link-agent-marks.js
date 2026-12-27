@@ -61,7 +61,8 @@ function taskLinkAgentRequestedModel(tag) {
 }
 
 // `agents` are the target's agent links as `{ token, facts }`. `request` is its
-// `agentRequestIndex` entry, or null, and `machines` the list that names it.
+// `agentRequestIndex` entry, or null, `machines` the list that names it, and
+// `waits` what the target waits for, or null.
 // An active agent always wins: its machine is a fact, the request only a plan.
 function taskLinkAgentMarkModel(input) {
   try {
@@ -83,7 +84,7 @@ function taskLinkAgentMarkModel(input) {
         continue;
       }
     }
-    const requested = agentRequestTag(options.request, options.machines);
+    const requested = agentRequestTag(options.request, options.machines, options.waits);
     if (candidates.length === 0) return requested ? taskLinkAgentRequestedModel(requested) : null;
     let winner = null;
     for (const candidate of candidates) {

@@ -22,6 +22,8 @@
   path: task-card-agent-runs.md
 - title: Agent walk
   path: agent-walk.md
+- title: Agents that wait for another task
+  path: agent-waits.md
 - title: Changing a task while its agent works
   path: agent-task-changes.md
 - title: Canceling a task with an agent

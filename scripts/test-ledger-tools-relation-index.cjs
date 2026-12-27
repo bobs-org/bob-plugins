@@ -390,6 +390,34 @@ test("relationIndex applies changed, delete, rename, and unsaved editor overlays
   plugin.teardownRelationIndex();
 });
 
+test("in Reading view the saved note counts, not the hidden editor's old text", async () => {
+  const row = (label) => `- [ ] #task Source ^source\n  - 🪢 **LINKS:** ${label} [[notes/target#^target]]`;
+  const source = makeFile("notes/source.md", row("old"), { links: [{ link: "notes/target#^target" }], blocks: { source: {} } });
+  const app = makeApp([source, makeFile("notes/target.md", "- [ ] #task Target ^target", { blocks: { target: {} } })]);
+  app._aliases.set("notes/target", "notes/target.md");
+  const plugin = new LedgerToolsPlugin(app, {});
+  plugin.initializeRelationIndex();
+  plugin.setupRelationIndex();
+  plugin.startRelationIndexScan();
+  const api = plugin.relationIndexApi();
+  await waitUntil(() => api.ready(), "initial relation scan should finish");
+  const label = () => api.outgoing("notes/source.md", "source")[0].label;
+  const view = new TestMarkdownView();
+  let mode = "source";
+  Object.assign(view, { file: source, getMode: () => mode, editor: { getValue: () => row("typed") } });
+  app.activeView = view;
+  app._events.workspaceEvents.emit("file-open", source);
+  await waitUntil(() => label() === "typed", "an unsaved edit should show");
+
+  mode = "preview";
+  app._events.workspaceEvents.emit("layout-change");
+  await waitUntil(() => label() === "old", "a switch to Reading view should drop the editor's text");
+  source.content = row("new");
+  app._events.metadataEvents.emit("changed", source, source.content);
+  assert.equal(label(), "new");
+  plugin.teardownRelationIndex();
+});
+
 test("relationIndex registers after layout-ready and never reads non-markdown during startup replay", async () => {
   const source = makeFile("notes/source.md", "- [ ] #task Source ^source\n  - 🪢 **LINKS:** [[notes/target#^target]]", { links: [{ link: "notes/target#^target" }], blocks: { source: {} } });
   const target = makeFile("notes/target.md", "- [ ] #task Target ^target", { blocks: { target: {} } });

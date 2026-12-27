@@ -1,14 +1,14 @@
 // --- Dashboard collections (dashboardCollections namespace v1) ------------
 // Live PROJECTS / REFERENCES badges for the Dashboard Browse row. Counts
-// mirror the pinned default Base views (`projects.base#Active & Waiting`
-// and `refs.base#Reading Queue`) without a general Bases interpreter:
+// mirror the pinned default Base views (`projects.base#Active` and
+// `refs.base#Reading Queue`) without a general Bases interpreter:
 // the Base contracts below are validated together with the membership
 // predicates, and any membership-affecting drift marks that collection
 // unavailable rather than advertising a stale count. All pure helpers
 // are unit-testable without Obsidian.
 
 const DASHBOARD_COLLECTIONS_VERSION = 1;
-const DASHBOARD_COLLECTION_PROJECTS_VIEW = "🚀 Active & Waiting";
+const DASHBOARD_COLLECTION_PROJECTS_VIEW = "🚀 Active";
 const DASHBOARD_COLLECTION_REFERENCES_VIEW = "🔖 Reading Queue";
 const DASHBOARD_COLLECTION_PROJECTS_DEST = "dash_projects";
 const DASHBOARD_COLLECTION_REFERENCES_DEST = "dash_references";
@@ -58,39 +58,6 @@ function dashboardCollectionLinkTarget(value) {
   }
 }
 
-// Obsidian Bases `containsAny` semantics: a scalar string uses substring
-// matching while a list matches list elements exactly. Anything else
-// (missing, number, object) never matches.
-function dashboardCollectionStatusContainsAny(statusRaw, needles) {
-  try {
-    const wants = Array.isArray(needles) ? needles : [];
-    if (typeof statusRaw === "string") {
-      for (const needle of wants) {
-        if (typeof needle === "string" && needle && statusRaw.indexOf(needle) !== -1) {
-          return true;
-        }
-      }
-      return false;
-    }
-    if (Array.isArray(statusRaw)) {
-      for (const item of statusRaw) {
-        if (typeof item !== "string") {
-          continue;
-        }
-        for (const needle of wants) {
-          if (item === needle) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
-    return false;
-  } catch (error) {
-    return false;
-  }
-}
-
 function dashboardCollectionPathInTemplates(path) {
   try {
     const parts = String(path || "").split("/");
@@ -108,8 +75,9 @@ function dashboardCollectionPathInTemplates(path) {
 
 // A project note: scalar type link resolving to `project.md` (alias and
 // path spellings resolve through the caller-supplied resolver), outside
-// any `_templates/` folder, with active/waiting status. A list type or an
-// unresolvable type never counts: never widened into link equality.
+// any `_templates/` folder, scalar status exactly `wip` (case-sensitive).
+// A list type or status, or an unresolvable type, never counts: never
+// widened into link equality.
 function dashboardCollectionIsProjectMember(note, resolver) {
   try {
     if (!note || typeof note !== "object") {
@@ -161,7 +129,7 @@ function dashboardCollectionIsProjectMember(note, resolver) {
     } else if (destPath !== "project.md") {
       return false;
     }
-    return dashboardCollectionStatusContainsAny(frontmatter.status, ["wip", "waiting"]);
+    return frontmatter.status === "wip";
   } catch (error) {
     return false;
   }
@@ -250,7 +218,7 @@ function dashboardCollectionHasLimit(node) {
 
 // Validate the membership-affecting structure of `projects.base`:
 // global `note.type == link("project")` plus `_templates` exclusion, and
-// the `Active & Waiting` view's `status.containsAny("wip","waiting")`.
+// exactly one filter, `status == "wip"`, in the pinned Projects view.
 // Presentation-only keys (formulas, columns, grouping, sorting) are
 // ignored. Any result limit, extra global filter, or renamed view fails
 // closed so the badge shows unavailable instead of a stale count.
@@ -273,21 +241,26 @@ function dashboardCollectionValidateProjectsBase(parsed) {
     if (!normalized.has(wantA) || !normalized.has(wantB) || normalized.size !== 2) {
       return { ok: false, reason: "projects.base global filters changed" };
     }
+    const viewTitle = `projects.base "${DASHBOARD_COLLECTION_PROJECTS_VIEW}"`;
     const view = dashboardCollectionFindView(parsed, DASHBOARD_COLLECTION_PROJECTS_VIEW);
     if (!view) {
-      return { ok: false, reason: "projects.base Active & Waiting view is missing" };
+      return { ok: false, reason: `${viewTitle} view is missing` };
     }
     if (dashboardCollectionHasLimit(view)) {
-      return { ok: false, reason: "projects.base Active & Waiting view has a result limit" };
+      return { ok: false, reason: `${viewTitle} view has a result limit` };
     }
-    const viewFilters = view.filters && typeof view.filters === "object" ? view.filters : null;
-    const viewAnd = viewFilters ? dashboardCollectionFilterList(viewFilters.and) : [];
-    if (!viewFilters || !Array.isArray(viewFilters.and) || viewAnd.length !== 1) {
-      return { ok: false, reason: "projects.base Active & Waiting filters changed" };
-    }
-    const wantView = dashboardCollectionNormalizeFilterText('status.containsAny("wip", "waiting")');
-    if (dashboardCollectionNormalizeFilterText(viewAnd[0]) !== wantView) {
-      return { ok: false, reason: "projects.base Active & Waiting filters changed" };
+    // Check the raw array: `dashboardCollectionFilterList` drops nested
+    // clauses, which would let an extra filter pass unnoticed.
+    const viewAnd =
+      view.filters && typeof view.filters === "object" ? view.filters.and : null;
+    const wantView = dashboardCollectionNormalizeFilterText('status == "wip"');
+    if (
+      !Array.isArray(viewAnd) ||
+      viewAnd.length !== 1 ||
+      typeof viewAnd[0] !== "string" ||
+      dashboardCollectionNormalizeFilterText(viewAnd[0]) !== wantView
+    ) {
+      return { ok: false, reason: `${viewTitle} view filters changed` };
     }
     return { ok: true, reason: null };
   } catch (error) {
@@ -350,7 +323,7 @@ function dashboardCollectionEntryFor(kind, count, available, reason) {
   const unit = isProjects ? "projects" : "references";
   if (available === true && Number.isInteger(count) && count >= 0) {
     const tooltip = isProjects
-      ? `${count} projects in Active & Waiting. Open Projects.`
+      ? `${count} projects in Active (wip). Open Projects.`
       : `${count} references in Reading Queue (next, wip, ready). Open References.`;
     return {
       kind: isProjects ? "projects" : "references",

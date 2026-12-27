@@ -634,7 +634,6 @@ module.exports.helpers = {
   DASHBOARD_COLLECTION_REFERENCES_DEST,
   dashboardCollectionStripQuotes,
   dashboardCollectionLinkTarget,
-  dashboardCollectionStatusContainsAny,
   dashboardCollectionPathInTemplates,
   dashboardCollectionIsProjectMember,
   dashboardCollectionIsReferenceMember,

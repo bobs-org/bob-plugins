@@ -839,7 +839,11 @@ is not enough. Hover tooltips resolve `suggestFor` lazily from the originating
 note, never from a dashboard path, and never put `::` in `aria-label` or
 `title`.
 `dashboardCollections` provides `snapshot()` and
-`renderChip(host, options?)` for live PROJECTS/REFERENCES badges.
+`renderChip(host, options?)` for live PROJECTS/REFERENCES badges. Both counts leave
+out every note that Obsidian's **Settings → Files and links → Excluded files** hides,
+because Bases leaves those notes out of its tables. The check uses Obsidian's
+undocumented `metadataCache.isUserIgnored(path)`. If that method is missing or throws,
+only notes in a `_conflicts/` folder are left out.
 
 `priorityMarks` exposes `model(value)` and
 `render(host, value, { decorative?, inheritColor? })`.

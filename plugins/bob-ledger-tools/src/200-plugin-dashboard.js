@@ -11,7 +11,9 @@ class BobLedgerToolsDashboardMixin {
   // (`dashboardCollectionIsProjectMember` /
   // `dashboardCollectionIsReferenceMember`) and its contract validator
   // (`dashboardCollectionValidateProjectsBase` /
-  // `dashboardCollectionValidateRefsBase`) together.
+  // `dashboardCollectionValidateRefsBase`) together. Both counts leave
+  // out the notes Obsidian's Excluded files setting hides, because
+  // Bases hides them from the tables too.
 
   dashboardCollectionsResolver() {
     try {
@@ -35,6 +37,22 @@ class BobLedgerToolsDashboardMixin {
     } catch (error) {
       return null;
     }
+  }
+
+  // Bases never lists a note hidden by Settings → Files and links →
+  // Excluded files, but `vault.getMarkdownFiles()` returns it.
+  // `isUserIgnored` is not in Obsidian's public typings: when it is
+  // missing or throws, only saved sync copies are left out.
+  dashboardCollectionsIsExcluded(path) {
+    try {
+      const metadataCache = this.app && this.app.metadataCache;
+      if (metadataCache && typeof metadataCache.isUserIgnored === "function") {
+        return Boolean(metadataCache.isUserIgnored(path));
+      }
+    } catch (error) {
+      // Fall back to the path rule below.
+    }
+    return isConflictsNotePath(path);
   }
 
   dashboardCollectionsCountOnce() {
@@ -76,7 +94,10 @@ class BobLedgerToolsDashboardMixin {
             cache = null;
           }
           if (!cache) {
-            incomplete = true;
+            // An excluded note never counts, so its metadata never matters.
+            if (!this.dashboardCollectionsIsExcluded(path)) {
+              incomplete = true;
+            }
             continue;
           }
           const frontmatter =
@@ -86,19 +107,20 @@ class BobLedgerToolsDashboardMixin {
               ? cache.frontmatter
               : {};
           const note = { path, frontmatter };
-          try {
-            if (dashboardCollectionIsProjectMember(note, resolver)) {
-              projects += 1;
-            }
-          } catch (error) {
-            // One bad note never breaks the pass.
+          const isProject = dashboardCollectionIsProjectMember(note, resolver);
+          const isReference = dashboardCollectionIsReferenceMember(note);
+          // Ask about exclusion only for a note that would count.
+          if (
+            (!isProject && !isReference) ||
+            this.dashboardCollectionsIsExcluded(path)
+          ) {
+            continue;
           }
-          try {
-            if (dashboardCollectionIsReferenceMember(note)) {
-              references += 1;
-            }
-          } catch (error) {
-            // One bad note never breaks the pass.
+          if (isProject) {
+            projects += 1;
+          }
+          if (isReference) {
+            references += 1;
           }
         } catch (error) {
           // One bad file never breaks the pass.

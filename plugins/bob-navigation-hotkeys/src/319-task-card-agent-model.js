@@ -375,6 +375,7 @@ function parseTaskCardAgentPreview(output, fallback = null) {
       owner: String(machine.owner || ""),
     }) : null,
     modes: Object.freeze(modes),
+    forLine: taskCardAgentForLine(payload),
   });
 }
 

@@ -69,6 +69,7 @@ function agentCardFactsFromFrontmatter(frontmatter) {
       verify: agentChipString(frontmatter.verify),
       launchedAt: agentChipString(frontmatter.launched_at),
       endedAt: agentChipString(frontmatter.ended_at),
+      forBead: agentForBeadFromFrontmatter(frontmatter),
     });
   } catch (error) {
     return null;
@@ -318,6 +319,7 @@ function agentCardModel(facts, context) {
       feedbackReady: Boolean(project && visibility),
       outcome: Object.freeze({ source: "agent", text: outcome, checkIt }),
       changes: agentTaskChangesRow(facts, now),
+      forBead: agentForBeadRow(facts),
       host: agentCardHostFacts(facts),
       agent: agentCardAgentFacts(facts),
       actions: Object.freeze(actions),
@@ -449,8 +451,9 @@ function agentCardFactsSection(doc, facts, className) {
 }
 
 // The card's DOM, top to bottom: name and pill, status, task, context,
-// outcome and Check it, Task changes when there were any, Host-attested apart
-// from Agent says, actions, and a collapsed History. Listener-free: the modal delegates clicks and keys.
+// outcome and Check it, Task changes when there were any, the other bead the
+// run works on, Host-attested apart from Agent says, actions, and a collapsed
+// History. Listener-free: the modal delegates clicks and keys.
 function buildAgentCardElement(doc, model) {
   try {
     if (!doc || typeof doc.createElement !== "function" || !model) return null;
@@ -480,6 +483,7 @@ function buildAgentCardElement(doc, model) {
     }
     const facts = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts"));
     if (model.changes) facts.appendChild(agentTaskChangesSection(doc, model.changes));
+    if (model.forBead) facts.appendChild(agentCardFactsSection(doc, model.forBead, "bob-agent-card-attested bob-agent-card-for-bead"));
     facts.appendChild(agentCardFactsSection(doc, model.host, "bob-agent-card-attested"));
     facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));

@@ -456,7 +456,7 @@ the line's first one, and works for a manual bind too. On a line without one, it
 falls back to a [task-link agent mark](#task-link-agent-marks). A manual bind's chip
 opens nothing.
 
-The card reads top to bottom:
+From top to bottom:
 
 1. The bead ID (the agent name for a manual bind) and a state pill in the
    chip's words, machine included. Under it is what the pill cuts short: the whole reason, full
@@ -471,12 +471,14 @@ The card reads top to bottom:
    one **Check it** line from `verify` (at most 240).
 4. **Task changes**, only when [you changed the task during the
    run](agent-task-changes.md#card): `2 sent · last 10:19 · read 10:21`, then what to do.
-5. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
+5. **Bead**, when the recipe [names one](agent-for-bead.md#card), such as
+   `Also closed sase-lk`.
+6. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
    `host_artifacts`, immutable `report_artifact` (`report file:explicit:…` as
-   inert plain text, never a link), and, on a dispatch note, `ended_at`.
+   plain text, never a link), and, on a dispatch note, `ended_at`.
    **Agent says**, the agent's `outcome` and evidence count, sits apart in a
-   dashed box. The two never mix, even when the summary says "completed".
-6. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
+   dashed box. The two never mix.
+7. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
    Ctrl+[) closes the card. Dispatch actions are off by default; set
    `agent_card.actions: true` in `~/.config/bob/config.yml` to enable them.
    **Accept & close** (`↵`) settles Review runs, and
@@ -491,17 +493,17 @@ The card reads top to bottom:
 
    On an [email task](https://bobs-org.github.io/agents/#accept-email) the button
    reads **Accept**, because accepting settles the run and leaves the task open.
-   The notice then says so: "Accepted. The email task is still open." Accepting an
+   The notice says "Accepted. The email task is still open." Accepting an
    ordinary task closes the tasks embedded under it too. If one of those is an
    email task, nothing changes and the notice asks you to close that one first.
-7. **History** (`h`), collapsed: the managed region's timeline, oldest
+8. **History** (`h`), collapsed: the managed region's timeline, oldest
    first, up to the newest 30 events.
 
 The card reads the metadata cache plus one `vault.cachedRead` per open, for
 History. When it offers Accept, it also reads the task's note once, to tell
 whether the task is an email; if it cannot, the button keeps **Accept & close**.
 Actions call only the corresponding `bob agents` verb; the card
-waits for the metadata cache before repainting, with no polling. A missing
+repaints from the metadata cache, with no polling. A missing
 or damaged note opens a card that says so instead of guessing. Forced colors
 keep the pill outlined and Agent says dashed, reduced motion stays off, and
 actions stack on narrow screens.

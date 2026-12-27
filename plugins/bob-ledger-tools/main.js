@@ -40744,6 +40744,7 @@ function agentCardFactsFromFrontmatter(frontmatter) {
       verify: agentChipString(frontmatter.verify),
       launchedAt: agentChipString(frontmatter.launched_at),
       endedAt: agentChipString(frontmatter.ended_at),
+      forBead: agentForBeadFromFrontmatter(frontmatter),
     });
   } catch (error) {
     return null;
@@ -40993,6 +40994,7 @@ function agentCardModel(facts, context) {
       feedbackReady: Boolean(project && visibility),
       outcome: Object.freeze({ source: "agent", text: outcome, checkIt }),
       changes: agentTaskChangesRow(facts, now),
+      forBead: agentForBeadRow(facts),
       host: agentCardHostFacts(facts),
       agent: agentCardAgentFacts(facts),
       actions: Object.freeze(actions),
@@ -41124,8 +41126,9 @@ function agentCardFactsSection(doc, facts, className) {
 }
 
 // The card's DOM, top to bottom: name and pill, status, task, context,
-// outcome and Check it, Task changes when there were any, Host-attested apart
-// from Agent says, actions, and a collapsed History. Listener-free: the modal delegates clicks and keys.
+// outcome and Check it, Task changes when there were any, the other bead the
+// run works on, Host-attested apart from Agent says, actions, and a collapsed
+// History. Listener-free: the modal delegates clicks and keys.
 function buildAgentCardElement(doc, model) {
   try {
     if (!doc || typeof doc.createElement !== "function" || !model) return null;
@@ -41155,6 +41158,7 @@ function buildAgentCardElement(doc, model) {
     }
     const facts = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-facts"));
     if (model.changes) facts.appendChild(agentTaskChangesSection(doc, model.changes));
+    if (model.forBead) facts.appendChild(agentCardFactsSection(doc, model.forBead, "bob-agent-card-attested bob-agent-card-for-bead"));
     facts.appendChild(agentCardFactsSection(doc, model.host, "bob-agent-card-attested"));
     facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
@@ -43752,6 +43756,43 @@ function agentTodayCapsuleLine(place, isSettled) {
   if (!place) return isSettled ? "" : "Links in when it starts";
   return place.snoozedUntil ? `Later today at ${place.snoozedUntil}`
     : `Linked under ${place.pomodoro || AGENT_TODAY_UNNAMED} today`;
+}
+// ---- src/142x-agent-for-bead.js ----
+// --- Agent for-bead: what became of the other bead a run works on ------------
+// A run has a bead of its own, and `#for` in the task's sase block can name one
+// that existed before. The dispatch host writes that ID and what became of it on
+// the agent note (bob-cli `docs/agents.md#for-bead`). The Agent Card says it in
+// one row, so that a wrong close is seen in review. The chip and the agent walk
+// read none of this. Pure and synchronous; never throws.
+
+const AGENT_FOR_BEAD_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+
+// The sparse `for_bead` keys, or null for a note without a readable ID.
+function agentForBeadFromFrontmatter(frontmatter) {
+  try {
+    const bead = agentChipString(frontmatter.for_bead);
+    if (!AGENT_FOR_BEAD_ID_RE.test(bead)) return null;
+    return Object.freeze({ bead, state: agentChipString(frontmatter.for_bead_state).toLowerCase() });
+  } catch (error) {
+    return null;
+  }
+}
+
+// The card's `Bead` row, or null. A state that is missing, that this release
+// does not know, or that no longer fits an ended run names the bead only.
+function agentForBeadRow(facts) {
+  try {
+    const named = facts && !facts.damaged && !facts.unindexed ? facts.forBead : null;
+    if (!named) return null;
+    const { bead, state } = named;
+    let text = `For ${bead}`;
+    if (state === "closed") text = `Also closed ${bead}`;
+    else if (state === "open") text = `${bead} stays open`;
+    else if (state === "working" && AGENT_UNFINISHED_STATES.includes(facts.state)) text = `Working on ${bead}`;
+    return Object.freeze({ source: "host", label: "Bead", text, empty: false });
+  } catch (error) {
+    return null;
+  }
 }
 // ---- src/142q-gmail-task-wires.js ----
 // --- Gmail task wires: which mail notes a task row belongs to --------------
@@ -318820,6 +318861,8 @@ try {
       agentTaskChangesKind,
       agentTaskChangesRow,
       agentTaskChangesClock,
+      agentForBeadFromFrontmatter,
+      agentForBeadRow,
       agentEditSyncTasks,
       agentEditSyncChanged,
       TASK_LINK_AGENT_MARK_PIPS,

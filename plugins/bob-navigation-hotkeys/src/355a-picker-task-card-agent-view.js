@@ -198,11 +198,12 @@ function drawTaskCardAgentAlso(el, parts) {
   for (const { kind, text } of parts) el.createSpan({ cls: `bob-task-card-agent-also-part is-${kind}`, text });
 }
 
-function drawTaskCardAgentCheck(el, { destination, state, waits, message }) {
+function drawTaskCardAgentCheck(el, { destination, state, forLine, waits, message }) {
   el.className = `bob-task-card-agent-check is-${state.tone}`;
   const lineEl = el.createDiv({ cls: "bob-task-card-agent-check-line" });
   lineEl.createSpan({ cls: "bob-task-card-agent-destination", text: destination });
   lineEl.createSpan({ cls: "bob-task-card-agent-state", text: state.text });
+  if (forLine) el.createDiv({ cls: "bob-task-card-agent-for", text: forLine });
   if (waits) {
     el.createDiv({ cls: `bob-task-card-agent-waits${waits.amber ? " is-amber" : ""}`, text: waits.text });
   }
@@ -237,7 +238,9 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
     (el) => drawTaskCardAgentWrites(el, box, recipes));
   const also = writes ? writes.also : [];
   taskCardAgentRegion(els, "also", also, (el) => drawTaskCardAgentAlso(el, also));
-  const check = { destination: view.destination, state: view.state, waits: view.waits, message: view.message };
+  const check = {
+    destination: view.destination, state: view.state, forLine: view.forLine, waits: view.waits, message: view.message,
+  };
   taskCardAgentRegion(els, "check", check, (el) => drawTaskCardAgentCheck(el, check));
   taskCardAgentRegion(els, "issues", view.issues, (el) => {
     for (const issue of view.issues) el.createDiv({ text: `⚠ ${issue}` });

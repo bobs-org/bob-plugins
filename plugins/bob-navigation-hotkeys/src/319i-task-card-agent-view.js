@@ -107,6 +107,7 @@ function taskCardAgentView(session, stage, todos = 0) {
     machine,
     writes: usable ? taskCardAgentWrites(session, draft) : null,
     destination: taskCardAgentDestination(verdict),
+    forLine: check.preview ? check.preview.forLine : "",
     state: taskCardAgentCheckState(verdict),
     // Which work a launch would wait for. An armed task says so on top.
     waits: stage.waits && !(armed && stage.waits.chip) ? stage.waits : null,
@@ -129,7 +130,7 @@ function taskCardAgentView(session, stage, todos = 0) {
 function taskCardAgentLostView(message) {
   return {
     draft: null, verdict: { state: "blocked", message }, status: null, runs: [], rows: [], extras: [], model: null,
-    machine: null, writes: null, destination: "", waits: null, state: { tone: "blocked", text: "⚠ Changed" },
+    machine: null, writes: null, destination: "", forLine: "", waits: null, state: { tone: "blocked", text: "⚠ Changed" },
     message: { tone: "warning", text: message }, issues: [],
     actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],
   };

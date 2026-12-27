@@ -290,6 +290,59 @@ test("Writes shows what goes and what comes against a saved recipe", async () =>
   assert.deepEqual(stage.writes, [ARMED + fence("+dev #plan\ncompare both", "apollo")]);
 });
 
+// What `sase bob preview` says about a recipe that names a bead with `#for`.
+const NAMED = { bead: "sase-lk", title: "Flaky under load", status: "ready", close: "when_done", line: "For sase-lk · Flaky under load · closes when done" };
+
+test("a recipe's bead stands under the destination, in the preview's own words", async () => {
+  const contents = PLAIN + fence("#for:sase-lk\n#plan");
+  const waits = { agentWaits: { version: 2, forTask: () => ({
+    ready: false, chip: { text: "⧗ after “Fix the parser”", amber: false },
+    waits: [{ title: "Fix the parser", reason: "agent_active", state: "waiting", working: "running 12m" }],
+  }) } };
+  const stage = await openAgent({ contents, preview: { for: NAMED }, ledger: waits });
+  assert.equal(screen(stage).for, NAMED.line);
+  assert.deepEqual(find(stage.picker.contentEl, "bob-task-card-agent-check")[0].children.map((el) => el.classes[0]), [
+    "bob-task-card-agent-check-line", "bob-task-card-agent-for", "bob-task-card-agent-waits", "bob-task-card-agent-message",
+  ]);
+  // The card never works out the ending, so any line shows as it is.
+  for (const line of ["For sase-lk · Flaky under load · stays open", "For sase-lk · A · B · stays open · research only", "For sase-lk"]) {
+    assert.equal(screen(await openAgent({ contents, preview: { for: { ...NAMED, close: "never", line } } })).for, line);
+  }
+  // A bead that no run may start on says why, and keeps its title in view.
+  const refusal = refuse("for_closed", "sase-lk is already closed · reopen it, or remove #for");
+  const closed = screen(await openAgent({ contents, preview: { for: NAMED, modes: { direct: refusal, plan: refusal, research: refusal } } }));
+  assert.deepEqual([closed.state, closed.for, closed.message], ["⚠ Blocked", NAMED.line, "sase-lk is already closed · reopen it, or remove #for"]);
+  // The request on the task has it too.
+  assert.equal(screen(await openAgent({ contents: ARMED + fence("#for:sase-lk\n#plan"), preview: { for: NAMED } })).for, NAMED.line);
+});
+
+test("without a bead, a check or a sentence there is no line about one", async () => {
+  for (const named of [undefined, null, "sase-lk", {}, { ...NAMED, line: null }, { ...NAMED, line: " " }]) {
+    assert.equal("for" in screen(await openAgent({ preview: { for: named } })), false, JSON.stringify(named));
+  }
+  assert.equal("for" in screen(await openAgent({ preview: () => "not json" })), false);
+  const reply = deferred();
+  const stage = await openAgent({ contents: PLAIN + fence("#for:sase-lk"), preview: (report) => reply.promise.then(() => ({ ...report, for: NAMED })) });
+  assert.equal("for" in screen(stage), false);
+  reply.resolve();
+  await settle();
+  assert.equal(screen(stage).for, NAMED.line);
+});
+
+test("#for survives every choice on the stage, arguments and all", async () => {
+  for (const call of ["#for:sase-lk", "#for(sase-lk, keep=true)"]) {
+    const saved = `${call}\n#plan`;
+    const stage = await openAgent({ contents: PLAIN + fence(saved), preview: { for: NAMED } });
+    await press(stage, "3", "b", "m", "@", "@");
+    await press(stage, "Enter");
+    assert.deepEqual(stage.writes, [ARMED + fence(`%m:opus ${call}\n#beau #research_swarm(plan=true)`, "apollo")]);
+    const back = await openAgent({ contents: PLAIN + fence(saved), preview: { for: NAMED } });
+    await press(back, "1", "4", "2", "b", "b");
+    await press(back, "Enter");
+    assert.deepEqual(back.writes, [ARMED + fence(saved)], "back to the same bytes");
+  }
+});
+
 test("a recipe with two workflows can only launch as written", async () => {
   const contents = PLAIN + "\n\t- ~~~sase\n\t  #epic #plan  \n\t  ~~~\n";
   const stage = await openAgent({ contents });

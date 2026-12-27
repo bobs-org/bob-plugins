@@ -82,6 +82,12 @@ test("the common saved shapes keep everything the choices do not own", () => {
       "#grill #plan %m:@big Mulch it"],
     ["#research_swarm:: %m:opus #beau", { workflow: "plan", extras: [], model: null }, "#plan"],
     [`${FIX}: #beau`, { workflow: "plan", extras: [] }, "#plan"],
+    // `#for` names the bead the task works on. It is nobody's choice, so it stays.
+    ["#for(sase-lk, keep=true)\n#plan", { workflow: "research" }, `#for(sase-lk, keep=true)\n${SWARM}`],
+    ["#for(sase-lk, keep=true)\n#plan", { workflow: "do" }, "#for(sase-lk, keep=true)"],
+    ["#for(sase-lk, keep=true)\n#plan", { workflow: "fix", extras: ["b"], model: "opus" }, `%m:opus #for(sase-lk, keep=true)\n#beau\n${FIX}`],
+    ["#plan #for:sase-lk", { workflow: "do", extras: ["g"] }, "#for:sase-lk #grill"],
+    ["#for:sase-lk", { workflow: "plan" }, "#for:sase-lk #plan"],
     // Another macro keeps the text that belongs to it.
     ["#plan:: Mulch #other:: again", { workflow: "do" }, "Mulch #other:: again"],
     ["#tale Mulch", { workflow: "plan" }, "#plan Mulch"],

@@ -391,9 +391,9 @@ The stage opens at once and checks the task behind it. It saves the note, then r
 `sase bob preview` once, on your saved recipe. Unsaved choices get a separate macro
 check through Bob SASE.
 
-You don't have to wait. Press `Enter` early and the stage says
+Press `Enter` early and the stage says
 `Launches when the check passes · Esc cancels`. Changing a choice, editing, or going
-back cancels that launch too.
+back cancels that launch.
 
 | Shown | Meaning |
 | --- | --- |
@@ -408,6 +408,8 @@ The line also names the project, whether its plans and beads are private (`🔒`
 public (`🌐`), and the size. `estimate` means the choices are not saved yet, so the
 size and destination come from the workflow's configured `mode`. Dispatch has the last
 word.
+
+`#for` adds a line about [its bead](agent-for-bead.md).
 
 Any computer can launch a task, even one that another machine dispatches. When a launch
 is blocked, the reason is usually dispatch's own. The stage adds these:

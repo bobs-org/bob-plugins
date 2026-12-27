@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The task-change marks in a real Obsidian, over a scratch vault: every chip
-// state in Live Preview and Reading view, the Agent Card's row, both themes,
+// state in Live Preview and Reading view, the Agent Card's rows, both themes,
 // forced colors, a phone's width, and a note edited while it is on screen.
 //
 //   xvfb-run -a node --experimental-websocket \
@@ -28,6 +28,8 @@ const RUNS = {
   quiet: [{ observed_at: ago(20) }, /^● Running on athena · 1[23]m$/],
   missed: [{ ...review, ...sent, task_changes_state: "missed", task_changes_missed: 1 }, /^✓ Review · athena · 1 change missed$/],
   newer: [{ task_changes_state: "blocked", task_changes_reason: "from_a_newer_bob" }, /^● Running on athena · 1[23]m$/],
+  closer: [{ ...review, for_bead: "garden-lk", for_bead_state: "closed", host_outcome: "completed", host_commits: 2, outcome: "done" }, /^✓ Review · athena · 3$/],
+  keeper: [{ ...review, for_bead: "garden-lk", for_bead_state: "open", outcome: "partial" }, /^✓ Review · athena · 3$/],
 };
 const IDS = Object.keys(RUNS);
 const TASKS = ["# Garden", "", ...IDS.map((id) => `- [/] #task Water the ${id} ferns [[agents/2026/run-${id}|🤖 run-${id}]] ^${id}`), ""].join("\n");
@@ -72,10 +74,12 @@ const CARD = `(() => {
   const card = document.querySelector(".modal .bob-agent-card");
   if (!card) return null;
   const row = card.querySelector(".bob-agent-card-changes");
+  const bead = card.querySelector(".bob-agent-card-for-bead");
   const pill = card.querySelector(".bob-agent-card-pill");
   const box = card.getBoundingClientRect();
   return { pill: pill.textContent, row: row && Array.from(row.querySelectorAll(".bob-agent-card-facts-text > div"), (el) => el.textContent),
-    fits: [pill, row].every((el) => !el || el.getBoundingClientRect().right <= box.right + 1) && card.scrollWidth <= card.clientWidth };
+    bead: bead && bead.querySelector(".bob-agent-card-facts-text").textContent,
+    fits: [pill, row, bead].every((el) => !el || el.getBoundingClientRect().right <= box.right + 1) && card.scrollWidth <= card.clientWidth };
 })()`;
 
 async function scenarios(client, vault) {
@@ -123,7 +127,10 @@ async function scenarios(client, vault) {
     unread: [/ · not read yet$/],
     blocked: [/ · newest change not sent$/, /private note, so move it back\.$/],
     missed: [/ · 1 missed$/, /^Request changes to start a new run/],
+    closer: null,
+    keeper: null,
   };
+  const beads = { closer: "Also closed garden-lk", keeper: "garden-lk stays open" };
   for (const [id, expected] of Object.entries(rows)) {
     for (const [size, width] of [["wide", 1000], ["narrow", 390]]) {
       await shared.setViewport(client, width, 800);
@@ -131,9 +138,10 @@ async function scenarios(client, vault) {
       assert.match(card.pill, RUNS[id][1]);
       assert.equal(card.row && card.row.length, expected && expected.length, `${id}: ${JSON.stringify(card.row)}`);
       (expected || []).forEach((pattern, index) => assert.match(card.row[index], pattern));
+      assert.equal(card.bead, beads[id] || null, `the bead row of ${id}`);
       assert.ok(card.fits, `the ${id} card overflows when ${size}`);
       await shoot(`card-${id}-${size}`, width);
-      if (id === "blocked") {
+      if (id === "blocked" || id === "closer") {
         await shared.setTheme(client, "dark");
         await shoot(`card-${id}-${size}-dark`, width);
         await shared.setTheme(client, "light");
@@ -147,7 +155,7 @@ async function scenarios(client, vault) {
   assert.ok(narrow.every(({ right }) => right <= 390), "a chip runs off a narrow screen");
   await shoot("live-preview-narrow", 390);
   await shared.setViewport(client, 1000, 800);
-  pass("the card's row gives the facts and what to do, and fits a phone's width");
+  pass("the card's rows give the facts and what to do, and fit a phone's width");
 
   // What the bridge does once the agent has read the change.
   shared.writeNote(vault, "agents/2026/run-unread.md", agentNote("unread", { task_changes_state: "read", task_changes_read_at: ago(0) }));

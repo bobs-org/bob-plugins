@@ -35,6 +35,8 @@ try {
       agentTaskChangesKind,
       agentTaskChangesRow,
       agentTaskChangesClock,
+      agentForBeadFromFrontmatter,
+      agentForBeadRow,
       agentEditSyncTasks,
       agentEditSyncChanged,
       TASK_LINK_AGENT_MARK_PIPS,

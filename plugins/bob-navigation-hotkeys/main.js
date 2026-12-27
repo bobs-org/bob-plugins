@@ -89005,6 +89005,7 @@ function parseTaskCardAgentPreview(output, fallback = null) {
       owner: String(machine.owner || ""),
     }) : null,
     modes: Object.freeze(modes),
+    forLine: taskCardAgentForLine(payload),
   });
 }
 
@@ -90864,6 +90865,7 @@ function taskCardAgentView(session, stage, todos = 0) {
     machine,
     writes: usable ? taskCardAgentWrites(session, draft) : null,
     destination: taskCardAgentDestination(verdict),
+    forLine: check.preview ? check.preview.forLine : "",
     state: taskCardAgentCheckState(verdict),
     // Which work a launch would wait for. An armed task says so on top.
     waits: stage.waits && !(armed && stage.waits.chip) ? stage.waits : null,
@@ -90886,7 +90888,7 @@ function taskCardAgentView(session, stage, todos = 0) {
 function taskCardAgentLostView(message) {
   return {
     draft: null, verdict: { state: "blocked", message }, status: null, runs: [], rows: [], extras: [], model: null,
-    machine: null, writes: null, destination: "", waits: null, state: { tone: "blocked", text: "⚠ Changed" },
+    machine: null, writes: null, destination: "", forLine: "", waits: null, state: { tone: "blocked", text: "⚠ Changed" },
     message: { tone: "warning", text: message }, issues: [],
     actions: [{ id: "back", key: "Esc", label: "Back", enabled: true }],
   };
@@ -91281,6 +91283,17 @@ function taskCardAgentTodaySummary(links) {
   const others = links.filter((link) => !linked.includes(link)).map(taskCardAgentTodayDone);
   return [...new Set([linked.length ? `🍅 linked ${linked.length} under ${names.join(", ")}` : "", ...others])]
     .filter(Boolean).join(" · ");
+}
+// ---- src/319l-task-card-agent-for.js ----
+// The bead that a task works on, named with `#for` in its recipe. `sase bob
+// preview` finishes the sentence about it, so the card never builds one of its
+// own. It is about the saved recipe, like the rest of the preview.
+
+// `payload` is the preview report. "" without a bead, and from a sase-bob
+// that does not report one.
+function taskCardAgentForLine(payload) {
+  const named = payload && payload.for;
+  return named && typeof named === "object" && typeof named.line === "string" ? named.line.trim() : "";
 }
 // ---- src/320-task-card-header.js ----
 function buildTaskCardHeader(details = {}) {
@@ -97940,11 +97953,12 @@ function drawTaskCardAgentAlso(el, parts) {
   for (const { kind, text } of parts) el.createSpan({ cls: `bob-task-card-agent-also-part is-${kind}`, text });
 }
 
-function drawTaskCardAgentCheck(el, { destination, state, waits, message }) {
+function drawTaskCardAgentCheck(el, { destination, state, forLine, waits, message }) {
   el.className = `bob-task-card-agent-check is-${state.tone}`;
   const lineEl = el.createDiv({ cls: "bob-task-card-agent-check-line" });
   lineEl.createSpan({ cls: "bob-task-card-agent-destination", text: destination });
   lineEl.createSpan({ cls: "bob-task-card-agent-state", text: state.text });
+  if (forLine) el.createDiv({ cls: "bob-task-card-agent-for", text: forLine });
   if (waits) {
     el.createDiv({ cls: `bob-task-card-agent-waits${waits.amber ? " is-amber" : ""}`, text: waits.text });
   }
@@ -97979,7 +97993,9 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
     (el) => drawTaskCardAgentWrites(el, box, recipes));
   const also = writes ? writes.also : [];
   taskCardAgentRegion(els, "also", also, (el) => drawTaskCardAgentAlso(el, also));
-  const check = { destination: view.destination, state: view.state, waits: view.waits, message: view.message };
+  const check = {
+    destination: view.destination, state: view.state, forLine: view.forLine, waits: view.waits, message: view.message,
+  };
   taskCardAgentRegion(els, "check", check, (el) => drawTaskCardAgentCheck(el, check));
   taskCardAgentRegion(els, "issues", view.issues, (el) => {
     for (const issue of view.issues) el.createDiv({ text: `⚠ ${issue}` });

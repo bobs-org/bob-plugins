@@ -4050,8 +4050,9 @@ del.bob-task-card-agent-part + ins.bob-task-card-agent-part {
   font-weight: 600;
 }
 
-/* Whose work comes first: about the task, so above the line that changes with
-   each key. */
+/* The bead it works on and whose work comes first: about the task, so above the
+   line that changes with each key. */
+.bob-task-card-agent-for,
 .bob-task-card-agent-waits {
   color: var(--text-normal);
   font-size: var(--font-ui-smaller);

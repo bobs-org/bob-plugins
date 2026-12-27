@@ -26,6 +26,8 @@
   path: agent-waits.md
 - title: Changing a task while its agent works
   path: agent-task-changes.md
+- title: An agent for an existing bead
+  path: agent-for-bead.md
 - title: Canceling a task with an agent
   path: agent-stops.md
 - title: Task TODO marks

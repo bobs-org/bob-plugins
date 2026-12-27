@@ -156,6 +156,18 @@ const WAIT_CASES = [
   { name: "waits-armed-needs-you", options: { contents: ARMED + fence("#beau #plan", "apollo"), ledger: waits("⧗ after “Fix the parser” · needs you", true, ["Fix the parser", "agent_asks", "needs_you"]) } },
   { name: "waits-card-row", options: { contents: ARMED + fence("#beau #plan", "apollo"), ledger: waits("⧗ after “Fix the parser”", false, ["Fix the parser", "agent_active", "waiting"]) }, card: true },
 ];
+// What `sase bob preview` says about a recipe that names a bead with `#for`.
+const named = (ending, title = "Flaky under the full parallel lane") => ({ line: `For sase-lk · ${title} · ${ending}` });
+const forRecipe = fence("#for:sase-lk\n#plan");
+const FOR_CASES = [
+  { name: "for-composer", options: { contents: PLAIN + forRecipe, preview: { for: named("closes when done") } } },
+  { name: "for-composer-waits", options: { contents: PLAIN + forRecipe, preview: { for: named("stays open") },
+    ledger: waits("⧗ after “Fix the parser”", false, ["Fix the parser", "agent_active", "waiting", "running 12m"]) } },
+  { name: "for-composer-long", options: { contents: PLAIN + forRecipe,
+    preview: { for: named("closes when done", "The monitor tests fail about once a day when the full parallel lane runs beside a release build") } } },
+  { name: "for-composer-blocked", options: { contents: PLAIN + forRecipe, preview: { for: named("closes when done"),
+    modes: { plan: refuse("for_closed", "sase-lk is already closed · reopen it, or remove #for") } } } },
+];
 const LINKED_CASES = [
   { name: "linked-composer", options: { link: {} }, keys: ["b"] },
   { name: "linked-waiting", options: { contents: ARMED + fence("#beau #plan", "apollo"), link: {} } },
@@ -204,6 +216,7 @@ const CASES = [
   ...RUN_CASES,
   ...LINKED_CASES,
   ...WAIT_CASES,
+  ...FOR_CASES,
   ...TODAY_CASES,
 ];
 const MODES = [

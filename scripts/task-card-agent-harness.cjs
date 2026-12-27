@@ -439,6 +439,8 @@ function screen({ picker }) {
   const place = one("place") ? { place: one("place") } : {};
   // Only a task that waits for another one has this line.
   const waits = one("waits") ? { waits: one("waits") } : {};
+  // Only a recipe that names a bead with `#for` has this one.
+  const forBead = one("for") ? { for: one("for") } : {};
   const dimmed = (el) => (el.classes.includes("is-dimmed") ? " (off)" : "");
   if (picker.taskCardAgent && picker.taskCardAgent.face === "run") {
     return {
@@ -462,6 +464,7 @@ function screen({ picker }) {
     ...(one("also") ? { also: one("also") } : {}),
     destination: one("destination"),
     state: one("state"),
+    ...forBead,
     ...waits,
     message: one("message"),
     footer: find(root, "bob-task-card-agent-action").map((el) => `${text(el)}${dimmed(el)}`),

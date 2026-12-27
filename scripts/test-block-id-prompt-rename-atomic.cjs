@@ -234,6 +234,51 @@ function threeNotes(options = {}) {
   });
 }
 
+test("Ctrl+6 rejects a mixed-case collision before editing a row or any link", async () => {
+  for (const taken of ["^QA", "^OlD"]) {
+    const world = threeNotes();
+    const bob = world.editors[BOB];
+    bob.type("  - [ ] Check " + taken + "\n");
+    const before = bob.getValue();
+    assert.equal(await renameBob(world, "old", taken === "^QA" ? "qa" : "OLD"), false);
+    assert.match(noticeMessages.at(-1), /already exists/);
+    assert.equal(bob.getValue(), before);
+    assert.deepEqual(bob.transactions, []);
+    assert.deepEqual(world.calls.process, []);
+  }
+});
+
+test("Ctrl+6 on a link checks the destination and lets its requirement change case", async () => {
+  const original = "- [ ] #task Ship ^ship\r\n  - [ ] Check ^qa\r\n";
+  const world = createWorld({
+    files: { [BOB]: original, [DAILY]: "[[bob#^qa|check]]" },
+    open: [DAILY],
+    active: DAILY,
+  });
+  const source = {
+    kind: "link-block", editor: world.editors[DAILY], sourcePath: DAILY,
+    oldId: "qa", targetText: "bob", line: 0, startCh: 0,
+    raw: world.store[DAILY], endCh: world.store[DAILY].length,
+  };
+  assert.equal(await world.plugin.submitBlockId(source, "Ship"), false);
+  assert.match(noticeMessages.at(-1), /already exists in bob.md/);
+  assert.deepEqual(world.calls.process, []);
+  assert.equal(await world.plugin.submitBlockId(source, "QA"), true);
+  assert.equal(textOf(world, BOB), original.replace("^qa", "^QA"));
+  assert.equal(textOf(world, DAILY), "[[bob#^QA|check]]");
+});
+
+test("Ctrl+6 allows changing only the row's own case and undo follows its links", async () => {
+  const world = threeNotes({ open: [DAILY] });
+  assert.equal(await renameBob(world, "old", "OLD"), true);
+  assert.equal(textOf(world, BOB), bobNote("OLD"));
+  assert.equal(textOf(world, DAILY), dailyNote("OLD"));
+  world.editors[DAILY].undo();
+  await deliverUpdate(world, DAILY);
+  assert.equal(textOf(world, BOB), bobNote("old"));
+  assert.equal(textOf(world, DONE), doneNote("old"));
+});
+
 test("a rename writes each open note as one editor transaction and undoes in one step", async () => {
   const world = threeNotes();
 

@@ -1228,6 +1228,133 @@ function taskSaseFences(contents, globalFilter = "#task") {
   }
   return spans;
 }
+// ---- src/014d-block-ids-in-use-twin.js ----
+// The one "is this block ID taken?" check for writers that carry rows between
+// places, shared verbatim (scripts/test-block-ids-in-use-twin-copies.cjs).
+// Mirrors bob-cli src/native/block_ids_in_use.rs. Needs only the task fences
+// twin.
+//
+// An ID is in use when any live row of the note ends in it, ignoring case,
+// because Obsidian opens `[[note#^QA]]` and `[[note#^qa]]` as one link.
+// Frontmatter, code fences, and multiline comments are not live. A quoted row
+// is, since a link opens it too. Line indexes are zero-based.
+
+const BLOCK_IDS_TRAILING_RE = /(?:^|\p{White_Space})\^([A-Za-z0-9-]+)\p{White_Space}*$/u;
+const BLOCK_IDS_COMMENTS = [["%%", "%%"], ["<!--", "-->"]];
+
+function blockIdsFold(id) {
+  return String(id == null ? "" : id).toLowerCase();
+}
+
+// The block ID `line` ends in, as spelled, or null.
+function blockIdsTrailing(line) {
+  const match = BLOCK_IDS_TRAILING_RE.exec(String(line == null ? "" : line));
+  return match ? match[1] : null;
+}
+
+// The note's physical lines, without terminators.
+function blockIdsLines(contents) {
+  return Array.isArray(contents) ? contents : String(contents == null ? "" : contents).split(/\r?\n/);
+}
+
+// Lines whose text is never a link target: closed frontmatter, fences, and
+// comments that span lines.
+function blockIdsHiddenLines(lines) {
+  const frontmatterEnd = taskFenceFrontmatterEnd(lines);
+  const hidden = new Set(taskMarkdownIndex(lines, null).fenced);
+  for (let i = 0; frontmatterEnd !== null && i <= frontmatterEnd; i += 1) hidden.add(i);
+  const visible = lines.map((line, index) => hidden.has(index) ? "" : line);
+  for (const [open, close] of BLOCK_IDS_COMMENTS) {
+    let inside = false;
+    visible.forEach((line, index) => {
+      if (inside) {
+        hidden.add(index);
+        if (line.includes(close)) inside = false;
+        return;
+      }
+      const start = line.indexOf(open);
+      if (start < 0 || line.includes(close, start + open.length)) return;
+      inside = true;
+      hidden.add(index);
+    });
+  }
+  return hidden;
+}
+
+// Each live line that ends in a block ID, with the ID as spelled.
+function blockIdsLiveRows(contents) {
+  const lines = blockIdsLines(contents);
+  const rows = [];
+  lines.forEach((line, index) => {
+    const id = line.includes("^") ? blockIdsTrailing(line) : null;
+    if (id !== null) rows.push({ id, line: index });
+  });
+  if (rows.length === 0) return rows;
+  const hidden = blockIdsHiddenLines(lines);
+  return rows.filter((row) => !hidden.has(row.line));
+}
+
+// Every block ID a note uses, folded to lower case, with its rows. An ID that
+// is claimed before its row is written has no row yet.
+class BlockIdsInUse {
+  constructor(ids = []) {
+    this.rowsById = new Map();
+    for (const id of ids) this.claim(id);
+  }
+
+  static inNote(contents) {
+    const inUse = new BlockIdsInUse();
+    for (const { id, line } of blockIdsLiveRows(contents)) inUse.addRow(id, line);
+    return inUse;
+  }
+
+  clone() {
+    const copy = new BlockIdsInUse();
+    for (const [folded, rows] of this.rowsById) copy.rowsById.set(folded, rows.slice());
+    return copy;
+  }
+
+  // Record that the row at `line` ends in `id`.
+  addRow(id, line) {
+    this.claim(id);
+    const rows = this.rowsById.get(blockIdsFold(id));
+    if (rows.every((row) => row.line !== line)) rows.push({ id: String(id), line });
+  }
+
+  // Take `id` for a row that is not written yet.
+  claim(id) {
+    const folded = blockIdsFold(id);
+    if (!this.rowsById.has(folded)) this.rowsById.set(folded, []);
+  }
+
+  has(id) {
+    return this.rowsById.has(blockIdsFold(id));
+  }
+
+  // Every ID in use, in lower case, which is how Bob mints new ones.
+  foldedIds() {
+    return [...this.rowsById.keys()];
+  }
+
+  // The rows in `ranges`, each `{ start, end }` with `end` inclusive.
+  rowsIn(ranges) {
+    return [...this.rowsById.values()].flat()
+      .filter((row) => ranges.some(({ start, end }) => row.line >= start && row.line <= end))
+      .sort((left, right) => left.line - right.line);
+  }
+
+  // The first row from `start` to `end` whose ID another row of the note also
+  // ends in, together with that other row.
+  duplicateIn({ start, end }) {
+    let first = null;
+    for (const rows of this.rowsById.values()) {
+      const row = rows.find((entry) => entry.line >= start && entry.line <= end);
+      const other = row && rows.find((entry) => entry !== row);
+      if (other && (!first || row.line < first.row.line)) first = { row, other };
+    }
+    return first;
+  }
+}
 // ---- src/015-prompt-block-id-naming.js ----
 // Prompt block-ID naming contract (plan 202610/task_block_id_prefill.md).
 // Pure functions only: no vault reads, no editor writes. Copy-small-helpers:
@@ -1243,10 +1370,6 @@ const PROMPT_BLOCK_ID_STOPWORDS = [
 
 const PROMPT_BLOCK_ID_STOPWORD_SET = new Set(PROMPT_BLOCK_ID_STOPWORDS);
 const PROMPT_BLOCK_ID_MAX_LENGTH = 32;
-
-function promptBlockIdEscapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 function promptBlockIdStripCombining(text) {
   return String(text || "").replace(/[\u0300-\u036f]/g, "");
@@ -1602,28 +1725,16 @@ function promptBlockIdJoinTruncated(words, maxLength) {
     : joined.slice(0, limit).replace(/[^a-z0-9]+$/g, "") || null;
 }
 
-// Only live Markdown can reserve an ID. Keep UTF-16 offsets in the
-// original text for rename, including the CR in each CRLF terminator.
+// Locating the token to edit (and telling undo from redo) needs the exact
+// spelling. Keep UTF-16 offsets in the original text, including CRLF.
 function collectBlockTokenMatches(content, id = null) {
+  const spans = taskReqLineSpans(content);
   const matches = [];
-  const re = id === null
-    ? /(^|[ \t])\^([A-Za-z0-9-]+)(?=$|[ \t\r\n])/g
-    : new RegExp(`(^|[ \\t])\\^(${promptBlockIdEscapeRegExp(id)})(?=$|[ \\t\\r\\n])`, "g");
-  const text = String(content || "");
-  const lines = text.split(/\r?\n/);
-  const { live } = taskMarkdownIndex(lines, null);
-  let offset = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (live[i]) {
-      let match;
-      while ((match = re.exec(line)) !== null) {
-        const start = offset + match.index + match[1].length;
-        matches.push({ id: match[2], start, end: start + 1 + match[2].length });
-      }
-    }
-    offset += line.length;
-    offset += text[offset] === "\r" ? 2 : 1;
+  for (const row of blockIdsLiveRows(spans.map((span) => span.text))) {
+    if (id !== null && row.id !== id) continue;
+    const span = spans[row.line];
+    const start = span.start + span.text.lastIndexOf("^");
+    matches.push({ id: row.id, start, end: start + 1 + row.id.length });
   }
   return matches;
 }
@@ -1632,17 +1743,37 @@ function promptBlockIdCountOccurrences(content, id) {
   return id ? collectBlockTokenMatches(content, id).length : 0;
 }
 
-function promptBlockIdReservedSet(reservedIds) {
-  if (reservedIds instanceof Set) {
-    return reservedIds;
+// Availability ignores case. A rename releases only its own exact spelling
+// once, so a second row still blocks even a change of case.
+function promptBlockIdsInUse(content, excludeId = null) {
+  if (!excludeId) return BlockIdsInUse.inNote(content);
+  const inUse = new BlockIdsInUse();
+  for (const { id, line } of blockIdsLiveRows(content)) {
+    if (id === excludeId) {
+      excludeId = null;
+      continue;
+    }
+    inUse.addRow(id, line);
   }
-  return new Set(reservedIds || []);
+  return inUse;
+}
+
+function promptBlockIdOwner(content, lineIndex) {
+  if (!Number.isInteger(lineIndex)) return null;
+  const lines = blockIdsLines(content);
+  const { parents, tasks } = taskMarkdownIndex(lines);
+  if (tasks.has(lineIndex)) return null;
+  for (let i = parents[lineIndex]; i != null; i = parents[i]) {
+    if (tasks.has(i)) return blockIdsTrailing(lines[i]);
+  }
+  return null;
 }
 
 // Pure suggestion over task or note-bullet text, occupied note content, and
 // pending reservations. Returns a slug or null for non-list input. A line
 // with no usable words falls back to `task` for a checkbox line and `note`
-// for a plain bullet. Collisions walk
+// for a plain bullet. On collision a nested row tries its owner's ID
+// as a prefix first, then uses the same numeric fallback as other rows:
 // `stem-2`, `stem-3`, … without a `-9` cutoff, reserving suffix room within
 // 32 characters. `excludeId` ignores one occurrence (marker-triggered
 // rename); never globally remove duplicates.
@@ -1651,25 +1782,8 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
   if (cleaned === null) {
     return null;
   }
-  const reserved = promptBlockIdReservedSet(options.reservedIds);
-  const excludeId =
-    typeof options.excludeId === "string" && options.excludeId
-      ? options.excludeId
-      : null;
-  const counts = new Map();
-  for (const { id } of collectBlockTokenMatches(content)) {
-    counts.set(id, (counts.get(id) || 0) + 1);
-  }
-  const isTaken = (candidate) => {
-    if (reserved.has(candidate)) {
-      return true;
-    }
-    let count = counts.get(candidate) || 0;
-    if (excludeId !== null && candidate === excludeId) {
-      count -= 1;
-    }
-    return count > 0;
-  };
+  const inUse = promptBlockIdsInUse(content, options.excludeId);
+  for (const id of options.reservedIds || []) inUse.claim(id);
 
   const fallbackStem =
     promptBlockIdExtractTaskBody(rawLine) !== null ? "task" : "note";
@@ -1706,9 +1820,18 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
     }
   }
 
+  if (!inUse.has(stem)) return stem;
+  const owner = promptBlockIdOwner(content, options.lineIndex);
+  if (owner) {
+    const prefixed = blockIdsFold(owner) + "-" + stem;
+    if (prefixed.length <= PROMPT_BLOCK_ID_MAX_LENGTH &&
+        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(prefixed) && !inUse.has(prefixed)) {
+      return prefixed;
+    }
+  }
   let candidate = stem;
   let suffix = 2;
-  while (isTaken(candidate)) {
+  while (inUse.has(candidate)) {
     const suffixText = `-${suffix}`;
     const base =
       promptBlockIdTruncateSlug(
@@ -15573,7 +15696,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         return { suggestion: null, notice: "Block ID add blocked: active note could not be read" };
       }
       return {
-        suggestion: suggestPromptBlockId(rootLine, content, { reservedIds: new Set() }),
+        suggestion: suggestPromptBlockId(rootLine, content, { lineIndex: source.rangeStartLine }),
         notice: null,
       };
     }
@@ -15683,37 +15806,22 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
           notice: "Block ID rename blocked: target note could not be resolved",
         };
       }
-      const occurrences = promptBlockIdCountOccurrences(snapshot.content, source.oldId);
-      if (occurrences !== 1) {
+      const lines = blockIdsLines(snapshot.content);
+      const matches = blockIdsLiveRows(lines).filter((row) => row.id === source.oldId);
+      if (matches.length !== 1) {
         return {
           suggestion: null,
           notice: `Block ID rename blocked: old ID was not found exactly once in ${targetFile.path}`,
         };
       }
-      const lines = snapshot.content.split("\n");
-      let targetLine = null;
-      for (const line of lines) {
-        if (promptBlockIdCountOccurrences(line, source.oldId) === 1) {
-          // The line holds the unique token; confirm it is the token form
-          // (not a coincidental substring) via the shared token matcher.
-          if (blockTokenMatches(line, source.oldId).length === 1) {
-            targetLine = line;
-            break;
-          }
-        }
-      }
-      if (targetLine === null) {
-        return {
-          suggestion: null,
-          notice: `Block ID rename blocked: old ID was not found exactly once in ${targetFile.path}`,
-        };
-      }
+      const lineIndex = matches[0].line;
+      const targetLine = lines[lineIndex];
       if (promptBlockIdExtractBulletBody(targetLine) === null) {
         return { suggestion: null, notice: null };
       }
       return {
         suggestion: suggestPromptBlockId(targetLine, snapshot.content, {
-          reservedIds: new Set(),
+          lineIndex,
           excludeId: source.oldId,
         }),
         notice: null,
@@ -17414,12 +17522,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId) {
-      const duplicateMatches = blockTokenMatches(destination.content, newId);
-      if (duplicateMatches.length > 0) {
-        new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
-        return false;
-      }
+    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
+      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+      return false;
     }
 
     const oldMatches = blockTokenMatches(destination.content, source.oldId);
@@ -17480,12 +17585,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId) {
-      const duplicateMatches = blockTokenMatches(destination.content, newId);
-      if (duplicateMatches.length > 0) {
-        new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
-        return false;
-      }
+    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
+      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+      return false;
     }
 
     const oldMatches = blockTokenMatches(destination.content, source.oldId);
@@ -17546,8 +17648,7 @@ class BlockIdPromptBlockIdSubmitMixin {
     }
 
     const content = source.editor.getValue();
-    const duplicateMatches = blockTokenMatches(content, newId);
-    if (duplicateMatches.length > 0) {
+    if (BlockIdsInUse.inNote(content).has(newId)) {
       new Notice(`Block ID '${newId}' already exists in ${source.sourcePath}`);
       return false;
     }
@@ -23026,7 +23127,7 @@ class BlockIdPromptTargetPlansAndRewritesMixin {
       }
 
       if (renamesId && file.path === destination.file.path) {
-        if (blockTokenMatches(snapshot, newId).length > 0) {
+        if (promptBlockIdsInUse(snapshot, source.oldId).has(newId)) {
           new Notice(`Block ID '${newId}' already exists in ${file.path}`);
           return null;
         }
@@ -24323,7 +24424,7 @@ class BlockIdPromptRenameFollowMixin {
 
     if (noteRecord.token) {
       const matches = blockTokenMatches(content, fromId);
-      if (matches.length !== 1 || blockTokenMatches(content, toId).length !== 0) {
+      if (matches.length !== 1 || promptBlockIdsInUse(content, fromId).has(toId)) {
         return null;
       }
       edits.push({
@@ -25521,6 +25622,8 @@ installBlockIdPromptMixins(BlockIdPromptPlugin, [
 module.exports = BlockIdPromptPlugin;
 
 module.exports.helpers = {
+  BlockIdsInUse,
+  blockIdsLiveRows,
   BLOCK_RENAME_FOLLOW_WINDOW_MS,
   POMODORO_NAME_USAGE,
   blockRenameNoteForm,

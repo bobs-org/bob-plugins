@@ -1,4 +1,4 @@
-// Copy card Bullet row: a read-only link for the list item under the cursor.
+// Copy card Bullet row: a link for the list item under the cursor.
 // Function declarations only; fragments share one scope and this is also the
 // model's overflow fragment for template diagnostics.
 
@@ -70,41 +70,6 @@ function copyCardBulletDisplayText(line) {
     .replace(/[ \t]{2,}/g, " ")
     .trim();
   return body || "(empty bullet)";
-}
-
-function copyCardBulletFenceMap(lines, contexts, blockId) {
-  const fenced = new Array(lines.length).fill(false);
-  let nestedFence = null;
-  let occurrences = 0;
-  for (let index = 0; index < lines.length; index += 1) {
-    const context = contexts[index];
-    const line = String(lines[index] || "");
-    if (context && context.inFrontmatter) {
-      fenced[index] = true;
-      continue;
-    }
-    if (nestedFence) {
-      fenced[index] = true;
-      if (copyCardNestedFenceCloses(line, nestedFence)) {
-        nestedFence = null;
-      }
-      continue;
-    }
-    if (context && context.inFence) {
-      fenced[index] = true;
-      continue;
-    }
-    const opening = copyCardNestedFenceOpening(line);
-    if (opening) {
-      nestedFence = opening;
-      fenced[index] = true;
-      continue;
-    }
-    if (blockId && getTrailingBlockId(line) === blockId) {
-      occurrences += 1;
-    }
-  }
-  return { fenced, occurrences };
 }
 
 function copyCardBulletTaskOwner(lines, line, contexts) {
@@ -218,22 +183,22 @@ function resolveCopyCardBullet(lines, selections) {
       !context ||
       !context.valid ||
       context.inFrontmatter ||
+      context.inFence ||
       !PROJECT_LIST_ITEM_RE.test(String(sourceLines[line] || ""))
     ) {
-      return COPY_CARD_NONE_BULLET;
-    }
-    const blockId = getTrailingBlockId(sourceLines[line]);
-    const fenceScan = copyCardBulletFenceMap(sourceLines, contexts, blockId);
-    const fenced = fenceScan.fenced;
-    if (fenced[line]) {
       return COPY_CARD_NONE_BULLET;
     }
     const content = sourceLines.join("\n");
     if (isObsidianTaskAtLine(content, line, contexts, sourceLines)) {
       return COPY_CARD_NONE_BULLET;
     }
+    const blockId = blockIdsTrailing(sourceLines[line]);
     if (blockId) {
-      const occurrences = fenceScan.occurrences;
+      const folded = blockIdsFold(blockId);
+      const matches = blockIdsLiveRows(sourceLines)
+        .filter((row) => blockIdsFold(row.id) === folded);
+      if (!matches.some((row) => row.line === line)) return COPY_CARD_NONE_BULLET;
+      const occurrences = matches.length;
       return freezeCopyCardValue({
         state: occurrences > 1 ? "duplicate" : "ready",
         line,
@@ -243,8 +208,14 @@ function resolveCopyCardBullet(lines, selections) {
         nameable: false,
       });
     }
+    if (blockIdsHiddenLines(sourceLines).has(line)) return COPY_CARD_NONE_BULLET;
     if (!copyCardBulletIsNoteBullet(sourceLines, line, contexts)) {
-      return COPY_CARD_NONE_BULLET;
+      // Only the requirement forest can distinguish a requirement from
+      // a checklist in a drawer or under a note. A carried stub stays a link.
+      const req = navReqInfoAtLine(content, line);
+      if (req?.mark !== "open" && req?.mark !== "dropped") {
+        return COPY_CARD_NONE_BULLET;
+      }
     }
     return freezeCopyCardValue({
       state: "no-id",

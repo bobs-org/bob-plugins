@@ -40,10 +40,11 @@ value such as `flights`. A path-qualified value such as
 `Tasks__target` is not reused; the prompt generates an ID from the
 task text instead.
 
-If the suggested stem is already in use, Bob tries `stem-2`,
-`stem-3`, and so on, including after `stem-9`. IDs stay
-within 32 characters; for example, `book-flights-10` remains
-available after the first nine candidates collide.
+Bob checks the whole note for a match, ignoring case. If `docs` is taken,
+`Ctrl+6` and the Copy card first try `export-docs` for a row under a task
+named `^export`. If that name is taken, too long or unavailable because the
+task has no ID, Bob tries `docs-2`, `docs-3` and so on, even past `docs-9`.
+Suggested IDs stay within 32 characters, including the suffix.
 
 ## Related
 

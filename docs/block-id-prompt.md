@@ -12,7 +12,7 @@ Block ID Prompt helps create and manage stable block identifiers and task links 
 | --- | --- |
 | Name | Block ID Prompt |
 | ID | `block-id-prompt` |
-| Version | 1.50.0 |
+| Version | 1.50.1 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Prompt for custom block IDs and complete wiki block links to open tasks, with a plan-budget suffix. Ctrl+Shift+Enter on a requirement line or carried stub refuses without linking or unlinking. Typing (( opens the Task Wikilink Picker to insert a [[note#^id]] link to any vault task. Ctrl+Shift+Enter refuses Depends-On ⛓️ **DEPENDS ON:** dependency lines. On inbox notes, a Ctrl+Shift+Enter link asks where the task goes first, and Link to today then suggests the destination's type; an unlink asks right before writing, then moves it with the toggle applied (nav inboxRoute v1). Unlinking an In Progress task with no live link left today offers configured starts-after successors through task-status-cycler api v4. Ctrl+Shift+Enter asks which of today's Pomodoros to link into (↵ = suggested, else current/next, type to filter or name a new one). Project Schedule comes from the ^prj task; a future-scheduled ^prj link is refused only when its date is the sole remaining reason, dependency reasons are reported first, and a direct link raises a Ready ^prj to Next. A tagged #prj_is_blocked ^prj is refused as blocked by its parent project without raising prerequisites. Ctrl+Shift+Enter refuses LINKS with the relation notice and LINKED FROM with the generated-line notice; Pomodoro cleanup skips both. Link to today also offers recent task types with component swatches and near-duplicate hints; Ctrl+D hides or restores Recent suggestions only. The block ID prompt also suggests an ID for a plain note bullet (a notebook note), ignoring its [created::] stamp. Other plugins can ask the user to name a line's block ID through the versioned api.blockIdNaming v1 prompt. |
@@ -235,6 +235,21 @@ optional `Unlink task` Work Log prompt. After that prompt settles and the
 write commits, a Pending target with no live open-Pomodoro link left today
 offers its starts-after successors the same way as a task-line unlink.
 
+## Naming a requirement
+
+Put the cursor on a requirement and press `Ctrl+6`, or open the
+[Copy card](copy-card.md) with `Cmd+Y` and press `B` to copy the link as
+well. Both prompts suggest a name from the row's words. For example,
+`- [ ] Empty input [created_at:: 2026-12-27T10:30]` suggests `empty-input`.
+Saving appends `^empty-input` after the timestamp. The task above it and
+any notes below it stay unchanged.
+
+Names must be unique across the note, ignoring case. If another line ends
+in `^Docs`, the prompt refuses `docs`. For a requirement or note under
+`^export`, it tries `export-docs` as a suggestion, then `docs-2`, `docs-3`
+and so on. Quoted lines count. Frontmatter, fenced code and multiline
+comments do not.
+
 ## Naming a note bullet
 
 The same prompt names a plain note bullet, such as a note in a notebook:
@@ -256,7 +271,9 @@ or `{ state: "refused", reason }` and never rejects); see the
 
 `Ctrl+6` (`rename-selected-block-id`) renames the block ID under the cursor, or
 the ID in a `[[note#^id]]` link under it, and rewrites every wiki link to it
-across the vault in one pass. Each note is written exactly once. A note open in
+across the vault in one pass. You can change the case of a row's own ID
+from `^docs` to `^Docs` if no other row in that note uses the name.
+Each note is written exactly once. A note open in
 any pane takes all of its edits (its links and, for the destination note, the
 `^id` itself) as a single editor transaction. A note that is not open is
 written with `vault.process`, which compares the file to the planned

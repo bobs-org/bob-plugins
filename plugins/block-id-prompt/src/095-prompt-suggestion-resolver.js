@@ -146,7 +146,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         return { suggestion: null, notice: "Block ID add blocked: active note could not be read" };
       }
       return {
-        suggestion: suggestPromptBlockId(rootLine, content, { reservedIds: new Set() }),
+        suggestion: suggestPromptBlockId(rootLine, content, { lineIndex: source.rangeStartLine }),
         notice: null,
       };
     }
@@ -256,37 +256,22 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
           notice: "Block ID rename blocked: target note could not be resolved",
         };
       }
-      const occurrences = promptBlockIdCountOccurrences(snapshot.content, source.oldId);
-      if (occurrences !== 1) {
+      const lines = blockIdsLines(snapshot.content);
+      const matches = blockIdsLiveRows(lines).filter((row) => row.id === source.oldId);
+      if (matches.length !== 1) {
         return {
           suggestion: null,
           notice: `Block ID rename blocked: old ID was not found exactly once in ${targetFile.path}`,
         };
       }
-      const lines = snapshot.content.split("\n");
-      let targetLine = null;
-      for (const line of lines) {
-        if (promptBlockIdCountOccurrences(line, source.oldId) === 1) {
-          // The line holds the unique token; confirm it is the token form
-          // (not a coincidental substring) via the shared token matcher.
-          if (blockTokenMatches(line, source.oldId).length === 1) {
-            targetLine = line;
-            break;
-          }
-        }
-      }
-      if (targetLine === null) {
-        return {
-          suggestion: null,
-          notice: `Block ID rename blocked: old ID was not found exactly once in ${targetFile.path}`,
-        };
-      }
+      const lineIndex = matches[0].line;
+      const targetLine = lines[lineIndex];
       if (promptBlockIdExtractBulletBody(targetLine) === null) {
         return { suggestion: null, notice: null };
       }
       return {
         suggestion: suggestPromptBlockId(targetLine, snapshot.content, {
-          reservedIds: new Set(),
+          lineIndex,
           excludeId: source.oldId,
         }),
         notice: null,

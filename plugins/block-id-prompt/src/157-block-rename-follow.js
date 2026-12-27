@@ -420,7 +420,7 @@ class BlockIdPromptRenameFollowMixin {
 
     if (noteRecord.token) {
       const matches = blockTokenMatches(content, fromId);
-      if (matches.length !== 1 || blockTokenMatches(content, toId).length !== 0) {
+      if (matches.length !== 1 || promptBlockIdsInUse(content, fromId).has(toId)) {
         return null;
       }
       edits.push({

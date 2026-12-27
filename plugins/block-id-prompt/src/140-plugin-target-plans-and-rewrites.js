@@ -266,7 +266,7 @@ class BlockIdPromptTargetPlansAndRewritesMixin {
       }
 
       if (renamesId && file.path === destination.file.path) {
-        if (blockTokenMatches(snapshot, newId).length > 0) {
+        if (promptBlockIdsInUse(snapshot, source.oldId).has(newId)) {
           new Notice(`Block ID '${newId}' already exists in ${file.path}`);
           return null;
         }

@@ -9,8 +9,9 @@ Copy card: a compact, filter-less card where every row copies with one key.
 the cursor's task — or the task a Task Link bullet at the cursor points to —
 contributes an `I` Block ID row plus a `K` Task link row. A list item with a
 block ID adds a `B` Bullet link row, including bank rows, notebook notes, and
-note bullets under tasks. A bare note bullet can be named through the Block ID
-prompt and copied with `B` and `↵` when `block-id-prompt` is enabled.
+requirements under tasks. On a note bullet or an open or dropped requirement
+without an ID, press `B` to name the row and `↵` to save and copy its link.
+This action uses [Block ID Prompt](block-id-prompt.md).
 `copy.templates` in `~/.config/bob/config.yml` adds
 rows such as
 `the ^{block_id} task in the {path} file`. An optional `C` chip row copies
@@ -65,23 +66,28 @@ lines, and cross-line selections have no BULLET group.
 
 | State | When | `B` row |
 | --- | --- | --- |
-| `none` | Not a qualifying list item, or no ID and not a note bullet | No group |
-| `ready` | A trailing `^id` appears once on an unfenced line | Copies the canonical link, e.g. `[[2026-12#^bank-8b06d52a]]` |
-| `duplicate` | The same trailing `^id` appears on multiple unfenced lines | Dimmed with `^id is on N lines in this note` |
-| `no-id` | A note bullet has no trailing ID | Dimmed with `none yet · Ctrl+6 names one` |
+| `none` | The line has no copyable or nameable bullet | No group |
+| `ready` | A trailing `^id` appears once in the note | Copies the canonical link, e.g. `[[2026-12#^bank-8b06d52a]]` |
+| `duplicate` | More than one line ends in the same ID, ignoring case | Dimmed with `^id is on N lines in this note` |
+| `no-id` | A note bullet or an open or dropped requirement has no trailing ID | Opens Block ID Prompt if available, otherwise points to `Ctrl+6` |
 
 IDs are copyable on any list item, including checkboxes and Task Link bullets.
 A Task Link bullet keeps `LINKED TASK`; `B` appears only with its own ID.
-Duplicate IDs are dimmed because the link could resolve elsewhere; fenced IDs
-do not count.
+Duplicate IDs are dimmed because the link could resolve elsewhere. Quoted rows
+count. Frontmatter, code fences and multiline comments do not.
 
-Without an ID, `B` appears only on a note bullet. Outside a task, it must be a
-plain list item without a checkbox or dedicated Task Link. Under a task, the
-nav classifier must call the direct child authored; non-checkbox bullets below
-authored notes, drawers, and requirements also qualify. Managed links and
-their children, logs, Gmail wires, Bob's warnings, drawer headers, req
-checkboxes, and task lines never offer naming. Without `block-id-prompt` v1, the dimmed row points
-to `Ctrl+6`. With it, the row shows a pending `[[note#^…]]` preview and says
+`B` can name a plain note bullet, including one under another note, a drawer
+or a requirement. It can also name a `[ ]` or `[-]` requirement directly
+under a task or another requirement. Saving adds the ID after any
+`[created_at:: …]` on that line. The task and the requirement's children
+keep their own IDs.
+
+Checklists inside drawers or notes, carried `[>]` rows, managed links and
+their children, logs, Gmail wires, Bob's warnings, drawer headers and task
+lines never offer naming.
+
+Without `block-id-prompt` v1, the dimmed row points to `Ctrl+6`. With it,
+the row shows a pending `[[note#^…]]` preview and says
 `names a block ID first`; `B`, `↵`, or a click closes the card and opens the
 Block ID prompt. Saving names the line and copies its canonical link. Esc
 cancels without changing the line or clipboard. A refusal or copy failure is

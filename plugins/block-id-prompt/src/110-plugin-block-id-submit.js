@@ -31,12 +31,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId) {
-      const duplicateMatches = blockTokenMatches(destination.content, newId);
-      if (duplicateMatches.length > 0) {
-        new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
-        return false;
-      }
+    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
+      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+      return false;
     }
 
     const oldMatches = blockTokenMatches(destination.content, source.oldId);
@@ -97,12 +94,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId) {
-      const duplicateMatches = blockTokenMatches(destination.content, newId);
-      if (duplicateMatches.length > 0) {
-        new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
-        return false;
-      }
+    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
+      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+      return false;
     }
 
     const oldMatches = blockTokenMatches(destination.content, source.oldId);
@@ -163,8 +157,7 @@ class BlockIdPromptBlockIdSubmitMixin {
     }
 
     const content = source.editor.getValue();
-    const duplicateMatches = blockTokenMatches(content, newId);
-    if (duplicateMatches.length > 0) {
+    if (BlockIdsInUse.inNote(content).has(newId)) {
       new Notice(`Block ID '${newId}' already exists in ${source.sourcePath}`);
       return false;
     }

@@ -237,10 +237,17 @@ const PROMPT_BLOCK_ID_FIXTURES = [
     expected: "abcdefghij-klmnopqrst-uvwxyzab-2",
   },
   {
-    name: "case-sensitive ids do not collide",
+    name: "collisions ignore case on live lines and pending reservations",
     rawLine: "- [ ] #task Book flights",
     content: "para ^Book-Flights",
-    expected: "book-flights",
+    reservedIds: ["Book-Flights-2"],
+    expected: "book-flights-3",
+  },
+  {
+    name: "a dropped requirement contributes only its own words",
+    rawLine: "    - [-] Empty input [created_at:: 2026-12-27T10:30]",
+    content: "~~~\nexample ^empty-input\n~~~\n%%\nhidden ^empty-input\n%%\nSee ^empty-input above",
+    expected: "empty-input",
   },
 ];
 

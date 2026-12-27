@@ -201,6 +201,30 @@ test("pre-fill matches what Ctrl+6 suggests for the same note bullet", async () 
   assert.equal(viaApi.suggestion, "try-mergiraf-conflicts");
 });
 
+test("Ctrl+6 and nameLine try the task ID then a number when a requirement's words are taken", async () => {
+  const lines = [
+    "---", "title: sample ^docs-2", "---",
+    "- [ ] #task Export ^export",
+    "  - [ ] Setup",
+    "    - [ ] Docs [created_at:: 2026-12-27T10:30]",
+    "> Quoted row ^DOCS",
+  ];
+  const plugin = makePlugin();
+  for (const expected of ["export-docs", "docs-2"]) {
+    const editor = createEditor(lines.join("\n"));
+    editor.setCursor({ line: 5, ch: 10 });
+    const direct = helpers.discoverSelectedBlockIdSource(editor, file()).source;
+    const api = helpers.buildBlockIdNamingSource(editor, file(), 5, lines[5]).source;
+    for (const source of [direct, api]) {
+      assert.equal((await helpers.resolvePromptBlockIdSuggestion(plugin, source)).suggestion, expected);
+    }
+    assert.equal(await plugin.submitBlockId(direct, "Docs"), false);
+    assert.match(noticeMessages.at(-1), /already exists/);
+    assert.equal(editor.getValue(), lines.join("\n"));
+    lines.push("- Another ^Export-Docs");
+  }
+});
+
 test("nameLine wires the modal source and settles named through onSettled", async () => {
   const plugin = makePlugin();
   let opened = null;

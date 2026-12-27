@@ -13,10 +13,6 @@ const PROMPT_BLOCK_ID_STOPWORDS = [
 const PROMPT_BLOCK_ID_STOPWORD_SET = new Set(PROMPT_BLOCK_ID_STOPWORDS);
 const PROMPT_BLOCK_ID_MAX_LENGTH = 32;
 
-function promptBlockIdEscapeRegExp(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function promptBlockIdStripCombining(text) {
   return String(text || "").replace(/[\u0300-\u036f]/g, "");
 }
@@ -371,28 +367,16 @@ function promptBlockIdJoinTruncated(words, maxLength) {
     : joined.slice(0, limit).replace(/[^a-z0-9]+$/g, "") || null;
 }
 
-// Only live Markdown can reserve an ID. Keep UTF-16 offsets in the
-// original text for rename, including the CR in each CRLF terminator.
+// Locating the token to edit (and telling undo from redo) needs the exact
+// spelling. Keep UTF-16 offsets in the original text, including CRLF.
 function collectBlockTokenMatches(content, id = null) {
+  const spans = taskReqLineSpans(content);
   const matches = [];
-  const re = id === null
-    ? /(^|[ \t])\^([A-Za-z0-9-]+)(?=$|[ \t\r\n])/g
-    : new RegExp(`(^|[ \\t])\\^(${promptBlockIdEscapeRegExp(id)})(?=$|[ \\t\\r\\n])`, "g");
-  const text = String(content || "");
-  const lines = text.split(/\r?\n/);
-  const { live } = taskMarkdownIndex(lines, null);
-  let offset = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (live[i]) {
-      let match;
-      while ((match = re.exec(line)) !== null) {
-        const start = offset + match.index + match[1].length;
-        matches.push({ id: match[2], start, end: start + 1 + match[2].length });
-      }
-    }
-    offset += line.length;
-    offset += text[offset] === "\r" ? 2 : 1;
+  for (const row of blockIdsLiveRows(spans.map((span) => span.text))) {
+    if (id !== null && row.id !== id) continue;
+    const span = spans[row.line];
+    const start = span.start + span.text.lastIndexOf("^");
+    matches.push({ id: row.id, start, end: start + 1 + row.id.length });
   }
   return matches;
 }
@@ -401,17 +385,37 @@ function promptBlockIdCountOccurrences(content, id) {
   return id ? collectBlockTokenMatches(content, id).length : 0;
 }
 
-function promptBlockIdReservedSet(reservedIds) {
-  if (reservedIds instanceof Set) {
-    return reservedIds;
+// Availability ignores case. A rename releases only its own exact spelling
+// once, so a second row still blocks even a change of case.
+function promptBlockIdsInUse(content, excludeId = null) {
+  if (!excludeId) return BlockIdsInUse.inNote(content);
+  const inUse = new BlockIdsInUse();
+  for (const { id, line } of blockIdsLiveRows(content)) {
+    if (id === excludeId) {
+      excludeId = null;
+      continue;
+    }
+    inUse.addRow(id, line);
   }
-  return new Set(reservedIds || []);
+  return inUse;
+}
+
+function promptBlockIdOwner(content, lineIndex) {
+  if (!Number.isInteger(lineIndex)) return null;
+  const lines = blockIdsLines(content);
+  const { parents, tasks } = taskMarkdownIndex(lines);
+  if (tasks.has(lineIndex)) return null;
+  for (let i = parents[lineIndex]; i != null; i = parents[i]) {
+    if (tasks.has(i)) return blockIdsTrailing(lines[i]);
+  }
+  return null;
 }
 
 // Pure suggestion over task or note-bullet text, occupied note content, and
 // pending reservations. Returns a slug or null for non-list input. A line
 // with no usable words falls back to `task` for a checkbox line and `note`
-// for a plain bullet. Collisions walk
+// for a plain bullet. On collision a nested row tries its owner's ID
+// as a prefix first, then uses the same numeric fallback as other rows:
 // `stem-2`, `stem-3`, … without a `-9` cutoff, reserving suffix room within
 // 32 characters. `excludeId` ignores one occurrence (marker-triggered
 // rename); never globally remove duplicates.
@@ -420,25 +424,8 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
   if (cleaned === null) {
     return null;
   }
-  const reserved = promptBlockIdReservedSet(options.reservedIds);
-  const excludeId =
-    typeof options.excludeId === "string" && options.excludeId
-      ? options.excludeId
-      : null;
-  const counts = new Map();
-  for (const { id } of collectBlockTokenMatches(content)) {
-    counts.set(id, (counts.get(id) || 0) + 1);
-  }
-  const isTaken = (candidate) => {
-    if (reserved.has(candidate)) {
-      return true;
-    }
-    let count = counts.get(candidate) || 0;
-    if (excludeId !== null && candidate === excludeId) {
-      count -= 1;
-    }
-    return count > 0;
-  };
+  const inUse = promptBlockIdsInUse(content, options.excludeId);
+  for (const id of options.reservedIds || []) inUse.claim(id);
 
   const fallbackStem =
     promptBlockIdExtractTaskBody(rawLine) !== null ? "task" : "note";
@@ -475,9 +462,18 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
     }
   }
 
+  if (!inUse.has(stem)) return stem;
+  const owner = promptBlockIdOwner(content, options.lineIndex);
+  if (owner) {
+    const prefixed = blockIdsFold(owner) + "-" + stem;
+    if (prefixed.length <= PROMPT_BLOCK_ID_MAX_LENGTH &&
+        /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(prefixed) && !inUse.has(prefixed)) {
+      return prefixed;
+    }
+  }
   let candidate = stem;
   let suffix = 2;
-  while (isTaken(candidate)) {
+  while (inUse.has(candidate)) {
     const suffixText = `-${suffix}`;
     const base =
       promptBlockIdTruncateSlug(

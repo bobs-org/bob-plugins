@@ -1,14 +1,19 @@
 // The "is this block ID taken?" twin: one source, verbatim in each plugin that
-// carries rows between places. Cases mirror bob-cli block_ids_in_use.rs.
+// names or moves rows. Cases mirror bob-cli block_ids_in_use.rs.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { helpers: nav } = require("./navigation-hotkeys-harness.cjs");
 const { helpers: ledger } = require("./ledger-tools-harness.cjs");
+const { helpers: prompt } = require("./block-id-prompt-harness.cjs");
 
 const plugins = path.join(__dirname, "..", "plugins");
-const readers = new Map([["bob-ledger-tools", ledger], ["bob-navigation-hotkeys", nav]]);
+const readers = new Map([
+  ["block-id-prompt", prompt],
+  ["bob-ledger-tools", ledger],
+  ["bob-navigation-hotkeys", nav],
+]);
 
 test("the block ID fragments are one source, in every plugin that has a copy", () => {
   let source = null;

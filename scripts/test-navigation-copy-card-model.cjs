@@ -230,16 +230,61 @@ test("Bullet resolver: conservative no-ID note bullet predicate", () => {
     "  - ⚠️ AGENT: blocked · unblock it",
     "    - line below Bob's warning",
   ];
-  for (const line of [3, 6, 8]) {
+  for (const line of [3, 5, 6, 8]) {
     const result = resolveCopyCardBullet(lines, cursor(line));
     assert.equal(result.state, "no-id", `line ${line}`);
     assert.equal(result.nameable, true);
   }
-  for (const line of [0, 1, 2, 4, 5, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 21, 22]) {
+  for (const line of [0, 1, 2, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 19, 21, 22]) {
     assert.equal(resolveCopyCardBullet(lines, cursor(line)).state, "none", `line ${line}`);
   }
   assert.equal(copyCardBulletIsNoteBullet(lines, 8, null), true);
   assert.equal(copyCardBulletIsNoteBullet(lines, 10, null), false);
+});
+
+test("Bullet resolver names only open and dropped requirement checkboxes", () => {
+  const lines = [
+    "- [ ] ordinary checklist",
+    "- [ ] #task Ship ^ship",
+    "  - [ ] Import [created_at:: 2026-12-27T10:30]",
+    "    - [-] Accept an empty file",
+    "  - [>] [[#^moved|Moved]]",
+    "  - [x] Legacy",
+    "  - [?] Unknown mark",
+    "  - A note",
+    "    - [ ] Checklist under a note",
+    "  - **Notes**",
+    "    - [ ] Drawer checklist",
+    "    - [-] Dropped checklist",
+    "  - [ ] #task Subtask",
+    "    - [ ] Subtask requirement",
+    "  - [ ] Named ^named",
+    "  - [ ] Checklist example in prose ^NAMED here",
+  ];
+  for (const line of [2, 3, 13]) {
+    const bullet = resolveCopyCardBullet(lines, cursor(line));
+    assert.equal(bullet.state, "no-id", lines[line]);
+    assert.equal(bullet.nameable, true);
+    assert.equal(bullet.line, line);
+  }
+  assert.equal(resolveCopyCardBullet(lines, cursor(2)).title, "Import");
+  for (const line of [0, 1, 4, 5, 6, 8, 10, 11, 12]) {
+    assert.equal(resolveCopyCardBullet(lines, cursor(line)).state, "none", lines[line]);
+  }
+  assert.equal(resolveCopyCardBullet(lines, cursor(14)).state, "ready");
+});
+
+test("Bullet resolver counts case variants on live rows alone", () => {
+  const lines = [
+    "- [ ] #task Parent ^parent", "  - [ ] Check ^QA",
+    "  ~~~", "  - Example ^QA", "  ~~~", "%%", "hidden ^QA", "%%",
+  ];
+  assert.equal(resolveCopyCardBullet(lines, cursor(1)).state, "ready");
+  lines.push("> Quote ^qa");
+  const result = resolveCopyCardBullet(lines, cursor(1));
+  assert.equal(result.state, "duplicate");
+  assert.equal(result.occurrences, 2);
+  assert.equal(result.blockId, "QA");
 });
 
 test("Bullet resolver: selection, fence, frontmatter, and invalid input are quiet", () => {

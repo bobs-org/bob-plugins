@@ -1004,6 +1004,57 @@ test("openCopyCard: naming API closes first, names captured line, and copies the
   }
 });
 
+test("B names the selected requirement through Block ID Prompt and copies its link", async () => {
+  const bid = require("./block-id-prompt-harness.cjs");
+  const lines = [
+    "- [ ] #task Ship import ^ship",
+    "  - [ ] Read file",
+    "    - [-] Empty input [created_at:: 2026-12-27T10:30]",
+    "      - Example ^sample",
+  ];
+  const editor = bid.createEditor(lines.join("\n"));
+  editor.setCursor({ line: 2, ch: 9 });
+  const prompt = new bid.Plugin();
+  prompt.app = { workspace: { getLeavesOfType: () => [] } };
+  prompt.scanTimer = null;
+  let source;
+  prompt.openBlockIdNamingPrompt = (request) => { source = request; };
+  const blockIdNaming = bid.helpers.createBlockIdNamingApi(prompt);
+  const { plugin } = makePluginForGuards({
+    editor,
+    plugins: { "block-id-prompt": { api: { blockIdNaming } } },
+  });
+  plugin.readDependencyVaultFileList = () => ["bob.md"];
+  const writes = [];
+  const previousClipboard = globalThis.navigator.clipboard;
+  globalThis.navigator.clipboard = { writeText: async (value) => writes.push(value) };
+  openedModals.length = 0;
+  notices.length = 0;
+  try {
+    plugin.openCopyCard();
+    openedModals[0].handleCopyCardKey(keyEvent("b"));
+    await nextTurn();
+    assert.equal(source.line, 2);
+    const { suggestion } = await bid.helpers.resolvePromptBlockIdSuggestion(prompt, source);
+    assert.equal(suggestion, "empty-input");
+    const modal = new bid.helpers.BlockIdPromptModal(prompt.app, prompt, source);
+    modal.input = { getValue: () => "SHIP" };
+    await modal.submit();
+    assert.match(bid.lastNotice(), /already exists/);
+    assert.equal(editor.getValue(), lines.join("\n"));
+    assert.deepEqual(writes, []);
+    modal.input = { getValue: () => suggestion };
+    await modal.submit();
+    await nextTurn();
+    lines[2] += " ^empty-input";
+    assert.equal(editor.getValue(), lines.join("\n"));
+    assert.deepEqual(writes, ["[[bob#^empty-input]]"]);
+    assert.deepEqual(notices, ["Named ^empty-input · copied [[bob#^empty-input]]"]);
+  } finally {
+    globalThis.navigator.clipboard = previousClipboard;
+  }
+});
+
 test("openCopyCard: name-and-copy cancellation is silent with unchanged clipboard", async () => {
   const content = "- A bare note bullet";
   const selections = [{ anchor: { line: 0, ch: 3 }, head: { line: 0, ch: 3 } }];

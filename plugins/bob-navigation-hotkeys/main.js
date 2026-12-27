@@ -44839,7 +44839,7 @@ function pomodoroBulletMoveTypeCandidates(api, destinationName) {
   }
 }
 
-function collectPomodoroBulletMoveTaskLinks(session) {
+function collectPomodoroBulletMoveTaskLinks(session, accepts = () => true) {
   const content = String(session && session.sourceContent || "");
   const lines = splitMarkdownContent(content).lines;
   const context = session && session.discovery && session.discovery.context;
@@ -44857,7 +44857,7 @@ function collectPomodoroBulletMoveTaskLinks(session) {
     for (let line = subtree.startLine; line < subtree.endLineExclusive; line += 1) {
       const rawLine = String(lines[line] || "");
       const link = parseLinkPickerTaskLink(rawLine);
-      if (!link) {
+      if (!link || !accepts(link)) {
         continue;
       }
       const identity = `${link.target}\u0000${link.blockId}`;
@@ -44908,6 +44908,38 @@ function pomodoroBulletMoveTaskTypeParts(effective, field) {
   };
 }
 
+// The one open task line a dedicated link names, or null when it does not
+// resolve. `noteContents` shares note reads across the links of one gesture.
+async function resolvePomodoroBulletMoveLink(plugin, session, link, noteContents) {
+  let file = null;
+  try {
+    file = plugin.resolveLinkTargetFile(`${link.target}#^${link.blockId}`, session.sourcePath);
+  } catch (_error) {
+    file = null;
+  }
+  if (!file || !plugin.isMarkdownFile(file)) return null;
+  const path = normalizeVaultRelativePath(file.path);
+  if (!path) return null;
+  if (!noteContents.has(path)) {
+    let content = null;
+    if (path === normalizeVaultRelativePath(session.sourcePath)) {
+      content = String(session.sourceContent || "");
+    } else {
+      try {
+        content = await plugin.readLinkPickerNoteContent(path, file);
+      } catch (_error) {
+        content = null;
+      }
+    }
+    if (typeof content !== "string") return null;
+    noteContents.set(path, content);
+  }
+  const content = noteContents.get(path);
+  const found = findUniqueLinkPickerTargetLine(content, link.blockId, { allowClosed: true });
+  if (!found.valid || !isOpenObsidianTaskLine(found.rawLine)) return null;
+  return { path, file, content, line: found.line, rawLine: found.rawLine };
+}
+
 async function resolvePomodoroBulletMoveTypePreview(plugin, session) {
   const links = collectPomodoroBulletMoveTaskLinks(session);
   const sourceLinks = collectPomodoroEntryTaskLinks(session);
@@ -44945,51 +44977,14 @@ async function resolvePomodoroBulletMoveTypePreview(plugin, session) {
   const sourceResolved = new Set();
   for (const candidate of sourceLinks) {
     const identity = `${candidate.link.target}\u0000${candidate.link.blockId}`;
-    const linkTarget = `${candidate.link.target}#^${candidate.link.blockId}`;
-    let file = null;
-    try {
-      file = plugin.resolveLinkTargetFile(linkTarget, session.sourcePath);
-    } catch (_error) {
-      file = null;
-    }
-    if (!file || !plugin.isMarkdownFile(file)) {
-      sourceFailures.add(identity);
-      continue;
-    }
-    const path = normalizeVaultRelativePath(file.path);
-    if (!path) {
-      sourceFailures.add(identity);
-      continue;
-    }
-    let content;
-    if (noteContents.has(path)) {
-      content = noteContents.get(path);
-    } else if (path === normalizeVaultRelativePath(session.sourcePath)) {
-      content = String(session.sourceContent || "");
-      noteContents.set(path, content);
-    } else {
-      try {
-        content = await plugin.readLinkPickerNoteContent(path, file);
-      } catch (_error) {
-        content = null;
-      }
-      if (typeof content === "string") {
-        noteContents.set(path, content);
-      }
-    }
-    if (typeof content !== "string") {
-      sourceFailures.add(identity);
-      continue;
-    }
-    const resolved = findUniqueLinkPickerTargetLine(
-      content,
-      candidate.link.blockId,
-      { allowClosed: true },
+    const resolved = await resolvePomodoroBulletMoveLink(
+      plugin, session, candidate.link, noteContents,
     );
-    if (!resolved.valid || !isOpenObsidianTaskLine(resolved.rawLine)) {
+    if (!resolved) {
       sourceFailures.add(identity);
       continue;
     }
+    const { path, file, content } = resolved;
 
     let field;
     let effective;
@@ -158069,6 +158064,20 @@ class BobNavigationHotkeysMoveCommitMixin {
       }
     }
 
+    // A whole entry moved out of history pulls its linked tasks into Today.
+    const moveTaskWrites = isMove
+      ? pomodoroBulletMoveTaskWrites(
+          null,
+          [],
+          normalizeVaultRelativePath(session.sourcePath),
+          await pomodoroMoveTodayConfirmation(this, session, row),
+        )
+      : { valid: true, groups: [] };
+    if (!moveTaskWrites.valid) {
+      new Notice(`${moveTaskWrites.error}; nothing was moved`);
+      return false;
+    }
+
     let renameSourceAfter = plan.after;
     if (isRename) {
       const localApplied = applyPomodoroBulletMoveLocalTaskWrites(
@@ -158145,6 +158154,10 @@ class BobNavigationHotkeysMoveCommitMixin {
         (renameTaskWrites && renameTaskWrites.groups) || [],
       );
     }
+    const moveFailedGroups = await pomodoroBulletMoveApplyNoteGroups(
+      this,
+      moveTaskWrites.groups,
+    );
     const themeWarningSuffix = isRename
       ? navigationPomodoroThemeUnconfiguredNames(
           getNavigationPomodoroThemesApi(this.app),
@@ -158172,7 +158185,8 @@ class BobNavigationHotkeysMoveCommitMixin {
     new Notice(
       isRename
         ? `Renamed Pomodoro #${session.sourceEntry.position} to ${plan.name}${renameTypeSuffix}${themeWarningSuffix}`
-        : buildPomodoroEntryMoveNotice(plan, session.discovery, destinationLabel),
+        : buildPomodoroEntryMoveNotice(plan, session.discovery, destinationLabel) +
+            (moveFailedGroups > 0 ? pomodoroMoveIncompleteNotice(moveTaskWrites.groups) : ""),
     );
     return true;
   }
@@ -158903,9 +158917,14 @@ function pomodoroBulletMoveTypePlanRows(api, preview, destinationName, options =
   });
 }
 
-function pomodoroBulletMoveTaskWrites(api, plans, sourcePath) {
+// Task-note writes for one move: each planned type edit, with `confirmation`
+// (see `pomodoroMoveTodayConfirmation`) applied on top so a task that needs
+// both is written once.
+function pomodoroBulletMoveTaskWrites(api, plans, sourcePath, confirmation = null) {
   const local = [];
   const byPath = new Map();
+  const edits = new Map();
+  const editKey = (record) => `${record.path}\u0000${record.line}`;
   for (const item of plans) {
     const { record, plan } = item;
     if (!plan || (plan.kind !== "set" && plan.kind !== "clear")) {
@@ -158915,6 +158934,20 @@ function pomodoroBulletMoveTaskWrites(api, plans, sourcePath) {
     if (typeof text !== "string") {
       return { valid: false, error: "Task type field could not be planned" };
     }
+    edits.set(editKey(record), { record, text, typed: text !== record.rawLine });
+  }
+  for (const record of confirmation ? confirmation.records : []) {
+    const typed = edits.get(editKey(record));
+    if (typed && typed.record.content !== record.content) {
+      return { valid: false, error: "A linked note changed during preview" };
+    }
+    edits.set(editKey(record), {
+      record,
+      text: confirmation.apply(typed ? typed.text : record.rawLine),
+      typed: Boolean(typed && typed.typed),
+    });
+  }
+  for (const { record, text, typed } of edits.values()) {
     if (text === record.rawLine) {
       continue;
     }
@@ -158925,9 +158958,10 @@ function pomodoroBulletMoveTaskWrites(api, plans, sourcePath) {
     }
     let group = byPath.get(record.path);
     if (!group) {
-      group = { path: record.path, file: record.file, before: record.content, changes: [] };
+      group = { path: record.path, file: record.file, before: record.content, changes: [], typed: false };
       byPath.set(record.path, group);
     }
+    group.typed = group.typed || typed;
     if (group.before !== record.content) {
       return { valid: false, error: "A linked note changed during preview" };
     }
@@ -159094,6 +159128,7 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
     api,
     usableTypePlans,
     normalizeVaultRelativePath(session.sourcePath),
+    await pomodoroMoveTodayConfirmation(plugin, session, row),
   );
   if (!writes.valid) {
     new Notice(`${writes.error}; nothing was moved`);
@@ -159205,7 +159240,7 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
     ? buildPomodoroBulletSplitNotice(plan, session.discovery)
     : buildPomodoroBulletMoveNotice(plan, session.discovery, destinationLabel);
   if (failedGroups > 0) {
-    new Notice(`${notice} · task type update incomplete; check the type mismatch mark`);
+    new Notice(notice + pomodoroMoveIncompleteNotice(writes.groups));
     return true;
   }
   const typeSuffix = pomodoroBulletMoveTypeToast(
@@ -159220,6 +159255,70 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
     : "";
   new Notice(notice + typeSuffix + typeWarningSuffix);
   return true;
+}
+// ---- src/651a-pomodoro-move-today-confirm.js ----
+// Today-link confirmation for navigation gestures (bob-cli
+// `docs/freshness.md` §2a). Pulling a task into Today by hand confirms it for
+// the day and keeps its keep count, so these writes go through ledger-tools'
+// uncounted `keepLine`, never the count-clearing stamper.
+
+// The uncounted keep, or undefined when ledger-tools is absent or predates
+// `keepLine`. Callers then leave the task unstamped.
+function freshnessUncountedKeepLine(plugin) {
+  try {
+    const api = plugin && typeof plugin.getFreshnessApi === "function"
+      ? plugin.getFreshnessApi()
+      : null;
+    if (!api || typeof api.keepLine !== "function") return undefined;
+    return (line, dateText) =>
+      String(api.keepLine(line, dateText, { counted: false }) ?? line);
+  } catch (_error) {
+    return undefined;
+  }
+}
+
+// Whether a move takes links out of history: from a closed entry of today's
+// daily note into an open one. Moves between open Pomodoros, splits, renames,
+// and other days' notes change nothing about Today.
+function pomodoroMoveRevivesTodayLinks(plugin, session, row) {
+  const source = session && session.sourceEntry;
+  const intoOpen = Boolean(row) &&
+    (row.kind === "new" || (row.kind === "existing" && Boolean(row.entry) && row.entry.open === true));
+  if (!intoOpen || !source || source.open !== false) return false;
+  const today = normalizeVaultRelativePath(plugin.currentSnoozeDailyPath());
+  return Boolean(today) && normalizeVaultRelativePath(session.sourcePath) === today;
+}
+
+// The tasks a move out of history confirms, with the line edit that does it;
+// null when the move confirms nothing. Only dedicated, unstruck links count,
+// and only Ready, Next and In Progress targets outside daily notes, where
+// Event Tasks close by the clock.
+async function pomodoroMoveTodayConfirmation(plugin, session, row) {
+  if (!pomodoroMoveRevivesTodayLinks(plugin, session, row)) return null;
+  const keepLine = freshnessUncountedKeepLine(plugin);
+  const dateText = plugin.getFreshnessDateText();
+  if (!keepLine || !dateText) return null;
+  const records = [];
+  const noteContents = new Map();
+  for (const { link } of collectPomodoroBulletMoveTaskLinks(session, (found) => !found.struck)) {
+    const record = await resolvePomodoroBulletMoveLink(plugin, session, link, noteContents);
+    if (
+      record && !canonicalRecoveryDailyDate(record.path) &&
+      isActiveObsidianTaskNavigationLine(record.rawLine)
+    ) {
+      records.push(Object.freeze({ ...record, blockId: link.blockId }));
+    }
+  }
+  return records.length > 0
+    ? Object.freeze({ records, apply: (line) => applyFreshStampLine(line, keepLine, dateText) })
+    : null;
+}
+
+// What to add to a move's notice when some linked note did not take its write.
+function pomodoroMoveIncompleteNotice(groups) {
+  return groups.some((group) => group.typed)
+    ? " · task type update incomplete; check the type mismatch mark"
+    : " · a linked task could not be confirmed for today";
 }
 // ---- src/652-pomodoro-split.js ----
 // --- Pomodoro split by type: Ctrl+S dispatch, picker, and commit --------
@@ -176251,6 +176350,7 @@ class BobNavigationHotkeysSnoozeRuntimeMixin {
             nowInstant: now,
             freshDateText: typeof freshDateText === "string" ? freshDateText : dateText,
             stampLine,
+            keepLine: freshnessUncountedKeepLine(this),
             planTargetTaskUpdate: planning ? planning.planTargetTaskUpdate.bind(planning) : undefined,
           });
           if (!planned || planned.ok !== true) return null;
@@ -176503,6 +176603,7 @@ class BobNavigationHotkeysSnoozeRuntimeMixin {
         nowInstant: now,
         freshDateText: typeof freshDateText === "string" ? freshDateText : (dayText || undefined),
         stampLine,
+        keepLine: freshnessUncountedKeepLine(this),
         planTargetTaskUpdate: adapter ? adapter.planTargetTaskUpdate.bind(adapter) : undefined,
       };
       let planned = null;
@@ -176975,6 +177076,7 @@ if (typeof BobNavigationHotkeysSnoozeRuntimeMixin !== "undefined") {
             nowInstant: clock.nowInstant,
             freshDateText: clock.freshDateText,
             stampLine,
+            keepLine: freshnessUncountedKeepLine(this),
             planTargetTaskUpdate: planning ? planning.planTargetTaskUpdate.bind(planning) : undefined,
             targets: targets.map((resolution) => {
               const task = resolution.task || {};
@@ -177156,6 +177258,7 @@ if (typeof BobNavigationHotkeysSnoozeRuntimeMixin !== "undefined") {
           nowInstant: now,
           freshDateText: typeof freshDateText === "string" ? freshDateText : (dayText || undefined),
           stampLine: freshnessStamp,
+          keepLine: freshnessUncountedKeepLine(this),
           planTargetTaskUpdate: adapter ? adapter.planTargetTaskUpdate.bind(adapter) : undefined,
           targets: plannerTargets,
         });
@@ -186067,6 +186170,30 @@ function snoozeMutationPlan(input) {
     if (!taskPlan || typeof taskPlan.content !== "string") return refusal("not_task");
     taskPostimage = taskPlan.content;
     taskUnchanged = taskPostimage === taskPreimage;
+  } else if (
+    taskPath !== dailyPath && !canonicalRecoveryDailyDate(taskPath) &&
+    typeof request.planTargetTaskUpdate === "function" &&
+    typeof request.keepLine === "function"
+  ) {
+    // Next or WIP: snoozing confirms the task for the day and changes nothing
+    // else. A task in a daily note, or a build without `keepLine`, snoozes
+    // unstamped.
+    try {
+      taskPlan = request.planTargetTaskUpdate(taskPreimage, lineIndex, {
+        confirmOnly: true,
+        freshDateText: request.freshDateText || clock.freshDateText,
+        keepLine: request.keepLine,
+        stampLine: request.stampLine,
+        now: request.nowInstant || clock.nowInstant || clock.nowDate,
+      });
+    } catch (_) {
+      taskPlan = null;
+    }
+    // An older adapter ignores `confirmOnly` and could retire the schedule.
+    if (taskPlan && typeof taskPlan.content === "string" && taskPlan.removedFutureSchedule !== true) {
+      taskPostimage = taskPlan.content;
+      taskUnchanged = taskPostimage === taskPreimage;
+    }
   }
   const dayBase = taskPath === dailyPath ? taskPostimage : day;
   const live = snoozeMutationConsumeLiveLinks(dayBase, snoozeMutationPomodorosRange(dayBase), task, identity, request, dailyPath, hhmm);
@@ -186172,6 +186299,7 @@ function snoozeMutationPlanBatch(input) {
         nowInstant: request.nowInstant,
         freshDateText: request.freshDateText,
         stampLine: request.stampLine,
+        keepLine: request.keepLine,
         planTargetTaskUpdate: request.planTargetTaskUpdate,
       });
     } catch (_) {

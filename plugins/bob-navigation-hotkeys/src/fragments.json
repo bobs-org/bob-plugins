@@ -334,6 +334,7 @@
   "643-plugin-send-task-filing.js",
   "650-plugin-move-commit.js",
   "651-pomodoro-bullet-type-move-commit.js",
+  "651a-pomodoro-move-today-confirm.js",
   "652-pomodoro-split.js",
   "653-plugin-task-split.js",
   "654-task-undo-notice.js",

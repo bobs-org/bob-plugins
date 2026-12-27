@@ -908,9 +908,28 @@ class TaskStatusCyclerPomodoroMixin {
       if (wrote) {
         changed = true;
       }
+    } else if (this.workedTargetTakesConfirmation(resolvedTarget, context)) {
+      changed = await this.replaceResolvedTranscludedTaskLine(
+        resolvedTarget,
+        context,
+        "/",
+        { confirmWorked: true },
+      );
     }
 
     return { visited: true, changed };
+  }
+
+  // Working a task that is already In Progress confirms it for the day
+  // (bob-cli `docs/freshness.md` §2a). Only today's own close counts, and a
+  // task that lives in a daily note is left alone: Event Tasks there close by
+  // the clock.
+  workedTargetTakesConfirmation(resolvedTarget, context) {
+    return Boolean(
+      resolvedTarget.taskStatus && resolvedTarget.taskStatus.symbol === "/" &&
+        context && context.activePath === todayDailyPath(this.app) &&
+        !isCanonicalDailyNotePath(resolvedTarget.file.path),
+    );
   }
 
 }

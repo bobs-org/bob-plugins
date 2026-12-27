@@ -436,6 +436,7 @@ class TaskStatusCyclerReqCloseIntegrationMixin {
       closing,
       notes,
       today: options.today,
+      stampLine: this.getFreshnessStampLine(),
       routePulledTask,
     });
     let persisted = { ok: pull.ok === true, notes, restores: [], failures: [] };

@@ -85,6 +85,7 @@ function snoozeMutationPlanBatch(input) {
         nowInstant: request.nowInstant,
         freshDateText: request.freshDateText,
         stampLine: request.stampLine,
+        keepLine: request.keepLine,
         planTargetTaskUpdate: request.planTargetTaskUpdate,
       });
     } catch (_) {

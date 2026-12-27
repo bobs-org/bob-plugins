@@ -32,7 +32,7 @@ function pomodoroBulletMoveTypeCandidates(api, destinationName) {
   }
 }
 
-function collectPomodoroBulletMoveTaskLinks(session) {
+function collectPomodoroBulletMoveTaskLinks(session, accepts = () => true) {
   const content = String(session && session.sourceContent || "");
   const lines = splitMarkdownContent(content).lines;
   const context = session && session.discovery && session.discovery.context;
@@ -50,7 +50,7 @@ function collectPomodoroBulletMoveTaskLinks(session) {
     for (let line = subtree.startLine; line < subtree.endLineExclusive; line += 1) {
       const rawLine = String(lines[line] || "");
       const link = parseLinkPickerTaskLink(rawLine);
-      if (!link) {
+      if (!link || !accepts(link)) {
         continue;
       }
       const identity = `${link.target}\u0000${link.blockId}`;
@@ -101,6 +101,38 @@ function pomodoroBulletMoveTaskTypeParts(effective, field) {
   };
 }
 
+// The one open task line a dedicated link names, or null when it does not
+// resolve. `noteContents` shares note reads across the links of one gesture.
+async function resolvePomodoroBulletMoveLink(plugin, session, link, noteContents) {
+  let file = null;
+  try {
+    file = plugin.resolveLinkTargetFile(`${link.target}#^${link.blockId}`, session.sourcePath);
+  } catch (_error) {
+    file = null;
+  }
+  if (!file || !plugin.isMarkdownFile(file)) return null;
+  const path = normalizeVaultRelativePath(file.path);
+  if (!path) return null;
+  if (!noteContents.has(path)) {
+    let content = null;
+    if (path === normalizeVaultRelativePath(session.sourcePath)) {
+      content = String(session.sourceContent || "");
+    } else {
+      try {
+        content = await plugin.readLinkPickerNoteContent(path, file);
+      } catch (_error) {
+        content = null;
+      }
+    }
+    if (typeof content !== "string") return null;
+    noteContents.set(path, content);
+  }
+  const content = noteContents.get(path);
+  const found = findUniqueLinkPickerTargetLine(content, link.blockId, { allowClosed: true });
+  if (!found.valid || !isOpenObsidianTaskLine(found.rawLine)) return null;
+  return { path, file, content, line: found.line, rawLine: found.rawLine };
+}
+
 async function resolvePomodoroBulletMoveTypePreview(plugin, session) {
   const links = collectPomodoroBulletMoveTaskLinks(session);
   const sourceLinks = collectPomodoroEntryTaskLinks(session);
@@ -138,51 +170,14 @@ async function resolvePomodoroBulletMoveTypePreview(plugin, session) {
   const sourceResolved = new Set();
   for (const candidate of sourceLinks) {
     const identity = `${candidate.link.target}\u0000${candidate.link.blockId}`;
-    const linkTarget = `${candidate.link.target}#^${candidate.link.blockId}`;
-    let file = null;
-    try {
-      file = plugin.resolveLinkTargetFile(linkTarget, session.sourcePath);
-    } catch (_error) {
-      file = null;
-    }
-    if (!file || !plugin.isMarkdownFile(file)) {
-      sourceFailures.add(identity);
-      continue;
-    }
-    const path = normalizeVaultRelativePath(file.path);
-    if (!path) {
-      sourceFailures.add(identity);
-      continue;
-    }
-    let content;
-    if (noteContents.has(path)) {
-      content = noteContents.get(path);
-    } else if (path === normalizeVaultRelativePath(session.sourcePath)) {
-      content = String(session.sourceContent || "");
-      noteContents.set(path, content);
-    } else {
-      try {
-        content = await plugin.readLinkPickerNoteContent(path, file);
-      } catch (_error) {
-        content = null;
-      }
-      if (typeof content === "string") {
-        noteContents.set(path, content);
-      }
-    }
-    if (typeof content !== "string") {
-      sourceFailures.add(identity);
-      continue;
-    }
-    const resolved = findUniqueLinkPickerTargetLine(
-      content,
-      candidate.link.blockId,
-      { allowClosed: true },
+    const resolved = await resolvePomodoroBulletMoveLink(
+      plugin, session, candidate.link, noteContents,
     );
-    if (!resolved.valid || !isOpenObsidianTaskLine(resolved.rawLine)) {
+    if (!resolved) {
       sourceFailures.add(identity);
       continue;
     }
+    const { path, file, content } = resolved;
 
     let field;
     let effective;

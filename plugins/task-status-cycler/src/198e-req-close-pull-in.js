@@ -1,6 +1,6 @@
 // Requirement pull-in placement (RV `placement`): link carried tasks once
 // at their owner's ordinary successor destination, raise them to Next, and
-// never stamp freshness. Twin of bob-cli
+// confirm them for today through the injected stamper. Twin of bob-cli
 // `src/native/task_complete/req_placement.rs` against the copied RV29–RV35
 // vectors. Pure: staged texts in, postimages and composed restores out. Live
 // persistence and managed Done call sites stay with `close_wiring`.
@@ -418,9 +418,10 @@ function reqPullInNewStatus(previous) {
   return previous;
 }
 
-// Raise the task with `blockId` to Next in place. Returns the edited text
-// and the task's previous status. No freshness field is ever written.
-function reqPullInRaiseToNext(contents, blockId, options) {
+// Raise the task with `blockId` to Next in place and pass its line through
+// `stamp`, also when it was already Next. Returns the edited text and the
+// task's previous status.
+function reqPullInRaiseToNext(contents, blockId, options, stamp) {
   const text = String(contents == null ? "" : contents);
   if (!blockId) return null;
   let tasks = [];
@@ -449,6 +450,7 @@ function reqPullInRaiseToNext(contents, blockId, options) {
   }
   if (typeof edited !== "string") return null;
   if (edited === core && next !== previous) return null;
+  edited = stamp(edited);
   lines[task.lineIndex] = ending ? `${edited}\r` : edited;
   return { text: lines.join("\n"), previous };
 }
@@ -630,7 +632,9 @@ function reqPullInInsertLinks(dayText, view, placements) {
 }
 
 // Link every pulled carry at its owner's ordinary successor destination,
-// raise it to Next, and never stamp freshness. `outcomes` are the write
+// raise it to Next, and confirm it for today: choosing pull-in is a pull by
+// hand. `stampLine(line, today)` writes the stamp, except on a task that lives
+// in a daily note; without it nothing is stamped. `outcomes` are the write
 // plan's applied outcomes; `notes` is the staged post-write texts keyed by
 // vault-relative path; `day` is the staged day text (post ordinary
 // successor insertion) or `null` when this gesture has no day file.
@@ -655,6 +659,7 @@ function planReqPullInLinks(input) {
   if (pulled.length === 0) {
     return { ok: true, dayAfter: null, links: [], notesAfter: {}, postimages: {}, restores: [] };
   }
+  const today = typeof options.today === "string" ? options.today : "";
   const view = reqPullInDayView(dayText == null ? "" : dayText, dayPath, indexPaths);
   const closingTarget = closing ? reqPullInClosingTarget(view, closing) : null;
   // Status edits first: they are in place, so placement coordinates
@@ -673,7 +678,10 @@ function planReqPullInLinks(input) {
       });
     }
     taskLines.set(task.rowKey, reqPullInRawTaskLine(current, task.blockId, taskOptions));
-    const raised = reqPullInRaiseToNext(current, task.blockId, taskOptions);
+    const raised = reqPullInRaiseToNext(current, task.blockId, taskOptions, (line) =>
+      today && !isCanonicalDailyNotePath(task.path)
+        ? applyFreshStampLine(line, options.stampLine, today)
+        : line);
     if (!raised) {
       return reqPullInRefusal("req_close_stale", `the carried requirement's new task changed: ${task.rowKey}`, {
         rowKey: task.rowKey,
@@ -719,7 +727,7 @@ function planReqPullInLinks(input) {
           dayPath,
           target,
           destination,
-          today: typeof options.today === "string" ? options.today : "",
+          today,
         });
       } catch (_error) {
         routedResult = null;

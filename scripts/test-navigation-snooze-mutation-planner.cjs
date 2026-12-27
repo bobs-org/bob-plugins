@@ -239,15 +239,44 @@ test("effective blocking is refused before the BIP target planner is called", ()
   assert.equal(calls, 0);
 });
 
-test("Next and In Progress snapshots never invoke the promotion planner", () => {
+test("snoozing a Next or In Progress task asks only for a confirmation", () => {
+  const keepLine = (line) => line;
   for (const status of ["*", "/"]) {
-    let calls = 0;
-    const result = planner.plan(baseInput({
-      task: { status },
-      planTargetTaskUpdate() { calls += 1; throw new Error("lane must stay byte-identical"); },
+    const seen = [];
+    const plan = (options, extra = {}) => planner.plan(baseInput({
+      task: { status, ...extra.task },
+      keepLine,
+      planTargetTaskUpdate(content, line, request) {
+        seen.push(request);
+        return { content: content.replace("#task", "#task CONFIRMED"), removedFutureSchedule: options.retired === true };
+      },
+      ...extra.input,
     }));
-    assert.equal(result.ok, true);
-    assert.equal(calls, 0);
-    assert.equal(result.task_unchanged, true);
+    const confirmed = plan({});
+    assert.equal(confirmed.ok, true);
+    assert.equal(confirmed.task_unchanged, false);
+    assert.ok(confirmed.plans.some((entry) => entry.postimage.includes("CONFIRMED")));
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].confirmOnly, true);
+    assert.equal(seen[0].keepLine, keepLine);
+
+    // An older block-id-prompt ignores the request and retires the schedule.
+    const retired = plan({ retired: true });
+    assert.equal(retired.ok, true);
+    assert.equal(retired.task_unchanged, true);
+  }
+});
+
+test("a snooze without keepLine, or of a daily note's task, still lands unstamped", () => {
+  const planTargetTaskUpdate = () => { throw new Error("nothing to confirm"); };
+  for (const status of ["*", "/"]) {
+    for (const extra of [
+      { task: { status } },
+      { task: { status, path: "2026/20261124.md", route: "2026/20261124.md" }, keepLine: (line) => line },
+    ]) {
+      const result = planner.plan(baseInput({ ...extra, planTargetTaskUpdate }));
+      assert.equal(result.ok, true);
+      assert.equal(result.task_unchanged, true);
+    }
   }
 });

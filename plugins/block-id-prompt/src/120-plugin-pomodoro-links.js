@@ -724,6 +724,7 @@ class BlockIdPromptPomodoroLinksMixin {
       now: this.now(),
       stampLine: this.getFreshnessStampLine(),
       freshDateText: this.getFreshnessDateText(),
+      ...this.todayLinkFreshnessOptions(dailyFile.path, taskFile.path),
       themeEdit: themeWrite.themeEdit,
     });
     if (!plan) {

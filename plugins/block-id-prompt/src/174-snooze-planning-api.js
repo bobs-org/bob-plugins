@@ -1,6 +1,8 @@
 // Planning-only adapter for navigation snoozes. The caller supplies Bob's
 // date and ledger-tools' versioned freshness stamper; no editor or vault write
-// is performed here.
+// is performed here. With `confirmOnly` the caller snoozes a Next or In
+// Progress task: only the uncounted `keepLine` runs, so the lane, schedule and
+// Schedule Log stay as they are.
 function createSnoozePlanningApi(plugin) {
   return Object.freeze({
     version: 1,
@@ -14,6 +16,14 @@ function createSnoozePlanningApi(plugin) {
       ) return null;
       if (!Number.isFinite(new Date(now).getTime())) return null;
       if (typeof freshDateText !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(freshDateText)) return null;
+      if (options.confirmOnly === true) {
+        return planTargetTaskUpdate(preimageContent, taskLine, {
+          todayLink: true,
+          now: new Date(now),
+          freshDateText,
+          keepLine: options.keepLine,
+        });
+      }
       if (typeof stampLine !== "function") return null;
       const planning = {
         forceNext: true,

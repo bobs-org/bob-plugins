@@ -187,6 +187,20 @@ class BobNavigationHotkeysMoveCommitMixin {
       }
     }
 
+    // A whole entry moved out of history pulls its linked tasks into Today.
+    const moveTaskWrites = isMove
+      ? pomodoroBulletMoveTaskWrites(
+          null,
+          [],
+          normalizeVaultRelativePath(session.sourcePath),
+          await pomodoroMoveTodayConfirmation(this, session, row),
+        )
+      : { valid: true, groups: [] };
+    if (!moveTaskWrites.valid) {
+      new Notice(`${moveTaskWrites.error}; nothing was moved`);
+      return false;
+    }
+
     let renameSourceAfter = plan.after;
     if (isRename) {
       const localApplied = applyPomodoroBulletMoveLocalTaskWrites(
@@ -263,6 +277,10 @@ class BobNavigationHotkeysMoveCommitMixin {
         (renameTaskWrites && renameTaskWrites.groups) || [],
       );
     }
+    const moveFailedGroups = await pomodoroBulletMoveApplyNoteGroups(
+      this,
+      moveTaskWrites.groups,
+    );
     const themeWarningSuffix = isRename
       ? navigationPomodoroThemeUnconfiguredNames(
           getNavigationPomodoroThemesApi(this.app),
@@ -290,7 +308,8 @@ class BobNavigationHotkeysMoveCommitMixin {
     new Notice(
       isRename
         ? `Renamed Pomodoro #${session.sourceEntry.position} to ${plan.name}${renameTypeSuffix}${themeWarningSuffix}`
-        : buildPomodoroEntryMoveNotice(plan, session.discovery, destinationLabel),
+        : buildPomodoroEntryMoveNotice(plan, session.discovery, destinationLabel) +
+            (moveFailedGroups > 0 ? pomodoroMoveIncompleteNotice(moveTaskWrites.groups) : ""),
     );
     return true;
   }

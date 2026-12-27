@@ -12,7 +12,7 @@ Block ID Prompt helps create and manage stable block identifiers and task links 
 | --- | --- |
 | Name | Block ID Prompt |
 | ID | `block-id-prompt` |
-| Version | 1.49.1 |
+| Version | 1.50.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Prompt for custom block IDs and complete wiki block links to open tasks, with a plan-budget suffix. Ctrl+Shift+Enter on a requirement line or carried stub refuses without linking or unlinking. Typing (( opens the Task Wikilink Picker to insert a [[note#^id]] link to any vault task. Ctrl+Shift+Enter refuses Depends-On ⛓️ **DEPENDS ON:** dependency lines. On inbox notes, a Ctrl+Shift+Enter link asks where the task goes first, and Link to today then suggests the destination's type; an unlink asks right before writing, then moves it with the toggle applied (nav inboxRoute v1). Unlinking an In Progress task with no live link left today offers configured starts-after successors through task-status-cycler api v4. Ctrl+Shift+Enter asks which of today's Pomodoros to link into (↵ = suggested, else current/next, type to filter or name a new one). Project Schedule comes from the ^prj task; a future-scheduled ^prj link is refused only when its date is the sole remaining reason, dependency reasons are reported first, and a direct link raises a Ready ^prj to Next. A tagged #prj_is_blocked ^prj is refused as blocked by its parent project without raising prerequisites. Ctrl+Shift+Enter refuses LINKS with the relation notice and LINKED FROM with the generated-line notice; Pomodoro cleanup skips both. Link to today also offers recent task types with component swatches and near-duplicate hints; Ctrl+D hides or restores Recent suggestions only. The block ID prompt also suggests an ID for a plain note bullet (a notebook note), ignoring its [created::] stamp. Other plugins can ask the user to name a line's block ID through the versioned api.blockIdNaming v1 prompt. |
@@ -298,9 +298,15 @@ Pomodoros, and marks dependency-blocked tasks.
 
 ## Freshness, plan budget, and projects
 
-`Ctrl+Shift+Enter` and `^^` stamp the target task's freshness
-(`[fresh:: today]`) through Bob Ledger Tools whenever they rewrite its line.
-A type-only edit on an already Next task does not stamp freshness.
+Linking a task into one of today's open Pomodoros
+[confirms it for the day](https://bobs-org.github.io/freshness/#5-who-stamps).
+`Ctrl+Shift+Enter`, `^^` and `((` all write `[fresh:: today]` through Bob Ledger
+Tools, even when the task is already Next or In Progress. A link that leaves the
+lane and schedule alone keeps the task's keep count; one that raises the lane
+resets it. A link in another day's note stamps only when it raises the lane, adds
+a block ID or retires a future schedule. Unlinking, recurring tasks and tasks
+that live in a daily note take no stamp. With a Bob Ledger Tools that has no
+`keepLine`, the link is made and a Next or In Progress task stays unstamped.
 Link, unlink, and Task Link notices append the live plan budget
 (`· plan T/3 · L/10`, with 🔴 when over the cap) from Bob Ledger Tools.
 

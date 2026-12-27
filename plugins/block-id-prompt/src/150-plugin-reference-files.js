@@ -225,12 +225,50 @@ class BlockIdPromptReferenceFilesMixin {
     }
   }
 
+  // The uncounted keep from the same api: stamps the line and preserves its
+  // keep count. Undefined when ledger-tools is absent or predates
+  // `keepLine`, in which case an unchanged lane simply isn't stamped.
+  getFreshnessKeepLine() {
+    try {
+      const plugins = this.app && this.app.plugins;
+      const byId =
+        plugins && plugins.plugins
+          ? plugins.plugins["bob-ledger-tools"]
+          : null;
+      const holder =
+        byId ||
+        (plugins && typeof plugins.getPlugin === "function"
+          ? plugins.getPlugin("bob-ledger-tools")
+          : null);
+      const freshness = holder && holder.api && holder.api.version >= 3
+        ? holder.api.freshness
+        : null;
+      if (!freshness || typeof freshness.keepLine !== "function") {
+        return undefined;
+      }
+      return (line, dateText) => freshness.keepLine(line, dateText, { counted: false });
+    } catch (error) {
+      return undefined;
+    }
+  }
+
   getFreshnessDateText() {
     try {
       return formatCalendarDate(localTodayParts(this.now()));
     } catch (error) {
       return undefined;
     }
+  }
+
+  // Planner options for a link written into `ledgerPath`'s open Pomodoros.
+  // Only today's daily note counts as Today, and a task that lives in a
+  // daily note is left alone: Event Tasks there close by the clock.
+  todayLinkFreshnessOptions(ledgerPath, taskPath) {
+    const todayLink =
+      normalizeVaultPath(ledgerPath) ===
+        todayDailyPath(this.now(), getDailyNotesOptions(this.app)) &&
+      !isCanonicalDailyNotePath(taskPath);
+    return { todayLink, keepLine: todayLink ? this.getFreshnessKeepLine() : undefined };
   }
 
 }

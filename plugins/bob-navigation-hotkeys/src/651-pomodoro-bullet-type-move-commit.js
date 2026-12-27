@@ -105,9 +105,14 @@ function pomodoroBulletMoveTypePlanRows(api, preview, destinationName, options =
   });
 }
 
-function pomodoroBulletMoveTaskWrites(api, plans, sourcePath) {
+// Task-note writes for one move: each planned type edit, with `confirmation`
+// (see `pomodoroMoveTodayConfirmation`) applied on top so a task that needs
+// both is written once.
+function pomodoroBulletMoveTaskWrites(api, plans, sourcePath, confirmation = null) {
   const local = [];
   const byPath = new Map();
+  const edits = new Map();
+  const editKey = (record) => `${record.path}\u0000${record.line}`;
   for (const item of plans) {
     const { record, plan } = item;
     if (!plan || (plan.kind !== "set" && plan.kind !== "clear")) {
@@ -117,6 +122,20 @@ function pomodoroBulletMoveTaskWrites(api, plans, sourcePath) {
     if (typeof text !== "string") {
       return { valid: false, error: "Task type field could not be planned" };
     }
+    edits.set(editKey(record), { record, text, typed: text !== record.rawLine });
+  }
+  for (const record of confirmation ? confirmation.records : []) {
+    const typed = edits.get(editKey(record));
+    if (typed && typed.record.content !== record.content) {
+      return { valid: false, error: "A linked note changed during preview" };
+    }
+    edits.set(editKey(record), {
+      record,
+      text: confirmation.apply(typed ? typed.text : record.rawLine),
+      typed: Boolean(typed && typed.typed),
+    });
+  }
+  for (const { record, text, typed } of edits.values()) {
     if (text === record.rawLine) {
       continue;
     }
@@ -127,9 +146,10 @@ function pomodoroBulletMoveTaskWrites(api, plans, sourcePath) {
     }
     let group = byPath.get(record.path);
     if (!group) {
-      group = { path: record.path, file: record.file, before: record.content, changes: [] };
+      group = { path: record.path, file: record.file, before: record.content, changes: [], typed: false };
       byPath.set(record.path, group);
     }
+    group.typed = group.typed || typed;
     if (group.before !== record.content) {
       return { valid: false, error: "A linked note changed during preview" };
     }
@@ -296,6 +316,7 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
     api,
     usableTypePlans,
     normalizeVaultRelativePath(session.sourcePath),
+    await pomodoroMoveTodayConfirmation(plugin, session, row),
   );
   if (!writes.valid) {
     new Notice(`${writes.error}; nothing was moved`);
@@ -407,7 +428,7 @@ async function commitPomodoroBulletMoveWithRetype(plugin, session, row, options 
     ? buildPomodoroBulletSplitNotice(plan, session.discovery)
     : buildPomodoroBulletMoveNotice(plan, session.discovery, destinationLabel);
   if (failedGroups > 0) {
-    new Notice(`${notice} · task type update incomplete; check the type mismatch mark`);
+    new Notice(notice + pomodoroMoveIncompleteNotice(writes.groups));
     return true;
   }
   const typeSuffix = pomodoroBulletMoveTypeToast(

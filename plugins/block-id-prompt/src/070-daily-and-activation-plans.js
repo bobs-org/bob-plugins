@@ -88,6 +88,11 @@ function todayDailyPath(now = new Date(), dailyOptions = {}) {
   return joinVaultPath(options.folder || "", path);
 }
 
+// A daily note by its canonical vault path, `YYYY/YYYYMMDD.md`.
+function isCanonicalDailyNotePath(path) {
+  return /(?:^|\/)\d{4}\/\d{8}\.md$/i.test(String(path || ""));
+}
+
 function getDailyNotesOptions(app) {
   const internalPlugins = app && app.internalPlugins;
   const plugin =
@@ -358,7 +363,10 @@ function planPomodoroLinkInsertion(content, options = {}) {
 //   - an optional trailing block ID append, kept as the final task token;
 //   - an optional `themeEdit` applied after lane/schedule changes and before
 //     the block-ID append and freshness stamp, using Ledger Tools setters;
-//     a theme-only rewrite never counts as `lineRewritten`; and
+//     a theme-only rewrite never counts as `lineRewritten`;
+//   - with `todayLink`, an uncounted freshness keep for a Next or In
+//     Progress task the link pulled into Today without changing its lane or
+//     schedule, so the task's keep count survives; and
 //   - a Schedule Log entry, only when the task already owns a direct-child
 //     marker.
 // Returns the complete postimage plus outcome metadata and the discrete edits
@@ -455,17 +463,27 @@ function planTargetTaskUpdate(preimageContent, taskLine, options = {}) {
     updatedLineText = `${updatedLineText.slice(0, trimmedLength)} ^${newBlockId}`;
   }
 
-  // Freshness is the last transformation of the task line, and only when
-  // the gesture already rewrote the line (matching `bob capture`). The
-  // stamper itself refuses closed and recurring lines, so those never
-  // stamp. A theme-only edit is not lineRewritten and never stamps.
-  // Pure planners take the stamper as an injected option.
+  // Freshness is the last transformation of the task line (matching `bob
+  // capture`). The stampers themselves refuse closed and recurring lines, so
+  // those never stamp. A theme-only edit is not lineRewritten and never
+  // stamps. Pure planners take the stampers as injected options.
+  //
+  // A Today link that leaves the lane and schedule alone still confirms the
+  // task, but through `keepLine`: `stampLine` would clear the keep count. A
+  // new block ID does not make it a rewrite. Without `keepLine` the line
+  // takes no stamp at all.
   const lineRewritten = removedFutureSchedule || statusChanged || Boolean(newBlockId);
+  const confirmsTodayLink =
+    options.todayLink === true && !removedFutureSchedule && !statusChanged &&
+    (currentStatus === "*" || currentStatus === "/");
+  const freshLine = confirmsTodayLink
+    ? options.keepLine
+    : lineRewritten ? options.stampLine : null;
   let freshnessChanged = false;
-  if (lineRewritten && typeof options.stampLine === "function") {
+  if (typeof freshLine === "function") {
     const stamped = applyFreshStampLine(
       updatedLineText,
-      options.stampLine,
+      freshLine,
       options.freshDateText,
     );
     freshnessChanged = stamped !== updatedLineText;

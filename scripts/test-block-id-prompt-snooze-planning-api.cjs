@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { helpers } = require("./block-id-prompt-harness.cjs");
+const { helpers: ledger } = require("./ledger-tools-harness.cjs");
 
 test("snooze planning API is versioned, planning-only, and injects the freshness stamper", () => {
   const api = helpers.createSnoozePlanningApi({});
@@ -39,6 +40,26 @@ test("snooze planning API leaves Next and In Progress lines byte-identical", () 
     assert.equal(plan.hasChanges, false);
   }
   assert.equal(stamps, 0);
+});
+
+test("confirmOnly keeps the lane, schedule and count of a Next or In Progress task", () => {
+  const api = helpers.createSnoozePlanningApi({});
+  const options = {
+    confirmOnly: true,
+    now: new Date("2026-11-25T13:00:00Z"),
+    freshDateText: "2026-11-25",
+    keepLine: (line, date) => ledger.freshnessKeepLine(line, date, { counted: false }).line,
+  };
+  for (const status of ["*", "/"]) {
+    const line = (fresh) =>
+      `- [${status}] #task Email Dan [fresh:: ${fresh}] [keeps:: 1] [scheduled:: 2026-12-10] ^email-dan\n` +
+      "\t- 🗓️ **SCHEDULE LOG**\n";
+    const plan = api.planTargetTaskUpdate(line("2026-11-20"), 0, options);
+    assert.equal(plan.content, line("2026-11-25"));
+    assert.equal(plan.removedFutureSchedule, false);
+    assert.equal(api.planTargetTaskUpdate(line("2026-11-25"), 0, options).hasChanges, false);
+    assert.equal(api.planTargetTaskUpdate(line("2026-11-20"), 0, { ...options, keepLine: undefined }).hasChanges, false);
+  }
 });
 
 test("snooze planning API requires explicit time and freshness inputs", () => {

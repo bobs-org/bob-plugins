@@ -19,21 +19,21 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 <!-- BEGIN GENERATED: inventory -->
 | Plugin | Version | Minimum Obsidian version | Desktop only |
 | --- | ---: | ---: | --- |
-| [Block ID Prompt](block-id-prompt.md) | 1.49.1 | 1.8.7 | No |
+| [Block ID Prompt](block-id-prompt.md) | 1.50.0 | 1.8.7 | No |
 | [Bob Chips](bob-chips.md) | 0.16.0 | 1.8.7 | No |
 | [Bob Command Mode](bob-command-mode.md) | 0.7.3 | 1.8.7 | Yes |
 | [Bob Conflicts](bob-conflicts.md) | 0.1.0 | 1.8.7 | Yes |
 | [Bob Emoji](bob-emoji.md) | 0.2.0 | 1.8.7 | No |
 | [Bob Ledger Tools](bob-ledger-tools.md) | 1.223.0 | 1.8.7 | No |
 | [Bob Mail](bob-mail.md) | 0.3.1 | 1.8.7 | Yes |
-| [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.142.2 | 1.8.7 | No |
+| [Bob Navigation Hotkeys](bob-navigation-hotkeys.md) | 2.143.0 | 1.8.7 | No |
 | [Bob Project Tasks](bob-project-tasks.md) | 1.2.2 | 1.8.7 | No |
 | [Bob Prose](bob-articles.md) | 0.6.6 | 1.8.7 | No |
 | [Bob SASE](bob-sase.md) | 0.5.0 | 1.8.7 | No |
 | [Bob Snippets](bob-snippets.md) | 0.2.0 | 1.8.7 | Yes |
 | [Bob Vim Surround](bob-vim-surround.md) | 1.5.2 | 1.8.7 | No |
 | [Bob Vim Yank Flash](bob-vim-yank-flash.md) | 0.1.1 | 1.8.7 | No |
-| [Task Status Cycler](task-status-cycler.md) | 1.74.0 | 1.8.7 | No |
+| [Task Status Cycler](task-status-cycler.md) | 1.75.0 | 1.8.7 | No |
 <!-- END GENERATED: inventory -->
 
 ## Shared reference topics

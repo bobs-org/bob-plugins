@@ -472,6 +472,30 @@ function snoozeMutationPlan(input) {
     if (!taskPlan || typeof taskPlan.content !== "string") return refusal("not_task");
     taskPostimage = taskPlan.content;
     taskUnchanged = taskPostimage === taskPreimage;
+  } else if (
+    taskPath !== dailyPath && !canonicalRecoveryDailyDate(taskPath) &&
+    typeof request.planTargetTaskUpdate === "function" &&
+    typeof request.keepLine === "function"
+  ) {
+    // Next or WIP: snoozing confirms the task for the day and changes nothing
+    // else. A task in a daily note, or a build without `keepLine`, snoozes
+    // unstamped.
+    try {
+      taskPlan = request.planTargetTaskUpdate(taskPreimage, lineIndex, {
+        confirmOnly: true,
+        freshDateText: request.freshDateText || clock.freshDateText,
+        keepLine: request.keepLine,
+        stampLine: request.stampLine,
+        now: request.nowInstant || clock.nowInstant || clock.nowDate,
+      });
+    } catch (_) {
+      taskPlan = null;
+    }
+    // An older adapter ignores `confirmOnly` and could retire the schedule.
+    if (taskPlan && typeof taskPlan.content === "string" && taskPlan.removedFutureSchedule !== true) {
+      taskPostimage = taskPlan.content;
+      taskUnchanged = taskPostimage === taskPreimage;
+    }
   }
   const dayBase = taskPath === dailyPath ? taskPostimage : day;
   const live = snoozeMutationConsumeLiveLinks(dayBase, snoozeMutationPomodorosRange(dayBase), task, identity, request, dailyPath, hhmm);

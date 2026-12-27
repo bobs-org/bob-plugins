@@ -266,6 +266,7 @@ if (typeof BobNavigationHotkeysSnoozeRuntimeMixin !== "undefined") {
             nowInstant: clock.nowInstant,
             freshDateText: clock.freshDateText,
             stampLine,
+            keepLine: freshnessUncountedKeepLine(this),
             planTargetTaskUpdate: planning ? planning.planTargetTaskUpdate.bind(planning) : undefined,
             targets: targets.map((resolution) => {
               const task = resolution.task || {};
@@ -447,6 +448,7 @@ if (typeof BobNavigationHotkeysSnoozeRuntimeMixin !== "undefined") {
           nowInstant: now,
           freshDateText: typeof freshDateText === "string" ? freshDateText : (dayText || undefined),
           stampLine: freshnessStamp,
+          keepLine: freshnessUncountedKeepLine(this),
           planTargetTaskUpdate: adapter ? adapter.planTargetTaskUpdate.bind(adapter) : undefined,
           targets: plannerTargets,
         });

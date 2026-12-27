@@ -334,6 +334,7 @@ class BobNavigationHotkeysSnoozeRuntimeMixin {
             nowInstant: now,
             freshDateText: typeof freshDateText === "string" ? freshDateText : dateText,
             stampLine,
+            keepLine: freshnessUncountedKeepLine(this),
             planTargetTaskUpdate: planning ? planning.planTargetTaskUpdate.bind(planning) : undefined,
           });
           if (!planned || planned.ok !== true) return null;
@@ -586,6 +587,7 @@ class BobNavigationHotkeysSnoozeRuntimeMixin {
         nowInstant: now,
         freshDateText: typeof freshDateText === "string" ? freshDateText : (dayText || undefined),
         stampLine,
+        keepLine: freshnessUncountedKeepLine(this),
         planTargetTaskUpdate: adapter ? adapter.planTargetTaskUpdate.bind(adapter) : undefined,
       };
       let planned = null;

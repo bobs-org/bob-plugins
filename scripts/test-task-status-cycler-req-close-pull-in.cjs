@@ -12,6 +12,7 @@ const {
   TaskStatusCyclerPlugin,
 } = require("./task-status-cycler-harness.cjs");
 const navHarness = require("./navigation-hotkeys-harness.cjs");
+const { helpers: ledger } = require("./ledger-tools-harness.cjs");
 const {
   readFixture,
   sha256Hex,
@@ -112,7 +113,9 @@ function linkJson(link) {
   };
 }
 
-function linkPlacement(testCase, owners, files, planned) {
+const stampLine = (line, date) => ledger.freshnessStampLine(line, date).line;
+
+function linkPlacement(testCase, owners, files, planned, stamp = { stampLine }) {
   const input = testCase.input;
   const after = { ...files, ...planned.postimages };
   const dayText = input.day.source_lines
@@ -130,6 +133,8 @@ function linkPlacement(testCase, owners, files, planned) {
       completed: normalizeCompleted(input.completed),
       closing: normalizeClosing(input.closing),
       notes: after,
+      today: input.today || "2026-11-22",
+      ...stamp,
     }),
   };
 }
@@ -147,6 +152,16 @@ for (const testCase of vectors.cases.filter((entry) => entry.family === "placeme
     assert.equal(result.dayAfter, testCase.expect.day_after, `${testCase.id} day`);
   });
 }
+
+test("a pulled carry still links when bob-ledger-tools has no stamper", () => {
+  const testCase = placementCase("RV29");
+  const files = writesCaseFiles(writesCaseNotes(vectors, testCase));
+  const { owners, planned } = planPlacement(testCase, preflightFor(testCase, dayPretext(testCase, files)));
+  const { result } = linkPlacement(testCase, owners, files, planned, {});
+  assert.equal(result.ok, true, result.message);
+  assert.equal(result.dayAfter, testCase.expect.day_after);
+  assert.match(result.notesAfter["Tasks.md"], /- \[\*\] #task Handles empty input \[created:: 2026-11-22\]/);
+});
 
 test("RV35 a pulled carry with no open entry refuses the whole batch", () => {
   const testCase = placementCase("RV35");

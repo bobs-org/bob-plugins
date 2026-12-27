@@ -446,6 +446,13 @@ class TaskStatusCyclerTargetsMixin {
     }
 
     const taskStatus = getTaskStatusForLine(lineText, line);
+    // The one write that keeps the status: every other forced status below
+    // still refuses a line that already has it.
+    if (options.confirmWorked === true) {
+      return taskStatus && taskStatus.symbol === "/" && !options.skipFreshnessStamp
+        ? applyFreshStampLine(lineText, this.getFreshnessKeepLine(), formatLocalDate())
+        : null;
+    }
     const nextSymbol = forcedNextSymbol || getNextOpenDoneSymbol(taskStatus);
     if (!nextSymbol) {
       return null;
@@ -508,6 +515,26 @@ class TaskStatusCyclerTargetsMixin {
         return null;
       }
       return stampLine.bind(api.freshness);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  // The uncounted keep from the same api: stamps the line and preserves its
+  // keep count. Null when ledger-tools is absent or predates `keepLine`.
+  getFreshnessKeepLine() {
+    try {
+      const plugins = this.app && this.app.plugins;
+      const holder = (plugins && plugins.plugins && plugins.plugins["bob-ledger-tools"]) ||
+        (plugins && typeof plugins.getPlugin === "function"
+          ? plugins.getPlugin("bob-ledger-tools")
+          : null);
+      const api = holder && holder.api;
+      const freshness = api && api.version >= 3 ? api.freshness : null;
+      if (!freshness || typeof freshness.keepLine !== "function") {
+        return null;
+      }
+      return (line, dateText) => freshness.keepLine(line, dateText, { counted: false });
     } catch (error) {
       return null;
     }

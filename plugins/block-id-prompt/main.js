@@ -7706,6 +7706,11 @@ function todayDailyPath(now = new Date(), dailyOptions = {}) {
   return joinVaultPath(options.folder || "", path);
 }
 
+// A daily note by its canonical vault path, `YYYY/YYYYMMDD.md`.
+function isCanonicalDailyNotePath(path) {
+  return /(?:^|\/)\d{4}\/\d{8}\.md$/i.test(String(path || ""));
+}
+
 function getDailyNotesOptions(app) {
   const internalPlugins = app && app.internalPlugins;
   const plugin =
@@ -7976,7 +7981,10 @@ function planPomodoroLinkInsertion(content, options = {}) {
 //   - an optional trailing block ID append, kept as the final task token;
 //   - an optional `themeEdit` applied after lane/schedule changes and before
 //     the block-ID append and freshness stamp, using Ledger Tools setters;
-//     a theme-only rewrite never counts as `lineRewritten`; and
+//     a theme-only rewrite never counts as `lineRewritten`;
+//   - with `todayLink`, an uncounted freshness keep for a Next or In
+//     Progress task the link pulled into Today without changing its lane or
+//     schedule, so the task's keep count survives; and
 //   - a Schedule Log entry, only when the task already owns a direct-child
 //     marker.
 // Returns the complete postimage plus outcome metadata and the discrete edits
@@ -8073,17 +8081,27 @@ function planTargetTaskUpdate(preimageContent, taskLine, options = {}) {
     updatedLineText = `${updatedLineText.slice(0, trimmedLength)} ^${newBlockId}`;
   }
 
-  // Freshness is the last transformation of the task line, and only when
-  // the gesture already rewrote the line (matching `bob capture`). The
-  // stamper itself refuses closed and recurring lines, so those never
-  // stamp. A theme-only edit is not lineRewritten and never stamps.
-  // Pure planners take the stamper as an injected option.
+  // Freshness is the last transformation of the task line (matching `bob
+  // capture`). The stampers themselves refuse closed and recurring lines, so
+  // those never stamp. A theme-only edit is not lineRewritten and never
+  // stamps. Pure planners take the stampers as injected options.
+  //
+  // A Today link that leaves the lane and schedule alone still confirms the
+  // task, but through `keepLine`: `stampLine` would clear the keep count. A
+  // new block ID does not make it a rewrite. Without `keepLine` the line
+  // takes no stamp at all.
   const lineRewritten = removedFutureSchedule || statusChanged || Boolean(newBlockId);
+  const confirmsTodayLink =
+    options.todayLink === true && !removedFutureSchedule && !statusChanged &&
+    (currentStatus === "*" || currentStatus === "/");
+  const freshLine = confirmsTodayLink
+    ? options.keepLine
+    : lineRewritten ? options.stampLine : null;
   let freshnessChanged = false;
-  if (lineRewritten && typeof options.stampLine === "function") {
+  if (typeof freshLine === "function") {
     const stamped = applyFreshStampLine(
       updatedLineText,
-      options.stampLine,
+      freshLine,
       options.freshDateText,
     );
     freshnessChanged = stamped !== updatedLineText;
@@ -18381,6 +18399,7 @@ class BlockIdPromptPomodoroLinksMixin {
       now: this.now(),
       stampLine: this.getFreshnessStampLine(),
       freshDateText: this.getFreshnessDateText(),
+      ...this.todayLinkFreshnessOptions(dailyFile.path, taskFile.path),
       themeEdit: themeWrite.themeEdit,
     });
     if (!plan) {
@@ -20820,6 +20839,7 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
       now: this.now(),
       stampLine: this.getFreshnessStampLine(),
       freshDateText: this.getFreshnessDateText(),
+      ...this.todayLinkFreshnessOptions(source.sourcePath, prepared.task.notePath),
       themeEdit: themeWrite.themeEdit,
     });
     if (!plan) {
@@ -23595,12 +23615,50 @@ class BlockIdPromptReferenceFilesMixin {
     }
   }
 
+  // The uncounted keep from the same api: stamps the line and preserves its
+  // keep count. Undefined when ledger-tools is absent or predates
+  // `keepLine`, in which case an unchanged lane simply isn't stamped.
+  getFreshnessKeepLine() {
+    try {
+      const plugins = this.app && this.app.plugins;
+      const byId =
+        plugins && plugins.plugins
+          ? plugins.plugins["bob-ledger-tools"]
+          : null;
+      const holder =
+        byId ||
+        (plugins && typeof plugins.getPlugin === "function"
+          ? plugins.getPlugin("bob-ledger-tools")
+          : null);
+      const freshness = holder && holder.api && holder.api.version >= 3
+        ? holder.api.freshness
+        : null;
+      if (!freshness || typeof freshness.keepLine !== "function") {
+        return undefined;
+      }
+      return (line, dateText) => freshness.keepLine(line, dateText, { counted: false });
+    } catch (error) {
+      return undefined;
+    }
+  }
+
   getFreshnessDateText() {
     try {
       return formatCalendarDate(localTodayParts(this.now()));
     } catch (error) {
       return undefined;
     }
+  }
+
+  // Planner options for a link written into `ledgerPath`'s open Pomodoros.
+  // Only today's daily note counts as Today, and a task that lives in a
+  // daily note is left alone: Event Tasks there close by the clock.
+  todayLinkFreshnessOptions(ledgerPath, taskPath) {
+    const todayLink =
+      normalizeVaultPath(ledgerPath) ===
+        todayDailyPath(this.now(), getDailyNotesOptions(this.app)) &&
+      !isCanonicalDailyNotePath(taskPath);
+    return { todayLink, keepLine: todayLink ? this.getFreshnessKeepLine() : undefined };
   }
 
 }
@@ -25783,7 +25841,9 @@ Object.assign(module.exports.helpers, { snoozeModel });
 // ---- src/174-snooze-planning-api.js ----
 // Planning-only adapter for navigation snoozes. The caller supplies Bob's
 // date and ledger-tools' versioned freshness stamper; no editor or vault write
-// is performed here.
+// is performed here. With `confirmOnly` the caller snoozes a Next or In
+// Progress task: only the uncounted `keepLine` runs, so the lane, schedule and
+// Schedule Log stay as they are.
 function createSnoozePlanningApi(plugin) {
   return Object.freeze({
     version: 1,
@@ -25797,6 +25857,14 @@ function createSnoozePlanningApi(plugin) {
       ) return null;
       if (!Number.isFinite(new Date(now).getTime())) return null;
       if (typeof freshDateText !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(freshDateText)) return null;
+      if (options.confirmOnly === true) {
+        return planTargetTaskUpdate(preimageContent, taskLine, {
+          todayLink: true,
+          now: new Date(now),
+          freshDateText,
+          keepLine: options.keepLine,
+        });
+      }
       if (typeof stampLine !== "function") return null;
       const planning = {
         forceNext: true,

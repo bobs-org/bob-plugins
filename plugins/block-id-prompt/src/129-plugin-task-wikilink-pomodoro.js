@@ -494,6 +494,7 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
       now: this.now(),
       stampLine: this.getFreshnessStampLine(),
       freshDateText: this.getFreshnessDateText(),
+      ...this.todayLinkFreshnessOptions(source.sourcePath, prepared.task.notePath),
       themeEdit: themeWrite.themeEdit,
     });
     if (!plan) {

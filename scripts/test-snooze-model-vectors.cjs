@@ -29,7 +29,7 @@ test("canonical snooze fixture validates every group, mode, and runner", () => {
   assert.deepEqual(Object.keys(fixture.groups).sort(), ALL_GROUPS.slice().sort());
   assert.deepEqual(
     Object.fromEntries(ALL_GROUPS.map((group) => [group, fixture.groups[group].length])),
-    { rows: 17, when: 19, live: 13, snooze: 15, wake: 10, cleanup: 5 },
+    { rows: 17, when: 19, live: 13, snooze: 18, wake: 10, cleanup: 5 },
   );
   assert.throws(() => validateSnoozeVectors({ ...fixture, groups: { ...fixture.groups, surprise: [] } }), /unknown snooze vector group/);
   const badMode = structuredClone(fixture);
@@ -47,7 +47,7 @@ test("mutation vectors reserved for later phases have explicit coverage", () => 
     { cases: fixture.groups[group].length, modes: Array.from(new Set(fixture.groups[group].map((row) => row.mode))).sort() },
   ]));
   assert.deepEqual(coverage, {
-    snooze: { cases: 15, modes: ["add", "drop"] },
+    snooze: { cases: 18, modes: ["add", "drop"] },
     wake: { cases: 10, modes: ["wake"] },
   });
   assert.deepEqual(IMPLEMENTED_GROUPS, ["rows", "when", "live", "cleanup"]);
@@ -87,13 +87,8 @@ test("navigation runs all canonical snooze add and drop mutation vectors", () =>
   const planner = navigation.snoozeMutationPlanner;
   assert.ok(planner && typeof planner.plan === "function", "navigation exports the pure mutation planner");
   const planningApi = blockIdPrompt.createSnoozePlanningApi({});
-  const stampLine = (line, dateText) => {
-    if (!line || !line.includes("#task") || /\[fresh::\s*\d{4}-\d{2}-\d{2}\]/.test(line)) return line;
-    const block = /([ \t]+\^[A-Za-z0-9-]+[ \t]*)$/.exec(line);
-    return block
-      ? line.slice(0, block.index) + ` [fresh:: ${dateText}]` + block[1]
-      : line + ` [fresh:: ${dateText}]`;
-  };
+  const stampLine = (line, date) => ledgerTools.freshnessStampLine(line, date).line;
+  const keepLine = (line, date) => ledgerTools.freshnessKeepLine(line, date, { counted: false }).line;
   for (const testCase of fixture.groups.snooze) {
     const input = testCase.input;
     const task = input.task;
@@ -110,6 +105,7 @@ test("navigation runs all canonical snooze add and drop mutation vectors", () =>
       nowInstant,
       freshDateText: input.date,
       stampLine,
+      keepLine,
       identities: task.identities || [],
       planTargetTaskUpdate: (content, line, options) => planningApi.planTargetTaskUpdate(content, line, {
         ...options,

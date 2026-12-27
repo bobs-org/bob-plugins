@@ -370,124 +370,19 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
     return this.taskLinkAgentMarkEditorOpenFn;
   }
 
-  // Re-resolve the mark under `dom` at activation time, so a reused widget
-  // never opens a stale run. A mark that is no longer armed does nothing.
+  // The link that ends where the mark under `dom` stands, over the text on
+  // screen.
   openTaskLinkAgentMarkFromEditor(view, dom, event) {
     try {
-      if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) {
-        return null;
-      }
-      let isMac = false;
-      try {
-        isMac = Boolean(Platform && Platform.isMacOS);
-      } catch (error) {
-        isMac = false;
-      }
-      const action = typeof taskLinkAgentMarkActivation === "function"
-        ? taskLinkAgentMarkActivation(event, isMac)
-        : "card";
-      if (!action) {
-        return null;
-      }
-      if (!view || !view.state || typeof view.posAtDOM !== "function") {
-        return null;
-      }
-      let pos = null;
-      try {
-        pos = view.posAtDOM(dom);
-      } catch (error) {
-        pos = null;
-      }
-      if (typeof pos !== "number") {
-        return null;
-      }
-      const doc = view.state.doc;
-      if (!doc || typeof doc.lineAt !== "function") {
-        return null;
-      }
+      const { doc } = view.state;
+      const { file } = view.state.field(editorInfoField);
+      const pos = view.posAtDOM(dom);
       const line = doc.lineAt(pos);
-      const offset = pos - line.from;
-      let sourcePath = "";
-      let liveDoc = null;
-      try {
-        const info = editorInfoField ? view.state.field(editorInfoField) : null;
-        sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
-      } catch (error) {
-        sourcePath = "";
-      }
-      if (!sourcePath) {
-        return null;
-      }
-      try {
-        liveDoc = typeof this.taskLinkMarkDocModelFor === "function"
-          ? this.taskLinkMarkDocModelFor(doc, sourcePath)
-          : taskLinkMarkLiveDocModel(doc.toString(), sourcePath);
-      } catch (error) {
-        liveDoc = null;
-      }
-      let lineIndex = -1;
-      try {
-        lineIndex = liveDoc ? taskLinkMarkLineIndexAt(liveDoc, pos) : -1;
-      } catch (error) {
-        lineIndex = -1;
-      }
-      try {
-        if (liveDoc && liveDoc.ctx) {
-          const eligible = liveDoc.ctx.eligible(lineIndex);
-          const ledger = liveDoc.ctx.ledger(lineIndex);
-          if (!eligible && !ledger) {
-            return null;
-          }
-        }
-      } catch (error) {
-        return null;
-      }
-      let excluded = null;
-      try {
-        excluded = liveDoc && liveDoc.ctx && typeof liveDoc.ctx.excluded === "function"
-          ? liveDoc.ctx.excluded(lineIndex)
-          : null;
-      } catch (error) {
-        excluded = null;
-      }
-      let spans = [];
-      try {
-        spans = taskLinkMarkSpans(line.text, excluded);
-      } catch (error) {
-        spans = [];
-      }
-      if (!spans.length) {
-        return null;
-      }
-      const span = spans.find((entry) => entry.end === offset) || null;
-      if (!span) {
-        return null;
-      }
-      if (typeof this.taskLinkMarkShouldSkipBankFlag === "function" &&
-        this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line.text)) {
-        return null;
-      }
-      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc });
-      if (!mark || !mark.armed) {
-        return null;
-      }
-      if (action === "note") {
-        this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
-        return mark;
-      }
-      try {
-        if (typeof this.openAgentCard === "function") {
-          return this.openAgentCard({
-            pathPart: mark.agent.pathPart,
-            stem: mark.agent.stem,
-            sourcePath: hit.targetPath,
-            lineText: hit.lineText,
-          });
-        }
-      } catch (error) {
-        return null;
-      }
-      return null;
+      const liveDoc = this.taskLinkMarkDocModelFor(doc, file.path);
+      const lineIndex = taskLinkMarkLineIndexAt(liveDoc, pos);
+      const span = this.taskLinkAgentMarkLineSpans(liveDoc, lineIndex, file.path)
+        .find((entry) => entry.end === pos - line.from);
+      return span ? this.activateTaskLinkAgentMark({ ...span, sourcePath: file.path, liveDoc, doc }, event) : null;
     } catch (error) {
       return null;
     }

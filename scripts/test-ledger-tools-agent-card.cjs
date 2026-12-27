@@ -926,6 +926,38 @@ test("AC-card-11b: Request changes shows its destination and pipes feedback on s
   card.close();
 });
 
+test("AC-card-11b: Request changes says who already started from this work, above the text", async () => {
+  const notePath = "agents/2026/sase-1yx.9.md";
+  const app = fakeApp({ [notePath]: { frontmatter: { ...DISPATCH, state: "review", size: "medium", visibility: "public" }, text: NOTE_TEXT }, "work.md": { text: "" } }, makeDom());
+  const plugin = cardPlugin(app);
+  plugin.agentCardActionsEnabled = () => true;
+  const asked = [];
+  let count = 0;
+  plugin.agentWaitsStartedFrom = (place) => { asked.push(place); return count; };
+  const card = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+  await card.historyRead;
+  for (const [agents, text] of [
+    [0, null],
+    [1, "1 agent already started from this work · it won't see the redo"],
+    [3, "3 agents already started from this work · they won't see the redo"],
+  ]) {
+    count = agents;
+    card.agentCardAction("request-changes");
+    const { contentEl, textarea } = card.feedbackModal;
+    const caution = contentEl.querySelector(".bob-agent-card-feedback-caution");
+    assert.equal(caution && caution.textContent, text);
+    assert.equal(textarea.getAttribute("aria-describedby"), caution && caution.getAttribute("id"));
+    if (caution) {
+      const order = caution.parentNode.childNodes;
+      assert.ok(order.indexOf(caution) < order.findIndex((node) => node === textarea || node.querySelector?.("textarea")));
+    }
+    card.feedbackModal.close();
+  }
+  assert.equal(asked.length, 3, "asked each time the step opens");
+  assert.deepEqual(asked[0], { path: "work.md", blockId: "gkeep-images" });
+  card.close();
+});
+
 test("AC-card-11c: missing visibility opens a blocked feedback modal without spawning bob", async () => {
   const notePath = "agents/2026/sase-1yx.9.md";
   const app = fakeApp({ [notePath]: { frontmatter: { ...DISPATCH, state: "review", size: "medium" }, text: NOTE_TEXT } }, makeDom());

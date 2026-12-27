@@ -104,6 +104,7 @@ if (WidgetType && typeof WidgetType === "function") {
               // Best-effort only.
             }
           },
+          onAgentMark: (chip, event) => plugin.openRelationAgentMark(chip, sourcePath, view, event),
           onAdd: () => {
             try {
               if (plugin && typeof plugin.relationOpenStage === "function") {
@@ -132,7 +133,7 @@ if (WidgetType && typeof WidgetType === "function") {
               let interactiveTarget = false;
               try {
                 if (target && typeof target.closest === "function") {
-                  interactiveTarget = Boolean(target.closest(".bob-dep-chip,.bob-dep-add,.bob-dep-chip-remove"));
+                  interactiveTarget = Boolean(target.closest('.bob-dep-chip,.bob-dep-add,.bob-dep-chip-remove,.bob-task-link-agent[role="button"]'));
                 } else {
                   let node = target;
                   let guard = 0;

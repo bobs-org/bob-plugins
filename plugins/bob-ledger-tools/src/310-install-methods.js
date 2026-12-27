@@ -219,6 +219,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRelationRenderMixin,
   BobLedgerToolsRelationMentionCardMixin,
   BobLedgerToolsRelationLabelPillsMixin,
+  BobLedgerToolsRelationAgentMarksMixin,
   BobLedgerToolsCommandModeRefreshMixin,
   BobLedgerToolsKeepInboxMixin,
   BobLedgerToolsGmailTasksMixin,

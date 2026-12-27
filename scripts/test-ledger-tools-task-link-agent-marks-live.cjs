@@ -222,9 +222,13 @@ test("TA6 ledger row: mark before trailing ` #`", () => {
   assert.equal(marks[0].from, start + "\t- 🍅 [[bob#^fix]]".length);
 });
 
+// The LINKS and LINKED FROM rows that do get one belong to their own chips:
+// `test-ledger-tools-agent-wait-rows.cjs`.
 test("TA8-TA10: embeds, code, comments, managed rows get no mark", () => {
   const env = baseEnv();
-  for (const line of ["![[bob#^fix]]", "`[[bob#^fix]]`", "%%[[bob#^fix]]%%", "⛓️ **DEPENDS ON:** [[bob#^fix]]"]) {
+  for (const line of [
+    "![[bob#^fix]]", "`[[bob#^fix]]`", "%%[[bob#^fix]]%%", "⛓️ **DEPENDS ON:** [[bob#^fix]]", "🪢 **LINKS:** starts after [[bob#^fix]]",
+  ]) {
     assert.equal(marksOf(env, makeView(line, SOURCE)).length, 0, line);
   }
 });

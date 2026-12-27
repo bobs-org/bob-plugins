@@ -402,6 +402,7 @@ class BobLedgerToolsRelationRenderMixin {
         host.setAttribute("class", kind === "mentions" ? "bob-relation-group bob-relation-mention-group" : "bob-relation-group bob-relation-link-group");
         const hiddenClosed = [];
         const hiddenMore = [];
+        const drawn = [];
         for (const chip of chips) {
           let anchor = null;
           const foundAt = available.findIndex((candidate) => {
@@ -417,10 +418,13 @@ class BobLedgerToolsRelationRenderMixin {
           this.relationDecorateReadingAnchor(anchor, chip, doc, model, sourcePath);
           const entry = doc.createElement("span");
           entry.setAttribute("class", "bob-relation-entry" + (kind === "mentions" ? " is-mention" : ""));
+          // The robot of the plain link stays behind when the link moves.
+          this.taskLinkAgentMarkReadingRemoveHost(anchor);
           if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
           entry.appendChild(anchor);
           this.relationAppendReadingEntryContent(entry, anchor, chip, doc, model, sourcePath);
           host.appendChild(entry);
+          drawn.push([anchor, chip]);
           if (chip.collapsed) { entry.style.display = "none"; hiddenClosed.push(entry); }
           if (chip.densityCollapsed) { entry.style.display = "none"; hiddenMore.push(entry); }
           if (interactive && chip.kind !== "mention" && chip.live && !chip.broken) {
@@ -434,6 +438,7 @@ class BobLedgerToolsRelationRenderMixin {
           this.relationAppendReadingGroupToggle(host, hiddenMore, Number(group.more.count), "more", kind, doc);
         }
         li.appendChild(host);
+        for (const [anchor, chip] of drawn) this.trackRelationReadingAgentMark(anchor, chip, sourcePath);
         return host;
       };
       const relationHost = appendGroup("relations", groups.relations);

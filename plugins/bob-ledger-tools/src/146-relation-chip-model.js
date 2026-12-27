@@ -645,7 +645,7 @@ function relationChipAriaLabel(chip) {
 // Live Preview row element. `model` is `relationChipModelForRow(...)`;
 // `options` carries `{ sourcePath, interactive, onOpen(linktext, event,
 // chip), onHover(linktext, event, chipEl), onRemove(chip, event),
-// onAdd(event) }`. Labelled rows wrap one entry per visual row;
+// onAdd(event), onAgentMark(chip, event) }`. Labelled rows wrap one entry per visual row;
 // unlabelled rows wrap between chips; entries never change line height
 // (LC10). Closed and archived targets are dimmed and never struck;
 // `#hide` targets are muted. Never throws.
@@ -757,6 +757,11 @@ function buildRelationChipElement(doc, model, options) {
         const entry = doc.createElement("span");
         entry.setAttribute("class", "bob-relation-entry" + (kind === "mentions" ? " is-mention" : ""));
         const chipEl = buildChipEl(chip);
+        const addChip = () => {
+          entry.appendChild(chipEl);
+          const mark = chip.agentMark ? buildRelationAgentMark(doc, chip, opts.onAgentMark) : null;
+          if (mark) entry.appendChild(mark);
+        };
         if (kind === "mentions") {
           entry.appendChild(relationCreateMentionPill(doc, chip, opts));
           entry.appendChild(chipEl);
@@ -767,12 +772,12 @@ function buildRelationChipElement(doc, model, options) {
               entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.label)));
               entry.appendChild(buildArrow());
             }
-            entry.appendChild(chipEl);
+            addChip();
           } else if (chip.inverse) {
             entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.inverse)));
-            entry.appendChild(chipEl);
+            addChip();
           } else if (chip.label) {
-            entry.appendChild(chipEl);
+            addChip();
             const sep = doc.createElement("span");
             sep.setAttribute("class", "bob-relation-sep");
             sep.setAttribute("aria-hidden", "true");
@@ -781,7 +786,7 @@ function buildRelationChipElement(doc, model, options) {
             entry.appendChild(buildRelationLabelPill(doc, chip, chip.label));
             entry.appendChild(buildArrow("→ this"));
           } else {
-            entry.appendChild(chipEl);
+            addChip();
           }
           if (chip.alsoMentioned) relationAppendMixedMentionMarker(entry, doc);
         }

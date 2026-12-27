@@ -604,6 +604,7 @@
   "282-plugin-relation-render.js",
   "282b-plugin-relation-mention-card.js",
   "282c-plugin-relation-label-pills.js",
+  "282d-plugin-relation-agent-marks.js",
   "283-plugin-command-mode-refresh.js",
   "284-plugin-task-link-marks.js",
   "284a-plugin-task-link-marks-resolve.js",

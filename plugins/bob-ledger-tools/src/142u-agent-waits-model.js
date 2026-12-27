@@ -340,6 +340,13 @@ function agentWaitRunReason(facts) {
   }
 }
 
+// Whether a run took up its task's work. One that is still queued has not, and
+// a dropped or declined one has nothing to show for it.
+function agentWaitRunStarted(facts) {
+  return taskAgentReadable(facts) && !taskAgentSuperseded(facts) &&
+    ["running", "needs_you", "review", "review_thin", "accepted", "failed", "unknown"].includes(facts.state);
+}
+
 // The rule at work on one vault. `pending` turns true when an answer needed a
 // note that is still being read: such an answer must not be shown.
 class AgentWaits {
@@ -377,6 +384,14 @@ class AgentWaits {
         through: Object.freeze(through),
       });
     }));
+  }
+
+  // Whether a wait label puts the task at `place`, open or closed, after the
+  // one that `locator` names.
+  startsAfter(place, locator) {
+    const task = this.task(place);
+    return Boolean(task) && task.links.some((link) => this.env.rule.labels.has(link.label) &&
+      this.judge(place.path, link, place, []).locator === locator);
   }
 
   // The task a link leads to: `{ place }` or `{ reason }`.
@@ -532,4 +547,13 @@ function agentWaitLands(waits) {
   const open = agentWaitsUnfinished(waits);
   if (!open.length) return "";
   return `“${open[0].title}” ` + (open.length > 1 ? `and ${open.length - 1} more land` : "lands");
+}
+
+// What asking for changes misses: the agents that already started from the work
+// about to change. "" for none.
+function agentWaitRedoCaution(count) {
+  if (!count) return "";
+  return count === 1
+    ? "1 agent already started from this work · it won't see the redo"
+    : `${count} agents already started from this work · they won't see the redo`;
 }

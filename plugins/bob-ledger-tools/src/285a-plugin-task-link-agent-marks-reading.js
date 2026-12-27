@@ -426,48 +426,16 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
     }
   }
 
-  // Re-resolve the mark under `host` at activation. A Dataview innerHTML
-  // replacement keeps attributes and loses listeners; the sweep re-arms.
+  // A Dataview innerHTML replacement keeps attributes and loses listeners; the
+  // sweep re-arms.
   openTaskLinkAgentMarkFromReading(host, event) {
     try {
-      if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) return null;
-      let isMac = false;
-      try {
-        isMac = Boolean(Platform && Platform.isMacOS);
-      } catch (error) {
-        isMac = false;
-      }
-      const action = typeof taskLinkAgentMarkActivation === "function"
-        ? taskLinkAgentMarkActivation(event, isMac)
-        : "card";
-      if (!action) return null;
       const anchor = this.taskLinkAgentMarkReadingAnchorForHost(host);
       if (!anchor) return null;
-      const sourcePath = (typeof this.taskLinkMarkReadingAttribute === "function"
-        ? this.taskLinkMarkReadingAttribute(host, TASK_LINK_AGENT_MARK_READING_ATTR) ||
-          this.taskLinkMarkReadingAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR)
-        : "") || "";
-      const spec = typeof this.taskLinkMarkReadingLinkSpec === "function"
-        ? this.taskLinkMarkReadingLinkSpec(anchor)
-        : null;
-      if (!sourcePath || !spec) return null;
-      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...spec, sourcePath });
-      if (!mark || !mark.armed) return null;
-      if (action === "note") {
-        if (typeof this.taskLinkAgentMarkOpenLink === "function") {
-          this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
-        }
-        return mark;
-      }
-      if (typeof this.openAgentCard === "function") {
-        return this.openAgentCard({
-          pathPart: mark.agent.pathPart,
-          stem: mark.agent.stem,
-          sourcePath: hit.targetPath,
-          lineText: hit.lineText,
-        });
-      }
-      return null;
+      const sourcePath = this.taskLinkMarkReadingAttribute(host, TASK_LINK_AGENT_MARK_READING_ATTR) ||
+        this.taskLinkMarkReadingAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR);
+      const spec = this.taskLinkMarkReadingLinkSpec(anchor);
+      return sourcePath && spec ? this.activateTaskLinkAgentMark({ ...spec, sourcePath }, event) : null;
     } catch (error) {
       return null;
     }
@@ -508,11 +476,13 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
         this.taskLinkAgentMarkReadingRemoveHost(anchor);
         return;
       }
+      // Managed rows carry no mark, except the links that hold an agent.
+      const isRelation = this.relationReadingLinkHoldsAgent(anchor);
       if (
         this.agentChipsEnabled === false ||
         !spec ||
         !sourcePath ||
-        this.taskLinkAgentMarkReadingIsExcluded(anchor, sourcePath)
+        (!isRelation && this.taskLinkAgentMarkReadingIsExcluded(anchor, sourcePath))
       ) {
         this.taskLinkAgentMarkReadingRemoveHost(anchor);
         return;
@@ -536,6 +506,8 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       } else if (typeof paintTaskLinkAgentMarkElement === "function") {
         paintTaskLinkAgentMarkElement(host, entry.mark);
       }
+      // The row's own title would show as a second tooltip.
+      if (isRelation) host.setAttribute("title", "");
       if (typeof this.taskLinkMarkReadingSetAttribute === "function") {
         this.taskLinkMarkReadingSetAttribute(host, TASK_LINK_AGENT_MARK_READING_ATTR, sourcePath);
         this.taskLinkMarkReadingSetAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR, sourcePath);

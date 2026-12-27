@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Capture the marks of agents that wait for another task in Chromium: the
-// waiting chip, the count on the other task and the agent capsule, painted by
-// the built plugin's own Reading view code on invented notes, on every open
+// waiting chip, the count on the other task, the agent capsule and the robots
+// on the rows of the links, painted by the built plugin's own Reading view code on invented notes, on every open
 // lane, in light, dark and forced colors. Fails when a mark is hard to read,
 // animates, makes its line taller, isn't level with its capsule or outlives
 // the agent chip setting. The contract is in agent-waits.md.
@@ -61,6 +61,21 @@ const targets = (lane) => [
   `- [${lane}] #task Move every report of the last year ^long`,
 ].join("\n");
 
+const STATES = ["running", "queued", "needs_you", "review", "review_thin", "failed"];
+const id = (state) => state.replace("_", "-");
+const chain = (state) => [
+  `- [/] #task Parse ${state} [[agents/2026/${state}|🤖 ${state}]] ^${id(state)}`,
+  `\t- 🪢 **LINKED FROM:** [[work#^${id(state)}]] (starts after) • [[work#^notes]] (see)`,
+].join("\n");
+const follower = (state) => [
+  `- [ ] #task Document ${state} [[agents/2026/${state}|🤖 ${state}]] ^${id(state)}`,
+  `\t- 🪢 **LINKS:** starts after [[plan#^${id(state)}]]`,
+].join("\n");
+const ROWS = {
+  "work.md": `${STATES.map(follower).join("\n")}\n- [ ] #task Read the notes ^notes`, "plan.md": STATES.map(chain).join("\n"),
+  ...Object.fromEntries(STATES.map((state) => [`agents/2026/${state}.md`, agentNote(state, { host: "athena" })])),
+};
+
 const html = (node) => {
   if (node.nodeType === 3) return escapeHtml(node.nodeValue);
   const tag = node.tagName.toLowerCase();
@@ -82,6 +97,13 @@ async function sections() {
       drawn.push(`<section><h2>[${lane}] ${title}</h2><ul>${html(page.root).replace(/^<div>|<\/div>$/g, "")}</ul></section>`);
       if (!page.marks().length) throw new Error(`[${lane}] ${title}: nothing was painted`);
     }
+  }
+  // The rows of the links, with the other task's robot in every state.
+  const env = await makeWaitsEnv(ROWS, { links: true });
+  for (const [note, title] of [["work.md", "LINKS"], ["plan.md", "LINKED FROM"]]) {
+    const page = await env.page(note, { links: true }).renderLinks();
+    drawn.push(`<section><h2>${title}</h2><ul>${html(page.root).replace(/^<div>|<\/div>$/g, "")}</ul></section>`);
+    if (page.robots().length !== STATES.length) throw new Error(`${title}: ${page.robots().length} robots, not ${STATES.length}`);
   }
   mock.timers.reset();
   return drawn;
@@ -126,22 +148,23 @@ function measure() {
       mark: `${mark.dataset.bobAgentWaitTone} on [${mark.closest("li").dataset.task}]: ${mark.textContent}`,
     };
   }).sort((a, b) => a.ratio - b.ratio);
+  const robots = [...document.querySelectorAll(".bob-relation-entry .bob-task-link-agent")];
   const heights = () => [...document.querySelectorAll("li")].map((li) => li.getBoundingClientRect().height);
   const shown = heights();
-  for (const mark of marks) mark.style.display = "none";
+  for (const mark of [...marks, ...robots]) mark.style.display = "none";
   const bare = heights();
-  for (const mark of marks) mark.style.removeProperty("display");
+  for (const mark of [...marks, ...robots]) mark.style.removeProperty("display");
   const middle = (el) => { const { top, height } = el.getBoundingClientRect(); return top + height / 2; };
-  const level = marks.filter((mark) => mark.matches(".bob-agent-wait"))
+  const level = [...marks.filter((mark) => mark.matches(".bob-agent-wait")), ...robots]
     .map((mark) => Math.abs(middle(mark) - middle(mark.previousElementSibling)));
   document.body.classList.remove("bob-agent-chips");
-  const off = marks.filter((mark) => mark.getBoundingClientRect().width).length;
+  const off = [...marks, ...robots].filter((mark) => mark.getBoundingClientRect().width).length;
   document.body.classList.add("bob-agent-chips");
   return {
-    marks: marks.length, lowest: read[0], weak: read,
+    marks: marks.length, robots: robots.length, lowest: read[0], weak: read,
     taller: shown.filter((height, at) => Math.abs(height - bare[at]) > 0.5).length,
     unlevel: level.filter((gap) => gap > 1).length,
-    moving: marks.flatMap((mark) => mark.getAnimations({ subtree: true })).length,
+    moving: [...marks, ...robots].flatMap((mark) => mark.getAnimations({ subtree: true })).length,
     stillShownWhenOff: off,
   };
 }
@@ -194,7 +217,7 @@ async function main() {
     fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
   fs.writeFileSync(path.join(out, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
-  for (const { name, marks, lowest } of report) console.log(`${name}: ${marks} marks, lowest contrast ${lowest.ratio}:1 (${lowest.mark})`);
+  for (const { name, marks, robots, lowest } of report) console.log(`${name}: ${marks} marks and ${robots} robots, lowest contrast ${lowest.ratio}:1 (${lowest.mark})`);
   console.log(`Images in ${out}`);
   const wrong = report.filter((entry) => entry.weak.length || entry.taller || entry.unlevel || entry.moving || entry.stillShownWhenOff);
   if (wrong.length) throw new Error(`Hard to read, taller, not level, moving or not hidden: ${JSON.stringify(wrong)}`);

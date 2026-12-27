@@ -38,6 +38,34 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
     return { hit, mark, waited };
   }
 
+  // The links of one line that may carry a mark, in order.
+  taskLinkAgentMarkLineSpans(liveDoc, lineIndex, sourcePath) {
+    const { ctx, lines } = liveDoc;
+    const text = lines[lineIndex];
+    if (ctx.eligible(lineIndex) || ctx.ledger(lineIndex)) {
+      return taskLinkMarkSpans(text, ctx.excluded(lineIndex))
+        .filter((span) => !this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, text));
+    }
+    return ctx.inert(lineIndex) ? [] : this.relationAgentMarkSpans(text, ctx.excluded(lineIndex));
+  }
+
+  // Do what `event` asks of the mark of `link`: open the agent's card, or its
+  // note in a new tab. The link is looked up again, so a reused element never
+  // opens a stale run, and a mark that is no longer armed does nothing.
+  activateTaskLinkAgentMark(link, event) {
+    if (this.agentChipsEnabled === false) return null;
+    const action = taskLinkAgentMarkActivation(event, Boolean(Platform && Platform.isMacOS));
+    if (!action) return null;
+    const { hit, mark } = this.taskLinkAgentMarkResolve(link);
+    if (!mark || !mark.armed) return null;
+    const { pathPart, stem } = mark.agent;
+    if (action === "note") {
+      this.taskLinkAgentMarkOpenLink(pathPart, hit.targetPath);
+      return mark;
+    }
+    return this.openAgentCard({ pathPart, stem, sourcePath: hit.targetPath, lineText: hit.lineText });
+  }
+
   // The target's own request for dispatch, or null. An unknown note has none
   // yet: asking queues one read, and its answer repaints the marks.
   taskLinkAgentMarkRequest(hit, { blockId, sourcePath, liveDoc, doc }) {
@@ -188,36 +216,7 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
         }
       }
       if (lineIndex < 0) lineIndex = 0;
-      let eligible = false;
-      let ledger = false;
-      try {
-        eligible = Boolean(liveDoc.ctx && liveDoc.ctx.eligible(lineIndex));
-      } catch (error) {
-        eligible = false;
-      }
-      try {
-        ledger = Boolean(liveDoc.ctx && liveDoc.ctx.ledger(lineIndex));
-      } catch (error) {
-        ledger = false;
-      }
-      if (!eligible && !ledger) {
-        return null;
-      }
-      const line = liveDoc.lines[lineIndex] !== undefined ? liveDoc.lines[lineIndex] : text;
-      let excluded = null;
-      try {
-        excluded = liveDoc.ctx && typeof liveDoc.ctx.excluded === "function"
-          ? liveDoc.ctx.excluded(lineIndex)
-          : null;
-      } catch (error) {
-        excluded = null;
-      }
-      let spans = [];
-      try {
-        spans = taskLinkMarkSpans(line, excluded);
-      } catch (error) {
-        spans = [];
-      }
+      const spans = this.taskLinkAgentMarkLineSpans(liveDoc, lineIndex, sourcePath);
       if (!spans.length) {
         return null;
       }
@@ -232,10 +231,6 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
       const now = this.taskLinkAgentMarksNow();
       for (const span of candidates) {
         try {
-          if (typeof this.taskLinkMarkShouldSkipBankFlag === "function" &&
-            this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line)) {
-            continue;
-          }
           const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc }, { now, memo });
           if (mark && mark.armed) {
             return {

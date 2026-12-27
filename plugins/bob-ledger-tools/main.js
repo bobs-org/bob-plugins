@@ -43195,6 +43195,13 @@ function agentWaitRunReason(facts) {
   }
 }
 
+// Whether a run took up its task's work. One that is still queued has not, and
+// a dropped or declined one has nothing to show for it.
+function agentWaitRunStarted(facts) {
+  return taskAgentReadable(facts) && !taskAgentSuperseded(facts) &&
+    ["running", "needs_you", "review", "review_thin", "accepted", "failed", "unknown"].includes(facts.state);
+}
+
 // The rule at work on one vault. `pending` turns true when an answer needed a
 // note that is still being read: such an answer must not be shown.
 class AgentWaits {
@@ -43232,6 +43239,14 @@ class AgentWaits {
         through: Object.freeze(through),
       });
     }));
+  }
+
+  // Whether a wait label puts the task at `place`, open or closed, after the
+  // one that `locator` names.
+  startsAfter(place, locator) {
+    const task = this.task(place);
+    return Boolean(task) && task.links.some((link) => this.env.rule.labels.has(link.label) &&
+      this.judge(place.path, link, place, []).locator === locator);
   }
 
   // The task a link leads to: `{ place }` or `{ reason }`.
@@ -43387,6 +43402,15 @@ function agentWaitLands(waits) {
   const open = agentWaitsUnfinished(waits);
   if (!open.length) return "";
   return `“${open[0].title}” ` + (open.length > 1 ? `and ${open.length - 1} more land` : "lands");
+}
+
+// What asking for changes misses: the agents that already started from the work
+// about to change. "" for none.
+function agentWaitRedoCaution(count) {
+  if (!count) return "";
+  return count === 1
+    ? "1 agent already started from this work · it won't see the redo"
+    : `${count} agents already started from this work · they won't see the redo`;
 }
 // ---- src/142v-agent-waits-marks.js ----
 // --- Agent waits: the two marks ------------------------------------------------
@@ -52435,7 +52459,7 @@ function relationChipAriaLabel(chip) {
 // Live Preview row element. `model` is `relationChipModelForRow(...)`;
 // `options` carries `{ sourcePath, interactive, onOpen(linktext, event,
 // chip), onHover(linktext, event, chipEl), onRemove(chip, event),
-// onAdd(event) }`. Labelled rows wrap one entry per visual row;
+// onAdd(event), onAgentMark(chip, event) }`. Labelled rows wrap one entry per visual row;
 // unlabelled rows wrap between chips; entries never change line height
 // (LC10). Closed and archived targets are dimmed and never struck;
 // `#hide` targets are muted. Never throws.
@@ -52547,6 +52571,11 @@ function buildRelationChipElement(doc, model, options) {
         const entry = doc.createElement("span");
         entry.setAttribute("class", "bob-relation-entry" + (kind === "mentions" ? " is-mention" : ""));
         const chipEl = buildChipEl(chip);
+        const addChip = () => {
+          entry.appendChild(chipEl);
+          const mark = chip.agentMark ? buildRelationAgentMark(doc, chip, opts.onAgentMark) : null;
+          if (mark) entry.appendChild(mark);
+        };
         if (kind === "mentions") {
           entry.appendChild(relationCreateMentionPill(doc, chip, opts));
           entry.appendChild(chipEl);
@@ -52557,12 +52586,12 @@ function buildRelationChipElement(doc, model, options) {
               entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.label)));
               entry.appendChild(buildArrow());
             }
-            entry.appendChild(chipEl);
+            addChip();
           } else if (chip.inverse) {
             entry.appendChild(buildRelationLabelPill(doc, chip, buildPillText(chip, chip.inverse)));
-            entry.appendChild(chipEl);
+            addChip();
           } else if (chip.label) {
-            entry.appendChild(chipEl);
+            addChip();
             const sep = doc.createElement("span");
             sep.setAttribute("class", "bob-relation-sep");
             sep.setAttribute("aria-hidden", "true");
@@ -52571,7 +52600,7 @@ function buildRelationChipElement(doc, model, options) {
             entry.appendChild(buildRelationLabelPill(doc, chip, chip.label));
             entry.appendChild(buildArrow("→ this"));
           } else {
-            entry.appendChild(chipEl);
+            addChip();
           }
           if (chip.alsoMentioned) relationAppendMixedMentionMarker(entry, doc);
         }
@@ -55370,6 +55399,7 @@ if (WidgetType && typeof WidgetType === "function") {
               // Best-effort only.
             }
           },
+          onAgentMark: (chip, event) => plugin.openRelationAgentMark(chip, sourcePath, view, event),
           onAdd: () => {
             try {
               if (plugin && typeof plugin.relationOpenStage === "function") {
@@ -55398,7 +55428,7 @@ if (WidgetType && typeof WidgetType === "function") {
               let interactiveTarget = false;
               try {
                 if (target && typeof target.closest === "function") {
-                  interactiveTarget = Boolean(target.closest(".bob-dep-chip,.bob-dep-add,.bob-dep-chip-remove"));
+                  interactiveTarget = Boolean(target.closest('.bob-dep-chip,.bob-dep-add,.bob-dep-chip-remove,.bob-task-link-agent[role="button"]'));
                 } else {
                   let node = target;
                   let guard = 0;
@@ -242739,6 +242769,7 @@ class AgentCardFeedbackModal extends AgentCardModalBase {
   constructor(app, options = {}) {
     super(app);
     this.model = options.model || null;
+    this.caution = String(options.caution || "");
     this.onSubmit = options.onSubmit;
     this.onCloseCallback = options.onClose;
     this.parentCard = options.parentCard || null;
@@ -242769,12 +242800,17 @@ class AgentCardFeedbackModal extends AgentCardModalBase {
       const destination = agentCardEl(doc, "div", "bob-agent-card-feedback-destination", this.model && this.model.feedbackDestination || "→ Checking visibility");
       destination.setAttribute("aria-live", "polite");
       form.appendChild(destination);
+      if (this.caution) {
+        const caution = form.appendChild(agentCardEl(doc, "div", "bob-agent-card-feedback-caution", this.caution));
+        caution.setAttribute("id", "bob-agent-card-feedback-caution");
+      }
       const label = form.appendChild(agentCardEl(doc, "label", "bob-agent-card-feedback-label", "Requested changes"));
       // bob-text: literal change-request feedback; never parsed as a Bob link.
       this.textarea = doc.createElement("textarea");
       this.textarea.setAttribute("rows", "6");
       this.textarea.setAttribute("maxlength", String(AGENT_CARD_FEEDBACK_MAX));
       this.textarea.setAttribute("aria-label", "Requested changes");
+      if (this.caution) this.textarea.setAttribute("aria-describedby", "bob-agent-card-feedback-caution");
       label.appendChild(this.textarea);
       const actions = form.appendChild(agentCardEl(doc, "div", "bob-agent-card-feedback-actions"));
       this.sendButton = actions.appendChild(agentCardEl(doc, "button", "mod-cta", "Send request"));
@@ -243064,6 +243100,7 @@ class AgentCardModal extends AgentCardModalBase {
     const modal = new AgentCardFeedbackModal(this.app, {
       model: this.model,
       parentCard: this,
+      caution: this.agentCardPlugin.agentCardRedoCaution(this.file),
       onSubmit: (text) => this.agentCardPlugin.agentCardRunAction(this, "request-changes", text),
       onClose: (closed) => { if (this.feedbackModal === closed) this.feedbackModal = null; },
     });
@@ -243528,12 +243565,28 @@ class BobLedgerToolsAgentCardMixin {
     return ok === true;
   }
 
+  // The task an agent note names, as `{ note, blockId }`. Throws without one.
+  agentCardTaskLink(file) {
+    const { task } = agentCardFactsFromFrontmatter(this.app.metadataCache.getFileCache(file).frontmatter);
+    const [, linkpath, blockId] = /^\[\[([^\][|#]+)#\^([A-Za-z0-9-]+)(?:\|[^\][]*)?\]\]$/.exec(task);
+    return { note: this.app.metadataCache.getFirstLinkpathDest(linkpath, file.path), blockId };
+  }
+
+  // What the request-changes step says about agents that already build on this
+  // run's work, or "".
+  agentCardRedoCaution(file) {
+    try {
+      const { note, blockId } = this.agentCardTaskLink(file);
+      return agentWaitRedoCaution(this.agentWaitsStartedFrom({ path: note.path, blockId }));
+    } catch (_error) {
+      return "";
+    }
+  }
+
   // Where the run's task is now, as `{ path, text, line, blockId }` with a
   // 1-based line (0 when the note no longer holds it). Throws when unreadable.
   async agentCardBoundTask(file) {
-    const { task } = agentCardFactsFromFrontmatter(this.app.metadataCache.getFileCache(file).frontmatter);
-    const [, linkpath, blockId] = /^\[\[([^\][|#]+)#\^([A-Za-z0-9-]+)(?:\|[^\][]*)?\]\]$/.exec(task);
-    const note = this.app.metadataCache.getFirstLinkpathDest(linkpath, file.path);
+    const { note, blockId } = this.agentCardTaskLink(file);
     const text = await this.app.vault.read(note);
     const line = text.split(/\r\n?|\n/).findIndex((row) => pomodoroThemeTrailingBlockId(row) === blockId) + 1;
     return { path: note.path, text, line, blockId };
@@ -245978,7 +246031,7 @@ const AGENT_WAITS_NO_LINES = Object.freeze(new Map());
 // `tasks` maps a tagged task to its entry, by block ID and by line text.
 // `targets` maps a task's locator to the entries that wait for it.
 const AGENT_WAITS_NOTHING = Object.freeze({
-  tasks: AGENT_WAITS_NO_LINES, targets: AGENT_WAITS_NO_LINES, paths: new Set(), verdicts: "", signature: "",
+  tasks: AGENT_WAITS_NO_LINES, targets: AGENT_WAITS_NO_LINES, paths: new Set(), rule: "", verdicts: "", signature: "",
 });
 
 function agentWaitsTextKey(path, text) {
@@ -246149,13 +246202,17 @@ class BobLedgerToolsAgentWaitsMixin {
     }
   }
 
+  // The notes that hold a link with a wait label.
+  agentWaitsSources(rule) {
+    return new Set(this.relationIndexState.edges
+      .filter((edge) => rule.labels.has(relationLabelKey(edge.label)))
+      .map((edge) => edge.source.path));
+  }
+
   agentWaitsBuildSnapshot(rule) {
     const reader = this.agentWaitsReader(null);
     const entries = [];
-    const sources = new Set(this.relationIndexState.edges
-      .filter((edge) => rule.labels.has(relationLabelKey(edge.label)))
-      .map((edge) => edge.source.path));
-    for (const path of sources) {
+    for (const path of this.agentWaitsSources(rule)) {
       const note = this.agentWaitsNote(path, null);
       if (!note) continue;
       for (const [line, { blocked }] of agentRequestIndex(note.texts, note.markdown)) {
@@ -246186,6 +246243,7 @@ class BobLedgerToolsAgentWaitsMixin {
       tasks,
       targets,
       paths,
+      rule: rule.key,
       // What the waiting tasks say, and everything both ends say.
       verdicts: JSON.stringify(entries.map((entry) => [...named(entry), entry.waits])),
       signature: JSON.stringify([rule.key, entries.map((entry) => [...named(entry), entry.title, entry.blocked, entry.waits])]),
@@ -246200,6 +246258,38 @@ class BobLedgerToolsAgentWaitsMixin {
     const entry = (blockId && tasks.get(agentWaitLocator(path, blockId))) ||
       (typeof text === "string" && tasks.get(agentWaitsTextKey(path, text)));
     return entry ? entry.waits : null;
+  }
+
+  // How many tasks, open or closed, have an agent that started from the work of
+  // `{ path, blockId }`. A run that began before that work first ended did not:
+  // its link came later.
+  agentWaitsStartedFrom({ path, blockId }) {
+    try {
+      const rule = this.agentWaitsRule();
+      const target = rule.holds ? this.agentWaitsPlace({ path, blockId }) : null;
+      if (!target) return 0;
+      const folder = this.agentWalkFolder();
+      const runs = (note, place) => agentWalkLinks(note.texts[place.line], folder)
+        .map(({ linkPath }) => this.agentCardNote(linkPath, place.path, null).facts);
+      const ends = runs(this.agentWaitsNote(path, null), target)
+        .map((facts) => Date.parse((facts && facts.endedAt) || "")).filter(Number.isFinite);
+      const landed = ends.length ? Math.min(...ends) : -Infinity;
+      const reader = this.agentWaitsReader(null);
+      const locator = agentWaitLocator(path, blockId);
+      let count = 0;
+      for (const source of this.agentWaitsSources(rule)) {
+        const note = this.agentWaitsNote(source, null);
+        if (!note) continue;
+        for (const line of agentWaitNoteFacts(note).rows.keys()) {
+          const place = { path: source, line };
+          if (reader.startsAfter(place, locator) && runs(note, place).some((facts) =>
+            agentWaitRunStarted(facts) && !(Date.parse(facts.launchedAt || "") < landed))) count += 1;
+        }
+      }
+      return count;
+    } catch (error) {
+      return 0;
+    }
   }
 
   // --- Changes ------------------------------------------------------------------
@@ -246224,8 +246314,9 @@ class BobLedgerToolsAgentWaitsMixin {
       // The capsule's sentence names the waits, and so do links to the task.
       this.refreshTaskTagMarkEditors();
       this.refreshAgentWaitCapsulesInReading();
-      this.scheduleTaskLinkAgentMarksRefresh();
     }
+    // The setting also says which relation rows carry agent marks.
+    if (after.verdicts !== before.verdicts || after.rule !== before.rule) this.scheduleTaskLinkAgentMarksRefresh();
     for (const subscription of Array.from(this.agentWaitsListeners)) {
       if (!this.agentWaitsListeners.has(subscription)) continue;
       try {
@@ -269613,12 +269704,13 @@ class BobLedgerToolsRelationModelMixin {
     try {
       if (!update || typeof update !== "object") return false;
       if (update.docChanged || update.viewportChanged || update.selectionSet) return true;
-      const refresh = ensureDependencyChipsRefresh();
+      // The rows carry agent marks too (`282d`).
+      const refreshes = [ensureDependencyChipsRefresh(), ensureTaskLinkAgentMarksRefresh()].filter(Boolean);
       const transactions = update.transactions || [];
       for (const transaction of transactions) {
         const effects = transaction && transaction.effects;
         for (const effect of Array.isArray(effects) ? effects : (effects ? [effects] : [])) {
-          if (effect === refresh || (refresh && effect && typeof effect.is === "function" && effect.is(refresh))) {
+          if (refreshes.some((refresh) => effect === refresh || (effect && typeof effect.is === "function" && effect.is(refresh)))) {
             return true;
           }
         }
@@ -269651,7 +269743,10 @@ class BobLedgerToolsRelationModelMixin {
 
   buildRelationChipDecorations(view, requestedLineNumbers) {
     try {
-      if (!this.dependencyChipsEnabled || !Decoration || !RangeSetBuilder || !RelationChipWidget || !editorInfoField || !editorLivePreviewField) {
+      if (!Decoration || !RangeSetBuilder || !RelationChipWidget || !editorInfoField || !editorLivePreviewField) {
+        return Decoration.none;
+      }
+      if (!this.dependencyChipsEnabled && !this.relationAgentMarksShown()) {
         return Decoration.none;
       }
       const live = view.state.field(editorLivePreviewField);
@@ -269675,6 +269770,7 @@ class BobLedgerToolsRelationModelMixin {
       const builder = new RangeSetBuilder();
       const selections = (view.state.selection && view.state.selection.ranges) || [];
       const tree = editorSyntaxTree(view, view.state);
+      let agentMarks;
       for (const line of lineFacts.lines) {
         try {
           // Cheap prefilter before the line parser (Rule 9 wiring).
@@ -269685,9 +269781,13 @@ class BobLedgerToolsRelationModelMixin {
                 const owner = number !== null ? relationOwnerTaskLineAtDoc(doc, number) : null;
                 const revealed = selections.some((selection) => selection && selection.from <= line.to && selection.to >= line.from);
                 const inCode = tree ? editorPositionExcludedBySyntax(view, view.state, line.from) : false;
-                if (owner && !revealed && !inCode) {
+                if (agentMarks === undefined) agentMarks = this.relationAgentMarkPass(view, path);
+                let isDrawn = false;
+                if (this.dependencyChipsEnabled && owner && !revealed && !inCode) {
                   const model = this.relationChipModelForLine({ path, text: line.text, owner });
                   if (model && model.chips.length > 0) {
+                    isDrawn = true;
+                    this.markRelationAgentChips(model, agentMarks);
                     const marker = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(line.text);
                     const from = line.from + (marker ? marker[0].length : 0);
                     const lineNumber = number === null ? null : number - 1;
@@ -269703,6 +269803,9 @@ class BobLedgerToolsRelationModelMixin {
                       }),
                     }));
                   }
+                }
+                if (!isDrawn) {
+                  for (const [at, mark] of this.relationAgentMarkRanges(line, agentMarks)) builder.add(at, at, mark);
                 }
               }
           }
@@ -271495,6 +271598,7 @@ class BobLedgerToolsRelationRenderMixin {
         host.setAttribute("class", kind === "mentions" ? "bob-relation-group bob-relation-mention-group" : "bob-relation-group bob-relation-link-group");
         const hiddenClosed = [];
         const hiddenMore = [];
+        const drawn = [];
         for (const chip of chips) {
           let anchor = null;
           const foundAt = available.findIndex((candidate) => {
@@ -271510,10 +271614,13 @@ class BobLedgerToolsRelationRenderMixin {
           this.relationDecorateReadingAnchor(anchor, chip, doc, model, sourcePath);
           const entry = doc.createElement("span");
           entry.setAttribute("class", "bob-relation-entry" + (kind === "mentions" ? " is-mention" : ""));
+          // The robot of the plain link stays behind when the link moves.
+          this.taskLinkAgentMarkReadingRemoveHost(anchor);
           if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
           entry.appendChild(anchor);
           this.relationAppendReadingEntryContent(entry, anchor, chip, doc, model, sourcePath);
           host.appendChild(entry);
+          drawn.push([anchor, chip]);
           if (chip.collapsed) { entry.style.display = "none"; hiddenClosed.push(entry); }
           if (chip.densityCollapsed) { entry.style.display = "none"; hiddenMore.push(entry); }
           if (interactive && chip.kind !== "mention" && chip.live && !chip.broken) {
@@ -271527,6 +271634,7 @@ class BobLedgerToolsRelationRenderMixin {
           this.relationAppendReadingGroupToggle(host, hiddenMore, Number(group.more.count), "more", kind, doc);
         }
         li.appendChild(host);
+        for (const [anchor, chip] of drawn) this.trackRelationReadingAgentMark(anchor, chip, sourcePath);
         return host;
       };
       const relationHost = appendGroup("relations", groups.relations);
@@ -272453,6 +272561,152 @@ class BobLedgerToolsRelationLabelPillsMixin {
     }
     this.scheduleDependencyChipsRefresh();
   }
+}
+// ---- src/282d-plugin-relation-agent-marks.js ----
+// --- Agent marks on the rows of links that hold an agent ----------------------
+// `BobLedgerToolsRelationAgentMarksMixin`, installed in
+// `310-install-methods.js`. A LINKS or LINKED FROM entry whose label is in
+// `relations.agent_wait_labels` shows the other task's robot and machine, like
+// any other link to it: right after its chip, or after the link itself while
+// the row shows as text. Other managed rows show none. The mark and its click
+// are the task link's own (`149a`, `284c`). Contract: `docs/agent-chips.md`.
+
+// The mark after a relation chip. The empty title keeps the row's own title
+// from showing as a second tooltip.
+function buildRelationAgentMark(doc, chip, open) {
+  const host = buildTaskLinkAgentMarkElement(doc, chip.agentMark);
+  if (!host) return null;
+  host.setAttribute("title", "");
+  if (chip.agentMark.armed && open) armAgentChipCard(host, (event) => open(chip, event));
+  return host;
+}
+
+// A rendered relation row as its source line, and its links to blocks in order.
+function relationReadingRowSource(li) {
+  const anchors = [];
+  const read = (parent) => Array.from(parent.childNodes).map((node) => {
+    if (node.nodeType === 3) return node.nodeValue;
+    const tag = node.nodeType === 1 ? node.tagName.toUpperCase() : "";
+    if (!tag || tag === "UL" || tag === "OL" || tag === "INPUT" || taskLinkAgentMarkReadingIsHost(node)) return "";
+    if (tag === "STRONG" || tag === "B") return `**${node.textContent}**`;
+    const href = tag === "A" ? node.getAttribute("data-href") || node.getAttribute("href") || "" : "";
+    if (!/#(?:\^|%5e)/i.test(href)) return read(node);
+    anchors.push(node);
+    return `[[${taskLinkMarkDecodeDest(href)}|${node.textContent}]]`;
+  }).join("");
+  return { line: `- ${read(li).replace(/\s+/g, " ").trim()}`, anchors };
+}
+
+class BobLedgerToolsRelationAgentMarksMixin {
+  relationAgentMarksShown() {
+    return Boolean(this.agentChipsEnabled) && this.agentWaitsRule().holds;
+  }
+
+  relationLabelHoldsAgent(label) {
+    return Boolean(label) && this.agentWaitsRule().labels.has(relationLabelKey(label));
+  }
+
+  // --- Live Preview ------------------------------------------------------------
+
+  // The links of a relation row's source line that may carry a mark.
+  relationAgentMarkSpans(text, excluded) {
+    const { verdict, entries } = parseTaskRelationLine(text);
+    if (verdict !== "accepted") return [];
+    let from = 0;
+    return taskLinkMarkSpans(text, excluded).filter(({ linkpath, blockId }) => {
+      const at = entries.findIndex((entry, index) =>
+        index >= from && !entry.embedded && entry.target === linkpath && entry.blockId === blockId);
+      if (at < 0) return false;
+      from = at + 1;
+      return this.relationLabelHoldsAgent(entries[at].label);
+    });
+  }
+
+  // What the marks of one paint of an editor share, or null when it draws none.
+  relationAgentMarkPass(view, sourcePath) {
+    if (!this.relationAgentMarksShown()) return null;
+    const { doc } = view.state;
+    return {
+      sourcePath, doc, liveDoc: this.taskLinkMarkDocModelFor(doc, sourcePath),
+      now: this.taskLinkAgentMarksNow(), memo: new Map(), connected: this.taskLinkAgentMarksViewConnected(view),
+    };
+  }
+
+  relationAgentMarkOf({ linkpath, blockId }, pass) {
+    const { sourcePath, doc, liveDoc, now, memo, connected } = pass;
+    const { mark, waited } = this.taskLinkAgentMarkResolve({ linkpath, blockId, sourcePath, liveDoc, doc }, { now, memo });
+    if (waited) this.taskLinkAgentMarksAwaitingIndex = true;
+    this.taskLinkAgentMarksNoteModel(mark, { connected });
+    return mark;
+  }
+
+  // The mark is part of the chip's model, so its row is drawn again when it
+  // changes.
+  markRelationAgentChips(model, pass) {
+    if (!pass) return;
+    for (const chip of model.chips) {
+      if (!this.relationLabelHoldsAgent(chip.label)) continue;
+      const mark = this.relationAgentMarkOf(relationChipLink(chip), pass);
+      if (mark) chip.agentMark = mark;
+    }
+  }
+
+  // The marks of a row that shows as text: the caret is on it, or relation
+  // chips are off. `[position, decoration]`, in order.
+  relationAgentMarkRanges(line, pass) {
+    if (!pass || pass.liveDoc.ctx.inert(line.number - 1)) return [];
+    const ranges = [];
+    for (const span of this.relationAgentMarkSpans(line.text, pass.liveDoc.ctx.excluded(line.number - 1))) {
+      const mark = this.relationAgentMarkOf(span, pass);
+      if (!mark) continue;
+      const widget = new TaskLinkAgentMarkWidget(mark, this.taskLinkAgentMarkEditorOpener());
+      ranges.push([line.from + span.end, Decoration.widget({ widget, side: TASK_LINK_AGENT_MARK_SIDE })]);
+    }
+    return ranges;
+  }
+
+  // A click on the mark of a Live Preview chip, over the text on screen.
+  openRelationAgentMark(chip, sourcePath, view, event) {
+    const doc = view && view.state ? view.state.doc : null;
+    const liveDoc = doc ? this.taskLinkMarkDocModelFor(doc, sourcePath) : null;
+    return this.activateTaskLinkAgentMark({ ...relationChipLink(chip), sourcePath, liveDoc, doc }, event);
+  }
+
+  // --- Reading view ------------------------------------------------------------
+
+  // Called for each rendered chip. From here on the sweep keeps its mark right.
+  trackRelationReadingAgentMark(anchor, chip, sourcePath) {
+    this.relationReadingLabels = this.relationReadingLabels || new WeakMap();
+    this.relationReadingLabels.set(anchor, chip.label);
+    anchor.setAttribute(TASK_LINK_AGENT_MARK_READING_ATTR, sourcePath);
+    this.taskLinkAgentMarkReadingTrack(anchor);
+    this.taskLinkAgentMarkReadingReconcile(anchor, sourcePath);
+  }
+
+  // Whether a rendered link sits on a relation row, as a chip or as text, under
+  // a label that holds an agent.
+  relationReadingLinkHoldsAgent(anchor) {
+    try {
+      if (!this.relationAgentMarksShown()) return false;
+      const li = this.taskLinkMarkReadingClosestListItem(anchor);
+      if (!li || this.taskLinkAgentMarkReadingContainerExcluded(li.parentNode)) return false;
+      if (this.relationReadingLabels && this.relationReadingLabels.has(anchor)) {
+        return this.relationLabelHoldsAgent(this.relationReadingLabels.get(anchor));
+      }
+      const { line, anchors } = relationReadingRowSource(li);
+      const { verdict, entries } = parseTaskRelationLine(line);
+      const at = anchors.indexOf(anchor);
+      return verdict === "accepted" && entries.length === anchors.length && at >= 0 &&
+        this.relationLabelHoldsAgent(entries[at].label);
+    } catch (error) {
+      return false;
+    }
+  }
+}
+
+// The link a chip stands for, as its row stores it.
+function relationChipLink({ linktext, blockId }) {
+  return { linkpath: linktext.slice(0, linktext.lastIndexOf("#^")), blockId };
 }
 // ---- src/283-plugin-command-mode-refresh.js ----
 // Command-mode finished-run refresh: `bob-command-mode:run-finished`
@@ -273987,124 +274241,19 @@ class BobLedgerToolsTaskLinkAgentMarksMixin {
     return this.taskLinkAgentMarkEditorOpenFn;
   }
 
-  // Re-resolve the mark under `dom` at activation time, so a reused widget
-  // never opens a stale run. A mark that is no longer armed does nothing.
+  // The link that ends where the mark under `dom` stands, over the text on
+  // screen.
   openTaskLinkAgentMarkFromEditor(view, dom, event) {
     try {
-      if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) {
-        return null;
-      }
-      let isMac = false;
-      try {
-        isMac = Boolean(Platform && Platform.isMacOS);
-      } catch (error) {
-        isMac = false;
-      }
-      const action = typeof taskLinkAgentMarkActivation === "function"
-        ? taskLinkAgentMarkActivation(event, isMac)
-        : "card";
-      if (!action) {
-        return null;
-      }
-      if (!view || !view.state || typeof view.posAtDOM !== "function") {
-        return null;
-      }
-      let pos = null;
-      try {
-        pos = view.posAtDOM(dom);
-      } catch (error) {
-        pos = null;
-      }
-      if (typeof pos !== "number") {
-        return null;
-      }
-      const doc = view.state.doc;
-      if (!doc || typeof doc.lineAt !== "function") {
-        return null;
-      }
+      const { doc } = view.state;
+      const { file } = view.state.field(editorInfoField);
+      const pos = view.posAtDOM(dom);
       const line = doc.lineAt(pos);
-      const offset = pos - line.from;
-      let sourcePath = "";
-      let liveDoc = null;
-      try {
-        const info = editorInfoField ? view.state.field(editorInfoField) : null;
-        sourcePath = info && info.file && typeof info.file.path === "string" ? info.file.path : "";
-      } catch (error) {
-        sourcePath = "";
-      }
-      if (!sourcePath) {
-        return null;
-      }
-      try {
-        liveDoc = typeof this.taskLinkMarkDocModelFor === "function"
-          ? this.taskLinkMarkDocModelFor(doc, sourcePath)
-          : taskLinkMarkLiveDocModel(doc.toString(), sourcePath);
-      } catch (error) {
-        liveDoc = null;
-      }
-      let lineIndex = -1;
-      try {
-        lineIndex = liveDoc ? taskLinkMarkLineIndexAt(liveDoc, pos) : -1;
-      } catch (error) {
-        lineIndex = -1;
-      }
-      try {
-        if (liveDoc && liveDoc.ctx) {
-          const eligible = liveDoc.ctx.eligible(lineIndex);
-          const ledger = liveDoc.ctx.ledger(lineIndex);
-          if (!eligible && !ledger) {
-            return null;
-          }
-        }
-      } catch (error) {
-        return null;
-      }
-      let excluded = null;
-      try {
-        excluded = liveDoc && liveDoc.ctx && typeof liveDoc.ctx.excluded === "function"
-          ? liveDoc.ctx.excluded(lineIndex)
-          : null;
-      } catch (error) {
-        excluded = null;
-      }
-      let spans = [];
-      try {
-        spans = taskLinkMarkSpans(line.text, excluded);
-      } catch (error) {
-        spans = [];
-      }
-      if (!spans.length) {
-        return null;
-      }
-      const span = spans.find((entry) => entry.end === offset) || null;
-      if (!span) {
-        return null;
-      }
-      if (typeof this.taskLinkMarkShouldSkipBankFlag === "function" &&
-        this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line.text)) {
-        return null;
-      }
-      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc });
-      if (!mark || !mark.armed) {
-        return null;
-      }
-      if (action === "note") {
-        this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
-        return mark;
-      }
-      try {
-        if (typeof this.openAgentCard === "function") {
-          return this.openAgentCard({
-            pathPart: mark.agent.pathPart,
-            stem: mark.agent.stem,
-            sourcePath: hit.targetPath,
-            lineText: hit.lineText,
-          });
-        }
-      } catch (error) {
-        return null;
-      }
-      return null;
+      const liveDoc = this.taskLinkMarkDocModelFor(doc, file.path);
+      const lineIndex = taskLinkMarkLineIndexAt(liveDoc, pos);
+      const span = this.taskLinkAgentMarkLineSpans(liveDoc, lineIndex, file.path)
+        .find((entry) => entry.end === pos - line.from);
+      return span ? this.activateTaskLinkAgentMark({ ...span, sourcePath: file.path, liveDoc, doc }, event) : null;
     } catch (error) {
       return null;
     }
@@ -274454,6 +274603,34 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
     return { hit, mark, waited };
   }
 
+  // The links of one line that may carry a mark, in order.
+  taskLinkAgentMarkLineSpans(liveDoc, lineIndex, sourcePath) {
+    const { ctx, lines } = liveDoc;
+    const text = lines[lineIndex];
+    if (ctx.eligible(lineIndex) || ctx.ledger(lineIndex)) {
+      return taskLinkMarkSpans(text, ctx.excluded(lineIndex))
+        .filter((span) => !this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, text));
+    }
+    return ctx.inert(lineIndex) ? [] : this.relationAgentMarkSpans(text, ctx.excluded(lineIndex));
+  }
+
+  // Do what `event` asks of the mark of `link`: open the agent's card, or its
+  // note in a new tab. The link is looked up again, so a reused element never
+  // opens a stale run, and a mark that is no longer armed does nothing.
+  activateTaskLinkAgentMark(link, event) {
+    if (this.agentChipsEnabled === false) return null;
+    const action = taskLinkAgentMarkActivation(event, Boolean(Platform && Platform.isMacOS));
+    if (!action) return null;
+    const { hit, mark } = this.taskLinkAgentMarkResolve(link);
+    if (!mark || !mark.armed) return null;
+    const { pathPart, stem } = mark.agent;
+    if (action === "note") {
+      this.taskLinkAgentMarkOpenLink(pathPart, hit.targetPath);
+      return mark;
+    }
+    return this.openAgentCard({ pathPart, stem, sourcePath: hit.targetPath, lineText: hit.lineText });
+  }
+
   // The target's own request for dispatch, or null. An unknown note has none
   // yet: asking queues one read, and its answer repaints the marks.
   taskLinkAgentMarkRequest(hit, { blockId, sourcePath, liveDoc, doc }) {
@@ -274604,36 +274781,7 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
         }
       }
       if (lineIndex < 0) lineIndex = 0;
-      let eligible = false;
-      let ledger = false;
-      try {
-        eligible = Boolean(liveDoc.ctx && liveDoc.ctx.eligible(lineIndex));
-      } catch (error) {
-        eligible = false;
-      }
-      try {
-        ledger = Boolean(liveDoc.ctx && liveDoc.ctx.ledger(lineIndex));
-      } catch (error) {
-        ledger = false;
-      }
-      if (!eligible && !ledger) {
-        return null;
-      }
-      const line = liveDoc.lines[lineIndex] !== undefined ? liveDoc.lines[lineIndex] : text;
-      let excluded = null;
-      try {
-        excluded = liveDoc.ctx && typeof liveDoc.ctx.excluded === "function"
-          ? liveDoc.ctx.excluded(lineIndex)
-          : null;
-      } catch (error) {
-        excluded = null;
-      }
-      let spans = [];
-      try {
-        spans = taskLinkMarkSpans(line, excluded);
-      } catch (error) {
-        spans = [];
-      }
+      const spans = this.taskLinkAgentMarkLineSpans(liveDoc, lineIndex, sourcePath);
       if (!spans.length) {
         return null;
       }
@@ -274648,10 +274796,6 @@ class BobLedgerToolsTaskLinkAgentMarksLivenessMixin {
       const now = this.taskLinkAgentMarksNow();
       for (const span of candidates) {
         try {
-          if (typeof this.taskLinkMarkShouldSkipBankFlag === "function" &&
-            this.taskLinkMarkShouldSkipBankFlag(sourcePath, span, line)) {
-            continue;
-          }
           const { hit, mark } = this.taskLinkAgentMarkResolve({ ...span, sourcePath, liveDoc, doc }, { now, memo });
           if (mark && mark.armed) {
             return {
@@ -276398,48 +276542,16 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
     }
   }
 
-  // Re-resolve the mark under `host` at activation. A Dataview innerHTML
-  // replacement keeps attributes and loses listeners; the sweep re-arms.
+  // A Dataview innerHTML replacement keeps attributes and loses listeners; the
+  // sweep re-arms.
   openTaskLinkAgentMarkFromReading(host, event) {
     try {
-      if (typeof this.agentChipsEnabled === "boolean" && !this.agentChipsEnabled) return null;
-      let isMac = false;
-      try {
-        isMac = Boolean(Platform && Platform.isMacOS);
-      } catch (error) {
-        isMac = false;
-      }
-      const action = typeof taskLinkAgentMarkActivation === "function"
-        ? taskLinkAgentMarkActivation(event, isMac)
-        : "card";
-      if (!action) return null;
       const anchor = this.taskLinkAgentMarkReadingAnchorForHost(host);
       if (!anchor) return null;
-      const sourcePath = (typeof this.taskLinkMarkReadingAttribute === "function"
-        ? this.taskLinkMarkReadingAttribute(host, TASK_LINK_AGENT_MARK_READING_ATTR) ||
-          this.taskLinkMarkReadingAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR)
-        : "") || "";
-      const spec = typeof this.taskLinkMarkReadingLinkSpec === "function"
-        ? this.taskLinkMarkReadingLinkSpec(anchor)
-        : null;
-      if (!sourcePath || !spec) return null;
-      const { hit, mark } = this.taskLinkAgentMarkResolve({ ...spec, sourcePath });
-      if (!mark || !mark.armed) return null;
-      if (action === "note") {
-        if (typeof this.taskLinkAgentMarkOpenLink === "function") {
-          this.taskLinkAgentMarkOpenLink(mark.agent.pathPart, hit.targetPath);
-        }
-        return mark;
-      }
-      if (typeof this.openAgentCard === "function") {
-        return this.openAgentCard({
-          pathPart: mark.agent.pathPart,
-          stem: mark.agent.stem,
-          sourcePath: hit.targetPath,
-          lineText: hit.lineText,
-        });
-      }
-      return null;
+      const sourcePath = this.taskLinkMarkReadingAttribute(host, TASK_LINK_AGENT_MARK_READING_ATTR) ||
+        this.taskLinkMarkReadingAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR);
+      const spec = this.taskLinkMarkReadingLinkSpec(anchor);
+      return sourcePath && spec ? this.activateTaskLinkAgentMark({ ...spec, sourcePath }, event) : null;
     } catch (error) {
       return null;
     }
@@ -276480,11 +276592,13 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
         this.taskLinkAgentMarkReadingRemoveHost(anchor);
         return;
       }
+      // Managed rows carry no mark, except the links that hold an agent.
+      const isRelation = this.relationReadingLinkHoldsAgent(anchor);
       if (
         this.agentChipsEnabled === false ||
         !spec ||
         !sourcePath ||
-        this.taskLinkAgentMarkReadingIsExcluded(anchor, sourcePath)
+        (!isRelation && this.taskLinkAgentMarkReadingIsExcluded(anchor, sourcePath))
       ) {
         this.taskLinkAgentMarkReadingRemoveHost(anchor);
         return;
@@ -276508,6 +276622,8 @@ class BobLedgerToolsTaskLinkAgentMarksReadingMixin {
       } else if (typeof paintTaskLinkAgentMarkElement === "function") {
         paintTaskLinkAgentMarkElement(host, entry.mark);
       }
+      // The row's own title would show as a second tooltip.
+      if (isRelation) host.setAttribute("title", "");
       if (typeof this.taskLinkMarkReadingSetAttribute === "function") {
         this.taskLinkMarkReadingSetAttribute(host, TASK_LINK_AGENT_MARK_READING_ATTR, sourcePath);
         this.taskLinkMarkReadingSetAttribute(anchor, TASK_LINK_AGENT_MARK_READING_ATTR, sourcePath);
@@ -313771,6 +313887,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRelationRenderMixin,
   BobLedgerToolsRelationMentionCardMixin,
   BobLedgerToolsRelationLabelPillsMixin,
+  BobLedgerToolsRelationAgentMarksMixin,
   BobLedgerToolsCommandModeRefreshMixin,
   BobLedgerToolsKeepInboxMixin,
   BobLedgerToolsGmailTasksMixin,
@@ -318250,6 +318367,7 @@ try {
       BobLedgerToolsTaskLinkAgentMarksMixin,
       BobLedgerToolsTaskLinkAgentMarksLivenessMixin,
       BobLedgerToolsTaskLinkAgentMarksReadingMixin,
+      BobLedgerToolsRelationAgentMarksMixin,
       taskLinkAgentMarkReadingIsHost,
       taskLinkMarkCacheLineIndex,
       taskLinkMarkCachedAgentTokens,
@@ -318320,6 +318438,7 @@ try {
       AGENT_WAIT_STATES,
       AgentWaits,
       agentWaitChip,
+      agentWaitRedoCaution,
       agentWaitNoteIndex,
       agentWaitResolve,
       agentWaitRule,

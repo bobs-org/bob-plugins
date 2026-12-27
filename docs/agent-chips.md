@@ -151,9 +151,11 @@ A link gets a mark only when all of these hold:
 
 1. It is a block link eligible for a task-link ring under the
    [task link mark contract](https://bobs-org.github.io/task-link-marks/),
-   or it is the one link on a dedicated Pomodoro ledger Task Link row. The ring's
-   eligibility rules still apply: no embeds, code, comments, frontmatter, managed edge
-   rows, or skipped bank flag links. The agent mark ignores **Toggle task link marks**.
+   or it is the one link on a dedicated Pomodoro ledger Task Link row, or a LINKS or
+   LINKED FROM entry [whose label holds an agent](agent-waits.md#rows). The ring's
+   eligibility rules still apply: no embeds, code, comments, frontmatter, other managed
+   edge rows, or skipped bank flag links. The agent mark ignores **Toggle task link
+   marks**.
 2. The target resolves through the ring's resolver to exactly one open `#task` line with
    Ready, Next, In Progress, or Blocked state.
 3. The target has an active agent (items 4 and 5) or, without one, a
@@ -258,7 +260,7 @@ lane-tinted rows. Green and red robots reach 3:1 there;
 ### Tooltip
 
 The accessible label is also the tooltip (`data-tooltip-position="top"`), with no
-`title` attribute. Runs of two or more colons collapse to one for Dataview.
+`title` text. Runs of two or more colons collapse to one for Dataview.
 
 - Line 1 is `agentChipModel(...).tooltip`.
 - `+1 more agent on this task` or `+2 more agents on this task` follows only when other
@@ -290,8 +292,7 @@ One coalesced refresh (about 120ms) rebuilds Live Preview and reconciles Reading
 It runs on the Tasks `cache-update` fan-out, metadata-cache `changed` for agent notes
 and task notes, `resolved` while target or agent notes are missing or unindexed, vault
 rename and delete, and the agent-chips toggle. Waiters are recorded before neutral
-results are dropped, including when another agent wins. The ring toggle leaves marks
-alone.
+results are dropped, including when another agent wins.
 
 Requests come from the index behind the [TODO pills](task-todo-marks.md#links): an open
 editor's unsaved text first, then the saved note. A changed request refreshes these marks
@@ -302,9 +303,9 @@ Live Preview also rebuilds on document or viewport changes, Live Preview/source 
 and file switch, never on selection alone. A same-note target edit appears on the same
 frame through the live-document source. While a live or checking mark was painted in
 the last two minutes, the shared minute tick refreshes it so Running becomes Checking
-on time and tooltip ages advance. Quiet detached sweeps do not renew this eligibility.
-Visibility restoration and returning detached sections refresh immediately. Detached
-Reading sections reconcile quietly.
+on time and tooltip ages advance. Restored windows and returning sections refresh
+immediately. Detached Reading sections reconcile quietly and don't renew this
+eligibility.
 
 ### Surfaces
 
@@ -312,7 +313,8 @@ Marks appear in Live Preview (including canvas Markdown cards), Reading view, bl
 note embeds, hover popovers (resolved against the embedded file), and Tasks and
 Dataview query rows wherever a source path is proven. Late query rows still receive
 marks when **Toggle task link marks** is off. They never appear in source mode, inside
-excluded `bob-*` cards and pickers, on the embeds themselves, or on managed edge rows.
+excluded `bob-*` cards and pickers, on the embeds themselves, or on other managed edge
+rows.
 View-scope classes on the Reading preview or editor (`bob-property-card-owns-title`,
 `bob-daily-note-view`) are the note surface, not wrapping cards, so dedicated Pomodoro
 ledger rows still get a robot.
@@ -324,15 +326,12 @@ and block index. Scan candidate spans only on visible lines behind the ring's `#
 `#%5E` prefilter. Per build or Reading sweep, memoize task results including misses by
 `(sourcePath, linkpath, blockId)` and agent facts by `(pathPart, targetPath)`. Rendering
 never reads from disk or changes line height; the TODO index reads each cold target note
-once. The node performance test builds a 1,000-line note with 2,000 links, 500 targeting
-tasks with agent links across 50 agent notes, and repeats it over armed tasks; it asserts
-nonzero marks and lookup counts. A 61-line viewport benchmark requires
-cold under 100ms and warm scroll and keystroke under 25ms.
+once. The node performance tests cap lookups and time: a 61-line viewport paints in
+under 100ms cold, and in under 25ms on a scroll or keystroke.
 
 ### Deferred
 
-- Managed Depends-On, BLOCKS, LINKS, and LINKED FROM chips, until their renderer has
-  task-link placement support.
+- Managed Depends-On and BLOCKS chips, and link chips whose label holds no agent.
 - Task Card, nav picker, and Mac Capture candidates, until those surfaces expose a
   source-path-aware link renderer.
 - A state-change swap animation, while agent visuals remain non-animated.
@@ -361,7 +360,8 @@ part of the input. No machines are configured, except in TM, where `athena` (the
 | TA7 | TA6 when the task is off-clock | DOM order: link, agent mark, off-clock chip |
 | TA8 | `![[bob#^fix]]` | none |
 | TA9 | `` `[[bob#^fix]]` ``, `%%[[bob#^fix]]%%`, inside a fence, in frontmatter | none |
-| TA10 | `⛓️ **DEPENDS ON:** [[bob#^fix]]`, and the same for BLOCKS, MOVED, LINKS, LINKED FROM, and legacy Sub-projects rows | none |
+| TA10 | `⛓️ **DEPENDS ON:** [[bob#^fix]]`, and the same for BLOCKS, MOVED, and legacy Sub-projects rows | none |
+| TA10 | `🪢 **LINKS:** starts after [[bob#^fix]]`, and the same for LINKED FROM | one mark after the chip if the label [holds an agent](agent-waits.md#rows), else none |
 | TA11 | TA1 with Toggle task link marks off | one mark at 16 |
 | TA12 | TA1 with Toggle agent chips off | none |
 | TA13 | `[[bob#^fix]][[bob#^fix]]` with rings on | first robot at 12 before the second ring; second robot at 24 |
@@ -475,14 +475,15 @@ The card reads top to bottom:
    `host_artifacts`, immutable `report_artifact` (`report file:explicit:…` as
    inert plain text, never a link), and, on a dispatch note, `ended_at`.
    **Agent says**, the agent's `outcome` and evidence count, sits apart in a
-   dashed box. The two never mix: an agent that writes "completed" in its
-   summary still shows only as its own words.
+   dashed box. The two never mix, even when the summary says "completed".
 6. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
    Ctrl+[) closes the card. Dispatch actions are off by default; set
    `agent_card.actions: true` in `~/.config/bob/config.yml` to enable them.
    **Accept & close** (`↵`) settles Review runs, and
    [files a question's answer](question-tasks.md#closing) first; **Request changes** (`r`)
-   shows the project and visibility before sending feedback; **Drop** (`d`)
+   shows the project, visibility, and
+   [agents that already started from this work](agent-waits.md#redo) before sending
+   feedback; **Drop** (`d`)
    drops eligible runs. Each appears only in its allowed state. Manual binds
    stay view-only. Without a visibility key, the modal says **Checking
    visibility** and keeps Send disabled.

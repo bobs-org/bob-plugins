@@ -2,6 +2,9 @@
 // note store, agent-note facts and marks over the task TODO harness, with the
 // shared config in the hermetic config home. Timers are node's mock timers.
 "use strict";
+// First: `writeConfig` writes the shared config, and a test run on its own must
+// not reach the user's.
+const { CONFIG_HOME } = require("./hermetic-bob-env.cjs");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -12,7 +15,7 @@ const { vectorNoteFrontmatter } = require("./agent-walk-vector-helpers.cjs");
 
 mock.timers.enable({ apis: ["setTimeout"] });
 
-const CONFIG = path.join(process.env.XDG_CONFIG_HOME, "bob", "config.yml");
+const CONFIG = path.join(CONFIG_HOME, "bob", "config.yml");
 const RELATIONS = Object.freeze({
   cancel_labels: [{ label: "superseded by", dependents: "move" }],
   complete_labels: [{ label: "implemented by", dependents: "move" }],
@@ -47,12 +50,27 @@ function indexOf(text) {
   return cache;
 }
 
+// What the Tasks plugin knows of the saved notes.
+function tasksOf(texts) {
+  const tasks = new Map();
+  for (const [notePath, text] of texts) {
+    for (const [line, symbol, description, id] of text.matchAll(/^- \[(.)\] (.*?) \^([\w-]+)$/gm)) {
+      tasks.set(`${notePath}\u0000${id}`, {
+        path: notePath, taskLocation: { path: notePath }, blockLink: ` ^${id}`, status: { symbol }, statusCharacter: symbol, description, originalMarkdown: line,
+      });
+    }
+  }
+  return tasks;
+}
+
 const agentNote = (state, extra = {}) => [
   "---", "agent: k1", "run: run-k1", `state: ${state}`, 'state_since: "2026-12-15T08:00:00+00:00"', "evidence: 1",
   "origin: dispatch", ...Object.entries(extra).map(([key, value]) => `${key}: ${value}`), "---", "",
 ].join("\n");
 
-async function makeWaitsEnv(notes, { relations = RELATIONS } = {}) {
+// `links` runs the marks of task links and the LINKS and LINKED FROM rows for
+// real: their repaints, a pane's `robots()` and a page's `renderLinks()`.
+async function makeWaitsEnv(notes, { relations = RELATIONS, links = false } = {}) {
   writeConfig(relations);
   const env = makeVaultPlugin(notes);
   const { plugin, vault } = env;
@@ -90,6 +108,16 @@ async function makeWaitsEnv(notes, { relations = RELATIONS } = {}) {
   plugin.setupAgentWalk();
   plugin.setupAgentWaitMarks();
   const waitExtension = plugin.extensions.at(-1);
+  if (links) {
+    delete plugin.scheduleTaskLinkAgentMarksRefresh;
+    delete plugin.scheduleDependencyChipsRefresh;
+    plugin.dependencyTasksIndex = () => tasksOf(vault.texts);
+    plugin.dependencyTasksDuplicateKeys = () => new Set();
+    plugin.freshnessEnsureMemo = () => ({ tasks: [...tasksOf(vault.texts).values()] });
+    plugin.setupRelationChips();
+    plugin.setupTaskLinkAgentMarks();
+  }
+  const linkExtensions = links ? plugin.extensions.slice(-2) : [];
 
   // Let every read finish and every timer run.
   env.settle = async () => {
@@ -112,6 +140,7 @@ async function makeWaitsEnv(notes, { relations = RELATIONS } = {}) {
     const { view } = env.open(notePath);
     const marks = mountExtension(waitExtension, view);
     const capsules = mountExtension(plugin.createTaskTagMarkExtension(), { ...view, get state() { return view.state; }, set state(_next) {} });
+    const linkMarks = linkExtensions.map((extension) => mountExtension(extension, view));
     const pane = {
       path: notePath,
       view,
@@ -126,12 +155,39 @@ async function makeWaitsEnv(notes, { relations = RELATIONS } = {}) {
         };
         marks.instance.update(update);
         capsules.instance.update(update);
+        for (const { instance } of linkMarks) instance.update(update);
         if (transaction.docChanged) plugin.scheduleRelationIndexOverlayRefresh();
       },
       edit(needle, insert, remove = needle.length) {
         const from = view.state.doc.toString().indexOf(needle);
         assert.ok(from >= 0, needle);
         pane.dispatch({ changes: { from, to: from + remove, insert } });
+      },
+      caret(needle) { pane.dispatch({ selection: { anchor: needle ? view.state.doc.toString().indexOf(needle) : 0 } }); },
+      // The rows drawn as chips, by line number.
+      rows() {
+        const found = new Map();
+        linkMarks[0].instance.decorations.between(0, view.state.doc.length, (from, to, { spec }) => {
+          if (to > from) found.set(view.state.doc.lineAt(from).number, spec.widget.toDOM(view));
+        });
+        return found;
+      },
+      // Every robot, top to bottom: `[line, the text before it, element]`. On a
+      // row drawn as chips the text is the chip's.
+      robots() {
+        const found = [];
+        for (const [line, row] of pane.rows()) {
+          for (const mark of row.querySelectorAll(".bob-task-link-agent")) found.push([line, mark.previousSibling.textContent, mark]);
+        }
+        for (const { instance } of linkMarks) {
+          instance.decorations.between(0, view.state.doc.length, (from, to, { spec }) => {
+            if (to > from) return;
+            const line = view.state.doc.lineAt(from);
+            const text = line.text.slice(0, from - line.from);
+            found.push([line.number, text.slice(text.lastIndexOf("[[")), spec.widget.toDOM({ ...view, state: view.state, posAtDOM: () => from })]);
+          });
+        }
+        return found.sort((a, b) => a[0] - b[0]);
       },
       focus() { env.active = pane; plugin.scheduleRelationIndexOverlayRefresh(); return pane; },
       // Every mark, top to bottom, as `[the text before it, its own text, tone]`.
@@ -161,22 +217,32 @@ async function makeWaitsEnv(notes, { relations = RELATIONS } = {}) {
     return pane;
   };
   // One rendered note, a list item per task line, as Reading view builds it.
-  env.page = (notePath) => {
+  env.page = (notePath, { links: withRows = false } = {}) => {
     const { doc, h } = dom();
     const root = doc.body.appendChild(h("div"));
+    plugin.documents.push(doc);
     const children = [];
     const info = () => {
       const text = vault.texts.get(notePath);
       return { text, lineStart: 0, lineEnd: text.split("\n").length - 1 };
     };
+    const inline = (text) => text.split(/(`[^`]*`|#[a-z]+|\[\[[^\]]+\]\]|\*\*[^*]+\*\*)/).filter(Boolean).map((part) => {
+      const link = /^\[\[([^|\]]+)\|?([^\]]*)\]\]$/.exec(part);
+      if (link) return h("a", { class: "internal-link", "data-href": link[1] }, link[2] || link[1]);
+      if (part[0] === "`") return h("code", {}, part.slice(1, -1));
+      if (part.startsWith("**")) return h("strong", {}, part.slice(2, -2));
+      return part[0] === "#" ? h("a", { class: "tag", href: part }, part) : part;
+    });
     info().text.split("\n").forEach((line, at) => {
+      const child = withRows && /^\t- (.*)$/.exec(line);
+      if (child) {
+        const owner = root.children.at(-1);
+        const list = owner.children.at(-1).tagName === "UL" ? owner.children.at(-1) : owner.appendChild(h("ul"));
+        list.appendChild(h("li", { "data-line": at }, ...inline(child[1])));
+      }
       const task = /^- \[(.)\] (.*?)(?: \^[\w-]+)?$/.exec(line);
       if (!task) return;
-      const parts = task[2].split(/(#[a-z]+|\[\[[^\]]+\]\])/).filter(Boolean).map((part) => {
-        const link = /^\[\[([^|\]]+)\|?([^\]]*)\]\]$/.exec(part);
-        if (link) return h("a", { class: "internal-link", "data-href": link[1] }, link[2] || link[1]);
-        return part[0] === "#" ? h("a", { class: "tag", href: part }, part) : part;
-      });
+      const parts = inline(task[2]);
       root.appendChild(h("li", { class: "task-list-item", "data-line": at, "data-task": task[1] }, h("input"), ...parts));
     });
     const ctx = { sourcePath: notePath, getSectionInfo: info, addChild: (child) => children.push(child) };
@@ -188,6 +254,15 @@ async function makeWaitsEnv(notes, { relations = RELATIONS } = {}) {
         plugin.renderAgentWaitMarksIn(root, ctx);
         return page;
       },
+      // Obsidian runs both and waits for neither.
+      async renderLinks() {
+        plugin.renderRelationChipsIn(root, ctx);
+        plugin.renderTaskLinkAgentMarksIn(root, ctx);
+        await env.settle();
+        return page;
+      },
+      // Every robot, top to bottom: `[the link before it, element]`.
+      robots: () => root.querySelectorAll(".bob-task-link-agent").map((mark) => [mark.previousSibling.textContent, mark]),
       unload() { for (const child of children) for (const run of child.cleanups || []) run(); },
       marks: () => root.querySelectorAll(".bob-agent-wait, .bob-agent-next"),
       texts: () => root.querySelectorAll("li").map((li) => li.textContent),

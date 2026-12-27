@@ -11113,6 +11113,11 @@ body.theme-dark {
   margin-inline: 0.2em 0.15em;
 }
 
+/* A relation row already leaves a gap after its chip. */
+.bob-relation-entry > .bob-task-link-agent {
+  margin-inline: 0;
+}
+
 /* Armed for dispatch, no agent yet: the machine alone. */
 .bob-task-link-agent[data-bob-agent-state="requested"] {
   padding: 0;
@@ -11684,6 +11689,14 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 
 .bob-agent-card-feedback-destination {
   color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+/* Agent card: words carry the warning, the edge only tints it. */
+.bob-agent-card-feedback-caution {
+  padding-inline-start: 0.6em;
+  border-inline-start: 2px solid var(--text-warning);
+  color: var(--text-normal);
   font-size: var(--font-ui-small);
 }
 

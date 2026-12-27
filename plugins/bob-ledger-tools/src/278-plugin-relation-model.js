@@ -213,12 +213,13 @@ class BobLedgerToolsRelationModelMixin {
     try {
       if (!update || typeof update !== "object") return false;
       if (update.docChanged || update.viewportChanged || update.selectionSet) return true;
-      const refresh = ensureDependencyChipsRefresh();
+      // The rows carry agent marks too (`282d`).
+      const refreshes = [ensureDependencyChipsRefresh(), ensureTaskLinkAgentMarksRefresh()].filter(Boolean);
       const transactions = update.transactions || [];
       for (const transaction of transactions) {
         const effects = transaction && transaction.effects;
         for (const effect of Array.isArray(effects) ? effects : (effects ? [effects] : [])) {
-          if (effect === refresh || (refresh && effect && typeof effect.is === "function" && effect.is(refresh))) {
+          if (refreshes.some((refresh) => effect === refresh || (effect && typeof effect.is === "function" && effect.is(refresh)))) {
             return true;
           }
         }
@@ -251,7 +252,10 @@ class BobLedgerToolsRelationModelMixin {
 
   buildRelationChipDecorations(view, requestedLineNumbers) {
     try {
-      if (!this.dependencyChipsEnabled || !Decoration || !RangeSetBuilder || !RelationChipWidget || !editorInfoField || !editorLivePreviewField) {
+      if (!Decoration || !RangeSetBuilder || !RelationChipWidget || !editorInfoField || !editorLivePreviewField) {
+        return Decoration.none;
+      }
+      if (!this.dependencyChipsEnabled && !this.relationAgentMarksShown()) {
         return Decoration.none;
       }
       const live = view.state.field(editorLivePreviewField);
@@ -275,6 +279,7 @@ class BobLedgerToolsRelationModelMixin {
       const builder = new RangeSetBuilder();
       const selections = (view.state.selection && view.state.selection.ranges) || [];
       const tree = editorSyntaxTree(view, view.state);
+      let agentMarks;
       for (const line of lineFacts.lines) {
         try {
           // Cheap prefilter before the line parser (Rule 9 wiring).
@@ -285,9 +290,13 @@ class BobLedgerToolsRelationModelMixin {
                 const owner = number !== null ? relationOwnerTaskLineAtDoc(doc, number) : null;
                 const revealed = selections.some((selection) => selection && selection.from <= line.to && selection.to >= line.from);
                 const inCode = tree ? editorPositionExcludedBySyntax(view, view.state, line.from) : false;
-                if (owner && !revealed && !inCode) {
+                if (agentMarks === undefined) agentMarks = this.relationAgentMarkPass(view, path);
+                let isDrawn = false;
+                if (this.dependencyChipsEnabled && owner && !revealed && !inCode) {
                   const model = this.relationChipModelForLine({ path, text: line.text, owner });
                   if (model && model.chips.length > 0) {
+                    isDrawn = true;
+                    this.markRelationAgentChips(model, agentMarks);
                     const marker = /^\s*(?:[-*+]|\d+[.)])\s+/.exec(line.text);
                     const from = line.from + (marker ? marker[0].length : 0);
                     const lineNumber = number === null ? null : number - 1;
@@ -303,6 +312,9 @@ class BobLedgerToolsRelationModelMixin {
                       }),
                     }));
                   }
+                }
+                if (!isDrawn) {
+                  for (const [at, mark] of this.relationAgentMarkRanges(line, agentMarks)) builder.add(at, at, mark);
                 }
               }
           }

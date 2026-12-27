@@ -34,6 +34,29 @@ it has none:
 | `↳ 1 agent next` | One agent starts when this lands |
 | `↳ 1 agent waits`, in amber | The same, but this task needs you first |
 
+## On the link between them {#rows}
+
+Each task's row for the link shows the other task's robot and machine, so you can open
+either Agent Card from either task:
+
+```text
+Write the docs     links to      starts after → ◐ Fix the parser [robot•] @athena
+Fix the parser     linked from   starts before  ◻ Write the docs @apollo
+```
+
+It is the [same mark as on any link to a task](agent-chips.md#task-link-agent-marks),
+right after the task's chip, or after the link while the row shows as text. A LINKED FROM
+row stores the same label and only displays its inverse, so one setting covers both. Links
+under other labels, mentions, and dependencies get no robot.
+
+## Asking for changes {#redo}
+
+An agent that has started doesn't see what the other one does later. So when you choose
+**Request changes** in the [Agent Card](agent-chips.md#agent-card), the card says first who
+won't: `1 agent already started from this work · it won't see the redo`. It counts the
+tasks, open or closed, whose agent started after this work first ended. A run that is
+still queued, or that you dropped, doesn't count.
+
 ## What you can do
 
 - **Click** the chip to open the task it names. Click the count to open the waiting task,
@@ -46,11 +69,11 @@ it has none:
 
 - **A waiting task never needs you.** Only the task it waits for counts in the
   [agent walk](agent-walk.md), REVIEW and Agents Dash.
-- **Toggle agent chips** hides both marks. They are display-only: copying a line never
-  copies them.
+- **Toggle agent chips** hides all of these marks. They are display-only: copying a line
+  never copies them.
 - **They stay current.** Editing either task, the link or an agent note repaints both ends
   at once, and an edit of the setting shows within a minute.
-- **Nothing is drawn** while no label is listed, or without a readable
+- **Nothing extra is drawn** while no label is listed, or without a readable
   `~/.config/bob/config.yml`, as on mobile.
 
 Shape and words carry the meaning; amber only tints. Both marks keep 4.5:1 contrast on
@@ -60,7 +83,8 @@ plain and lane-tinted rows, never make a line taller and never animate.
 
 ## Limits
 
-- Asking for changes after the waiting agent has started doesn't reach that agent.
+- Asking for changes after the waiting agent has started doesn't reach that agent. The
+  Agent Card [tells you](#redo) when that is so.
 - Between machines, the vault sync sets the pace.
 - In a project that lands work by pull request, "landed" can mean that the pull request
   is open. Use `Depends On` to wait for the merge.

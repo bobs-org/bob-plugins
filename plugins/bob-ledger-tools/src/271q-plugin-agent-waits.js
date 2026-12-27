@@ -11,7 +11,7 @@ const AGENT_WAITS_NO_LINES = Object.freeze(new Map());
 // `tasks` maps a tagged task to its entry, by block ID and by line text.
 // `targets` maps a task's locator to the entries that wait for it.
 const AGENT_WAITS_NOTHING = Object.freeze({
-  tasks: AGENT_WAITS_NO_LINES, targets: AGENT_WAITS_NO_LINES, paths: new Set(), verdicts: "", signature: "",
+  tasks: AGENT_WAITS_NO_LINES, targets: AGENT_WAITS_NO_LINES, paths: new Set(), rule: "", verdicts: "", signature: "",
 });
 
 function agentWaitsTextKey(path, text) {
@@ -182,13 +182,17 @@ class BobLedgerToolsAgentWaitsMixin {
     }
   }
 
+  // The notes that hold a link with a wait label.
+  agentWaitsSources(rule) {
+    return new Set(this.relationIndexState.edges
+      .filter((edge) => rule.labels.has(relationLabelKey(edge.label)))
+      .map((edge) => edge.source.path));
+  }
+
   agentWaitsBuildSnapshot(rule) {
     const reader = this.agentWaitsReader(null);
     const entries = [];
-    const sources = new Set(this.relationIndexState.edges
-      .filter((edge) => rule.labels.has(relationLabelKey(edge.label)))
-      .map((edge) => edge.source.path));
-    for (const path of sources) {
+    for (const path of this.agentWaitsSources(rule)) {
       const note = this.agentWaitsNote(path, null);
       if (!note) continue;
       for (const [line, { blocked }] of agentRequestIndex(note.texts, note.markdown)) {
@@ -219,6 +223,7 @@ class BobLedgerToolsAgentWaitsMixin {
       tasks,
       targets,
       paths,
+      rule: rule.key,
       // What the waiting tasks say, and everything both ends say.
       verdicts: JSON.stringify(entries.map((entry) => [...named(entry), entry.waits])),
       signature: JSON.stringify([rule.key, entries.map((entry) => [...named(entry), entry.title, entry.blocked, entry.waits])]),
@@ -233,6 +238,38 @@ class BobLedgerToolsAgentWaitsMixin {
     const entry = (blockId && tasks.get(agentWaitLocator(path, blockId))) ||
       (typeof text === "string" && tasks.get(agentWaitsTextKey(path, text)));
     return entry ? entry.waits : null;
+  }
+
+  // How many tasks, open or closed, have an agent that started from the work of
+  // `{ path, blockId }`. A run that began before that work first ended did not:
+  // its link came later.
+  agentWaitsStartedFrom({ path, blockId }) {
+    try {
+      const rule = this.agentWaitsRule();
+      const target = rule.holds ? this.agentWaitsPlace({ path, blockId }) : null;
+      if (!target) return 0;
+      const folder = this.agentWalkFolder();
+      const runs = (note, place) => agentWalkLinks(note.texts[place.line], folder)
+        .map(({ linkPath }) => this.agentCardNote(linkPath, place.path, null).facts);
+      const ends = runs(this.agentWaitsNote(path, null), target)
+        .map((facts) => Date.parse((facts && facts.endedAt) || "")).filter(Number.isFinite);
+      const landed = ends.length ? Math.min(...ends) : -Infinity;
+      const reader = this.agentWaitsReader(null);
+      const locator = agentWaitLocator(path, blockId);
+      let count = 0;
+      for (const source of this.agentWaitsSources(rule)) {
+        const note = this.agentWaitsNote(source, null);
+        if (!note) continue;
+        for (const line of agentWaitNoteFacts(note).rows.keys()) {
+          const place = { path: source, line };
+          if (reader.startsAfter(place, locator) && runs(note, place).some((facts) =>
+            agentWaitRunStarted(facts) && !(Date.parse(facts.launchedAt || "") < landed))) count += 1;
+        }
+      }
+      return count;
+    } catch (error) {
+      return 0;
+    }
   }
 
   // --- Changes ------------------------------------------------------------------
@@ -257,8 +294,9 @@ class BobLedgerToolsAgentWaitsMixin {
       // The capsule's sentence names the waits, and so do links to the task.
       this.refreshTaskTagMarkEditors();
       this.refreshAgentWaitCapsulesInReading();
-      this.scheduleTaskLinkAgentMarksRefresh();
     }
+    // The setting also says which relation rows carry agent marks.
+    if (after.verdicts !== before.verdicts || after.rule !== before.rule) this.scheduleTaskLinkAgentMarksRefresh();
     for (const subscription of Array.from(this.agentWaitsListeners)) {
       if (!this.agentWaitsListeners.has(subscription)) continue;
       try {

@@ -109,6 +109,7 @@ class AgentCardFeedbackModal extends AgentCardModalBase {
   constructor(app, options = {}) {
     super(app);
     this.model = options.model || null;
+    this.caution = String(options.caution || "");
     this.onSubmit = options.onSubmit;
     this.onCloseCallback = options.onClose;
     this.parentCard = options.parentCard || null;
@@ -139,12 +140,17 @@ class AgentCardFeedbackModal extends AgentCardModalBase {
       const destination = agentCardEl(doc, "div", "bob-agent-card-feedback-destination", this.model && this.model.feedbackDestination || "→ Checking visibility");
       destination.setAttribute("aria-live", "polite");
       form.appendChild(destination);
+      if (this.caution) {
+        const caution = form.appendChild(agentCardEl(doc, "div", "bob-agent-card-feedback-caution", this.caution));
+        caution.setAttribute("id", "bob-agent-card-feedback-caution");
+      }
       const label = form.appendChild(agentCardEl(doc, "label", "bob-agent-card-feedback-label", "Requested changes"));
       // bob-text: literal change-request feedback; never parsed as a Bob link.
       this.textarea = doc.createElement("textarea");
       this.textarea.setAttribute("rows", "6");
       this.textarea.setAttribute("maxlength", String(AGENT_CARD_FEEDBACK_MAX));
       this.textarea.setAttribute("aria-label", "Requested changes");
+      if (this.caution) this.textarea.setAttribute("aria-describedby", "bob-agent-card-feedback-caution");
       label.appendChild(this.textarea);
       const actions = form.appendChild(agentCardEl(doc, "div", "bob-agent-card-feedback-actions"));
       this.sendButton = actions.appendChild(agentCardEl(doc, "button", "mod-cta", "Send request"));
@@ -434,6 +440,7 @@ class AgentCardModal extends AgentCardModalBase {
     const modal = new AgentCardFeedbackModal(this.app, {
       model: this.model,
       parentCard: this,
+      caution: this.agentCardPlugin.agentCardRedoCaution(this.file),
       onSubmit: (text) => this.agentCardPlugin.agentCardRunAction(this, "request-changes", text),
       onClose: (closed) => { if (this.feedbackModal === closed) this.feedbackModal = null; },
     });
@@ -898,12 +905,28 @@ class BobLedgerToolsAgentCardMixin {
     return ok === true;
   }
 
+  // The task an agent note names, as `{ note, blockId }`. Throws without one.
+  agentCardTaskLink(file) {
+    const { task } = agentCardFactsFromFrontmatter(this.app.metadataCache.getFileCache(file).frontmatter);
+    const [, linkpath, blockId] = /^\[\[([^\][|#]+)#\^([A-Za-z0-9-]+)(?:\|[^\][]*)?\]\]$/.exec(task);
+    return { note: this.app.metadataCache.getFirstLinkpathDest(linkpath, file.path), blockId };
+  }
+
+  // What the request-changes step says about agents that already build on this
+  // run's work, or "".
+  agentCardRedoCaution(file) {
+    try {
+      const { note, blockId } = this.agentCardTaskLink(file);
+      return agentWaitRedoCaution(this.agentWaitsStartedFrom({ path: note.path, blockId }));
+    } catch (_error) {
+      return "";
+    }
+  }
+
   // Where the run's task is now, as `{ path, text, line, blockId }` with a
   // 1-based line (0 when the note no longer holds it). Throws when unreadable.
   async agentCardBoundTask(file) {
-    const { task } = agentCardFactsFromFrontmatter(this.app.metadataCache.getFileCache(file).frontmatter);
-    const [, linkpath, blockId] = /^\[\[([^\][|#]+)#\^([A-Za-z0-9-]+)(?:\|[^\][]*)?\]\]$/.exec(task);
-    const note = this.app.metadataCache.getFirstLinkpathDest(linkpath, file.path);
+    const { note, blockId } = this.agentCardTaskLink(file);
     const text = await this.app.vault.read(note);
     const line = text.split(/\r\n?|\n/).findIndex((row) => pomodoroThemeTrailingBlockId(row) === blockId) + 1;
     return { path: note.path, text, line, blockId };

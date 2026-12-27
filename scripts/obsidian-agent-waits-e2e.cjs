@@ -2,7 +2,8 @@
 // The marks of an agent that waits for another task, in a real Obsidian over a
 // scratch vault (docs/agent-waits.md): the task that waits and the task it waits
 // for side by side, in Live Preview and Reading view, while the run between them
-// fails, is redone and lands.
+// fails, is redone and lands. Then the robots on the rows of the links, and what the
+// Agent Card says about agents that already started when it asks for changes.
 //
 //   xvfb-run -a node --experimental-websocket \
 //     scripts/obsidian-agent-waits-e2e.cjs --out /tmp/agent-waits-look
@@ -18,9 +19,9 @@ const { stopGroup } = require("./e2e-process-group.cjs");
 const PLAN = [
   "# Plan", "",
   "- [/] #task Fix the parser [[agents/2026/k1|🤖 k1]] ^parser",
-  "\t- 🔗 **LINKED FROM:** [[work#^docs]] (ends before) • [[work#^site]] (ends before)",
+  "\t- 🪢 **LINKED FROM:** [[work#^docs]] (starts after) • [[work#^site]] (starts after) • [[work#^news]] (starts after) • [[work#^ferns]] (see)",
   "- [ ] #task Draft the outline ^outline",
-  "\t- 🔗 **LINKED FROM:** [[work#^site]] (ends before)",
+  "\t- 🪢 **LINKED FROM:** [[work#^site]] (starts after)",
   "",
 ].join("\n");
 const WORK = [
@@ -30,22 +31,31 @@ const WORK = [
   "- [ ] #task Update the site #agent ^site",
   "\t- 🪢 **LINKS:** starts after [[plan#^parser]] • starts after [[plan#^outline]]",
   "- [ ] #task Water the ferns #agent ^ferns",
+  "\t- 🪢 **LINKS:** see [[plan#^parser]]",
+  "- [/] #task Announce it [[agents/2026/k2|🤖 k2]] ^news",
+  "\t- 🪢 **LINKS:** starts after [[plan#^parser]]",
   "",
 ].join("\n");
 const RUN = "agents/2026/k1.md";
+const NEXT_RUN = "agents/2026/k2.md";
 const agentNote = (state, extra = {}) => `---\n${Object.entries({
-  agent: "k1", run: "run-k1", bead: "k1", task: "[[plan#^parser]]", project: "garden", mode: "direct", origin: "dispatch", request: "k1",
+  agent: "k1", run: "run-k1", bead: "k1", task: "[[plan#^parser]]", project: "garden", visibility: "private", mode: "direct", origin: "dispatch", request: "k1",
   dispatch_host: "athena", host: "athena", state, state_since: new Date().toISOString(), evidence: 1, content: "agent-authored", ...extra,
 }).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join("\n")}\n---\n`;
+const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+const STARTED = agentNote("running", {
+  agent: "k2", run: "run-k2", bead: "k2", task: "[[work#^news]]", request: "k2", launched_at: minutesAgo(10), observed_at: minutesAgo(0),
+});
 
 function fixture(dir) {
   const vault = path.join(dir, "vault");
   const profile = path.join(dir, "profile");
   shared.writeNote(dir, "home/.config/bob/config.yml", [
     "agents:", "  writer: athena", "  machines:", "    - { name: athena, label: home server, color: blue }",
+    "agent_card:", "  actions: true",
     "relations:", "  successor_labels: [starts after]", "  agent_wait_labels: [starts after]", "stats:", "  bob_path: /bin/false", "",
   ].join("\n"));
-  for (const [note, text] of [["plan.md", PLAN], ["work.md", WORK], [RUN, agentNote("running")]]) shared.writeNote(vault, note, text);
+  for (const [note, text] of [["plan.md", PLAN], ["work.md", WORK], [RUN, agentNote("running")], [NEXT_RUN, STARTED]]) shared.writeNote(vault, note, text);
   const json = (file, value) => shared.writeNote(vault, `.obsidian/${file}`, JSON.stringify(value));
   json("app.json", { livePreview: true, showInlineTitle: false });
   json("community-plugins.json", ["bob-ledger-tools"]);
@@ -76,9 +86,23 @@ const SEEN = `Object.fromEntries(app.workspace.getLeavesOfType("markdown").map((
   }];
 }))`;
 
+// The robots on the rows of links, by note: whose task, the state and the machine.
+const ROBOTS = `Object.fromEntries(app.workspace.getLeavesOfType("markdown").map(({ view }) => [view.file.path,
+  Array.from(view.contentEl.querySelectorAll(".bob-relation-entry .bob-task-link-agent")).filter((el) => el.getClientRects().length).map((el) => {
+    const chip = el.previousElementSibling;
+    const [mark, beside] = [el, chip].map((node) => node.getBoundingClientRect());
+    const off = Math.abs(mark.top + mark.height / 2 - beside.top - beside.height / 2);
+    const tag = el.querySelector(".bob-agent-machine-tag");
+    return [chip.textContent.replace(/^\\W*|\\s*↗.*$/g, ""), el.dataset.bobAgentState, tag ? tag.dataset.bobAgentMachine : "", off < 2 ? "" : "not level by " + off];
+  })]))`;
+
 async function scenarios(client, vault) {
   const pass = (text) => console.log(`PASS ${text}`);
-  const shoot = async (name) => { if (options.out) await shared.capture(client, options.out, name, 1300, "", name); };
+  const shoot = async (name) => {
+    // The toggle's toasts cover the rows.
+    await client.evaluate('document.querySelectorAll(".notice").forEach((notice) => notice.remove())');
+    if (options.out) await shared.capture(client, options.out, name, 1300, "", name);
+  };
   const sees = (label, work, plan) => shared.waitFor(client, SEEN, (seen) =>
     JSON.stringify([seen["work.md"]?.marks, seen["plan.md"]?.marks]) === JSON.stringify([work, plan]), label, 15000);
   const run = (state, extra) => shared.writeNote(vault, RUN, agentNote(state, extra));
@@ -176,6 +200,78 @@ async function scenarios(client, vault) {
   await click(".bob-agent-wait");
   await shared.waitFor(client, OPENED, ([note, text]) => note === "plan.md" && /Fix the parser/.test(text), "the task the chip names", 8000);
   pass("a click opens the other task, or the row that lists several");
+
+  // --- The rows of the links ---
+  const PARSER_ROW = (state) => ["Fix the parser", state, "athena", ""];
+  const robots = (label, state) => shared.waitFor(client, ROBOTS, (seen) => JSON.stringify([seen["work.md"], seen["plan.md"]]) === JSON.stringify(state ? [
+    [PARSER_ROW(state), PARSER_ROW(state), PARSER_ROW(state)],
+    [["Write the docs", "requested", "athena", ""], ["Update the site", "requested", "athena", ""], ["Announce it", "running", "athena", ""], ["Update the site", "requested", "athena", ""]],
+  ] : [[], []]), label, 15000);
+  const heights = () => client.evaluate(`Array.from(document.querySelectorAll(".bob-relation-row, .bob-relation-group")).map((el) => el.getBoundingClientRect().height)`);
+  for (const mode of ["live", "reading"]) {
+    run("running");
+    await sideBySide(mode);
+    await robots(`${mode}: robots on both rows`, "running");
+    for (const theme of ["dark", "light"]) {
+      await shared.setTheme(client, theme);
+      await shoot(`${mode}-rows-${theme}`);
+    }
+    run("failed");
+    await robots(`${mode}: the robots follow the run`, "failed");
+    const tall = await heights();
+    const toggle = () => client.evaluate('app.commands.executeCommandById("bob-ledger-tools:toggle-agent-chips"), true');
+    await toggle();
+    await robots(`${mode}: no robots while agent chips are off`, "");
+    assert.deepEqual(await heights(), tall, `${mode}: a robot makes its row taller`);
+    await toggle();
+    await robots(`${mode}: robots again`, "failed");
+    pass(`${mode}: each end of the link shows the other task's robot, level with its chip`);
+  }
+
+  // The caret on a row shows its text, with the robot after the link.
+  await shared.openNote(client, "work.md", "live");
+  const RAW = `(() => {
+    const { view } = app.workspace.activeLeaf;
+    return Array.from(view.contentEl.querySelectorAll(".cm-line")).filter((line) => /LINKS/.test(line.textContent) && !line.querySelector(".bob-relation-entry"))
+      .map((line) => [line.querySelectorAll(".bob-task-link-agent").length, line.textContent.trim().slice(-20)]);
+  })()`;
+  await client.evaluate("(() => { const { editor } = app.workspace.activeLeaf.view; editor.focus(); editor.setCursor(3, 12); return true; })()");
+  await shared.waitFor(client, RAW, (seen) => seen.length === 1 && seen[0][0] === 1, "one robot on the row that shows as text", 8000);
+  await shoot("live-row-as-text");
+  await client.evaluate("(() => { app.workspace.activeLeaf.view.editor.setCursor(0, 0); return true; })()");
+  pass("the caret shows the row as text and keeps its one robot");
+
+  // --- Asking for changes ---
+  const CARD = `(() => {
+    const card = document.querySelector(".bob-agent-card");
+    const step = document.querySelector(".bob-agent-card-feedback");
+    return [card ? card.textContent.slice(0, 2) : "", step ? step.querySelector(".bob-agent-card-feedback-caution")?.textContent || "none" : ""];
+  })()`;
+  const press = async (key) => {
+    for (const type of ["keyDown", "keyUp"]) {
+      await client.call("Input.dispatchKeyEvent", { type, key, code: key === "Escape" ? key : `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key === "Escape" ? 27 : key.toUpperCase().charCodeAt(0), ...(type === "keyDown" && key.length === 1 ? { text: key } : {}) });
+    }
+  };
+  const caution = async (launched, said, name) => {
+    shared.writeNote(vault, NEXT_RUN, STARTED.replace(/launched_at: .*/, `launched_at: ${JSON.stringify(minutesAgo(launched))}`));
+    await shared.waitFor(client, `app.metadataCache.getCache(${JSON.stringify(NEXT_RUN)})?.frontmatter?.launched_at`, (at) => Math.abs(Date.now() - Date.parse(at) - launched * 60000) < 60000, "the other run's note", 8000);
+    await click(".bob-relation-entry .bob-task-link-agent");
+    await shared.waitFor(client, CARD, ([card]) => card === "k1", "the other task's Agent Card", 8000);
+    await press("r");
+    await shared.waitFor(client, CARD, ([, step]) => step === said, `the step says: ${said}`, 8000);
+    for (const theme of name ? ["dark", "light"] : []) {
+      await shared.setTheme(client, theme);
+      await shoot(`${name}-${theme}`);
+    }
+    await press("Escape");
+    await press("Escape");
+    await shared.waitFor(client, CARD, ([card, step]) => !card && !step, "the card closes", 8000);
+  };
+  run("review", { outcome: "done", launched_at: minutesAgo(60), ended_at: minutesAgo(30) });
+  await shared.waitFor(client, ROBOTS, (seen) => seen["work.md"]?.length === 3 && seen["work.md"].every(([, state]) => state === "review"), "the run is over", 8000);
+  await caution(10, "1 agent already started from this work · it won't see the redo", "redo-caution");
+  await caution(45, "none");
+  pass("a click opens the other agent's card, and asking for changes says who already started");
 }
 
 async function main() {

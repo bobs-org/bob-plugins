@@ -1474,6 +1474,276 @@ button.bob-run-fence-run.mobile-tap {
   pointer-events: none;
 }
 
+/* The Ctrl+T card. Everything that adds is in the add hue; a snippet may set
+   --bob-add-chip-hue (on body) to change it. */
+.modal.bob-template-modal {
+  --bob-add-chip-ink: var(--bob-add-chip-hue, var(--color-pink));
+  width: min(560px, 92vw);
+  max-width: min(560px, 92vw);
+  height: auto;
+  max-height: min(80vh, 720px);
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The footer has Close. Newer Obsidians call the first one the second. */
+.modal.bob-template-modal .modal-close-button,
+.modal.bob-template-modal .modal-header-button,
+.modal.bob-template-modal .modal-header {
+  display: none;
+}
+
+.bob-template-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(80vh, 720px);
+  padding: 14px 16px 10px;
+  outline: none;
+  overflow: hidden;
+  line-height: 1.4;
+}
+
+.bob-template-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.bob-template-header-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background-color: var(--bob-add-chip-ink);
+  color: var(--text-on-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.bob-template-title {
+  font-weight: 600;
+}
+
+.bob-template-rows {
+  flex: 0 1 auto;
+  min-height: 3em;
+  overflow-y: auto;
+}
+
+.bob-template-row {
+  display: grid;
+  grid-template-columns: 1.6em minmax(0, 1fr) 9.5em;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.bob-template-row:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+.bob-template-row.is-selected {
+  background-color: color-mix(in srgb, var(--bob-add-chip-ink) 14%, var(--background-primary));
+  box-shadow: inset 3px 0 0 var(--bob-add-chip-ink);
+}
+
+.bob-template-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.6em;
+  height: 1.6em;
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: var(--radius-s);
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  font-size: 0.8em;
+}
+
+.bob-template-key:empty {
+  visibility: hidden;
+}
+
+.bob-template-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bob-template-row.is-selected .bob-template-name {
+  font-weight: 600;
+}
+
+.bob-template-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+
+/* The full-width plus and the check take the same room. */
+.bob-template-mark {
+  display: inline-block;
+  width: 1.3em;
+  text-align: center;
+}
+
+.bob-template-row.is-ready .bob-template-state {
+  color: color-mix(in srgb, var(--bob-add-chip-ink) 70%, var(--text-normal));
+  font-weight: 600;
+}
+
+.bob-template-row.is-blocked .bob-template-state,
+.bob-template-problem {
+  color: var(--text-error);
+}
+
+.bob-template-preview {
+  flex: 0 0 auto;
+  min-height: calc(var(--bob-template-lines) * 1.4em);
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--background-modifier-border);
+  font-size: 0.9em;
+}
+
+.bob-template-task {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.bob-template-task.is-added {
+  color: var(--text-normal);
+}
+
+.bob-template-task.is-added .bob-template-mark {
+  color: var(--bob-add-chip-ink);
+  font-weight: 700;
+}
+
+.bob-template-task .bob-template-mark {
+  flex: 0 0 auto;
+}
+
+.bob-template-task-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bob-template-note {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--text-muted);
+}
+
+.bob-template-fact {
+  padding-left: calc(1.3em + 6px);
+  color: var(--text-muted);
+}
+
+.bob-template-warning {
+  color: var(--text-warning);
+}
+
+.bob-template-notes {
+  flex: 0 0 auto;
+  font-size: 0.9em;
+}
+
+.bob-template-notes:empty {
+  display: none;
+}
+
+.bob-template-example {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-s);
+  background-color: var(--background-secondary);
+  font-family: var(--font-monospace);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.bob-template-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex: 0 0 auto;
+  min-height: 24px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+.bob-template-card button.bob-template-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.bob-template-card button.bob-template-action:hover {
+  color: var(--text-normal);
+}
+
+.bob-template-card button.bob-template-action.is-main {
+  margin-right: auto;
+  color: color-mix(in srgb, var(--bob-add-chip-ink) 70%, var(--text-normal));
+  font-weight: 600;
+}
+
+.bob-template-action kbd {
+  padding: 0 4px;
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: var(--radius-s);
+  background: none;
+  color: inherit;
+  font-size: 0.9em;
+}
+
+.bob-template-adding {
+  margin-right: auto;
+}
+
+.bob-template-spinner {
+  display: inline-flex;
+  color: var(--bob-add-chip-ink);
+}
+
+.bob-template-spinner svg {
+  width: 14px;
+  height: 14px;
+  animation: bob-run-chip-spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bob-template-spinner svg {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* Print shows the full body with no chrome: the fold opens, and the
    button, toggle, glyph, and header fill drop. `[class]` outranks the
    button and state rules above. */

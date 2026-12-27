@@ -153,6 +153,11 @@ function cmCreateApi(runner, options = {}) {
       }
       return Promise.resolve(pending).catch(refused);
     },
+    // The output of one read-only bob command, without a run record or a toast.
+    // Settles {ok, code, exitCode, stdout, stderr, reason} and never rejects.
+    read(argv, readOpts = {}) {
+      return cmApiRead(runner, argv, readOpts || {});
+    },
     // Parse one chip payload into catalog-legal bob steps. Pure, synchronous,
     // and frozen: {ok, state, signature, steps, reason, step}. Never spawns
     // and never starts a catalog load.

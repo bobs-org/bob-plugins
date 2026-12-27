@@ -100,7 +100,7 @@ test("Bob Chips disables the loaded legacy id after layout ready without saving 
     const plugin = new BobCopyChipsPlugin(app);
     await plugin.onload();
     assert.deepEqual(disabled, []);
-    assert.equal(ready.length, 1);
+    assert.equal(ready.length, 2, "the transition, then the task templates");
     await ready[0]();
     assert.deepEqual(disabled, ["bob-copy-chips"]);
     assert.deepEqual(enabled, ["bob-copy-chips", "bob-chips"]);

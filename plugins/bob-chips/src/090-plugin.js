@@ -131,6 +131,12 @@ class BobCopyChipsPlugin extends CopyChipsPluginBase {
       // Author command registration is best-effort.
     }
     try {
+      templateSetup(this);
+    } catch (error) {
+      // Chips work without task templates.
+      if (typeof console !== "undefined") console.warn("Bob Chips could not start task templates", error);
+    }
+    try {
       if (typeof this.register === "function") {
         this.register(() => {
           try {

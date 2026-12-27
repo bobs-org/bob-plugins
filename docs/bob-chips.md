@@ -9,6 +9,7 @@ authored text exactly.
 A `run:` span becomes a command chip that runs a bob command through Bob
 Command Mode, and a `bob-run` fence becomes a sequence card; see
 [Command chips](#command-chips).
+`Ctrl+T` [adds tasks from a template](#add-tasks-from-a-template).
 
 <!-- BEGIN GENERATED: facts -->
 ## Plugin facts
@@ -17,10 +18,10 @@ Command Mode, and a `bob-run` fence becomes a sequence card; see
 | --- | --- |
 | Name | Bob Chips |
 | ID | `bob-chips` |
-| Version | 0.16.0 |
+| Version | 0.17.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
-| Description | Click-to-copy chips from `copy:` spans and `bob-copy` fences, plus click-to-run `run:` bob command chips and `bob-run` sequence cards; ⌘↵ runs the command chip at the cursor, with an armed chip and a keycap hint from the live binding. |
+| Description | Click-to-copy chips from `copy:` spans and `bob-copy` fences, plus click-to-run `run:` bob command chips and `bob-run` sequence cards; ⌘↵ runs the command chip at the cursor, with an armed chip and a keycap hint from the live binding. Ctrl+T adds tasks from a template in Bob's config. |
 <!-- END GENERATED: facts -->
 
 <!-- BEGIN GENERATED: commands -->
@@ -28,6 +29,7 @@ Command Mode, and a `bob-run` fence becomes a sequence card; see
 
 | Command | Command ID | Default hotkey |
 | --- | --- | --- |
+| Add tasks from a template | `add-from-template` | Ctrl+T |
 | Copy chip at cursor | `copy-on-cursor-line` | — |
 | Make or edit chip | `make-or-edit` | Mod+Shift+y |
 | Run command chip at cursor | `run-at-cursor` | — |
@@ -635,6 +637,58 @@ the header.
   byte-exact.
 - **Print.** Print and PDF export show the title over a plain code listing
   of the steps.
+
+## Add tasks from a template
+
+`Ctrl+T` opens a small card with the
+[task templates](https://bobs-org.github.io/task-templates/) in Bob's config. It works
+on desktop, from any note and from none. The key is `Ctrl` on every system, a Mac too.
+Off a Mac it takes the place of Obsidian's **New tab**, unless you set a hotkey for
+either one yourself. The same card is the command **Add tasks from a template**.
+
+```text
+╭─ ＋ Add tasks ──────────────────────────────────────────╮
+│   d  Day summary       ✓ already added                  │
+│ ❯ w  Week review       ＋ 1 of 2                        │
+│   r  Quarter review    ＋ 3                             │
+│                                                         │
+│   ✓ Summarize 2026-12-27              gtd_daily         │
+│   ＋ Draft the 2026-W52 review   🤖   gtd_daily         │
+│      starts after Summarize 2026-12-27                  │
+╰─ ⏎ add 1 · starts an agent · e edit config · Esc ───────╯
+```
+
+A row says what its template would add now: every task, some of them, or none. A row
+with ⊘ can't be added, and the card says why. The lower half shows the selected
+template's tasks, the note each one goes to, and what it waits for. 🤖 marks a new task
+that starts an agent.
+
+| Key | Effect |
+| --- | --- |
+| A template's letter, `↑` `↓`, `Ctrl+P` `Ctrl+N`, or a click | Select a template. This never adds. |
+| `Enter` | Add the tasks that are missing. When none is missing it reads **open**, and goes to the last task. |
+| `e` | Open Bob's config in your editor |
+| `Esc`, `q` or `Ctrl+[` | Close the card |
+
+`Enter` runs `bob templates add` through Command Mode, which saves open editors first and
+shows the result. When bob refuses, the card stays open and says why. A second `Enter`
+right after the first one adds nothing and never reaches the note.
+
+A task without a note of its own goes to the open note when that is an area or project
+note, and otherwise to `mac_inbox`. The card always names the note.
+
+### When the card is current
+
+Whether a task exists comes from Obsidian's index, so a row changes as soon as you edit
+the note. The list itself comes from `bob templates list`, which runs when Obsidian has
+started, when the config changes, after a bob command that writes tasks, and when a new
+day starts. Typing, scrolling and moving around in the card start no process.
+
+When the list can't be read, the card keeps the last good one, and says when it is from
+and what is wrong. Before it adds, it makes sure that the list is from today.
+
+The add color is Obsidian's pink. A CSS snippet can set `--bob-add-chip-hue` on `body` to
+change it.
 
 ## Non-goals
 

@@ -184,6 +184,13 @@ function cmAdapterGkeepPull(run, text) {
   return null;
 }
 
+// The first line of `bob templates add` says what it did; the rest are tasks.
+function cmAdapterTemplatesAdd(run, text) {
+  if (run.exitCode !== 0) return null;
+  const summary = cmFirstMeaningfulLine(text && text.stdout).replace(/^[✓＋]\s*/, "");
+  return summary ? { outcome: "completed", summary } : null;
+}
+
 function cmAdapterGcalSync(run, text) {
   const report = cmAdapterJson(text);
   if (!report || report.schema_version !== 1 || report.ok !== true) return null;
@@ -216,3 +223,4 @@ cmRegisterOutcomeAdapter("pomodoro-status", cmAdapterPomodoroStatus);
 cmRegisterOutcomeAdapter("capture-session", cmAdapterCaptureSession);
 cmRegisterOutcomeAdapter("gkeep-pull", cmAdapterGkeepPull);
 cmRegisterOutcomeAdapter("gcal-sync", cmAdapterGcalSync);
+cmRegisterOutcomeAdapter("templates-add", cmAdapterTemplatesAdd);

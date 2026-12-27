@@ -26,6 +26,10 @@
   "083-author-command.js",
   "084-author-run.js",
   "085-command-fence.js",
+  "086-template-store.js",
+  "087-template-plan.js",
+  "088-template-card.js",
+  "089-template-command.js",
   "090-plugin.js",
   "099-exports.js"
 ]

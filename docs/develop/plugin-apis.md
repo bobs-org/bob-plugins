@@ -1367,6 +1367,20 @@ cached catalog and newest record. `onRunStarted`, `onRunState`,
 `onRunFinished`, and `onCatalogChanged` subscribe to lifecycle changes and
 return unsubscribe functions. Feature-detect each additive member before use.
 
+`read(argv, { timeoutMs })` gives another plugin the output of one read-only bob command,
+such as `["templates", "list", "-f", "json"]`. It leaves no run record, shows no toast,
+and saves no editor. It settles `{ ok, code, exitCode, stdout, stderr, reason }` and never
+rejects. `code` is `null` when bob exited 0, and otherwise:
+
+| `code` | Meaning | bob started |
+| --- | --- | --- |
+| `loading` | No catalog yet. Try again after `onCatalogChanged`. | No |
+| `unknown` | This bob has no such command | No |
+| `refused` | The command writes, is excluded, or there is no local vault | No |
+| `missing` | bob was not found | No |
+| `timeout` | No answer in `timeoutMs` (15 seconds by default) | Yes |
+| `exit` | bob failed. `stdout` still has its JSON error. | Yes |
+
 ### Command-chip members
 
 These command-chip members never throw or reject.

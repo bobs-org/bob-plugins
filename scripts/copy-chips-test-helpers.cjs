@@ -15,6 +15,7 @@ class FakePluginBase {
 
   addCommand(command) {
     this.commands.push(command);
+    return command;
   }
 
   registerEditorExtension(extension) {
@@ -30,6 +31,8 @@ class FakePluginBase {
   }
 
   registerEvent() {}
+
+  registerDomEvent() {}
 }
 
 class FakeNotice {

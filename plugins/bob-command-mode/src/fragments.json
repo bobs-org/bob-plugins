@@ -11,6 +11,7 @@
   "065-sequence-runner.js",
   "070-outcomes.js",
   "078-api-chip-contract.js",
+  "079-api-read.js",
   "080-api.js",
   "090-plugin.js",
   "095-plugin-sequences.js",

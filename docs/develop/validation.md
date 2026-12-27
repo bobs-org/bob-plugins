@@ -532,6 +532,19 @@ same byte for byte. It also reads the Schema Card. `BOB_BIN` must have
 BOB_BIN=/path/to/bob npm run test:e2e:record-root -- --out /tmp/record-root-look
 ```
 
+## Task templates e2e
+
+`scripts/obsidian-task-templates-e2e.cjs` drives the
+[`Ctrl+T` card](https://bobs-org.github.io/reference/plugins/bob-chips/#add-tasks-from-a-template)
+with real keys over the same kind of vault. It adds from a note and from none, presses
+Enter several times fast, opens a finished set, and changes and breaks the config. It
+logs every bob that Obsidian starts, so it fails if choosing, typing or scrolling starts
+one. `BOB_BIN` must have `bob templates`.
+
+```bash
+BOB_BIN=/path/to/bob npm run test:e2e:task-templates -- --out /tmp/task-templates-look
+```
+
 ## Conflict Card preview and e2e
 
 `scripts/preview-conflicts.cjs` draws the [Conflict Card](https://bobs-org.github.io/reference/plugins/bob-conflicts/#the-conflict-card)

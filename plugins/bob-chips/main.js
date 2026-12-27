@@ -11794,6 +11794,786 @@ function commandFenceSetup(plugin) {
     return false;
   }
 }
+// ---- src/086-template-store.js ----
+// The task templates in Bob's config, for the Ctrl+T card. This keeps the last
+// good answer of `bob templates list` and adds a template's tasks through
+// Command Mode, which is the only thing here that starts `bob`.
+//
+// The list is read again when the config changes, when a run that writes tasks
+// finishes, and when the day changes. Editing, scrolling and drawing never read
+// it: whether a task exists comes from Obsidian's index (087-template-plan.js).
+const TEMPLATE_SCHEMA_VERSION = 1;
+const TEMPLATE_RUN_FINISHED_EVENT = "bob-command-mode:run-finished";
+// One save or one run often causes several events.
+const TEMPLATE_SETTLE_MS = 300;
+
+function templateDay(date) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function templateMsUntilTomorrow(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime() - date.getTime();
+}
+
+// Command Mode, or why it can't run templates here.
+function templateEngine(app) {
+  if (commandChipIsMobile(app)) return { engine: null, reason: "Tasks can be added only on desktop." };
+  const { engine } = commandChipEngineOf(app);
+  if (!engine) return { engine: null, reason: "Turn on Bob Command Mode to add tasks." };
+  if (typeof engine.read !== "function" || typeof engine.run !== "function") {
+    return { engine: null, reason: "Command Mode is too old for task templates. Update it." };
+  }
+  return { engine, reason: null };
+}
+
+function templateSentence(text) {
+  const line = String(text || "").trim().split(/\r?\n/)[0].trim();
+  if (!line) return "";
+  const sentence = line[0].toUpperCase() + line.slice(1);
+  return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;
+}
+
+// What one read means: `{ list }`, or `{ problem }` for people to read.
+function templateReply(result) {
+  let json = null;
+  try {
+    json = JSON.parse(result.stdout);
+  } catch (error) {
+    json = null;
+  }
+  if (result.ok && json && json.ok === true) {
+    if (json.schema_version === TEMPLATE_SCHEMA_VERSION) return { list: json };
+    return { problem: "This bob is newer than Bob Chips. Update the plugin." };
+  }
+  if (result.code === "unknown") return { problem: "This bob is too old for task templates. Update it." };
+  const said = json && json.ok === false ? json.error : result.reason;
+  return { problem: templateSentence(said) || "Bob did not answer." };
+}
+
+function templateNodeModule(name) {
+  try {
+    return require(name);
+  } catch (error) {
+    return null; // Mobile has no Node modules.
+  }
+}
+
+// Bob's config file, found the way bob finds it.
+function templateConfigPath(env, home) {
+  const expand = (path) => path.replace(/^~(?=\/|$)/, () => home);
+  if (env.BOB_CONFIG_FILE) return expand(env.BOB_CONFIG_FILE);
+  return `${env.XDG_CONFIG_HOME ? expand(env.XDG_CONFIG_HOME) : `${home}/.config`}/bob/config.yml`;
+}
+
+class TemplateConfigFile {
+  constructor(path) {
+    this.path = path;
+    this.fs = templateNodeModule("fs");
+  }
+
+  // Changes with the file's content. Empty when there is no file.
+  signature() {
+    try {
+      const { ino, mtimeMs, size } = this.fs.statSync(this.path);
+      return `${ino}:${mtimeMs}:${size}`;
+    } catch (error) {
+      return "";
+    }
+  }
+
+  // Watches the folder, because editors replace the file. Returns a stop
+  // function. Without a watch, the next look at the window finds a change.
+  watch(onChange) {
+    const at = this.path.lastIndexOf("/");
+    const name = this.path.slice(at + 1);
+    try {
+      const watcher = this.fs.watch(this.path.slice(0, at), { persistent: false }, (_event, changed) => {
+        if (!changed || String(changed) === name) onChange();
+      });
+      watcher.on("error", () => watcher.close());
+      return () => watcher.close();
+    } catch (error) {
+      return () => {};
+    }
+  }
+}
+
+function templateDefaultConfigFile() {
+  const os = templateNodeModule("os");
+  return new TemplateConfigFile(templateConfigPath(os ? process.env : {}, os ? os.homedir() : ""));
+}
+
+class TaskTemplateStore {
+  constructor(app, options = {}) {
+    this.app = app;
+    this.now = options.now || (() => new Date());
+    this.timers = options.timers || commandChipDefaultTimers();
+    this.config = options.config || templateDefaultConfigFile();
+    // The last good list, when it was read, and why a newer read failed.
+    this.list = null;
+    this.readAt = null;
+    this.problem = null;
+    this.flight = null;
+    this.isReadAgain = false;
+    this.configSignature = null;
+    this.adding = new Map();
+    this.listeners = new Set();
+    this.stops = [];
+    this.settleTimer = null;
+    this.dayTimer = null;
+    this.isDisposed = false;
+  }
+
+  start() {
+    const { workspace, metadataCache, vault } = this.app;
+    const on = (source, name, listener) => {
+      const ref = source.on(name, listener);
+      this.stops.push(() => source.offref(ref));
+    };
+    on(workspace, TEMPLATE_RUN_FINISHED_EVENT, (run) => {
+      const isTaskWrite = run && run.effect !== "reads" && (run.invalidates || []).includes("tasks");
+      if (isTaskWrite) this.schedule();
+    });
+    // Command Mode has loaded bob's commands, or found another bob.
+    on(workspace, COMMAND_CHIP_CATALOG_EVENT, () => {
+      if (!this.list || this.problem) this.schedule();
+    });
+    on(metadataCache, "changed", (file) => this.noticeNote(file.path));
+    on(vault, "delete", (file) => this.noticeNote(file.path));
+    on(vault, "rename", (file, oldPath) => {
+      this.noticeNote(oldPath);
+      this.noticeNote(file.path);
+    });
+    this.stops.push(this.config.watch(() => this.wake()));
+    this.armDayTimer();
+    return this.refresh();
+  }
+
+  dispose() {
+    this.isDisposed = true;
+    for (const stop of this.stops.splice(0)) stop();
+    for (const timer of [this.settleTimer, this.dayTimer]) {
+      if (timer !== null) this.timers.clear(timer);
+    }
+    this.settleTimer = null;
+    this.dayTimer = null;
+    this.listeners.clear();
+  }
+
+  // Calls `listener` when the list, a run, or a note of a template changes.
+  onChange(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  emit() {
+    for (const listener of [...this.listeners]) commandChipCallListener(listener);
+  }
+
+  template(id) {
+    return this.list ? this.list.templates.find((template) => template.id === id) || null : null;
+  }
+
+  isToday() {
+    return Boolean(this.list) && this.list.today === templateDay(this.now());
+  }
+
+  isAdding(id) {
+    return this.adding.has(id);
+  }
+
+  noticeNote(path) {
+    const isShown = this.list && this.list.templates.some((template) => template.tasks.some(
+      // A task without a note may go to any note.
+      (task) => !task.path || task.path === path || task.archive === path,
+    ));
+    if (isShown) this.emit();
+  }
+
+  // Reads the list again if the config or the day changed since the last read.
+  wake() {
+    if (this.config.signature() !== this.configSignature || (this.list && !this.isToday())) this.schedule();
+  }
+
+  schedule() {
+    if (this.isDisposed) return;
+    if (this.settleTimer !== null) this.timers.clear(this.settleTimer);
+    this.settleTimer = this.timers.set(() => {
+      this.settleTimer = null;
+      this.refresh();
+    }, TEMPLATE_SETTLE_MS);
+  }
+
+  armDayTimer() {
+    this.dayTimer = this.timers.set(() => {
+      this.armDayTimer();
+      this.refresh();
+    }, templateMsUntilTomorrow(this.now()) + 1000);
+  }
+
+  // Settles when the newest answer is in. Calls during a read share one more.
+  refresh() {
+    if (this.flight) {
+      this.isReadAgain = true;
+      return this.flight;
+    }
+    this.flight = this.readUntilNewest().finally(() => {
+      this.flight = null;
+      if (!this.isDisposed) this.emit();
+    });
+    return this.flight;
+  }
+
+  async readUntilNewest() {
+    do {
+      this.isReadAgain = false;
+      this.configSignature = this.config.signature();
+      await this.read();
+    } while (this.isReadAgain && !this.isDisposed);
+  }
+
+  async read() {
+    const { engine, reason } = templateEngine(this.app);
+    if (!engine) {
+      this.problem = reason;
+      return;
+    }
+    const result = await engine.read(["templates", "list", "-f", "json"]);
+    // Command Mode says when it knows bob's commands.
+    if (result.code === "loading") return;
+    const { list, problem } = templateReply(result);
+    this.problem = problem || null;
+    if (list) {
+      this.list = list;
+      this.readAt = this.now();
+    }
+  }
+
+  // Adds what template `id` misses. `note` is the open note, for tasks that
+  // name none. Settles `{ ok, added, reason }`. A second call during a run
+  // joins it.
+  add(id, note) {
+    if (this.adding.has(id)) return this.adding.get(id);
+    const run = this.addNow(id, note)
+      .catch((error) => ({ ok: false, added: 0, reason: templateSentence(error && error.message) }))
+      .finally(() => {
+        this.adding.delete(id);
+        this.emit();
+      });
+    this.adding.set(id, run);
+    this.emit();
+    return run;
+  }
+
+  async addNow(id, note) {
+    const refused = (reason) => ({ ok: false, added: 0, reason });
+    if (!this.isToday()) {
+      await this.refresh();
+      if (this.problem) return refused(this.problem);
+    }
+    const template = this.template(id);
+    if (!template) return refused("The config no longer has this template.");
+    const plan = templatePlan(this.app, template, note);
+    if (plan.problem) return refused(plan.problem);
+    if (plan.missing === 0) return { ok: true, added: 0, reason: null };
+    const { engine, reason } = templateEngine(this.app);
+    if (!engine) return refused(reason);
+    const into = plan.into ? ["--into", plan.into] : [];
+    const result = await engine.run(["templates", "add", id, ...into]);
+    if (result.ok) return { ok: true, added: plan.missing, reason: null };
+    const said = String(result.reason || "").replace(/^(error|bob templates add):\s*/i, "");
+    return refused(templateSentence(said) || "Nothing was added.");
+  }
+}
+// ---- src/087-template-plan.js ----
+// What a template would add right now: its tasks from the store's list, and
+// whether each exists from Obsidian's index. This follows the lookup of
+// `bob templates` (`src/native/task_templates/lookup.rs` in bob-cli), which
+// looks again when it adds.
+
+// Where capture puts a task that names no note.
+const TEMPLATE_INBOX = "mac_inbox.md";
+const TEMPLATE_CLOSED_STATUSES = new Set(["x", "X", "-"]);
+
+// The index of the note at `path`: null when there is no such note, and
+// undefined when Obsidian has not read it yet.
+function templateNoteIndex(app, path) {
+  const file = app.vault.getAbstractFileByPath(path);
+  if (!file) return null;
+  return app.metadataCache.getFileCache(file) || undefined;
+}
+
+// What the indexed note has under a block ID: `{ kind, line, blockId }` or
+// null. `kind` is "open", "closed", or "other" for something that is not a
+// task. An open task speaks for an ID that several lines share.
+function templateFindId(index, blockId) {
+  const id = blockId.toLowerCase();
+  const lineOf = (item) => item.position.start.line;
+  const taskLines = new Set((index.tags || []).filter((tag) => tag.tag.toLowerCase() === "#task").map(lineOf));
+  const hits = (index.listItems || [])
+    .filter((item) => item.id && item.id.toLowerCase() === id)
+    .map((item) => {
+      const isTask = item.task !== undefined && taskLines.has(lineOf(item));
+      const kind = !isTask ? "other" : TEMPLATE_CLOSED_STATUSES.has(item.task) ? "closed" : "open";
+      return { kind, line: lineOf(item), blockId: item.id };
+    });
+  for (const kind of ["open", "closed", "other"]) {
+    const hit = hits.find((item) => item.kind === kind);
+    if (hit) return hit;
+  }
+  const block = (index.blocks || {})[id];
+  return block ? { kind: "other", line: lineOf(block), blockId } : null;
+}
+
+// Where one task stands: `{ state, path, blockId, line }`. `state` is one of
+// bob's, or "blocked" when something else has the ID.
+function templateStanding(app, task, path, archive) {
+  if (!task.block_id) return { state: "always", path };
+  for (const [place, isArchive] of [[path, false], [archive, true]]) {
+    const index = place ? templateNoteIndex(app, place) : null;
+    // Bob read the note, so its answer holds until Obsidian has read it too.
+    if (index === undefined && (task.path || path === TEMPLATE_INBOX)) {
+      const at = task.state === "archived" ? archive : path;
+      return { state: task.state, path: at, blockId: task.block_id };
+    }
+    const found = index ? templateFindId(index, task.block_id) : null;
+    if (!found) continue;
+    const state = found.kind === "other" ? "blocked" : isArchive ? "archived" : found.kind;
+    return { state, path: place, blockId: found.blockId, line: found.line };
+  }
+  return { state: "missing", path };
+}
+
+// The archive that a note's `done_tasks` property names.
+function templateArchive(app, path) {
+  const index = templateNoteIndex(app, path);
+  const target = index && index.frontmatter && index.frontmatter.done_tasks;
+  if (typeof target !== "string" || !target) return null;
+  return /\.[^/.]+$/.test(target) ? target : `${target}.md`;
+}
+
+// `path` when tasks without a note may go to the open note: an area or project
+// note at the top of the vault, with a name that capture can take.
+function templateHome(app, path) {
+  if (!path || !/^[a-z0-9_-]+\.md$/.test(path)) return null;
+  const index = templateNoteIndex(app, path);
+  const type = index && index.frontmatter && index.frontmatter.type;
+  const isHome = /^(\[\[)?(area|project)(\|[^\]]*)?(\]\])?$/.test(String(type || "").trim());
+  return isHome ? path : null;
+}
+
+function templateNoteName(path) {
+  return path.replace(/\.md$/, "").replace(/^.*\//, "");
+}
+
+// Bob's messages about a template, with the draft line they are about.
+function templateMessage(row) {
+  const message = templateSentence(row.message);
+  return row.line ? `Line ${row.line}: ${message}` : message;
+}
+
+// `note` is the path of the open note, or null. Frozen:
+//   tasks     { title, note, state, isAdded, isAgent, waits } in draft order;
+//             `waits` has texts such as "starts after Summarize 2026-12-27"
+//   missing   how many tasks adding the template creates
+//   agents    how many of those start an agent
+//   problem   why nothing can be added, or null
+//   warnings  what bob warns about
+//   into      the note for tasks that name none, or null for the inbox
+//   last      { path, blockId } of the last task that exists, or null
+function templatePlan(app, template, note) {
+  const into = template.tasks.some((task) => !task.path) ? templateHome(app, note) : null;
+  const places = template.tasks.map((task) => {
+    const path = task.path || into || TEMPLATE_INBOX;
+    const archive = task.path ? task.archive : templateArchive(app, path);
+    return templateStanding(app, task, path, archive);
+  });
+  const isFinished = (wait) => template.tasks.some((task, at) => (
+    wait.block_id && task.block_id === wait.block_id && task.route === wait.route
+      && ["closed", "archived"].includes(places[at].state)
+  ));
+  const tasks = template.tasks.map((task, at) => {
+    const { state, path } = places[at];
+    const isAdded = state === "missing" || state === "always";
+    // Bob leaves out a link to a task that is finished.
+    const waits = isAdded ? task.waits_for.filter((wait) => !isFinished(wait)) : [];
+    return copyChipFreeze({
+      title: task.title,
+      note: templateNoteName(path),
+      state,
+      isAdded,
+      isAgent: isAdded && (task.agent === undefined ? template.agents : task.agent),
+      waits: waits.map((wait) => `${wait.label} ${wait.title || `${wait.route}:${wait.block_id}`}`),
+    });
+  });
+  const blocked = places.find((place) => place.state === "blocked");
+  // The index is newer than the list about the notes.
+  const refusal = template.problems.find((problem) => problem.code !== "id_not_a_task");
+  let problem = refusal ? templateMessage(refusal) : null;
+  if (!problem && blocked) {
+    problem = `^${blocked.blockId} is on line ${blocked.line + 1} of ${blocked.path}, which is not a task.`;
+  }
+  const last = [...places].reverse().find((place) => ["open", "closed", "archived"].includes(place.state));
+  return copyChipFreeze({
+    id: template.id,
+    name: template.name,
+    key: template.key,
+    tasks: copyChipFreeze(tasks),
+    missing: tasks.filter((task) => task.isAdded).length,
+    agents: tasks.filter((task) => task.isAgent).length,
+    problem,
+    warnings: template.warnings.map(templateMessage),
+    into,
+    last: last ? copyChipFreeze({ path: last.path, blockId: last.blockId }) : null,
+  });
+}
+// ---- src/088-template-card.js ----
+// The Ctrl+T card. A letter or the arrows select a template, the lower half
+// shows what it would add, and only Return adds. It reads the store and never
+// starts `bob` to draw.
+
+// A second Return this soon after the first belongs to the card, not to the
+// note under it.
+const TEMPLATE_RETURN_MS = 400;
+const TEMPLATE_TITLE_ID = "bob-template-title";
+const TEMPLATE_EXAMPLE = [
+  "task_templates:",
+  "  - id: walk",
+  "    draft: Take a walk @health^walk-{today}",
+].join("\n");
+
+function templateEl(parent, tag, cls, text) {
+  const el = parent.ownerDocument.createElement(tag);
+  if (cls) el.setAttribute("class", cls);
+  if (text !== undefined) el.textContent = text;
+  parent.appendChild(el);
+  return el;
+}
+
+// The words after a template's name: `{ mark, text }`.
+function templateBadge(plan) {
+  if (plan.problem) return { mark: "⊘", text: "can't add" };
+  if (plan.missing === 0) return { mark: "✓", text: "already added" };
+  const isAll = plan.missing === plan.tasks.length;
+  return { mark: "＋", text: isAll ? String(plan.missing) : `${plan.missing} of ${plan.tasks.length}` };
+}
+
+// What Return does with `plan`, or null when it does nothing.
+function templateReturnText(plan) {
+  if (!plan || plan.problem) return null;
+  if (plan.missing === 0) return plan.last ? "open" : null;
+  const agents = plan.agents === 0 ? "" : plan.agents === 1 ? " · starts an agent" : ` · starts ${plan.agents} agents`;
+  return `add ${plan.missing}${agents}`;
+}
+
+function templateTaskFacts(task) {
+  if (task.state === "always") return ["new every time", ...task.waits];
+  if (task.state === "closed" || task.state === "archived") return [task.state];
+  return task.waits;
+}
+
+// Swallows Return in `view` until TEMPLATE_RETURN_MS after the last one, so
+// that a fast double press or a held key never types into the note.
+function templateShieldReturn(view) {
+  let timer = null;
+  const stop = () => view.removeEventListener("keydown", onKey, true);
+  const arm = () => {
+    if (timer !== null) view.clearTimeout(timer);
+    timer = view.setTimeout(stop, TEMPLATE_RETURN_MS);
+  };
+  const onKey = (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.repeat) arm();
+  };
+  view.addEventListener("keydown", onKey, true);
+  arm();
+}
+
+class TaskTemplateModal extends CopyChipsModal {
+  // `note` is the path of the open note, or null.
+  constructor(app, { store, note, onClosed }) {
+    super(app);
+    this.store = store;
+    this.note = note;
+    this.onClosed = onClosed;
+    this.selectedId = null;
+    // Why the last Return did nothing.
+    this.failure = null;
+    this.isShown = false;
+    this.stopStore = null;
+  }
+
+  onOpen() {
+    this.isShown = true;
+    this.modalEl.addClass("bob-template-modal");
+    this.modalEl.setAttribute("role", "dialog");
+    this.modalEl.setAttribute("aria-modal", "true");
+    // Obsidian shows an aria-label as a tooltip.
+    this.modalEl.setAttribute("aria-labelledby", TEMPLATE_TITLE_ID);
+    this.contentEl.setAttribute("class", "modal-content bob-template-card");
+    // The keys work wherever the focus is; this only takes it off the note.
+    this.contentEl.setAttribute("tabindex", "-1");
+    this.scope.register(null, null, (event) => this.onKey(event));
+    this.stopStore = this.store.onChange(() => this.render());
+    if (!this.store.isToday() || this.store.problem) this.store.refresh();
+    else this.store.wake();
+    this.render();
+    this.contentEl.focus();
+  }
+
+  onClose() {
+    this.isShown = false;
+    if (this.stopStore) this.stopStore();
+    this.stopStore = null;
+    this.contentEl.textContent = "";
+    if (this.onClosed) this.onClosed();
+  }
+
+  plans() {
+    const { list } = this.store;
+    return list ? list.templates.map((template) => templatePlan(this.app, template, this.note)) : [];
+  }
+
+  selected(plans) {
+    return plans.find((plan) => plan.id === this.selectedId) || plans[0] || null;
+  }
+
+  select(id) {
+    this.selectedId = id;
+    this.failure = null;
+    this.render();
+  }
+
+  move(step) {
+    const plans = this.plans();
+    if (plans.length === 0) return;
+    const at = plans.indexOf(this.selected(plans));
+    this.select(plans[(at + step + plans.length) % plans.length].id);
+  }
+
+  // Obsidian stops a key when this returns false.
+  onKey(event) {
+    const { key } = event;
+    const isCtrl = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const isPlain = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (key === "Escape" || (isPlain && key.toLowerCase() === "q") || (isCtrl && key === "[")) this.close();
+    else if (key === "ArrowDown" || (isCtrl && key === "n")) this.move(1);
+    else if (key === "ArrowUp" || (isCtrl && key === "p")) this.move(-1);
+    else if (key === "Enter" && isPlain && !event.shiftKey) {
+      if (!event.repeat) this.commit();
+    } else if (isPlain && key.toLowerCase() === "e") this.editConfig();
+    else if (isPlain && key.length === 1) {
+      const plan = this.plans().find((candidate) => candidate.key === key.toLowerCase());
+      if (plan) this.select(plan.id);
+    } else if (!isPlain) return undefined;
+    return false;
+  }
+
+  // Adds what is missing, or opens the last task when nothing is.
+  async commit() {
+    const plan = this.selected(this.plans());
+    if (!templateReturnText(plan) || this.store.isAdding(plan.id)) return;
+    this.failure = null;
+    if (plan.missing === 0) {
+      this.closeAfterReturn(this.contentEl.ownerDocument.defaultView);
+      const path = plan.last.path.replace(/\.md$/, "");
+      await this.app.workspace.openLinkText(`${path}#^${plan.last.blockId}`, "", false);
+      return;
+    }
+    const view = this.contentEl.ownerDocument.defaultView;
+    const result = await this.store.add(plan.id, this.note);
+    if (!this.isShown) {
+      if (!result.ok) commandChipNotice(`${plan.name}: ${result.reason}`);
+      return;
+    }
+    if (result.ok && result.added > 0) this.closeAfterReturn(view);
+    else {
+      this.failure = result.reason;
+      this.render();
+    }
+  }
+
+  closeAfterReturn(view) {
+    templateShieldReturn(view);
+    this.close();
+  }
+
+  async editConfig() {
+    this.failure = await templateOpenConfig(this.store.config);
+    if (this.isShown) this.render();
+  }
+
+  render() {
+    if (!this.isShown) return;
+    const plans = this.plans();
+    const plan = this.selected(plans);
+    const card = this.contentEl;
+    card.textContent = "";
+    const header = templateEl(card, "div", "bob-template-header");
+    templateEl(header, "span", "bob-template-header-mark", "＋").setAttribute("aria-hidden", "true");
+    templateEl(header, "span", "bob-template-title", "Add tasks").setAttribute("id", TEMPLATE_TITLE_ID);
+    if (plan) {
+      this.renderRows(card, plans, plan);
+      this.renderPreview(card, plans, plan);
+    } else {
+      this.renderEmpty(card);
+    }
+    this.renderNotes(card);
+    this.renderFooter(card, plan);
+  }
+
+  renderRows(card, plans, selected) {
+    const rows = templateEl(card, "div", "bob-template-rows");
+    rows.setAttribute("role", "listbox");
+    rows.setAttribute("aria-labelledby", TEMPLATE_TITLE_ID);
+    for (const plan of plans) {
+      const isSelected = plan === selected;
+      const badge = templateBadge(plan);
+      const kind = plan.problem ? "is-blocked" : plan.missing === 0 ? "is-done" : "is-ready";
+      const row = templateEl(rows, "div", `bob-template-row ${kind}${isSelected ? " is-selected" : ""}`);
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(isSelected));
+      templateEl(row, "span", "bob-template-key", plan.key || "");
+      templateEl(row, "span", "bob-template-name", plan.name);
+      const state = templateEl(row, "span", "bob-template-state");
+      templateEl(state, "span", "bob-template-mark", badge.mark);
+      templateEl(state, "span", "bob-template-count", badge.text);
+      row.addEventListener("click", () => this.select(plan.id));
+      if (isSelected && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  renderPreview(card, plans, plan) {
+    const preview = templateEl(card, "div", "bob-template-preview");
+    // The card keeps its size while you look through the templates.
+    const heights = plans.map(({ tasks }) => tasks.reduce((lines, task) => lines + 1 + templateTaskFacts(task).length, 0));
+    preview.setAttribute("style", `--bob-template-lines: ${Math.max(...heights)}`);
+    if (plan.problem) templateEl(preview, "div", "bob-template-problem", `⊘ ${plan.problem}`);
+    for (const task of plan.tasks) {
+      const row = templateEl(preview, "div", `bob-template-task${task.isAdded ? " is-added" : ""}`);
+      templateEl(row, "span", "bob-template-mark", task.isAdded ? "＋" : task.state === "blocked" ? "⊘" : "✓");
+      templateEl(row, "span", "bob-template-task-title", task.title);
+      if (task.isAgent) {
+        const agent = templateEl(row, "span", "bob-template-agent", "🤖");
+        agent.setAttribute("role", "img");
+        agent.setAttribute("aria-label", "starts an agent");
+      }
+      templateEl(row, "span", "bob-template-note", task.note);
+      for (const fact of templateTaskFacts(task)) templateEl(preview, "div", "bob-template-fact", fact);
+    }
+    for (const warning of plan.warnings) templateEl(preview, "div", "bob-template-warning", `! ${warning}`);
+  }
+
+  renderEmpty(card) {
+    const { list, problem } = this.store;
+    const empty = templateEl(card, "div", "bob-template-empty");
+    if (!list) {
+      templateEl(empty, "div", "", problem || "Reading the templates…");
+      return;
+    }
+    templateEl(empty, "div", "", "No templates yet. Add one to Bob's config, for example:");
+    templateEl(empty, "pre", "bob-template-example", TEMPLATE_EXAMPLE);
+  }
+
+  // What is wrong with the list or the last Return.
+  renderNotes(card) {
+    const { list, problem, readAt } = this.store;
+    const notes = templateEl(card, "div", "bob-template-notes");
+    notes.setAttribute("role", "status");
+    notes.setAttribute("aria-live", "polite");
+    if (this.failure) templateEl(notes, "div", "bob-template-problem", `⊘ ${this.failure}`);
+    if (!list) return;
+    if (problem) {
+      const time = [readAt.getHours(), readAt.getMinutes()].map((part) => String(part).padStart(2, "0")).join(":");
+      templateEl(notes, "div", "bob-template-warning", `! This list is from ${time}. ${problem}`);
+    }
+    for (const warning of list.warnings) templateEl(notes, "div", "bob-template-warning", `! ${warning}`);
+  }
+
+  renderFooter(card, plan) {
+    const footer = templateEl(card, "div", "bob-template-footer");
+    const action = (key, text, run, cls = "") => {
+      const button = templateEl(footer, "button", `bob-template-action${cls}`);
+      button.setAttribute("type", "button");
+      // Every action has a key, and the keys never depend on the focus.
+      button.setAttribute("tabindex", "-1");
+      templateEl(button, "kbd", "", key);
+      templateEl(button, "span", "", text);
+      button.addEventListener("click", run);
+    };
+    if (plan && this.store.isAdding(plan.id)) {
+      const spinner = templateEl(footer, "span", "bob-template-spinner");
+      spinner.setAttribute("aria-hidden", "true");
+      if (CopyChipsSetIcon) CopyChipsSetIcon(spinner, commandChipIconFor("running"));
+      templateEl(footer, "span", "bob-template-adding", "Adding…");
+    } else if (templateReturnText(plan)) {
+      action("⏎", templateReturnText(plan), () => this.commit(), " is-main");
+    }
+    action("e", "edit config", () => this.editConfig());
+    action("Esc", "close", () => this.close());
+  }
+}
+// ---- src/089-template-command.js ----
+// Starts the template store and registers Ctrl+T.
+
+// Opens Bob's config in the system's editor. Settles why it could not, or null.
+async function templateOpenConfig(config) {
+  if (!config.signature()) return `There is no config yet. Create ${config.path} first.`;
+  const electron = templateNodeModule("electron");
+  if (!electron || !electron.shell) return `Open ${config.path} in an editor.`;
+  return (await electron.shell.openPath(config.path)) || null;
+}
+
+// Off a Mac, Ctrl+T is also Obsidian's own "New tab". Obsidian takes the first
+// default that matches, so put this one first. Turning the plugin off removes
+// it, and a hotkey that you set yourself still wins.
+function templateClaimHotkey(app, commandId) {
+  const manager = app.hotkeyManager;
+  const own = manager && manager.defaultKeys && manager.defaultKeys[commandId];
+  if (!own) return;
+  manager.defaultKeys = { [commandId]: own, ...manager.defaultKeys };
+  manager.baked = false;
+}
+
+function templateOpenCard(plugin) {
+  if (plugin.templateCard) return;
+  const file = plugin.app.workspace.getActiveFile();
+  const card = new TaskTemplateModal(plugin.app, {
+    store: plugin.templateStore,
+    note: file ? file.path : null,
+    onClosed: () => { plugin.templateCard = null; },
+  });
+  plugin.templateCard = card;
+  card.open();
+}
+
+function templateSetup(plugin) {
+  const { app } = plugin;
+  // Nothing is added on mobile, and there is no bob to ask.
+  if (commandChipIsMobile(app) || !app.workspace || !app.workspace.onLayoutReady) return;
+  const store = new TaskTemplateStore(app);
+  plugin.templateStore = store;
+  plugin.templateCard = null;
+  const command = plugin.addCommand({
+    id: "add-from-template",
+    name: "Add tasks from a template",
+    hotkeys: [{ modifiers: ["Ctrl"], key: "T" }],
+    callback: () => templateOpenCard(plugin),
+  });
+  templateClaimHotkey(app, command.id);
+  plugin.register(() => {
+    if (plugin.templateCard) plugin.templateCard.close();
+    store.dispose();
+  });
+  app.workspace.onLayoutReady(() => {
+    if (store.isDisposed) return;
+    store.start();
+    plugin.registerDomEvent(window, "focus", () => store.wake());
+  });
+}
 // ---- src/090-plugin.js ----
 class BobCopyChipsPlugin extends CopyChipsPluginBase {
   async onload() {
@@ -11926,6 +12706,12 @@ class BobCopyChipsPlugin extends CopyChipsPluginBase {
       }
     } catch (error) {
       // Author command registration is best-effort.
+    }
+    try {
+      templateSetup(this);
+    } catch (error) {
+      // Chips work without task templates.
+      if (typeof console !== "undefined") console.warn("Bob Chips could not start task templates", error);
     }
     try {
       if (typeof this.register === "function") {
@@ -12309,4 +13095,18 @@ module.exports.helpers = {
   runChipAuthorValidate,
   runChipAuthorDefaultKind,
   runChipAuthorEngine,
+  templateDay,
+  templateReply,
+  templateConfigPath,
+  TemplateConfigFile,
+  TaskTemplateStore,
+  TEMPLATE_SETTLE_MS,
+  TEMPLATE_RUN_FINISHED_EVENT,
+  templatePlan,
+  templateHome,
+  TaskTemplateModal,
+  TEMPLATE_RETURN_MS,
+  templateOpenConfig,
+  templateClaimHotkey,
+  templateSetup,
 };

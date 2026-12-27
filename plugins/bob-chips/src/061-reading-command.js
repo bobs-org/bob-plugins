@@ -1,4 +1,4 @@
-// Reading-view command chips: `run:` code spans that the one Markdown
+// Reading-view action chips: `run:` and `add:` code spans that the one Markdown
 // post-processor (060-reading.js) turns into real buttons, in Reading view,
 // embeds, hover previews, and Tasks/Dataview output. Provenance is resolved
 // apart from the payload:
@@ -200,7 +200,7 @@ function commandChipReadingRenderState(plugin, el, ctx) {
 }
 
 function commandChipReadingKey(chip) {
-  return (chip.label === null || chip.label === undefined ? "\u0001" : String(chip.label)) + "\u0000" + String(chip.text);
+  return JSON.stringify([chip.kind || "run", chip.label ?? null, chip.text]);
 }
 
 function commandChipReadingLineChips(text, table, lineFrom, lineTo) {
@@ -211,8 +211,8 @@ function commandChipReadingLineChips(text, table, lineFrom, lineTo) {
     const lineText = lines[line].replace(/\r$/, "");
     if (lineText.indexOf("`") === -1) continue;
     for (const chip of chipScanLine(lineText, { table })) {
-      if (chip.kind !== "run") continue;
-      out.push(copyChipFreeze({ line, from: chip.from, to: chip.to, raw: chip.raw, label: chip.label, text: chip.text }));
+      if (chip.kind === "copy") continue;
+      out.push(copyChipFreeze({ kind: chip.kind, line, from: chip.from, to: chip.to, raw: chip.raw, label: chip.label, text: chip.text }));
     }
   }
   return out;
@@ -273,11 +273,23 @@ async function commandChipReadingCheckSource(render, record) {
   }
   if (text === undefined) return commandChipSourceVerdict(true);
   if (typeof text !== "string") return commandChipSourceVerdict(false, COMMAND_CHIP_READING_SOURCE_GONE);
-  if (record.snapshot) return commandChipTextSourceCheck(text, record.snapshot);
+  if (record.snapshot) {
+    const checked = commandChipTextSourceCheck(text, record.snapshot);
+    if (!checked.ok || record.parsed.kind !== "add") return checked;
+    const lines = text.split("\n");
+    if (addChipClosedAt(record.snapshot.line, (i) => lines[i])) return commandChipSourceVerdict(false, ADD_CHIP_CLOSED);
+    return checked;
+  }
   const key = commandChipReadingKey(record.parsed);
-  const found = commandChipReadingLineChips(text, Boolean(record.parsed.table), 0, Infinity)
-    .some((chip) => commandChipReadingKey(chip) === key);
-  return commandChipSourceVerdict(found, COMMAND_CHIP_READING_SOURCE_GONE);
+  const matches = commandChipReadingLineChips(text, Boolean(record.parsed.table), 0, Infinity)
+    .filter((chip) => commandChipReadingKey(chip) === key);
+  if (record.parsed.kind === "add" && matches.length) {
+    const lines = text.split("\n");
+    if (matches.every((chip) => addChipClosedAt(chip.line, (i) => lines[i]))) {
+      return commandChipSourceVerdict(false, ADD_CHIP_CLOSED);
+    }
+  }
+  return commandChipSourceVerdict(matches.length > 0, COMMAND_CHIP_READING_SOURCE_GONE);
 }
 
 // Repaint, then ask the Reading view that shows this chip to re-render.
@@ -321,6 +333,7 @@ function commandChipReadingContext(host, record) {
     ctx.line = record.snapshot.line;
     ctx.snapshot = record.snapshot;
   }
+  if (record.parsed.kind === "add") ctx.choreClosed = addChipReadingClosed(host, record);
   ctx.checkSource = () => commandChipReadingCheckSource(render, record);
   return ctx;
 }
@@ -401,13 +414,13 @@ function commandChipReadingUnmount(host) {
   }
 }
 
-// Replace one `run:` code element with a mounted button. `parsed` is
-// `{ kind: "run", label, text, table }` from the renderer's textContent.
+// Replace one action code element with a mounted button. `parsed` is
+// `{ kind: "run" | "add", label, text, table }` from the renderer's textContent.
 function commandChipReadingReplaceCode(plugin, codeEl, root, parsed, render) {
   try {
     const ownerDoc = (codeEl && codeEl.ownerDocument) || (root && root.ownerDocument) ||
       (typeof document !== "undefined" ? document : null);
-    const host = commandChipBuildInline(ownerDoc, { label: parsed.label, text: parsed.text }, { interactive: true });
+    const host = commandChipBuildInline(ownerDoc, parsed, { interactive: true });
     const parent = commandChipReadingParentOf(codeEl);
     if (!host || !parent || typeof parent.replaceChild !== "function") {
       copyChipReadingMarkProcessed(codeEl);
@@ -421,6 +434,7 @@ function commandChipReadingReplaceCode(plugin, codeEl, root, parsed, render) {
     commandChipReadingRecords.set(host, record);
     render.hosts.push(host);
     commandChipMount(plugin, host, {
+      kind: parsed.kind,
       form: "inline",
       label: parsed.label,
       text: parsed.text,

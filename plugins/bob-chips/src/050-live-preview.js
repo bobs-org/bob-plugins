@@ -141,7 +141,7 @@ function copyChipLiveLineIsIndentedCode(lineText) {
   }
 }
 
-// Pure per-line discovery of both kinds for one visible document line: one
+// Pure per-line discovery of all kinds for one visible document line: one
 // chipScanLine call, then table inference and the inert filters. Each chip
 // is `{ kind, label, text, raw, lineFrom, from, to, lineText }` with
 // absolute offsets. `tree` may be null in tests.
@@ -706,9 +706,11 @@ function copyChipBuildLiveDecorations(view, plugin, options) {
     for (const chip of found) {
       try {
         let widget = null;
-        if (chip.kind === "run") {
+        if (chip.kind !== "copy") {
           if (!RunWidgetClass) continue;
           widget = new RunWidgetClass({
+            kind: chip.kind,
+            choreClosed: chip.kind === "add" && addChipClosedAt(chip.line, (i) => view.state.doc.line(i + 1).text),
             label: chip.label,
             text: chip.text,
             raw: chip.raw,

@@ -1,4 +1,4 @@
-// ⌘↵ for command chips: the editor-bound `api.commandChips.targetAt` and
+// ⌘↵ for command and task chips: the editor-bound `api.commandChips.targetAt` and
 // `runAtCursor` members, the "Run command chip at cursor" palette command,
 // and the hint (the armed chip plus a muted end-of-line keycap). Everything
 // decides through commandChipAt, so the dispatcher, the palette command, and
@@ -102,19 +102,28 @@ function commandChipTargetAt(plugin, input) {
     if (!snap) return commandChipKeymapNone();
     const app = plugin && plugin.app;
     const policy = commandChipEligibility(app, { origin: "cursor", sourcePath: snap.sourcePath });
-    if (policy.mode !== "run") return commandChipKeymapNone(policy.reason);
     const scope = copyChipTaskScopeFromNav(app, snap.lines, snap.line);
     const at = commandChipAt({ lines: snap.lines, line: snap.line, ch: snap.ch, scope });
+    if (policy.mode !== "run" && at?.chip?.kind !== "add") return commandChipKeymapNone(policy.reason);
     if (!at || at.state === "none") return commandChipKeymapNone();
     if (at.state === "ambiguous") {
       return copyChipFreeze({ state: "ambiguous", count: at.count, via: at.via, message: at.message });
     }
     const chip = at.chip;
+    if (chip.kind === "add") {
+      const paint = addChipModel(plugin, chip, { origin: "cursor", sourcePath: snap.sourcePath, lines: snap.lines });
+      return copyChipFreeze({
+        ...at, kind: "add", line: snap.line, key: paint.key, sourcePath: paint.sourcePath,
+        state: paint.reason ? "blocked" : "ready", reason: paint.reason,
+        loading: paint.face === "loading", running: paint.face === "adding", paint,
+      });
+    }
     const runtime = commandChipRuntimeOf(plugin);
     const verdict = (runtime && runtime.cache.get(policy.engine, chip.text)) || commandChipFreshResolve(policy.engine, chip.text);
     if (verdict.state !== "ready" && verdict.state !== "loading") {
       return copyChipFreeze({
         state: "blocked",
+        kind: "run",
         count: at.count,
         via: at.via,
         chip,
@@ -125,6 +134,7 @@ function commandChipTargetAt(plugin, input) {
     const snapshot = runtime ? runtime.store.snapshot(key) : null;
     return copyChipFreeze({
       state: "ready",
+      kind: "run",
       count: at.count,
       via: at.via,
       chip,
@@ -206,7 +216,7 @@ async function commandChipRunAtCursor(plugin, input) {
       return result(true, { outcome: "ambiguous", reason: target.message });
     }
     if (target.state === "blocked") {
-      commandChipNotice(COMMAND_CHIP_REFUSED_PREFIX + target.reason);
+      commandChipNotice(target.kind === "add" ? target.reason : COMMAND_CHIP_REFUSED_PREFIX + target.reason);
       return result(true, { outcome: "refused", stage: "refused", reason: target.reason });
     }
     const chip = target.chip;
@@ -225,6 +235,7 @@ async function commandChipRunAtCursor(plugin, input) {
       line: commandChipKeymapProvenanceLine(chip),
       view: cm,
       checkSource: () => commandChipKeymapCheckSource(input, chip, raw),
+      readLines: () => commandChipEditorSnapshot(input)?.lines,
       refresh: () => {
         if (cm) commandChipLiveRefresh(cm);
       },
@@ -367,6 +378,7 @@ function commandChipSyncRunHotkey(plugin) {
 function commandChipHintLabel(target) {
   try {
     const chip = target.chip;
+    if (target.kind === "add") return target.paint.name;
     const face = commandChipFaceModel(chip, target.verdict);
     let text = commandChipFaceName(face);
     if (chip.form === "block" && (chip.label === null || chip.label === undefined)) {
@@ -400,7 +412,12 @@ function commandChipHintModel(plugin, cm) {
     const elsewhere = target.via === "task" && target.chip.line !== snap.line;
     let text = binding.keycap + " Run";
     let ariaLabel = binding.spoken + " runs " + face;
-    if (target.running) {
+    if (target.kind === "add") {
+      if (target.running) return hidden;
+      text = binding.keycap + " " + target.paint.action;
+      ariaLabel = binding.spoken + " · " + target.paint.action + " · " + face;
+      if (elsewhere) text += " · " + face;
+    } else if (target.running) {
       text = binding.keycap + " Output";
       ariaLabel = binding.spoken + " opens the output of " + face;
     } else if (elsewhere && face) {

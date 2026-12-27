@@ -79,7 +79,7 @@ function copyChipEscapeTablePipes(text) {
   return text.replace(/\|/g, "\\|");
 }
 
-// One prefix grammar for both kinds: PREFIX [ "[" LABEL "]" ] ":" [ " " ] TEXT
+// One prefix grammar for all inline chips: PREFIX [ "[" LABEL "]" ] ":" [ " " ] TEXT
 // over a normalized code-span content. `copy` and `run` differ only in the
 // lowercase prefix, so the label escapes and payload rules can never drift.
 function chipParsePrefixedContent(content, prefix) {
@@ -217,12 +217,23 @@ function copyChipSpanIsInsideLinkLabel(line, from, to) {
   return next === "(" || next === "[";
 }
 
-// One scanning pass, two kinds. Every code span on the line is found once
-// and shares the link-label and wikilink exclusions; a span whose content
-// parses as `copy:` is a copy chip and one that parses as `run:` is a
-// command chip. Command chips additionally skip spans inside inline math and
-// comments (chipShieldedRanges): a run chip is a button, so example text
-// there must stay inert, while copy chips keep their v2 scan byte-stable.
+// Task chips can name exactly one configured template. An invalid ID leaves
+// ordinary inline code, including anything resembling a draft or arguments.
+function addChipValidId(text) {
+  return typeof text === "string" && /^[a-z0-9-]+$/.test(text);
+}
+
+function chipParseInline(content) {
+  const kind = content.startsWith("copy") ? "copy" : content.startsWith("run") ? "run" : "add";
+  const parsed = chipParsePrefixedContent(content, kind);
+  if (!parsed || (kind === "add" && !addChipValidId(parsed.text))) return null;
+  return { kind, ...parsed };
+}
+
+// One scanning pass. Every code span on the line is found once
+// and shares the link-label and wikilink exclusions. Both action kinds
+// additionally skip spans inside inline math and comments so example text
+// stays inert, while copy chips keep their v2 scan byte-stable.
 // Physical multiline spans never match because the scan is per line.
 function chipScanLine(line, options = {}) {
   if (typeof line !== "string") return copyChipFreeze([]);
@@ -235,14 +246,10 @@ function chipScanLine(line, options = {}) {
     if (copyChipSpanIsInsideLinkLabel(line, span.from, span.to)) continue;
     const content = copyChipNormalizeSpan(span.raw, { table });
     if (content == null) continue;
-    let kind = "copy";
-    let parsed = copyChipParseContent(content);
-    if (!parsed) {
-      kind = "run";
-      parsed = chipParsePrefixedContent(content, "run");
-    }
+    const parsed = chipParseInline(content);
     if (!parsed) continue;
-    if (kind === "run") {
+    const { kind } = parsed;
+    if (kind !== "copy") {
       if (shielded === null) shielded = chipShieldedRanges(line, spans);
       if (chipRangesCover(shielded, span.from)) continue;
     }

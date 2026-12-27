@@ -183,7 +183,7 @@ class TaskTemplateStore {
   }
 
   isAdding(id) {
-    return this.adding.has(id);
+    return id === undefined ? this.adding.size > 0 : this.adding.has(id);
   }
 
   noticeNote(path) {
@@ -256,9 +256,10 @@ class TaskTemplateStore {
   // Adds what template `id` misses. `note` is the open note, for tasks that
   // name none. Settles `{ ok, added, reason }`. A second call during a run
   // joins it.
-  add(id, note) {
+  add(id, note, fromChip = false) {
     if (this.adding.has(id)) return this.adding.get(id);
-    const run = this.addNow(id, note)
+    if (this.isAdding()) return Promise.resolve({ ok: false, added: 0, reason: "Already adding tasks." });
+    const run = this.addNow(id, note, fromChip)
       .catch((error) => ({ ok: false, added: 0, reason: templateSentence(error && error.message) }))
       .finally(() => {
         this.adding.delete(id);
@@ -269,7 +270,7 @@ class TaskTemplateStore {
     return run;
   }
 
-  async addNow(id, note) {
+  async addNow(id, note, fromChip) {
     const refused = (reason) => ({ ok: false, added: 0, reason });
     if (!this.isToday()) {
       await this.refresh();
@@ -277,7 +278,7 @@ class TaskTemplateStore {
     }
     const template = this.template(id);
     if (!template) return refused("The config no longer has this template.");
-    const plan = templatePlan(this.app, template, note);
+    const plan = templatePlan(this.app, template, note, fromChip);
     if (plan.problem) return refused(plan.problem);
     if (plan.missing === 0) return { ok: true, added: 0, reason: null };
     const { engine, reason } = templateEngine(this.app);

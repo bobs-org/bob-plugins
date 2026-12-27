@@ -1,5 +1,5 @@
 // Reading view, embeds, hover previews, and Tasks/Dataview containers.
-// One Markdown post-processor for both chip kinds; no document-wide
+// One Markdown post-processor for all chip kinds; no document-wide
 // MutationObserver. Command chips mount through 061-reading-command.js.
 // `data-bob-copy-processed` is the copy-only marker older builds (and the
 // legacy bob-copy-chips plugin) also set on `run:` spans they could not
@@ -130,7 +130,7 @@ function copyChipReadingChipForCode(codeEl) {
   }
 }
 
-// Both kinds from one code element, copy first like chipScanLine: frozen
+// All kinds from one code element, copy first like chipScanLine: frozen
 // `{ kind, label, text, table }` or null.
 function chipReadingChipForCode(codeEl) {
   try {
@@ -139,14 +139,8 @@ function chipReadingChipForCode(codeEl) {
     if (typeof text !== "string") return null;
     const table = copyChipReadingInTable(codeEl);
     if (table) text = text.replace(/\\\|/g, "|");
-    let kind = "copy";
-    let parsed = copyChipParseContent(text);
-    if (!parsed) {
-      kind = "run";
-      parsed = runChipParseContent(text);
-    }
-    if (!parsed) return null;
-    return copyChipFreeze({ kind, label: parsed.label, text: parsed.text, table });
+    const parsed = chipParseInline(text);
+    return parsed ? copyChipFreeze({ ...parsed, table }) : null;
   } catch (error) {
     return null;
   }
@@ -302,7 +296,7 @@ function copyChipReadingRender(plugin, el, ctx) {
           copyChipReadingMarkProcessed(codeEl);
           continue;
         }
-        if (parsed.kind === "run") {
+        if (parsed.kind !== "copy") {
           // An embed, hover preview, or query block below `el` is another
           // render with its own source; its own pass owns the span.
           if (commandChipReadingInNestedRender(codeEl, el)) continue;
@@ -316,7 +310,7 @@ function copyChipReadingRender(plugin, el, ctx) {
     }
     for (const [codeEl, parsed] of items) {
       try {
-        if (parsed.kind === "run") commandChipReadingReplaceCode(plugin, codeEl, el, parsed, render);
+        if (parsed.kind !== "copy") commandChipReadingReplaceCode(plugin, codeEl, el, parsed, render);
         else copyChipReadingReplaceCode(plugin, codeEl, el, ctx, parsed);
       } catch (error) {
         continue;

@@ -1,5 +1,5 @@
-// Live Preview command chips: the run widget the one copy-chip decoration
-// pass emits for `run:` spans. Run state lives in the plugin store, so a
+// Live Preview action chips: the widget the one copy-chip decoration
+// pass emits for `run:` and `add:` spans. Run state lives in the plugin store, so a
 // rebuilt or reused widget paints the current run immediately.
 
 // The note this editor shows, from the widget's own editor info, never the
@@ -32,6 +32,7 @@ function commandChipLiveRefresh(view) {
 function commandChipLiveChipOf(widget) {
   return {
     form: "inline",
+    kind: widget.kind,
     label: widget.label,
     text: widget.text,
     line: widget.line,
@@ -72,7 +73,7 @@ function commandChipLiveContext(view, target, plugin, dom) {
       return copyChipAuthorOpenFromWidget(plugin, view, from, to, {
         label: target.label,
         text: target.text,
-        kind: "run",
+        kind: target.kind,
       });
     },
   });
@@ -89,6 +90,8 @@ function commandChipEnsureLiveWidget() {
       constructor(model) {
         super();
         const m = model && typeof model === "object" ? model : {};
+        this.kind = m.kind || "run";
+        this.choreClosed = m.choreClosed;
         this.label = m.label !== undefined ? m.label : null;
         this.text = String(m.text || "");
         this.raw = String(m.raw || "");
@@ -102,6 +105,8 @@ function commandChipEnsureLiveWidget() {
       eq(other) {
         return Boolean(
           other instanceof CommandChipLiveWidgetClass &&
+            other.kind === this.kind &&
+            other.choreClosed === this.choreClosed &&
             other.label === this.label &&
             other.text === this.text &&
             other.raw === this.raw &&
@@ -119,11 +124,12 @@ function commandChipEnsureLiveWidget() {
           const target = commandChipLiveTargets.get(dom);
           const mount = commandChipMountOf(dom);
           if (!target || !mount || mount.plugin !== this.plugin) return false;
-          if (target.label !== this.label || target.text !== this.text || target.raw !== this.raw) return false;
+          if (target.kind !== this.kind || target.label !== this.label || target.text !== this.text || target.raw !== this.raw) return false;
           target.spanFrom = this.spanFrom;
           target.spanTo = this.spanTo;
           target.lineFrom = this.lineFrom;
           target.line = this.line;
+          this.dom = dom;
           return commandChipMountRetarget(dom, commandChipLiveChipOf(target));
         } catch (error) {
           return false;
@@ -174,13 +180,14 @@ function commandChipEnsureLiveWidget() {
 
       toDOM(view) {
         const ownerDoc = (view && view.dom && view.dom.ownerDocument) || (typeof document !== "undefined" ? document : null);
-        const host = commandChipBuildInline(ownerDoc, { label: this.label, text: this.text }, { interactive: false });
+        const host = commandChipBuildInline(ownerDoc, this, { interactive: false });
         if (!host) {
           const fallback = ownerDoc.createElement("span");
           fallback.textContent = this.raw || this.text;
           return fallback;
         }
         const target = {
+          kind: this.kind,
           label: this.label,
           text: this.text,
           raw: this.raw,

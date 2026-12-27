@@ -873,6 +873,7 @@
         "count": 2,
         "via": "cursor",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob gkeep pull",
@@ -922,6 +923,7 @@
         "count": 1,
         "via": "line",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob task reconcile",
@@ -979,6 +981,7 @@
         "count": 1,
         "via": "line",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1000,6 +1003,7 @@
         "count": 1,
         "via": "cursor",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1033,6 +1037,7 @@
         "count": 1,
         "via": "line",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1054,6 +1059,7 @@
         "count": 1,
         "via": "cursor",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan | less",
@@ -1168,6 +1174,7 @@
         "count": 1,
         "via": "cursor",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1250,6 +1257,7 @@
         "count": 1,
         "via": "cursor",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1274,6 +1282,7 @@
         "count": 1,
         "via": "cursor",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1309,6 +1318,7 @@
         "count": 1,
         "via": "task",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1338,6 +1348,7 @@
         "count": 1,
         "via": "task",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": "Sync",
           "text": "bob gcal sync -n 2 && bob gkeep pull",
@@ -1387,6 +1398,7 @@
         "count": 1,
         "via": "task",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob bank import",
@@ -1461,6 +1473,7 @@
         "count": 1,
         "via": "line",
         "chip": {
+          "kind": "run",
           "form": "inline",
           "label": null,
           "text": "bob plan",
@@ -1487,6 +1500,7 @@
         "count": 1,
         "via": "fence",
         "chip": {
+          "kind": "run",
           "form": "block",
           "label": "Morning sync",
           "text": "bob gcal sync -n 2\nbob gkeep pull",
@@ -1517,6 +1531,7 @@
         "count": 1,
         "via": "fence",
         "chip": {
+          "kind": "run",
           "form": "block",
           "label": "Morning sync",
           "text": "bob gcal sync -n 2\nbob gkeep pull",
@@ -1558,6 +1573,7 @@
         "count": 1,
         "via": "task",
         "chip": {
+          "kind": "run",
           "form": "block",
           "label": "Morning sync",
           "text": "bob gcal sync -n 2\nbob gkeep pull",
@@ -1615,6 +1631,7 @@
         "count": 1,
         "via": "fence",
         "chip": {
+          "kind": "run",
           "form": "block",
           "label": null,
           "text": "bob plan\nbob gkeep pull",

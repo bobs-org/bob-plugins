@@ -61,14 +61,20 @@ function templateShieldReturn(view) {
   arm();
 }
 
+function templateOpenLast(app, last) {
+  const path = last.path.replace(/\.md$/, "");
+  return app.workspace.openLinkText(`${path}#^${last.blockId}`, "", false);
+}
+
 class TaskTemplateModal extends CopyChipsModal {
   // `note` is the path of the open note, or null.
-  constructor(app, { store, note, onClosed }) {
+  constructor(app, { store, note, onClosed, selectedId = null }) {
     super(app);
     this.store = store;
     this.note = note;
     this.onClosed = onClosed;
-    this.selectedId = null;
+    this.selectedId = selectedId;
+    this.fromChip = selectedId !== null;
     // Why the last Return did nothing.
     this.failure = null;
     this.isShown = false;
@@ -103,7 +109,7 @@ class TaskTemplateModal extends CopyChipsModal {
 
   plans() {
     const { list } = this.store;
-    return list ? list.templates.map((template) => templatePlan(this.app, template, this.note)) : [];
+    return list ? list.templates.map((template) => templatePlan(this.app, template, this.note, this.fromChip)) : [];
   }
 
   selected(plans) {
@@ -148,12 +154,11 @@ class TaskTemplateModal extends CopyChipsModal {
     this.failure = null;
     if (plan.missing === 0) {
       this.closeAfterReturn(this.contentEl.ownerDocument.defaultView);
-      const path = plan.last.path.replace(/\.md$/, "");
-      await this.app.workspace.openLinkText(`${path}#^${plan.last.blockId}`, "", false);
+      await templateOpenLast(this.app, plan.last);
       return;
     }
     const view = this.contentEl.ownerDocument.defaultView;
-    const result = await this.store.add(plan.id, this.note);
+    const result = await this.store.add(plan.id, this.note, this.fromChip);
     if (!this.isShown) {
       if (!result.ok) commandChipNotice(`${plan.name}: ${result.reason}`);
       return;

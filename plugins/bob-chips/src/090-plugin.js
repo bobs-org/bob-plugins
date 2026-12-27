@@ -76,6 +76,12 @@ class BobCopyChipsPlugin extends CopyChipsPluginBase {
       // The ⌘↵ cue and palette command are best-effort.
     }
     try {
+      templateSetup(this);
+    } catch (error) {
+      // Chips work without task templates.
+      if (typeof console !== "undefined") console.warn("Bob Chips could not start task templates", error);
+    }
+    try {
       const liveExtension =
         typeof copyChipCreateLiveExtension === "function"
           ? copyChipCreateLiveExtension(this)
@@ -129,12 +135,6 @@ class BobCopyChipsPlugin extends CopyChipsPluginBase {
       }
     } catch (error) {
       // Author command registration is best-effort.
-    }
-    try {
-      templateSetup(this);
-    } catch (error) {
-      // Chips work without task templates.
-      if (typeof console !== "undefined") console.warn("Bob Chips could not start task templates", error);
     }
     try {
       if (typeof this.register === "function") {

@@ -93,8 +93,10 @@ function templateMessage(row) {
 //   warnings  what bob warns about
 //   into      the note for tasks that name none, or null for the inbox
 //   last      { path, blockId } of the last task that exists, or null
-function templatePlan(app, template, note) {
-  const into = template.tasks.some((task) => !task.path) ? templateHome(app, note) : null;
+function templatePlan(app, template, note, fromChip = false) {
+  // A chip explicitly names its own source note as --into. Bob ignores
+  // --into for routed tasks and validates the destination for the rest.
+  const into = fromChip ? note : template.tasks.some((task) => !task.path) ? templateHome(app, note) : null;
   const places = template.tasks.map((task) => {
     const path = task.path || into || TEMPLATE_INBOX;
     const archive = task.path ? task.archive : templateArchive(app, path);

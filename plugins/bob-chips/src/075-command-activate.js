@@ -187,7 +187,6 @@ async function commandChipActivate(chip, ctx) {
   const c = ctx && typeof ctx === "object" ? ctx : {};
   const runtime = commandChipRuntimeOf(c.plugin);
   const text = chip && typeof chip.text === "string" ? chip.text : "";
-  if (!runtime) return commandChipResult("refused", { reason: "Bob Chips is not loaded" });
   if (!/\S/.test(text)) return commandChipResult("refused", { reason: RUN_CHIP_NOTHING_TO_RUN });
   if (c.alt === true) {
     // Alt+Click edits, never runs or copies.
@@ -200,6 +199,8 @@ async function commandChipActivate(chip, ctx) {
     }
     return commandChipResult("edit", { ok: opened });
   }
+  if (chip.kind === "add") return addChipActivate(chip, c);
+  if (!runtime) return commandChipResult("refused", { reason: "Bob Chips is not loaded" });
   const app = c.plugin.app;
   const store = runtime.store;
   const intent = c.shift === true ? "open" : "run";

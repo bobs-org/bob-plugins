@@ -30,6 +30,7 @@
   "087-template-plan.js",
   "088-template-card.js",
   "089-template-command.js",
+  "089b-add-chip.js",
   "090-plugin.js",
   "099-exports.js"
 ]

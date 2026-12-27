@@ -1,4 +1,4 @@
-// Make-or-edit chip modal for both kinds. Theme-variable card; payloads are
+// Make-or-edit chip modal. Theme-variable card; payloads are
 // never assigned to HTML strings or DOM attributes. The Kind row switches
 // Copy | Run without touching Label or Text; Run adds live per-step
 // validation from Command Mode's pure `resolve` and the Add bob fix.
@@ -6,8 +6,8 @@ const COPY_CHIP_AUTHOR_FOOTER = "⏎ save · ⇧⏎ newline · Tab next field ·
 const RUN_CHIP_AUTHOR_FOOTER = "⏎ save · ⇧⏎ new step · Tab next field · Esc cancel";
 const COPY_CHIP_AUTHOR_LABEL_PLACEHOLDER = "optional — shown instead of the text";
 const RUN_CHIP_AUTHOR_COMMAND_PLACEHOLDER = "bob task reconcile";
-const COPY_CHIP_AUTHOR_KIND_TITLES = copyChipFreeze({ copy: "COPY CHIP", run: "COMMAND CHIP" });
-const COPY_CHIP_AUTHOR_KIND_GLYPHS = copyChipFreeze({ copy: "copy", run: "play" });
+const COPY_CHIP_AUTHOR_KIND_TITLES = copyChipFreeze({ copy: "COPY CHIP", run: "COMMAND CHIP", add: "TASK CHIP" });
+const COPY_CHIP_AUTHOR_KIND_GLYPHS = copyChipFreeze({ copy: "copy", run: "play", add: "plus" });
 const COPY_CHIP_AUTHOR_STEP_MARKS = copyChipFreeze({ ok: "✓", invalid: "✗", warn: "⚠", unchecked: "·" });
 const COPY_CHIP_AUTHOR_SUBTITLES = copyChipFreeze({
   edit: "Editing the chip at the cursor",
@@ -189,7 +189,9 @@ class CopyChipAuthorModal extends CopyChipsModal {
     copyChipAuthorAttr(this.kindEl, "role", "radiogroup");
     copyChipAuthorAttr(this.kindEl, "aria-label", "Kind");
     this.kindButtons = {};
-    for (const [kind, text] of [["copy", "Copy"], ["run", "Run"]]) {
+    const kinds = [["copy", "Copy"], ["run", "Run"]];
+    if (this.copyChipSnapshot?.kind === "add") kinds.push(["add", "Add"]);
+    for (const [kind, text] of kinds) {
       const button = copyChipAuthorMakeEl(doc, "button", "bob-copy-author-kind-option");
       if (!button) continue;
       copyChipAuthorAttr(button, "type", "button");
@@ -412,7 +414,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       copyChipAuthorAttr(button, "tabindex", active ? "0" : "-1");
       copyChipAuthorToggleClass(button, "is-active", active);
     }
-    copyChipAuthorSetText(this.textNameEl, run ? "Command" : "Text");
+    copyChipAuthorSetText(this.textNameEl, run ? "Command" : kind === "add" ? "Template" : "Text");
     try {
       if (this.textEl) {
         if (run) this.textEl.setAttribute("placeholder", RUN_CHIP_AUTHOR_COMMAND_PLACEHOLDER);
@@ -423,7 +425,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       // Placeholder is best-effort.
     }
     copyChipAuthorToggleClass(this.stepsRow, "is-hidden", !run);
-    copyChipAuthorSetText(this.footerEl, run ? RUN_CHIP_AUTHOR_FOOTER : COPY_CHIP_AUTHOR_FOOTER);
+    copyChipAuthorSetText(this.footerEl, kind === "add" ? "⏎ save · Tab next field · Esc cancel" : run ? RUN_CHIP_AUTHOR_FOOTER : COPY_CHIP_AUTHOR_FOOTER);
   }
 
   copyChipPaintSteps(draft) {
@@ -515,7 +517,16 @@ class CopyChipAuthorModal extends CopyChipsModal {
       };
       let el = null;
       try {
-        if (draft.kind === "run") {
+        if (draft.kind === "add") {
+          chip.kind = "add";
+          const plugin = this.copyChipPlugin;
+          const sourcePath = this.copyChipIdentity?.path;
+          el = commandChipBuildInline(doc, chip, { interactive: false });
+          if (el) {
+            addChipPaint(el, addChipModel(plugin, chip, { sourcePath }), { plugin });
+            copyChipAuthorAttr(el, "tabindex", "-1");
+          }
+        } else if (draft.kind === "run") {
           const paint = this.copyChipRunPreviewPaint(chip);
           if (draft.previewKind === "block") {
             el = commandFenceBuild(doc, chip, { interactive: false });
@@ -673,9 +684,9 @@ class CopyChipAuthorModal extends CopyChipsModal {
         return false;
       }
       if (action.type === "kind-prev" || action.type === "kind-next" || action.type === "kind-toggle") {
-        let kind = this.copyChipKind === "run" ? "copy" : "run";
-        if (action.type === "kind-prev") kind = "copy";
-        if (action.type === "kind-next") kind = "run";
+        const kinds = Object.keys(this.kindButtons);
+        const step = action.type === "kind-prev" ? -1 : 1;
+        const kind = kinds[(kinds.indexOf(this.copyChipKind) + step + kinds.length) % kinds.length];
         this.copyChipSetKind(kind, { user: true, focus: true });
         return false;
       }

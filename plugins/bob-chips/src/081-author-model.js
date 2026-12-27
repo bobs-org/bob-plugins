@@ -1,5 +1,4 @@
-// Pure make-or-edit target resolution and replacement planning for both
-// chip kinds: copy (`copy:` / `bob-copy`) and run (`run:` / `bob-run`).
+// Pure make-or-edit target resolution and replacement planning.
 // Never throws. Never reads the DOM, clipboard, or editor APIs; Run
 // defaults read only the injected, pure `resolveCommand`.
 const COPY_CHIP_AUTHOR_ONE_SELECTION = "One selection at a time";
@@ -16,13 +15,13 @@ function copyChipAuthorAmbiguousReason(count) {
 }
 
 function copyChipAuthorKind(kind) {
-  return kind === "run" ? "run" : "copy";
+  return kind === "run" || kind === "add" ? kind : "copy";
 }
 
 // "Make copy chip", "Edit command chip", and so on, for aria labels and
 // the card's subtitle.
 function copyChipAuthorTitle(mode, kind) {
-  const noun = copyChipAuthorKind(kind) === "run" ? "command chip" : "copy chip";
+  const noun = kind === "add" ? "task chip" : kind === "run" ? "command chip" : "copy chip";
   return (mode === "edit" ? "Edit " : "Make ") + noun;
 }
 
@@ -191,7 +190,7 @@ function copyChipAuthorPlainSpanAt(lines, lineIndex, ch) {
         if (copyChipAuthorSpanIsInsideComment(line, span.from, span.to)) continue;
         const content = copyChipNormalizeSpan(span.raw, { table: copyChipAuthorLineIsTable(line) });
         if (content == null) continue;
-        if (copyChipParseContent(content) || runChipParseContent(content)) continue;
+        if (chipParseInline(content)) continue;
         return copyChipFreeze({
           from: span.from,
           to: span.to,
@@ -295,7 +294,7 @@ function copyChipAuthorChipAt(lines, line, ch) {
     const chips = chipScanLine(rawLine, { table: copyChipCursorTableForLine(rawLine) });
     const inline = (hit) => copyChipFreeze({
       state: "ready",
-      kind: hit.kind === "run" ? "run" : "copy",
+      kind: hit.kind,
       chip: copyChipFreeze({ form: "inline", label: hit.label, text: hit.text, line, from: hit.from, to: hit.to }),
       block: null,
     });
@@ -474,6 +473,9 @@ function copyChipAuthorValidation(label, text, kind) {
     if (rawLabel.indexOf("\n") >= 0 || rawLabel.indexOf("\r") >= 0) {
       return copyChipFreeze({ ok: false, reason: COPY_CHIP_LABELS_ARE_ONE_LINE });
     }
+    if (kind === "add" && !addChipValidId(rawText)) {
+      return copyChipFreeze({ ok: false, reason: "Use a template ID with lowercase letters, digits and hyphens." });
+    }
     if (!copyChipHasNonWhitespace(rawText)) {
       if (rawText !== "" && /[ \t\n\r]/.test(rawText)) {
         return copyChipFreeze({ ok: false, reason: run ? RUN_CHIP_AUTHOR_WHITESPACE : COPY_CHIP_AUTHOR_WHITESPACE });
@@ -498,7 +500,7 @@ function copyChipAuthorFenceLineCount(text) {
 }
 
 // Plan the exact replacement bytes for a snapshot plus draft fields.
-// `draft.kind` ("copy" | "run") picks the grammar; it defaults to the
+// `draft.kind` ("copy" | "run" | "add") picks the grammar; it defaults to the
 // snapshot's kind, so switching kinds keeps Label and Text untouched.
 function copyChipAuthorPlan(snapshot, draft) {
   try {
@@ -517,10 +519,15 @@ function copyChipAuthorPlan(snapshot, draft) {
     }
     let serialized = null;
     try {
-      serialized = (run ? runChipSerialize : copyChipSerialize)(
-        { label, text },
-        { table, indent: text.indexOf("\n") >= 0 ? String(snap.indent || "") : "" },
-      );
+      // Validation keeps Add inline: a template ID has no newline.
+      if (kind === "add") {
+        serialized = chipSerializeWith({ label, text }, { table }, { prefix: "add" });
+      } else {
+        serialized = (run ? runChipSerialize : copyChipSerialize)(
+          { label, text },
+          { table, indent: text.indexOf("\n") >= 0 ? String(snap.indent || "") : "" },
+        );
+      }
     } catch (error) {
       return copyChipAuthorRefuse("serialize failed");
     }

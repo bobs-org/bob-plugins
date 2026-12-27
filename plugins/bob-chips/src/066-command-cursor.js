@@ -1,24 +1,24 @@
-// Pure command-chip cursor rule: which command chip would ⌘↵ run? It reads
-// live buffer lines only, never the metadata cache, never Command Mode, and
-// never the vault. Copy chips never count here, and copyChipAt never sees
-// command chips: kinds never compete.
+// Which action does ⌘↵ target? Run and Add compete on the same live
+// buffer lines. Neither contributes to the copy-only gy rule.
 
 function commandChipNone() {
   return copyChipFreeze({ state: "none", count: 0 });
 }
 
-function commandChipAmbiguous(count, via) {
+function commandChipAmbiguous(chips, via) {
+  const count = chips.length;
+  const noun = chips.some((chip) => chip.kind === "add") ? " action chips " : " command chips ";
   const where = via === "task" ? "in this task" : "on this line";
   return copyChipFreeze({
     state: "ambiguous",
     count,
     via,
-    message: count + " command chips " + where + " · move onto one",
+    message: count + noun + where + " · move onto one",
   });
 }
 
 function commandChipReady(count, via, chip) {
-  return copyChipFreeze({ state: "ready", count, via, chip: copyChipFreeze(chip) });
+  return copyChipFreeze({ state: "ready", count, via, chip: copyChipFreeze({ kind: "run", ...chip }) });
 }
 
 function commandChipLineText(lines, index) {
@@ -58,6 +58,7 @@ function runChipFenceBlockChip(lines, lineIndex, block) {
 
 function commandChipInline(chip, line) {
   return {
+    kind: chip.kind,
     form: "inline",
     label: chip.label,
     text: chip.text,
@@ -71,12 +72,12 @@ function commandChipInline(chip, line) {
 // include the delimiters with `to` exclusive, matching scanLine:
 //   1. the cursor is on or inside a `bob-run` fence: that fence (any other
 //      fence, and frontmatter, is `none`, so code samples stay inert);
-//   2. a command chip under the cursor (`from <= ch < to`): that chip;
+//   2. an action chip under the cursor (`from <= ch < to`): that chip;
 //   3. the cursor is on a link (`from <= ch < to` of chipLinkSpans): `none`,
 //      so the existing chain opens the link;
-//   4. one command chip on the line: that chip; two or more: `ambiguous`;
+//   4. one action chip on the line: that chip; two or more: `ambiguous`;
 //   5. the line holds any link: `none`, so the line's own target wins;
-//   6. the only command chip in the task scope (`{ kind: "task", lines }`,
+//   6. the only action chip in the task scope (`{ kind: "task", lines }`,
 //      which must own the cursor line; a touched `bob-run` fence counts
 //      once): that chip; two or more: `ambiguous`;
 //   7. otherwise `none`.
@@ -118,7 +119,8 @@ function commandChipAt(request) {
     }
 
     const rawLine = commandChipLineText(lines, line);
-    const scanned = runChipScanLine(rawLine, { table: copyChipCursorTableForLine(rawLine) });
+    const scanned = chipScanLine(rawLine, { table: copyChipCursorTableForLine(rawLine) })
+      .filter((chip) => chip.kind !== "copy");
     const chips = scanned.length === 0
       ? scanned
       : scanned.filter((chip) => !chipBlockShieldHides(shieldState(), line, chip.from));
@@ -136,13 +138,13 @@ function commandChipAt(request) {
     if (chips.length === 1) {
       return commandChipReady(1, "line", commandChipInline(chips[0], line));
     }
-    if (chips.length > 1) return commandChipAmbiguous(chips.length, "line");
+    if (chips.length > 1) return commandChipAmbiguous(chips, "line");
     if (links.length > 0) return commandChipNone();
 
     if (!scopeLines) return commandChipNone();
-    const taskChips = chipScanTaskScope(lines, scopeLines, "run", shieldState());
+    const taskChips = chipScanTaskScope(lines, scopeLines, "action", shieldState());
     if (taskChips.length === 1) return commandChipReady(1, "task", taskChips[0]);
-    if (taskChips.length > 1) return commandChipAmbiguous(taskChips.length, "task");
+    if (taskChips.length > 1) return commandChipAmbiguous(taskChips, "task");
     return commandChipNone();
   } catch (error) {
     return commandChipNone();

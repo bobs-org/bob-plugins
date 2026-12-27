@@ -549,6 +549,57 @@ button.bob-run-chip.mobile-tap {
   }
 }
 
+/* Task chips share the command capsule, pressed, focus, reduced motion
+   and print rules. Only the ink and the glyph change with the task state. */
+:is(span, button).bob-add-chip {
+  --bob-run-chip-ink: var(--bob-add-chip-hue, var(--color-pink));
+  --bob-run-chip-on-ink: var(--background-primary);
+}
+
+.bob-add-chip .bob-run-chip-count {
+  color: inherit;
+  white-space: nowrap;
+}
+
+.bob-run-chip.is-adding > .bob-run-chip-glyph svg {
+  animation: bob-run-chip-spin 1s linear infinite;
+}
+
+:is(span, button).bob-add-chip.is-adding {
+  cursor: progress;
+}
+
+:is(span, button).bob-add-chip.is-existing {
+  --bob-run-chip-ink: color-mix(in srgb, var(--bob-add-chip-hue, var(--color-pink)) 45%, var(--text-muted));
+}
+
+:is(span, button).bob-add-chip:is(.is-closed, .is-loading) {
+  --bob-run-chip-ink: var(--text-muted);
+  color: var(--text-muted);
+}
+
+:is(span, button).bob-add-chip.is-unavailable {
+  --bob-run-chip-ink: var(--text-muted);
+  border-style: dashed;
+}
+
+@media (forced-colors: active), (prefers-contrast: more) {
+  :is(span, button).bob-add-chip[class] {
+    border-color: currentColor;
+    color: ButtonText;
+    background: ButtonFace;
+  }
+
+  .bob-run-chip.bob-add-chip > .bob-run-chip-glyph {
+    background: ButtonText;
+    color: ButtonFace;
+  }
+
+  :is(span, button).bob-add-chip:is(:focus-visible, .is-armed, :active) {
+    outline: 2px solid Highlight;
+  }
+}
+
 /* Reduced motion: no spin, pulse, transitions, or timed tooltip reveal.
    The glyphs and state colors stay. `[class]` outranks every state rule. */
 @media (prefers-reduced-motion: reduce) {

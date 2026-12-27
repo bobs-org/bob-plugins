@@ -18,10 +18,10 @@ Command Mode, and a `bob-run` fence becomes a sequence card; see
 | --- | --- |
 | Name | Bob Chips |
 | ID | `bob-chips` |
-| Version | 0.17.0 |
+| Version | 0.18.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
-| Description | Click-to-copy chips from `copy:` spans and `bob-copy` fences, plus click-to-run `run:` bob command chips and `bob-run` sequence cards; ⌘↵ runs the command chip at the cursor, with an armed chip and a keycap hint from the live binding. Ctrl+T adds tasks from a template in Bob's config. |
+| Description | Click `copy:` to copy text, `run:` to run a bob command, or `add:` to add a template’s missing tasks or open the last one. ⌘↵ activates a command or task chip. Ctrl+T previews task templates. Supports `bob-copy` and `bob-run` fences. |
 <!-- END GENERATED: facts -->
 
 <!-- BEGIN GENERATED: commands -->

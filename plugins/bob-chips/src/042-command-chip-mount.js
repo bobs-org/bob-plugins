@@ -33,7 +33,8 @@ function commandChipMountContext(mount, extra) {
 function commandChipMountRepaint(mount, announce) {
   try {
     if (!mount || mount.destroyed) return null;
-    const paint = commandChipPaintModel(mount.plugin, mount.chip, commandChipMountContext(mount));
+    const model = mount.chip.kind === "add" ? addChipModel : commandChipPaintModel;
+    const paint = model(mount.plugin, mount.chip, commandChipMountContext(mount));
     if (paint.key !== mount.key) {
       if (mount.unsubscribeKey) mount.unsubscribeKey();
       mount.unsubscribeKey = null;
@@ -43,7 +44,7 @@ function commandChipMountRepaint(mount, announce) {
     }
     mount.paint = paint;
     mount.painter(mount.host, paint, { plugin: mount.plugin, chip: mount.chip, editable: mount.editable });
-    if (announce) commandChipAnnounceTransition(mount.plugin, paint, mount.chip, mount.host.ownerDocument || null);
+    if (announce && mount.chip.kind !== "add") commandChipAnnounceTransition(mount.plugin, paint, mount.chip, mount.host.ownerDocument || null);
     return paint;
   } catch (error) {
     return null;
@@ -65,22 +66,27 @@ function commandChipMount(plugin, host, chip, options) {
     const previous = commandChipMountOf(host);
     if (previous) commandChipUnmount(host);
     const opts = options && typeof options === "object" ? options : {};
+    const add = chip.kind === "add";
     const mount = {
       plugin: plugin || null,
       host,
       chip: copyChipFreeze({ ...chip }),
       context: typeof opts.context === "function" ? opts.context : null,
-      painter: typeof opts.paint === "function" ? opts.paint : commandChipPaint,
+      painter: typeof opts.paint === "function" ? opts.paint : add ? addChipPaint : commandChipPaint,
       editable: opts.editable === true,
       key: null,
       paint: null,
       unsubscribeKey: null,
       unsubscribeCatalog: null,
+      unsubscribeTemplates: null,
       detachGestures: null,
       destroyed: false,
     };
     commandChipMounts.set(host, mount);
     mount.unsubscribeCatalog = commandChipOnCatalogChanged(mount.plugin, () => commandChipMountRepaint(mount, false));
+    if (add && plugin && plugin.templateStore) {
+      mount.unsubscribeTemplates = plugin.templateStore.onChange(() => commandChipMountRepaint(mount, false));
+    }
     if (opts.gestures !== false) {
       const target = opts.gestureHost || host;
       mount.detachGestures = commandChipAttachGestures(target, (gesture) => commandChipMountActivate(mount, gesture));
@@ -108,7 +114,7 @@ function commandChipUnmount(host) {
     if (!mount || mount.destroyed) return false;
     mount.destroyed = true;
     commandChipMounts.delete(host);
-    for (const name of ["unsubscribeKey", "unsubscribeCatalog", "detachGestures"]) {
+    for (const name of ["unsubscribeKey", "unsubscribeCatalog", "unsubscribeTemplates", "detachGestures"]) {
       try {
         if (typeof mount[name] === "function") mount[name]();
       } catch (error) {
@@ -231,7 +237,7 @@ function commandChipAttachGestures(host, onActivate) {
       commandChipPrevent(event);
       if (event && Number(event.detail) > 0) return;
       if (Date.now() - state.keyAt < COMMAND_CHIP_KEY_CLICK_MS) return;
-      fire({ shift: Boolean(event && event.shiftKey), alt: false, via: "click" });
+      fire({ shift: Boolean(event && event.shiftKey), alt: Boolean(event && event.altKey), via: "click" });
     },
   };
   const options = { touchstart: { passive: true } };

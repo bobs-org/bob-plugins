@@ -304,16 +304,15 @@ function copyChipScanTaskScope(lines, scopeLines) {
   return chipScanTaskScope(lines, scopeLines, "copy");
 }
 
-// The task-scope scan for one chip kind (`copy` or `run`): inline chips of
-// that kind on the scope's lines, then each touched fence of that kind's
-// language once. Other kinds and other fences contribute nothing, so kinds
-// never compete. For `run` only, `shield` (chipBlockShieldState) drops
+// Scan the task's own lines and count each touched fence once. The action
+// scan combines run and add spans with bob-run fences. Copy remains separate.
+// For actions, shield (chipBlockShieldState) drops
 // inline chips inside multi-line comments and math, and `bob-run` fences
 // whose opening line starts inside one; the copy scan ignores it. Never
 // throws.
 function chipScanTaskScope(lines, scopeLines, kind, shield) {
   try {
-    const run = kind === "run";
+    const run = kind === "run" || kind === "action";
     const hidden = run ? shield : null;
     const parseInfo = run ? runChipParseFenceInfo : copyChipParseFenceInfo;
     const wanted = new Set(scopeLines);
@@ -380,9 +379,10 @@ function chipScanTaskScope(lines, scopeLines, kind, shield) {
         found = [];
       }
       for (const chip of Array.isArray(found) ? found : []) {
-        if (chip.kind !== kind) continue;
+        if (kind === "action" ? chip.kind === "copy" : chip.kind !== kind) continue;
         if (hidden && chipBlockShieldHides(hidden, index, chip.from)) continue;
         inlineChips.push({
+          ...(kind === "action" ? { kind: chip.kind } : {}),
           form: "inline",
           label: chip.label,
           text: chip.text,

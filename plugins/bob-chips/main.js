@@ -229,7 +229,7 @@ function copyChipEscapeTablePipes(text) {
   return text.replace(/\|/g, "\\|");
 }
 
-// One prefix grammar for both kinds: PREFIX [ "[" LABEL "]" ] ":" [ " " ] TEXT
+// One prefix grammar for all inline chips: PREFIX [ "[" LABEL "]" ] ":" [ " " ] TEXT
 // over a normalized code-span content. `copy` and `run` differ only in the
 // lowercase prefix, so the label escapes and payload rules can never drift.
 function chipParsePrefixedContent(content, prefix) {
@@ -367,12 +367,23 @@ function copyChipSpanIsInsideLinkLabel(line, from, to) {
   return next === "(" || next === "[";
 }
 
-// One scanning pass, two kinds. Every code span on the line is found once
-// and shares the link-label and wikilink exclusions; a span whose content
-// parses as `copy:` is a copy chip and one that parses as `run:` is a
-// command chip. Command chips additionally skip spans inside inline math and
-// comments (chipShieldedRanges): a run chip is a button, so example text
-// there must stay inert, while copy chips keep their v2 scan byte-stable.
+// Task chips can name exactly one configured template. An invalid ID leaves
+// ordinary inline code, including anything resembling a draft or arguments.
+function addChipValidId(text) {
+  return typeof text === "string" && /^[a-z0-9-]+$/.test(text);
+}
+
+function chipParseInline(content) {
+  const kind = content.startsWith("copy") ? "copy" : content.startsWith("run") ? "run" : "add";
+  const parsed = chipParsePrefixedContent(content, kind);
+  if (!parsed || (kind === "add" && !addChipValidId(parsed.text))) return null;
+  return { kind, ...parsed };
+}
+
+// One scanning pass. Every code span on the line is found once
+// and shares the link-label and wikilink exclusions. Both action kinds
+// additionally skip spans inside inline math and comments so example text
+// stays inert, while copy chips keep their v2 scan byte-stable.
 // Physical multiline spans never match because the scan is per line.
 function chipScanLine(line, options = {}) {
   if (typeof line !== "string") return copyChipFreeze([]);
@@ -385,14 +396,10 @@ function chipScanLine(line, options = {}) {
     if (copyChipSpanIsInsideLinkLabel(line, span.from, span.to)) continue;
     const content = copyChipNormalizeSpan(span.raw, { table });
     if (content == null) continue;
-    let kind = "copy";
-    let parsed = copyChipParseContent(content);
-    if (!parsed) {
-      kind = "run";
-      parsed = chipParsePrefixedContent(content, "run");
-    }
+    const parsed = chipParseInline(content);
     if (!parsed) continue;
-    if (kind === "run") {
+    const { kind } = parsed;
+    if (kind !== "copy") {
       if (shielded === null) shielded = chipShieldedRanges(line, spans);
       if (chipRangesCover(shielded, span.from)) continue;
     }
@@ -1831,8 +1838,10 @@ function commandChipBuildInline(doc, chip, options) {
     if (typeof text !== "string" || !/\S/.test(text)) return null;
     const opts = options && typeof options === "object" ? options : {};
     const interactive = Boolean(opts.interactive);
+    const add = chip.kind === "add";
     const labeled = chip.label !== null && chip.label !== undefined;
-    const host = copyChipMakeEl(doc, interactive ? "button" : "span", "bob-run-chip" + (labeled ? " is-labeled" : " is-literal"));
+    const classes = add ? "bob-add-chip is-labeled" : labeled ? "is-labeled" : "is-literal";
+    const host = copyChipMakeEl(doc, interactive ? "button" : "span", "bob-run-chip " + classes);
     if (!host) return null;
     if (interactive) commandChipSetAttr(host, "type", "button");
     else {
@@ -1848,7 +1857,7 @@ function commandChipBuildInline(doc, chip, options) {
     // The glyph also carries the copy-chip glyph class, so copy-only clicks
     // reuse the copy chips' feedback unchanged.
     const glyph = commandChipEl(doc, "span", "bob-run-chip-glyph bob-copy-chip-glyph");
-    const action = commandChipEl(doc, "span", "bob-run-chip-action", "Run");
+    const action = commandChipEl(doc, "span", "bob-run-chip-action", add ? "Add" : "Run");
     const face = commandChipEl(doc, "span", "bob-run-chip-face");
     const tip = commandChipEl(doc, "span", "bob-run-chip-tip");
     if (!glyph || !action || !face || !tip) return null;
@@ -1876,7 +1885,7 @@ function commandChipBuildInline(doc, chip, options) {
       tipSignature: null,
       progress: null,
     });
-    commandChipPaint(host, null, { chip });
+    if (!add) commandChipPaint(host, null, { chip });
     return host;
   } catch (error) {
     return null;
@@ -2071,7 +2080,8 @@ function commandChipMountContext(mount, extra) {
 function commandChipMountRepaint(mount, announce) {
   try {
     if (!mount || mount.destroyed) return null;
-    const paint = commandChipPaintModel(mount.plugin, mount.chip, commandChipMountContext(mount));
+    const model = mount.chip.kind === "add" ? addChipModel : commandChipPaintModel;
+    const paint = model(mount.plugin, mount.chip, commandChipMountContext(mount));
     if (paint.key !== mount.key) {
       if (mount.unsubscribeKey) mount.unsubscribeKey();
       mount.unsubscribeKey = null;
@@ -2081,7 +2091,7 @@ function commandChipMountRepaint(mount, announce) {
     }
     mount.paint = paint;
     mount.painter(mount.host, paint, { plugin: mount.plugin, chip: mount.chip, editable: mount.editable });
-    if (announce) commandChipAnnounceTransition(mount.plugin, paint, mount.chip, mount.host.ownerDocument || null);
+    if (announce && mount.chip.kind !== "add") commandChipAnnounceTransition(mount.plugin, paint, mount.chip, mount.host.ownerDocument || null);
     return paint;
   } catch (error) {
     return null;
@@ -2103,22 +2113,27 @@ function commandChipMount(plugin, host, chip, options) {
     const previous = commandChipMountOf(host);
     if (previous) commandChipUnmount(host);
     const opts = options && typeof options === "object" ? options : {};
+    const add = chip.kind === "add";
     const mount = {
       plugin: plugin || null,
       host,
       chip: copyChipFreeze({ ...chip }),
       context: typeof opts.context === "function" ? opts.context : null,
-      painter: typeof opts.paint === "function" ? opts.paint : commandChipPaint,
+      painter: typeof opts.paint === "function" ? opts.paint : add ? addChipPaint : commandChipPaint,
       editable: opts.editable === true,
       key: null,
       paint: null,
       unsubscribeKey: null,
       unsubscribeCatalog: null,
+      unsubscribeTemplates: null,
       detachGestures: null,
       destroyed: false,
     };
     commandChipMounts.set(host, mount);
     mount.unsubscribeCatalog = commandChipOnCatalogChanged(mount.plugin, () => commandChipMountRepaint(mount, false));
+    if (add && plugin && plugin.templateStore) {
+      mount.unsubscribeTemplates = plugin.templateStore.onChange(() => commandChipMountRepaint(mount, false));
+    }
     if (opts.gestures !== false) {
       const target = opts.gestureHost || host;
       mount.detachGestures = commandChipAttachGestures(target, (gesture) => commandChipMountActivate(mount, gesture));
@@ -2146,7 +2161,7 @@ function commandChipUnmount(host) {
     if (!mount || mount.destroyed) return false;
     mount.destroyed = true;
     commandChipMounts.delete(host);
-    for (const name of ["unsubscribeKey", "unsubscribeCatalog", "detachGestures"]) {
+    for (const name of ["unsubscribeKey", "unsubscribeCatalog", "unsubscribeTemplates", "detachGestures"]) {
       try {
         if (typeof mount[name] === "function") mount[name]();
       } catch (error) {
@@ -2269,7 +2284,7 @@ function commandChipAttachGestures(host, onActivate) {
       commandChipPrevent(event);
       if (event && Number(event.detail) > 0) return;
       if (Date.now() - state.keyAt < COMMAND_CHIP_KEY_CLICK_MS) return;
-      fire({ shift: Boolean(event && event.shiftKey), alt: false, via: "click" });
+      fire({ shift: Boolean(event && event.shiftKey), alt: Boolean(event && event.altKey), via: "click" });
     },
   };
   const options = { touchstart: { passive: true } };
@@ -2616,7 +2631,7 @@ function copyChipLiveLineIsIndentedCode(lineText) {
   }
 }
 
-// Pure per-line discovery of both kinds for one visible document line: one
+// Pure per-line discovery of all kinds for one visible document line: one
 // chipScanLine call, then table inference and the inert filters. Each chip
 // is `{ kind, label, text, raw, lineFrom, from, to, lineText }` with
 // absolute offsets. `tree` may be null in tests.
@@ -3181,9 +3196,11 @@ function copyChipBuildLiveDecorations(view, plugin, options) {
     for (const chip of found) {
       try {
         let widget = null;
-        if (chip.kind === "run") {
+        if (chip.kind !== "copy") {
           if (!RunWidgetClass) continue;
           widget = new RunWidgetClass({
+            kind: chip.kind,
+            choreClosed: chip.kind === "add" && addChipClosedAt(chip.line, (i) => view.state.doc.line(i + 1).text),
             label: chip.label,
             text: chip.text,
             raw: chip.raw,
@@ -3426,8 +3443,8 @@ function copyChipCreateSourceFlashField() {
   }
 }
 // ---- src/051-live-command-widget.js ----
-// Live Preview command chips: the run widget the one copy-chip decoration
-// pass emits for `run:` spans. Run state lives in the plugin store, so a
+// Live Preview action chips: the widget the one copy-chip decoration
+// pass emits for `run:` and `add:` spans. Run state lives in the plugin store, so a
 // rebuilt or reused widget paints the current run immediately.
 
 // The note this editor shows, from the widget's own editor info, never the
@@ -3460,6 +3477,7 @@ function commandChipLiveRefresh(view) {
 function commandChipLiveChipOf(widget) {
   return {
     form: "inline",
+    kind: widget.kind,
     label: widget.label,
     text: widget.text,
     line: widget.line,
@@ -3500,7 +3518,7 @@ function commandChipLiveContext(view, target, plugin, dom) {
       return copyChipAuthorOpenFromWidget(plugin, view, from, to, {
         label: target.label,
         text: target.text,
-        kind: "run",
+        kind: target.kind,
       });
     },
   });
@@ -3517,6 +3535,8 @@ function commandChipEnsureLiveWidget() {
       constructor(model) {
         super();
         const m = model && typeof model === "object" ? model : {};
+        this.kind = m.kind || "run";
+        this.choreClosed = m.choreClosed;
         this.label = m.label !== undefined ? m.label : null;
         this.text = String(m.text || "");
         this.raw = String(m.raw || "");
@@ -3530,6 +3550,8 @@ function commandChipEnsureLiveWidget() {
       eq(other) {
         return Boolean(
           other instanceof CommandChipLiveWidgetClass &&
+            other.kind === this.kind &&
+            other.choreClosed === this.choreClosed &&
             other.label === this.label &&
             other.text === this.text &&
             other.raw === this.raw &&
@@ -3547,11 +3569,12 @@ function commandChipEnsureLiveWidget() {
           const target = commandChipLiveTargets.get(dom);
           const mount = commandChipMountOf(dom);
           if (!target || !mount || mount.plugin !== this.plugin) return false;
-          if (target.label !== this.label || target.text !== this.text || target.raw !== this.raw) return false;
+          if (target.kind !== this.kind || target.label !== this.label || target.text !== this.text || target.raw !== this.raw) return false;
           target.spanFrom = this.spanFrom;
           target.spanTo = this.spanTo;
           target.lineFrom = this.lineFrom;
           target.line = this.line;
+          this.dom = dom;
           return commandChipMountRetarget(dom, commandChipLiveChipOf(target));
         } catch (error) {
           return false;
@@ -3602,13 +3625,14 @@ function commandChipEnsureLiveWidget() {
 
       toDOM(view) {
         const ownerDoc = (view && view.dom && view.dom.ownerDocument) || (typeof document !== "undefined" ? document : null);
-        const host = commandChipBuildInline(ownerDoc, { label: this.label, text: this.text }, { interactive: false });
+        const host = commandChipBuildInline(ownerDoc, this, { interactive: false });
         if (!host) {
           const fallback = ownerDoc.createElement("span");
           fallback.textContent = this.raw || this.text;
           return fallback;
         }
         const target = {
+          kind: this.kind,
           label: this.label,
           text: this.text,
           raw: this.raw,
@@ -4063,7 +4087,7 @@ function copyChipUpdateLiveDecorations(previous, update, plugin, instance) {
 }
 // ---- src/060-reading.js ----
 // Reading view, embeds, hover previews, and Tasks/Dataview containers.
-// One Markdown post-processor for both chip kinds; no document-wide
+// One Markdown post-processor for all chip kinds; no document-wide
 // MutationObserver. Command chips mount through 061-reading-command.js.
 // `data-bob-copy-processed` is the copy-only marker older builds (and the
 // legacy bob-copy-chips plugin) also set on `run:` spans they could not
@@ -4194,7 +4218,7 @@ function copyChipReadingChipForCode(codeEl) {
   }
 }
 
-// Both kinds from one code element, copy first like chipScanLine: frozen
+// All kinds from one code element, copy first like chipScanLine: frozen
 // `{ kind, label, text, table }` or null.
 function chipReadingChipForCode(codeEl) {
   try {
@@ -4203,14 +4227,8 @@ function chipReadingChipForCode(codeEl) {
     if (typeof text !== "string") return null;
     const table = copyChipReadingInTable(codeEl);
     if (table) text = text.replace(/\\\|/g, "|");
-    let kind = "copy";
-    let parsed = copyChipParseContent(text);
-    if (!parsed) {
-      kind = "run";
-      parsed = runChipParseContent(text);
-    }
-    if (!parsed) return null;
-    return copyChipFreeze({ kind, label: parsed.label, text: parsed.text, table });
+    const parsed = chipParseInline(text);
+    return parsed ? copyChipFreeze({ ...parsed, table }) : null;
   } catch (error) {
     return null;
   }
@@ -4366,7 +4384,7 @@ function copyChipReadingRender(plugin, el, ctx) {
           copyChipReadingMarkProcessed(codeEl);
           continue;
         }
-        if (parsed.kind === "run") {
+        if (parsed.kind !== "copy") {
           // An embed, hover preview, or query block below `el` is another
           // render with its own source; its own pass owns the span.
           if (commandChipReadingInNestedRender(codeEl, el)) continue;
@@ -4380,7 +4398,7 @@ function copyChipReadingRender(plugin, el, ctx) {
     }
     for (const [codeEl, parsed] of items) {
       try {
-        if (parsed.kind === "run") commandChipReadingReplaceCode(plugin, codeEl, el, parsed, render);
+        if (parsed.kind !== "copy") commandChipReadingReplaceCode(plugin, codeEl, el, parsed, render);
         else copyChipReadingReplaceCode(plugin, codeEl, el, ctx, parsed);
       } catch (error) {
         continue;
@@ -4417,7 +4435,7 @@ function copyChipSetupReading(plugin) {
   }
 }
 // ---- src/061-reading-command.js ----
-// Reading-view command chips: `run:` code spans that the one Markdown
+// Reading-view action chips: `run:` and `add:` code spans that the one Markdown
 // post-processor (060-reading.js) turns into real buttons, in Reading view,
 // embeds, hover previews, and Tasks/Dataview output. Provenance is resolved
 // apart from the payload:
@@ -4619,7 +4637,7 @@ function commandChipReadingRenderState(plugin, el, ctx) {
 }
 
 function commandChipReadingKey(chip) {
-  return (chip.label === null || chip.label === undefined ? "\u0001" : String(chip.label)) + "\u0000" + String(chip.text);
+  return JSON.stringify([chip.kind || "run", chip.label ?? null, chip.text]);
 }
 
 function commandChipReadingLineChips(text, table, lineFrom, lineTo) {
@@ -4630,8 +4648,8 @@ function commandChipReadingLineChips(text, table, lineFrom, lineTo) {
     const lineText = lines[line].replace(/\r$/, "");
     if (lineText.indexOf("`") === -1) continue;
     for (const chip of chipScanLine(lineText, { table })) {
-      if (chip.kind !== "run") continue;
-      out.push(copyChipFreeze({ line, from: chip.from, to: chip.to, raw: chip.raw, label: chip.label, text: chip.text }));
+      if (chip.kind === "copy") continue;
+      out.push(copyChipFreeze({ kind: chip.kind, line, from: chip.from, to: chip.to, raw: chip.raw, label: chip.label, text: chip.text }));
     }
   }
   return out;
@@ -4692,11 +4710,23 @@ async function commandChipReadingCheckSource(render, record) {
   }
   if (text === undefined) return commandChipSourceVerdict(true);
   if (typeof text !== "string") return commandChipSourceVerdict(false, COMMAND_CHIP_READING_SOURCE_GONE);
-  if (record.snapshot) return commandChipTextSourceCheck(text, record.snapshot);
+  if (record.snapshot) {
+    const checked = commandChipTextSourceCheck(text, record.snapshot);
+    if (!checked.ok || record.parsed.kind !== "add") return checked;
+    const lines = text.split("\n");
+    if (addChipClosedAt(record.snapshot.line, (i) => lines[i])) return commandChipSourceVerdict(false, ADD_CHIP_CLOSED);
+    return checked;
+  }
   const key = commandChipReadingKey(record.parsed);
-  const found = commandChipReadingLineChips(text, Boolean(record.parsed.table), 0, Infinity)
-    .some((chip) => commandChipReadingKey(chip) === key);
-  return commandChipSourceVerdict(found, COMMAND_CHIP_READING_SOURCE_GONE);
+  const matches = commandChipReadingLineChips(text, Boolean(record.parsed.table), 0, Infinity)
+    .filter((chip) => commandChipReadingKey(chip) === key);
+  if (record.parsed.kind === "add" && matches.length) {
+    const lines = text.split("\n");
+    if (matches.every((chip) => addChipClosedAt(chip.line, (i) => lines[i]))) {
+      return commandChipSourceVerdict(false, ADD_CHIP_CLOSED);
+    }
+  }
+  return commandChipSourceVerdict(matches.length > 0, COMMAND_CHIP_READING_SOURCE_GONE);
 }
 
 // Repaint, then ask the Reading view that shows this chip to re-render.
@@ -4740,6 +4770,7 @@ function commandChipReadingContext(host, record) {
     ctx.line = record.snapshot.line;
     ctx.snapshot = record.snapshot;
   }
+  if (record.parsed.kind === "add") ctx.choreClosed = addChipReadingClosed(host, record);
   ctx.checkSource = () => commandChipReadingCheckSource(render, record);
   return ctx;
 }
@@ -4820,13 +4851,13 @@ function commandChipReadingUnmount(host) {
   }
 }
 
-// Replace one `run:` code element with a mounted button. `parsed` is
-// `{ kind: "run", label, text, table }` from the renderer's textContent.
+// Replace one action code element with a mounted button. `parsed` is
+// `{ kind: "run" | "add", label, text, table }` from the renderer's textContent.
 function commandChipReadingReplaceCode(plugin, codeEl, root, parsed, render) {
   try {
     const ownerDoc = (codeEl && codeEl.ownerDocument) || (root && root.ownerDocument) ||
       (typeof document !== "undefined" ? document : null);
-    const host = commandChipBuildInline(ownerDoc, { label: parsed.label, text: parsed.text }, { interactive: true });
+    const host = commandChipBuildInline(ownerDoc, parsed, { interactive: true });
     const parent = commandChipReadingParentOf(codeEl);
     if (!host || !parent || typeof parent.replaceChild !== "function") {
       copyChipReadingMarkProcessed(codeEl);
@@ -4840,6 +4871,7 @@ function commandChipReadingReplaceCode(plugin, codeEl, root, parsed, render) {
     commandChipReadingRecords.set(host, record);
     render.hosts.push(host);
     commandChipMount(plugin, host, {
+      kind: parsed.kind,
       form: "inline",
       label: parsed.label,
       text: parsed.text,
@@ -5191,16 +5223,15 @@ function copyChipScanTaskScope(lines, scopeLines) {
   return chipScanTaskScope(lines, scopeLines, "copy");
 }
 
-// The task-scope scan for one chip kind (`copy` or `run`): inline chips of
-// that kind on the scope's lines, then each touched fence of that kind's
-// language once. Other kinds and other fences contribute nothing, so kinds
-// never compete. For `run` only, `shield` (chipBlockShieldState) drops
+// Scan the task's own lines and count each touched fence once. The action
+// scan combines run and add spans with bob-run fences. Copy remains separate.
+// For actions, shield (chipBlockShieldState) drops
 // inline chips inside multi-line comments and math, and `bob-run` fences
 // whose opening line starts inside one; the copy scan ignores it. Never
 // throws.
 function chipScanTaskScope(lines, scopeLines, kind, shield) {
   try {
-    const run = kind === "run";
+    const run = kind === "run" || kind === "action";
     const hidden = run ? shield : null;
     const parseInfo = run ? runChipParseFenceInfo : copyChipParseFenceInfo;
     const wanted = new Set(scopeLines);
@@ -5267,9 +5298,10 @@ function chipScanTaskScope(lines, scopeLines, kind, shield) {
         found = [];
       }
       for (const chip of Array.isArray(found) ? found : []) {
-        if (chip.kind !== kind) continue;
+        if (kind === "action" ? chip.kind === "copy" : chip.kind !== kind) continue;
         if (hidden && chipBlockShieldHides(hidden, index, chip.from)) continue;
         inlineChips.push({
+          ...(kind === "action" ? { kind: chip.kind } : {}),
           form: "inline",
           label: chip.label,
           text: chip.text,
@@ -5412,27 +5444,27 @@ function copyChipAt(request) {
   }
 }
 // ---- src/066-command-cursor.js ----
-// Pure command-chip cursor rule: which command chip would ⌘↵ run? It reads
-// live buffer lines only, never the metadata cache, never Command Mode, and
-// never the vault. Copy chips never count here, and copyChipAt never sees
-// command chips: kinds never compete.
+// Which action does ⌘↵ target? Run and Add compete on the same live
+// buffer lines. Neither contributes to the copy-only gy rule.
 
 function commandChipNone() {
   return copyChipFreeze({ state: "none", count: 0 });
 }
 
-function commandChipAmbiguous(count, via) {
+function commandChipAmbiguous(chips, via) {
+  const count = chips.length;
+  const noun = chips.some((chip) => chip.kind === "add") ? " action chips " : " command chips ";
   const where = via === "task" ? "in this task" : "on this line";
   return copyChipFreeze({
     state: "ambiguous",
     count,
     via,
-    message: count + " command chips " + where + " · move onto one",
+    message: count + noun + where + " · move onto one",
   });
 }
 
 function commandChipReady(count, via, chip) {
-  return copyChipFreeze({ state: "ready", count, via, chip: copyChipFreeze(chip) });
+  return copyChipFreeze({ state: "ready", count, via, chip: copyChipFreeze({ kind: "run", ...chip }) });
 }
 
 function commandChipLineText(lines, index) {
@@ -5472,6 +5504,7 @@ function runChipFenceBlockChip(lines, lineIndex, block) {
 
 function commandChipInline(chip, line) {
   return {
+    kind: chip.kind,
     form: "inline",
     label: chip.label,
     text: chip.text,
@@ -5485,12 +5518,12 @@ function commandChipInline(chip, line) {
 // include the delimiters with `to` exclusive, matching scanLine:
 //   1. the cursor is on or inside a `bob-run` fence: that fence (any other
 //      fence, and frontmatter, is `none`, so code samples stay inert);
-//   2. a command chip under the cursor (`from <= ch < to`): that chip;
+//   2. an action chip under the cursor (`from <= ch < to`): that chip;
 //   3. the cursor is on a link (`from <= ch < to` of chipLinkSpans): `none`,
 //      so the existing chain opens the link;
-//   4. one command chip on the line: that chip; two or more: `ambiguous`;
+//   4. one action chip on the line: that chip; two or more: `ambiguous`;
 //   5. the line holds any link: `none`, so the line's own target wins;
-//   6. the only command chip in the task scope (`{ kind: "task", lines }`,
+//   6. the only action chip in the task scope (`{ kind: "task", lines }`,
 //      which must own the cursor line; a touched `bob-run` fence counts
 //      once): that chip; two or more: `ambiguous`;
 //   7. otherwise `none`.
@@ -5532,7 +5565,8 @@ function commandChipAt(request) {
     }
 
     const rawLine = commandChipLineText(lines, line);
-    const scanned = runChipScanLine(rawLine, { table: copyChipCursorTableForLine(rawLine) });
+    const scanned = chipScanLine(rawLine, { table: copyChipCursorTableForLine(rawLine) })
+      .filter((chip) => chip.kind !== "copy");
     const chips = scanned.length === 0
       ? scanned
       : scanned.filter((chip) => !chipBlockShieldHides(shieldState(), line, chip.from));
@@ -5550,13 +5584,13 @@ function commandChipAt(request) {
     if (chips.length === 1) {
       return commandChipReady(1, "line", commandChipInline(chips[0], line));
     }
-    if (chips.length > 1) return commandChipAmbiguous(chips.length, "line");
+    if (chips.length > 1) return commandChipAmbiguous(chips, "line");
     if (links.length > 0) return commandChipNone();
 
     if (!scopeLines) return commandChipNone();
-    const taskChips = chipScanTaskScope(lines, scopeLines, "run", shieldState());
+    const taskChips = chipScanTaskScope(lines, scopeLines, "action", shieldState());
     if (taskChips.length === 1) return commandChipReady(1, "task", taskChips[0]);
-    if (taskChips.length > 1) return commandChipAmbiguous(taskChips.length, "task");
+    if (taskChips.length > 1) return commandChipAmbiguous(taskChips, "task");
     return commandChipNone();
   } catch (error) {
     return commandChipNone();
@@ -7244,7 +7278,6 @@ async function commandChipActivate(chip, ctx) {
   const c = ctx && typeof ctx === "object" ? ctx : {};
   const runtime = commandChipRuntimeOf(c.plugin);
   const text = chip && typeof chip.text === "string" ? chip.text : "";
-  if (!runtime) return commandChipResult("refused", { reason: "Bob Chips is not loaded" });
   if (!/\S/.test(text)) return commandChipResult("refused", { reason: RUN_CHIP_NOTHING_TO_RUN });
   if (c.alt === true) {
     // Alt+Click edits, never runs or copies.
@@ -7257,6 +7290,8 @@ async function commandChipActivate(chip, ctx) {
     }
     return commandChipResult("edit", { ok: opened });
   }
+  if (chip.kind === "add") return addChipActivate(chip, c);
+  if (!runtime) return commandChipResult("refused", { reason: "Bob Chips is not loaded" });
   const app = c.plugin.app;
   const store = runtime.store;
   const intent = c.shift === true ? "open" : "run";
@@ -7343,7 +7378,7 @@ async function commandChipActivate(chip, ctx) {
   }
 }
 // ---- src/077-command-keymap.js ----
-// ⌘↵ for command chips: the editor-bound `api.commandChips.targetAt` and
+// ⌘↵ for command and task chips: the editor-bound `api.commandChips.targetAt` and
 // `runAtCursor` members, the "Run command chip at cursor" palette command,
 // and the hint (the armed chip plus a muted end-of-line keycap). Everything
 // decides through commandChipAt, so the dispatcher, the palette command, and
@@ -7447,19 +7482,28 @@ function commandChipTargetAt(plugin, input) {
     if (!snap) return commandChipKeymapNone();
     const app = plugin && plugin.app;
     const policy = commandChipEligibility(app, { origin: "cursor", sourcePath: snap.sourcePath });
-    if (policy.mode !== "run") return commandChipKeymapNone(policy.reason);
     const scope = copyChipTaskScopeFromNav(app, snap.lines, snap.line);
     const at = commandChipAt({ lines: snap.lines, line: snap.line, ch: snap.ch, scope });
+    if (policy.mode !== "run" && at?.chip?.kind !== "add") return commandChipKeymapNone(policy.reason);
     if (!at || at.state === "none") return commandChipKeymapNone();
     if (at.state === "ambiguous") {
       return copyChipFreeze({ state: "ambiguous", count: at.count, via: at.via, message: at.message });
     }
     const chip = at.chip;
+    if (chip.kind === "add") {
+      const paint = addChipModel(plugin, chip, { origin: "cursor", sourcePath: snap.sourcePath, lines: snap.lines });
+      return copyChipFreeze({
+        ...at, kind: "add", line: snap.line, key: paint.key, sourcePath: paint.sourcePath,
+        state: paint.reason ? "blocked" : "ready", reason: paint.reason,
+        loading: paint.face === "loading", running: paint.face === "adding", paint,
+      });
+    }
     const runtime = commandChipRuntimeOf(plugin);
     const verdict = (runtime && runtime.cache.get(policy.engine, chip.text)) || commandChipFreshResolve(policy.engine, chip.text);
     if (verdict.state !== "ready" && verdict.state !== "loading") {
       return copyChipFreeze({
         state: "blocked",
+        kind: "run",
         count: at.count,
         via: at.via,
         chip,
@@ -7470,6 +7514,7 @@ function commandChipTargetAt(plugin, input) {
     const snapshot = runtime ? runtime.store.snapshot(key) : null;
     return copyChipFreeze({
       state: "ready",
+      kind: "run",
       count: at.count,
       via: at.via,
       chip,
@@ -7551,7 +7596,7 @@ async function commandChipRunAtCursor(plugin, input) {
       return result(true, { outcome: "ambiguous", reason: target.message });
     }
     if (target.state === "blocked") {
-      commandChipNotice(COMMAND_CHIP_REFUSED_PREFIX + target.reason);
+      commandChipNotice(target.kind === "add" ? target.reason : COMMAND_CHIP_REFUSED_PREFIX + target.reason);
       return result(true, { outcome: "refused", stage: "refused", reason: target.reason });
     }
     const chip = target.chip;
@@ -7570,6 +7615,7 @@ async function commandChipRunAtCursor(plugin, input) {
       line: commandChipKeymapProvenanceLine(chip),
       view: cm,
       checkSource: () => commandChipKeymapCheckSource(input, chip, raw),
+      readLines: () => commandChipEditorSnapshot(input)?.lines,
       refresh: () => {
         if (cm) commandChipLiveRefresh(cm);
       },
@@ -7712,6 +7758,7 @@ function commandChipSyncRunHotkey(plugin) {
 function commandChipHintLabel(target) {
   try {
     const chip = target.chip;
+    if (target.kind === "add") return target.paint.name;
     const face = commandChipFaceModel(chip, target.verdict);
     let text = commandChipFaceName(face);
     if (chip.form === "block" && (chip.label === null || chip.label === undefined)) {
@@ -7745,7 +7792,12 @@ function commandChipHintModel(plugin, cm) {
     const elsewhere = target.via === "task" && target.chip.line !== snap.line;
     let text = binding.keycap + " Run";
     let ariaLabel = binding.spoken + " runs " + face;
-    if (target.running) {
+    if (target.kind === "add") {
+      if (target.running) return hidden;
+      text = binding.keycap + " " + target.paint.action;
+      ariaLabel = binding.spoken + " · " + target.paint.action + " · " + face;
+      if (elsewhere) text += " · " + face;
+    } else if (target.running) {
       text = binding.keycap + " Output";
       ariaLabel = binding.spoken + " opens the output of " + face;
     } else if (elsewhere && face) {
@@ -8669,8 +8721,7 @@ function copyChipSetupFence(plugin) {
   }
 }
 // ---- src/081-author-model.js ----
-// Pure make-or-edit target resolution and replacement planning for both
-// chip kinds: copy (`copy:` / `bob-copy`) and run (`run:` / `bob-run`).
+// Pure make-or-edit target resolution and replacement planning.
 // Never throws. Never reads the DOM, clipboard, or editor APIs; Run
 // defaults read only the injected, pure `resolveCommand`.
 const COPY_CHIP_AUTHOR_ONE_SELECTION = "One selection at a time";
@@ -8687,13 +8738,13 @@ function copyChipAuthorAmbiguousReason(count) {
 }
 
 function copyChipAuthorKind(kind) {
-  return kind === "run" ? "run" : "copy";
+  return kind === "run" || kind === "add" ? kind : "copy";
 }
 
 // "Make copy chip", "Edit command chip", and so on, for aria labels and
 // the card's subtitle.
 function copyChipAuthorTitle(mode, kind) {
-  const noun = copyChipAuthorKind(kind) === "run" ? "command chip" : "copy chip";
+  const noun = kind === "add" ? "task chip" : kind === "run" ? "command chip" : "copy chip";
   return (mode === "edit" ? "Edit " : "Make ") + noun;
 }
 
@@ -8862,7 +8913,7 @@ function copyChipAuthorPlainSpanAt(lines, lineIndex, ch) {
         if (copyChipAuthorSpanIsInsideComment(line, span.from, span.to)) continue;
         const content = copyChipNormalizeSpan(span.raw, { table: copyChipAuthorLineIsTable(line) });
         if (content == null) continue;
-        if (copyChipParseContent(content) || runChipParseContent(content)) continue;
+        if (chipParseInline(content)) continue;
         return copyChipFreeze({
           from: span.from,
           to: span.to,
@@ -8966,7 +9017,7 @@ function copyChipAuthorChipAt(lines, line, ch) {
     const chips = chipScanLine(rawLine, { table: copyChipCursorTableForLine(rawLine) });
     const inline = (hit) => copyChipFreeze({
       state: "ready",
-      kind: hit.kind === "run" ? "run" : "copy",
+      kind: hit.kind,
       chip: copyChipFreeze({ form: "inline", label: hit.label, text: hit.text, line, from: hit.from, to: hit.to }),
       block: null,
     });
@@ -9145,6 +9196,9 @@ function copyChipAuthorValidation(label, text, kind) {
     if (rawLabel.indexOf("\n") >= 0 || rawLabel.indexOf("\r") >= 0) {
       return copyChipFreeze({ ok: false, reason: COPY_CHIP_LABELS_ARE_ONE_LINE });
     }
+    if (kind === "add" && !addChipValidId(rawText)) {
+      return copyChipFreeze({ ok: false, reason: "Use a template ID with lowercase letters, digits and hyphens." });
+    }
     if (!copyChipHasNonWhitespace(rawText)) {
       if (rawText !== "" && /[ \t\n\r]/.test(rawText)) {
         return copyChipFreeze({ ok: false, reason: run ? RUN_CHIP_AUTHOR_WHITESPACE : COPY_CHIP_AUTHOR_WHITESPACE });
@@ -9169,7 +9223,7 @@ function copyChipAuthorFenceLineCount(text) {
 }
 
 // Plan the exact replacement bytes for a snapshot plus draft fields.
-// `draft.kind` ("copy" | "run") picks the grammar; it defaults to the
+// `draft.kind` ("copy" | "run" | "add") picks the grammar; it defaults to the
 // snapshot's kind, so switching kinds keeps Label and Text untouched.
 function copyChipAuthorPlan(snapshot, draft) {
   try {
@@ -9188,10 +9242,15 @@ function copyChipAuthorPlan(snapshot, draft) {
     }
     let serialized = null;
     try {
-      serialized = (run ? runChipSerialize : copyChipSerialize)(
-        { label, text },
-        { table, indent: text.indexOf("\n") >= 0 ? String(snap.indent || "") : "" },
-      );
+      // Validation keeps Add inline: a template ID has no newline.
+      if (kind === "add") {
+        serialized = chipSerializeWith({ label, text }, { table }, { prefix: "add" });
+      } else {
+        serialized = (run ? runChipSerialize : copyChipSerialize)(
+          { label, text },
+          { table, indent: text.indexOf("\n") >= 0 ? String(snap.indent || "") : "" },
+        );
+      }
     } catch (error) {
       return copyChipAuthorRefuse("serialize failed");
     }
@@ -9409,7 +9468,7 @@ function copyChipAuthorKeyAction(event, options) {
   }
 }
 // ---- src/082-author-modal.js ----
-// Make-or-edit chip modal for both kinds. Theme-variable card; payloads are
+// Make-or-edit chip modal. Theme-variable card; payloads are
 // never assigned to HTML strings or DOM attributes. The Kind row switches
 // Copy | Run without touching Label or Text; Run adds live per-step
 // validation from Command Mode's pure `resolve` and the Add bob fix.
@@ -9417,8 +9476,8 @@ const COPY_CHIP_AUTHOR_FOOTER = "⏎ save · ⇧⏎ newline · Tab next field ·
 const RUN_CHIP_AUTHOR_FOOTER = "⏎ save · ⇧⏎ new step · Tab next field · Esc cancel";
 const COPY_CHIP_AUTHOR_LABEL_PLACEHOLDER = "optional — shown instead of the text";
 const RUN_CHIP_AUTHOR_COMMAND_PLACEHOLDER = "bob task reconcile";
-const COPY_CHIP_AUTHOR_KIND_TITLES = copyChipFreeze({ copy: "COPY CHIP", run: "COMMAND CHIP" });
-const COPY_CHIP_AUTHOR_KIND_GLYPHS = copyChipFreeze({ copy: "copy", run: "play" });
+const COPY_CHIP_AUTHOR_KIND_TITLES = copyChipFreeze({ copy: "COPY CHIP", run: "COMMAND CHIP", add: "TASK CHIP" });
+const COPY_CHIP_AUTHOR_KIND_GLYPHS = copyChipFreeze({ copy: "copy", run: "play", add: "plus" });
 const COPY_CHIP_AUTHOR_STEP_MARKS = copyChipFreeze({ ok: "✓", invalid: "✗", warn: "⚠", unchecked: "·" });
 const COPY_CHIP_AUTHOR_SUBTITLES = copyChipFreeze({
   edit: "Editing the chip at the cursor",
@@ -9600,7 +9659,9 @@ class CopyChipAuthorModal extends CopyChipsModal {
     copyChipAuthorAttr(this.kindEl, "role", "radiogroup");
     copyChipAuthorAttr(this.kindEl, "aria-label", "Kind");
     this.kindButtons = {};
-    for (const [kind, text] of [["copy", "Copy"], ["run", "Run"]]) {
+    const kinds = [["copy", "Copy"], ["run", "Run"]];
+    if (this.copyChipSnapshot?.kind === "add") kinds.push(["add", "Add"]);
+    for (const [kind, text] of kinds) {
       const button = copyChipAuthorMakeEl(doc, "button", "bob-copy-author-kind-option");
       if (!button) continue;
       copyChipAuthorAttr(button, "type", "button");
@@ -9823,7 +9884,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       copyChipAuthorAttr(button, "tabindex", active ? "0" : "-1");
       copyChipAuthorToggleClass(button, "is-active", active);
     }
-    copyChipAuthorSetText(this.textNameEl, run ? "Command" : "Text");
+    copyChipAuthorSetText(this.textNameEl, run ? "Command" : kind === "add" ? "Template" : "Text");
     try {
       if (this.textEl) {
         if (run) this.textEl.setAttribute("placeholder", RUN_CHIP_AUTHOR_COMMAND_PLACEHOLDER);
@@ -9834,7 +9895,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       // Placeholder is best-effort.
     }
     copyChipAuthorToggleClass(this.stepsRow, "is-hidden", !run);
-    copyChipAuthorSetText(this.footerEl, run ? RUN_CHIP_AUTHOR_FOOTER : COPY_CHIP_AUTHOR_FOOTER);
+    copyChipAuthorSetText(this.footerEl, kind === "add" ? "⏎ save · Tab next field · Esc cancel" : run ? RUN_CHIP_AUTHOR_FOOTER : COPY_CHIP_AUTHOR_FOOTER);
   }
 
   copyChipPaintSteps(draft) {
@@ -9926,7 +9987,16 @@ class CopyChipAuthorModal extends CopyChipsModal {
       };
       let el = null;
       try {
-        if (draft.kind === "run") {
+        if (draft.kind === "add") {
+          chip.kind = "add";
+          const plugin = this.copyChipPlugin;
+          const sourcePath = this.copyChipIdentity?.path;
+          el = commandChipBuildInline(doc, chip, { interactive: false });
+          if (el) {
+            addChipPaint(el, addChipModel(plugin, chip, { sourcePath }), { plugin });
+            copyChipAuthorAttr(el, "tabindex", "-1");
+          }
+        } else if (draft.kind === "run") {
           const paint = this.copyChipRunPreviewPaint(chip);
           if (draft.previewKind === "block") {
             el = commandFenceBuild(doc, chip, { interactive: false });
@@ -10084,9 +10154,9 @@ class CopyChipAuthorModal extends CopyChipsModal {
         return false;
       }
       if (action.type === "kind-prev" || action.type === "kind-next" || action.type === "kind-toggle") {
-        let kind = this.copyChipKind === "run" ? "copy" : "run";
-        if (action.type === "kind-prev") kind = "copy";
-        if (action.type === "kind-next") kind = "run";
+        const kinds = Object.keys(this.kindButtons);
+        const step = action.type === "kind-prev" ? -1 : 1;
+        const kind = kinds[(kinds.indexOf(this.copyChipKind) + step + kinds.length) % kinds.length];
         this.copyChipSetKind(kind, { user: true, focus: true });
         return false;
       }
@@ -11980,7 +12050,7 @@ class TaskTemplateStore {
   }
 
   isAdding(id) {
-    return this.adding.has(id);
+    return id === undefined ? this.adding.size > 0 : this.adding.has(id);
   }
 
   noticeNote(path) {
@@ -12053,9 +12123,10 @@ class TaskTemplateStore {
   // Adds what template `id` misses. `note` is the open note, for tasks that
   // name none. Settles `{ ok, added, reason }`. A second call during a run
   // joins it.
-  add(id, note) {
+  add(id, note, fromChip = false) {
     if (this.adding.has(id)) return this.adding.get(id);
-    const run = this.addNow(id, note)
+    if (this.isAdding()) return Promise.resolve({ ok: false, added: 0, reason: "Already adding tasks." });
+    const run = this.addNow(id, note, fromChip)
       .catch((error) => ({ ok: false, added: 0, reason: templateSentence(error && error.message) }))
       .finally(() => {
         this.adding.delete(id);
@@ -12066,7 +12137,7 @@ class TaskTemplateStore {
     return run;
   }
 
-  async addNow(id, note) {
+  async addNow(id, note, fromChip) {
     const refused = (reason) => ({ ok: false, added: 0, reason });
     if (!this.isToday()) {
       await this.refresh();
@@ -12074,7 +12145,7 @@ class TaskTemplateStore {
     }
     const template = this.template(id);
     if (!template) return refused("The config no longer has this template.");
-    const plan = templatePlan(this.app, template, note);
+    const plan = templatePlan(this.app, template, note, fromChip);
     if (plan.problem) return refused(plan.problem);
     if (plan.missing === 0) return { ok: true, added: 0, reason: null };
     const { engine, reason } = templateEngine(this.app);
@@ -12182,8 +12253,10 @@ function templateMessage(row) {
 //   warnings  what bob warns about
 //   into      the note for tasks that name none, or null for the inbox
 //   last      { path, blockId } of the last task that exists, or null
-function templatePlan(app, template, note) {
-  const into = template.tasks.some((task) => !task.path) ? templateHome(app, note) : null;
+function templatePlan(app, template, note, fromChip = false) {
+  // A chip explicitly names its own source note as --into. Bob ignores
+  // --into for routed tasks and validates the destination for the rest.
+  const into = fromChip ? note : template.tasks.some((task) => !task.path) ? templateHome(app, note) : null;
   const places = template.tasks.map((task) => {
     const path = task.path || into || TEMPLATE_INBOX;
     const archive = task.path ? task.archive : templateArchive(app, path);
@@ -12292,14 +12365,20 @@ function templateShieldReturn(view) {
   arm();
 }
 
+function templateOpenLast(app, last) {
+  const path = last.path.replace(/\.md$/, "");
+  return app.workspace.openLinkText(`${path}#^${last.blockId}`, "", false);
+}
+
 class TaskTemplateModal extends CopyChipsModal {
   // `note` is the path of the open note, or null.
-  constructor(app, { store, note, onClosed }) {
+  constructor(app, { store, note, onClosed, selectedId = null }) {
     super(app);
     this.store = store;
     this.note = note;
     this.onClosed = onClosed;
-    this.selectedId = null;
+    this.selectedId = selectedId;
+    this.fromChip = selectedId !== null;
     // Why the last Return did nothing.
     this.failure = null;
     this.isShown = false;
@@ -12334,7 +12413,7 @@ class TaskTemplateModal extends CopyChipsModal {
 
   plans() {
     const { list } = this.store;
-    return list ? list.templates.map((template) => templatePlan(this.app, template, this.note)) : [];
+    return list ? list.templates.map((template) => templatePlan(this.app, template, this.note, this.fromChip)) : [];
   }
 
   selected(plans) {
@@ -12379,12 +12458,11 @@ class TaskTemplateModal extends CopyChipsModal {
     this.failure = null;
     if (plan.missing === 0) {
       this.closeAfterReturn(this.contentEl.ownerDocument.defaultView);
-      const path = plan.last.path.replace(/\.md$/, "");
-      await this.app.workspace.openLinkText(`${path}#^${plan.last.blockId}`, "", false);
+      await templateOpenLast(this.app, plan.last);
       return;
     }
     const view = this.contentEl.ownerDocument.defaultView;
-    const result = await this.store.add(plan.id, this.note);
+    const result = await this.store.add(plan.id, this.note, this.fromChip);
     if (!this.isShown) {
       if (!result.ok) commandChipNotice(`${plan.name}: ${result.reason}`);
       return;
@@ -12538,12 +12616,13 @@ function templateClaimHotkey(app, commandId) {
   manager.baked = false;
 }
 
-function templateOpenCard(plugin) {
+function templateOpenCard(plugin, selectedId = null, sourcePath = null) {
   if (plugin.templateCard) return;
-  const file = plugin.app.workspace.getActiveFile();
+  const file = selectedId ? null : plugin.app.workspace.getActiveFile();
   const card = new TaskTemplateModal(plugin.app, {
     store: plugin.templateStore,
-    note: file ? file.path : null,
+    note: file ? file.path : sourcePath,
+    selectedId,
     onClosed: () => { plugin.templateCard = null; },
   });
   plugin.templateCard = card;
@@ -12556,6 +12635,7 @@ function templateSetup(plugin) {
   if (commandChipIsMobile(app) || !app.workspace || !app.workspace.onLayoutReady) return;
   const store = new TaskTemplateStore(app);
   plugin.templateStore = store;
+  store.onChange(() => commandChipScheduleHints(plugin));
   plugin.templateCard = null;
   const command = plugin.addCommand({
     id: "add-from-template",
@@ -12573,6 +12653,171 @@ function templateSetup(plugin) {
     store.start();
     plugin.registerDomEvent(window, "focus", () => store.wake());
   });
+}
+// ---- src/089b-add-chip.js ----
+// Task chips are references to the local template list. Drawing and targeting
+// only consult that list and Obsidian's index. The same model drives both
+// the button and the key hint, including the switch from Add to Open.
+const ADD_CHIP_CLOSED = "This chore is done or canceled. Use Ctrl+T to add tasks.";
+const ADD_CHIP_ICONS = {
+  ready: "plus", partial: "plus", adding: "loader-circle", existing: "check",
+  unavailable: "ban", closed: "plus", loading: "plus",
+};
+
+// Look up the owning checkbox, including chips on indented continuation
+// lines. A nearer checkbox wins. Blocked [?] is still an open chore.
+function addChipClosedAt(line, readLine) {
+  if (!Number.isInteger(line) || line < 0) return false;
+  let indent = Infinity;
+  for (let i = line; i >= 0; i--) {
+    const text = String(readLine(i) || "").replace(/^(?:\s*>[ \t]?)+/, "");
+    if (!text.trim()) continue;
+    const depth = text.search(/\S/);
+    if (depth >= indent) continue;
+    const task = /^\s*(?:[-+*]|\d+[.)])\s+\[(.)\](?:\s|$)/.exec(text);
+    if (task) return TEMPLATE_CLOSED_STATUSES.has(task[1]);
+    if (depth === 0) break;
+    indent = depth;
+  }
+  return false;
+}
+
+function addChipClosed(chip, ctx) {
+  if (ctx.choreClosed !== undefined) return ctx.choreClosed;
+  const lines = ctx.lines || ctx.readLines?.();
+  if (lines) return addChipClosedAt(chip.line, (i) => lines[i]);
+  const doc = ctx.view?.state?.doc;
+  return Boolean(doc?.line && chip.line < doc.lines && addChipClosedAt(chip.line, (i) => doc.line(i + 1).text));
+}
+
+// Reading results can arrive without Markdown section info. Check the
+// rendered row now, and check the source text again on activation.
+function addChipReadingClosed(host, record) {
+  const row = host.closest?.(".task-list-item, .plugin-tasks-list-item");
+  // Obsidian applies is-checked to *every* non-space checkbox, even [?].
+  // Prefer the source or explicit status over that presentation class.
+  const status = row?.getAttribute("data-task");
+  if (TEMPLATE_CLOSED_STATUSES.has(status)) return true;
+  if (!record.snapshot) return !status && Boolean(row?.classList.contains("is-checked"));
+  const render = record.render;
+  if (!render.lines) render.lines = render.section.text.split("\n");
+  return addChipClosedAt(record.snapshot.line, (i) => render.lines[i]);
+}
+
+function addChipModel(plugin, chip, ctx) {
+  const app = plugin?.app;
+  const store = plugin?.templateStore;
+  const { mode, sourcePath, reason } = commandChipEligibility(app, ctx);
+  const template = store?.template(chip.text);
+  const plan = template ? templatePlan(app, template, sourcePath, true) : null;
+  const name = chip.label || plan?.name || chip.text;
+  const armed = Boolean(commandChipStoreOf(plugin)?.isArmed({ ...chip, sourcePath }));
+  const model = (face, action, reason = null, count = "") => copyChipFreeze({
+    face, name, action, count, reason, plan, sourcePath, armed, key: "add:" + chip.text,
+  });
+  const unavailable = (message) => model("unavailable", "Can't add", message);
+  if (mode !== "run") return unavailable(templateSentence(reason));
+  if (addChipClosed(chip, ctx)) return model("closed", "Chore finished", ADD_CHIP_CLOSED);
+  if (!store || store.isDisposed) return unavailable("Task templates are unavailable.");
+  if (store.isAdding(chip.text)) return model("adding", "Adding…", null, plan?.missing ? templateBadge(plan).text : "");
+  if (store.list && !store.isToday()) return model("loading", "Checking today's templates…");
+  if (store.problem) return unavailable(store.problem);
+  if (!store.list) return model("loading", "Checking templates…");
+  if (!plan) return unavailable("No template named “" + chip.text + "” in Bob's config.");
+  if (plan.problem) return unavailable(plan.problem);
+  if (!plan.missing) return plan.last ? model("existing", "Open") : unavailable("This template has no tasks.");
+  const action = "Add " + plan.missing + (plan.agents > 1 ? " · starts agents" : plan.agents ? " · starts an agent" : "");
+  return model(plan.missing === plan.tasks.length ? "ready" : "partial", action, null, templateBadge(plan).text);
+}
+
+function addChipTipRows(paint, { plugin, editable }) {
+  const key = plugin?.commandChipRunHotkey;
+  const clickable = ["ready", "partial", "existing"].includes(paint.face);
+  const lead = clickable ? (key ? "Click or " + key : "Click") + " · " : "";
+  const rows = [["state", paint.reason || lead + paint.action]];
+  if (paint.plan) {
+    if (paint.name !== paint.plan.name) rows.push(["policy", paint.plan.name]);
+    for (const task of paint.plan.tasks) {
+      const mark = task.isAdded ? "＋" : task.state === "blocked" ? "⊘" : "✓";
+      const what = task.isAdded ? task.state === "always" ? "new every time" : "missing" : task.state;
+      rows.push(["task", mark + " " + task.title + " · " + task.note + " · " + what]);
+      for (const wait of task.waits) rows.push(["policy", "↳ " + wait]);
+    }
+    for (const warning of paint.plan.warnings) rows.push(["policy", warning]);
+  }
+  const gestures = [];
+  if (paint.plan && (clickable || paint.plan.problem)) gestures.push("⇧Click previews in Ctrl+T");
+  if (editable) gestures.push("⌥Click edits");
+  if (gestures.length) rows.push(["hint", gestures.join(" · ")]);
+  return rows;
+}
+
+function addChipPaint(host, paint, options) {
+  const record = commandChipDomRecords.get(host);
+  if (!record) return false;
+  if (record.glyphFace !== paint.face) {
+    if (record.glyphFace) commandChipSetClass(host, "is-" + record.glyphFace, false);
+    record.glyphFace = paint.face;
+    commandChipSetClass(host, "is-" + paint.face, true);
+    copyChipPaintGlyph(record.glyph, ADD_CHIP_ICONS[paint.face]);
+  }
+  commandChipSetClass(host, "is-armed", paint.armed);
+  if (paint.face === "adding") commandChipSetAttr(host, "aria-busy", "true");
+  else commandChipRemoveAttr(host, "aria-busy");
+  commandChipSetText(record.action, paint.action);
+  const signature = JSON.stringify([paint.name, paint.count]);
+  if (signature !== record.faceSignature) {
+    record.faceSignature = signature;
+    commandChipSetText(record.face, "");
+    templateEl(record.face, "span", "bob-run-chip-label", paint.name);
+    if (paint.count) templateEl(record.face, "span", "bob-run-chip-count", " · " + paint.count);
+  }
+  commandChipPaintTip(record, addChipTipRows(paint, options));
+  return true;
+}
+
+async function addChipActivate(chip, ctx) {
+  const refuse = (reason, action = "refused") => {
+    commandChipNotice(reason);
+    return commandChipResult(action, { reason, stage: "refused" });
+  };
+  try {
+    const { plugin } = ctx;
+    const store = plugin.templateStore;
+    const policy = commandChipEligibility(plugin.app, ctx);
+    if (policy.mode !== "run") return refuse(templateSentence(policy.reason));
+    if (!store || store.isDisposed) return refuse("Task templates are unavailable.");
+    if (store.isAdding()) return commandChipResult("duplicate");
+
+    // Yesterday's ✓ must not open yesterday's task. Resolve the day first,
+    // then verify the span and the source note again after any await.
+    if (!store.isToday() && (store.list || !store.problem)) {
+      await (store.flight || store.refresh());
+      if (store.problem) return refuse(store.problem);
+    }
+    const checked = await commandChipCheckSource(ctx);
+    if (!checked.ok || commandChipContextSourcePath(ctx) !== policy.sourcePath) {
+      commandChipRefresh(ctx);
+      return refuse(checked.reason || COMMAND_CHIP_SOURCE_CHANGED, "stale");
+    }
+    const paint = addChipModel(plugin, chip, ctx);
+    if (store.isAdding()) return commandChipResult("duplicate");
+    if (ctx.shift && paint.plan && !store.problem && paint.face !== "closed" && commandChipEligibility(plugin.app, ctx).mode === "run") {
+      templateOpenCard(plugin, chip.text, paint.sourcePath);
+      return commandChipResult("preview");
+    }
+    if (paint.reason) return refuse(paint.reason);
+    if (paint.face === "loading") return refuse("Today's templates are not ready yet.");
+    if (paint.face === "existing") {
+      await templateOpenLast(plugin.app, paint.plan.last);
+      return commandChipResult("open");
+    }
+    const result = await store.add(chip.text, paint.sourcePath, true);
+    if (!result.ok) return refuse(result.reason);
+    return commandChipResult("add");
+  } catch (error) {
+    return refuse(commandChipErrorReason(error, "Could not add tasks."), "error");
+  }
 }
 // ---- src/090-plugin.js ----
 class BobCopyChipsPlugin extends CopyChipsPluginBase {
@@ -12653,6 +12898,12 @@ class BobCopyChipsPlugin extends CopyChipsPluginBase {
       // The ⌘↵ cue and palette command are best-effort.
     }
     try {
+      templateSetup(this);
+    } catch (error) {
+      // Chips work without task templates.
+      if (typeof console !== "undefined") console.warn("Bob Chips could not start task templates", error);
+    }
+    try {
       const liveExtension =
         typeof copyChipCreateLiveExtension === "function"
           ? copyChipCreateLiveExtension(this)
@@ -12706,12 +12957,6 @@ class BobCopyChipsPlugin extends CopyChipsPluginBase {
       }
     } catch (error) {
       // Author command registration is best-effort.
-    }
-    try {
-      templateSetup(this);
-    } catch (error) {
-      // Chips work without task templates.
-      if (typeof console !== "undefined") console.warn("Bob Chips could not start task templates", error);
     }
     try {
       if (typeof this.register === "function") {
@@ -13095,6 +13340,10 @@ module.exports.helpers = {
   runChipAuthorValidate,
   runChipAuthorDefaultKind,
   runChipAuthorEngine,
+  addChipModel,
+  addChipActivate,
+  addChipPaint,
+  addChipClosedAt,
   templateDay,
   templateReply,
   templateConfigPath,

@@ -19,12 +19,13 @@ function templateClaimHotkey(app, commandId) {
   manager.baked = false;
 }
 
-function templateOpenCard(plugin) {
+function templateOpenCard(plugin, selectedId = null, sourcePath = null) {
   if (plugin.templateCard) return;
-  const file = plugin.app.workspace.getActiveFile();
+  const file = selectedId ? null : plugin.app.workspace.getActiveFile();
   const card = new TaskTemplateModal(plugin.app, {
     store: plugin.templateStore,
-    note: file ? file.path : null,
+    note: file ? file.path : sourcePath,
+    selectedId,
     onClosed: () => { plugin.templateCard = null; },
   });
   plugin.templateCard = card;
@@ -37,6 +38,7 @@ function templateSetup(plugin) {
   if (commandChipIsMobile(app) || !app.workspace || !app.workspace.onLayoutReady) return;
   const store = new TaskTemplateStore(app);
   plugin.templateStore = store;
+  store.onChange(() => commandChipScheduleHints(plugin));
   plugin.templateCard = null;
   const command = plugin.addCommand({
     id: "add-from-template",

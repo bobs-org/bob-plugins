@@ -237,8 +237,10 @@ function commandChipBuildInline(doc, chip, options) {
     if (typeof text !== "string" || !/\S/.test(text)) return null;
     const opts = options && typeof options === "object" ? options : {};
     const interactive = Boolean(opts.interactive);
+    const add = chip.kind === "add";
     const labeled = chip.label !== null && chip.label !== undefined;
-    const host = copyChipMakeEl(doc, interactive ? "button" : "span", "bob-run-chip" + (labeled ? " is-labeled" : " is-literal"));
+    const classes = add ? "bob-add-chip is-labeled" : labeled ? "is-labeled" : "is-literal";
+    const host = copyChipMakeEl(doc, interactive ? "button" : "span", "bob-run-chip " + classes);
     if (!host) return null;
     if (interactive) commandChipSetAttr(host, "type", "button");
     else {
@@ -254,7 +256,7 @@ function commandChipBuildInline(doc, chip, options) {
     // The glyph also carries the copy-chip glyph class, so copy-only clicks
     // reuse the copy chips' feedback unchanged.
     const glyph = commandChipEl(doc, "span", "bob-run-chip-glyph bob-copy-chip-glyph");
-    const action = commandChipEl(doc, "span", "bob-run-chip-action", "Run");
+    const action = commandChipEl(doc, "span", "bob-run-chip-action", add ? "Add" : "Run");
     const face = commandChipEl(doc, "span", "bob-run-chip-face");
     const tip = commandChipEl(doc, "span", "bob-run-chip-tip");
     if (!glyph || !action || !face || !tip) return null;
@@ -282,7 +284,7 @@ function commandChipBuildInline(doc, chip, options) {
       tipSignature: null,
       progress: null,
     });
-    commandChipPaint(host, null, { chip });
+    if (!add) commandChipPaint(host, null, { chip });
     return host;
   } catch (error) {
     return null;

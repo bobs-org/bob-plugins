@@ -365,13 +365,13 @@ Fix login redirect
 through and added text is underlined. The tag and the recipe are written together, and
 one undo takes both back.
 
-The stage always starts from the task, never from your last choices. A new task starts
-on the default workflow. A saved recipe that is more than your configured parts gets a
-first row, `0` **As written**, which keeps it word for word. Changing the workflow
-replaces its macro and arguments. Your prose, `+project`, and other macros stay.
+The stage starts from the task, never your last choices. A new task starts on the
+default workflow. A saved recipe that is more than your configured parts gets a first
+row, `0` **As written**, which keeps it word for word. Changing the workflow replaces
+its macro and arguments. Your prose, text after `::`, `+project`, and other macros stay.
 
 Some recipes can't be changed safely, for example one with two workflows. Their other
-rows are dimmed with the reason. You can still launch them **As written** or press `e`.
+rows are dimmed with the reason. You can launch them **As written** or press `e`.
 
 The retired tags `#agent_plan` and `#agent_research` are never offered. If the task
 line still has one, the stage asks you to press `e`, which removes it. Then launch.

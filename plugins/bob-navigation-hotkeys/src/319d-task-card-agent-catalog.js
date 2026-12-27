@@ -11,6 +11,8 @@ const AGENT_RECIPE_RESERVED_KEYS = "aemnqrx";
 // Workflows that compete with each other, configured or not. A recipe that
 // holds one of these must never get a second.
 const AGENT_RECIPE_WORKFLOWS = Object.freeze(["plan", "tale", "epic", "if_so_plan", "research_swarm"]);
+// Of those, the ones that take no text. SASE rejects `::` on them.
+const AGENT_RECIPE_TEXTLESS_WORKFLOWS = Object.freeze(["plan", "tale", "epic", "if_so_plan"]);
 const AGENT_RECIPE_MODEL_RE = /^@?[A-Za-z0-9](?:[\w./@-]*[\w@-])?$/;
 
 const AGENT_RECIPE_BUILTIN_ROWS = Object.freeze([
@@ -86,6 +88,8 @@ function agentRecipeNormalizeRecipe(row, { recipes, workflows }) {
       // Whether `::` framing can follow the text and still belong to it.
       framable: Boolean(marker) && macros[macros.length - 1].end === text.length && /[\w)]$/.test(text) &&
         !/^[^(]*:/.test(text.slice(macros[macros.length - 1].start)),
+      // Whether the recipe can be handed text with `::` at all.
+      takesText: macros.some((macro) => !AGENT_RECIPE_TEXTLESS_WORKFLOWS.includes(macro.name)),
       macros: Object.freeze(macros.map((macro) => macro.name)),
     }),
   };

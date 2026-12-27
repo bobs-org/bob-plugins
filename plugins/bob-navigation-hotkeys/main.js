@@ -89418,6 +89418,8 @@ const AGENT_RECIPE_RESERVED_KEYS = "aemnqrx";
 // Workflows that compete with each other, configured or not. A recipe that
 // holds one of these must never get a second.
 const AGENT_RECIPE_WORKFLOWS = Object.freeze(["plan", "tale", "epic", "if_so_plan", "research_swarm"]);
+// Of those, the ones that take no text. SASE rejects `::` on them.
+const AGENT_RECIPE_TEXTLESS_WORKFLOWS = Object.freeze(["plan", "tale", "epic", "if_so_plan"]);
 const AGENT_RECIPE_MODEL_RE = /^@?[A-Za-z0-9](?:[\w./@-]*[\w@-])?$/;
 
 const AGENT_RECIPE_BUILTIN_ROWS = Object.freeze([
@@ -89493,6 +89495,8 @@ function agentRecipeNormalizeRecipe(row, { recipes, workflows }) {
       // Whether `::` framing can follow the text and still belong to it.
       framable: Boolean(marker) && macros[macros.length - 1].end === text.length && /[\w)]$/.test(text) &&
         !/^[^(]*:/.test(text.slice(macros[macros.length - 1].start)),
+      // Whether the recipe can be handed text with `::` at all.
+      takesText: macros.some((macro) => !AGENT_RECIPE_TEXTLESS_WORKFLOWS.includes(macro.name)),
       macros: Object.freeze(macros.map((macro) => macro.name)),
     }),
   };
@@ -89895,7 +89899,10 @@ function composeAgentRecipe(base, choices, catalog, options = {}) {
     return done(text, text === saved ? [] : [{ from: 0, to: saved.length, insert: text }]);
   }
   const framed = read.scan.tokens.find((token) => token.framed);
-  if (framed) {
+  // A new workflow that takes no text drops the old one's `::`, and the text
+  // behind it stays as plain prose.
+  const unframe = Boolean(recipe && !recipe.takesText && read.workflow && read.workflow.framed);
+  if (framed && !unframe) {
     const name = saved.slice(framed.start, framed.nameEnd);
     const owner = read.workflow && read.workflow.start === framed.start;
     // `::` hands all later text to its macro, so it needs one to hold on to,
@@ -89903,13 +89910,18 @@ function composeAgentRecipe(base, choices, catalog, options = {}) {
     if (owner ? recipe && !recipe.framable : !read.workflow && (recipe || added.length)) return refuse(`The text after ${name}:: belongs to it`);
   }
 
-  if (agentRecipeEmptiesText(read, change)) return refuse(`#${read.workflow.name}:: would have no text left`);
+  if (!unframe && agentRecipeEmptiesText(read, change)) return refuse(`#${read.workflow.name}:: would have no text left`);
 
   const draft = agentRecipeDraft(saved);
   const now = () => readAgentRecipe(draft.text(), catalog);
+  if (unframe) {
+    const { end } = read.workflow;
+    draft.splice(end, end + (saved.startsWith("::", end) ? 2 : 1), "");
+  }
   if (read.model && model !== undefined) {
-    if (model) draft.splice(read.model.start, read.model.end, `%m:${model}`);
-    else draft.remove(read.model.start, read.model.end);
+    const { start, end } = now().model;
+    if (model) draft.splice(start, end, `%m:${model}`);
+    else draft.remove(start, end);
   }
   for (const extra of dropped) {
     const token = now().extras.find((item) => item.name === extra.marker);

@@ -60,12 +60,30 @@ test("the common saved shapes keep everything the choices do not own", () => {
     ["%model(opus) #plan", { model: null }, "#plan"],
     [FIX, { model: "opus" }, `%m:opus\n${FIX}`],
     ["```\n#plan\n```", { model: "opus" }, "%m:opus\n```\n#plan\n```"],
-    // Workflow: the marker goes with its arguments, framing and prose stay.
+    // Workflow: the marker goes with its arguments, and prose stays. `::` stays
+    // only for a workflow that takes text.
     ["+garden #beau #plan", { workflow: "research" }, `+garden #beau ${SWARM}`],
     ["#research_swarm(topic=\"beds (all)\",wait='a)b') #beau Mulch", { workflow: "plan" }, "#plan #beau Mulch"],
     ["#research_swarm(topic=[[ a ) b ]]) Mulch", { workflow: "do" }, "Mulch"],
     ["#plan:: Mulch the beds", { workflow: "research" }, `${SWARM}:: Mulch the beds`],
-    ["#epic(size=2):: Mulch", { workflow: "plan", extras: ["b"] }, "#beau #plan:: Mulch"],
+    ["#epic(size=2):: Mulch", { workflow: "plan", extras: ["b"] }, "#beau #plan Mulch"],
+    ["#research_swarm(plan=true):: Mulch", { workflow: "plan" }, "#plan Mulch"],
+    ["#research_swarm(plan=true):: Mulch", { workflow: "fix" }, `${FIX} Mulch`],
+    ["#research_swarm(plan=true):: Mulch", { workflow: "do" }, "Mulch"],
+    ["#research_swarm::\nMulch  the beds", { workflow: "plan" }, "#plan\nMulch  the beds"],
+    ["#research_swarm::\r\n\r\nMulch", { workflow: "plan" }, "#plan\r\n\r\nMulch"],
+    ["#plan: Mulch", { workflow: "do" }, "Mulch"],
+    ["#plan:: Mulch", { workflow: "do" }, "Mulch"],
+    ["#plan:: Mulch", { workflow: "do", extras: ["g"], model: "opus" }, "%m:opus Mulch #grill"],
+    ["#plan: Mulch", { workflow: "research" }, `${SWARM}: Mulch`],
+    ["#plan:: Mulch", { workflow: "plan" }, "#plan:: Mulch"],
+    // Tokens behind the framing move with it, and may be all there was.
+    ["#research_swarm:: %m:opus Mulch #beau it", { workflow: "plan", extras: ["g"], model: "@big" },
+      "#grill #plan %m:@big Mulch it"],
+    ["#research_swarm:: %m:opus #beau", { workflow: "plan", extras: [], model: null }, "#plan"],
+    [`${FIX}: #beau`, { workflow: "plan", extras: [] }, "#plan"],
+    // Another macro keeps the text that belongs to it.
+    ["#plan:: Mulch #other:: again", { workflow: "do" }, "Mulch #other:: again"],
     ["#tale Mulch", { workflow: "plan" }, "#plan Mulch"],
     // Extras and a model may sit in the workflow's own text.
     ["+garden #research_swarm(plan=true):: #beau Mulch", { extras: [] }, "+garden #research_swarm(plan=true):: Mulch"],
@@ -79,7 +97,7 @@ test("the common saved shapes keep everything the choices do not own", () => {
     ["```\n#plan\n```", { workflow: "plan" }, "```\n#plan\n```\n#plan"],
     ["#planning #epic2 `#tale` foo#plan", { workflow: "plan" }, "#planning #epic2 `#tale` foo#plan #plan"],
     ["+garden  %dispatch:remote\r\n#tale\t%m:@big  ", { workflow: "research" }, `+garden  %dispatch:remote\r\n${SWARM}\t%m:@big  `],
-    ["%e:local #research_swarm(gemini=true, plan=true):: Mulch", { workflow: "plan" }, "%e:local #plan:: Mulch"],
+    ["%e:local #research_swarm(gemini=true, plan=true):: Mulch", { workflow: "plan" }, "%e:local #plan Mulch"],
     ["+garden #tale\n  Focus {{ bead_id }}  ", { workflow: "plan" }, "+garden #plan\n  Focus {{ bead_id }}  "],
     ["#research_swarm(x=true):: Mulch", { workflow: "research" }, "#research_swarm(x=true):: Mulch"],
     ["##plan `#epic` {{ #tale }}", { workflow: "plan" }, "##plan `#epic` {{ #tale }} #plan"],
@@ -148,7 +166,9 @@ test("a recipe the composer cannot place safely is as written only", () => {
       assert.deepEqual(compose(base, choices), { ok: false, text: base, edits: [], changed: false, message: reason });
     }
   }
-  assert.match(compose("#plan:: Mulch", { workflow: "do" }).message, /text after #plan:: belongs to it/);
+  // A workflow that takes text needs a macro at its end to hold on to it.
+  const tail = normalizeAgentRecipeCatalog({ recipes: [{ id: "tail", name: "Tail", text: "#other for the team", mode: "plan" }] });
+  assert.match(compose("#plan:: Mulch", { workflow: "tail" }, tail).message, /text after #plan:: belongs to it/);
   assert.match(compose("#other:: Mulch", { workflow: "plan" }).message, /text after #other:: belongs to it/);
   for (const [base, choices] of [
     ["#plan:: #beau", { extras: [] }], ["#plan: #beau", { workflow: "research", extras: ["g"] }], ["#plan:: %m:opus", { model: null }],
@@ -158,14 +178,15 @@ test("a recipe the composer cannot place safely is as written only", () => {
   }
 });
 
-// Tokens and words the choices do not own, in order.
+// Tokens and words the choices do not own, in order. Framing goes with its
+// token, because a new workflow may not take text.
 function keptWords(text, owned) {
   const { tokens } = scanAgentRecipe(text);
   let rest = "";
   let at = 0;
   for (const token of tokens.filter(owned)) {
     rest += `${text.slice(at, token.start)} `;
-    at = token.end;
+    at = token.end + (token.framed ? /^::?/.exec(text.slice(token.end))[0].length : 0);
   }
   return (rest + text.slice(at)).split(/\s+/).filter(Boolean).join(" ");
 }
@@ -193,6 +214,10 @@ function checkCompose(base, choices) {
   if (!result.changed) return true;
   assert.equal(after.locked, "", context);
   assert.ok(after.scan.tokens.filter(({ kind, name }) => kind === "macro" && catalog.workflows.includes(name)).length <= 1);
+  const isFramed = ({ workflow }) => Boolean(workflow && workflow.framed);
+  const kept = after.choices.workflow === read.choices.workflow;
+  const next = catalog.recipes.find(({ id }) => id === after.choices.workflow);
+  assert.equal(isFramed(after), isFramed(read) && (kept || next.takesText), context);
   const projects = (scan) => scan.tokens.filter(({ kind }) => kind === "project").map(({ name }) => name).join();
   assert.equal(projects(after.scan), projects(read.scan), context);
   const own = "Is this worth fixing?";
@@ -241,7 +266,7 @@ test("generated hard recipes: a change is either right or refused with a reason"
 test("generated recipes: toggling away and back restores the saved text", () => {
   const random = createRandom(5);
   for (let round = 0; round < 1500; round += 1) {
-    const base = generateRecipe(random);
+    const base = generateRecipe(random, { hard: round % 3 === 0 });
     const { choices } = readAgentRecipe(base, catalog);
     compose(base, randomChoices(random));
     assert.equal(compose(base, { ...choices, extras: [...choices.extras].reverse() }).text, base);

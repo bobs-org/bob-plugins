@@ -37,6 +37,11 @@ test("configured rows keep their order, default, modes and markers", () => {
     ["do", "", false, false], ["plan", "plan", false, false],
     ["swarm", "research_swarm", true, false], ["fix", "if_so_plan", false, true],
   ]);
+  // Only a workflow outside #plan, #tale, #epic and #if_so_plan can be handed text.
+  assert.deepEqual(catalog.recipes.filter(({ takesText }) => takesText).map(({ id }) => id), ["swarm"]);
+  const texts = ["#tale", "#epic(size=2)", "#other", "#plan #other"];
+  assert.deepEqual(texts.map((text) => normalizeAgentRecipeCatalog({ recipes: [recipe({ text })] }).recipes[0].takesText),
+    [false, false, true, true]);
   assert.deepEqual(catalog.extras.map(({ key, marker }) => [key, marker]), [["b", "beau"], ["g", "grill"]]);
   assert.deepEqual(catalog.models, ["opus", "@big", "claude/opus@high"]);
   assert.equal(catalog.defaultId, "plan");

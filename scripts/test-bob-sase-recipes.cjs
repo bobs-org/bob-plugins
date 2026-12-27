@@ -292,6 +292,13 @@ test("real sase lsp answers a cold draft, an unknown macro and an unknown projec
   assert.deepEqual(answers.map(({ state, issues }) => [state, issues.map(({ code }) => code)]), [
     ["ok", []], ["ok", ["unknown_macro"]], ["ok", []],
   ]);
+  // Why the Agent composer drops `::` when it switches to one of these.
+  const codes = async text => (await check(text)).issues.map(({ code }) => code);
+  assert.deepEqual(await Promise.all(["#plan:: Mulch", "#if_so_plan:: Mulch", "#plan Mulch"].map(codes)),
+    [["too_many_args"], ["too_many_args"], []]);
+  // #research_swarm comes from a plugin that may not be installed.
+  if ((await codes("#research_swarm")).includes("unknown_macro")) t.diagnostic("#research_swarm is not installed");
+  else assert.deepEqual(await codes("#research_swarm(plan=true):: Mulch"), []);
   // The empty list the server sends after each close reaches nobody.
   await delay(100);
   assert.deepEqual([docs.client.drafts.size, docs.client.documents.size, docs.notes.size], [0, 0, 0]);

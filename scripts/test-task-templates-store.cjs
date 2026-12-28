@@ -228,14 +228,20 @@ test("a config that an editor replaces is noticed", async (t) => {
   const file = path.join(folder, "config.yml");
   const config = new helpers.TemplateConfigFile(file);
   assert.equal(config.signature(), "");
-  const changed = new Promise((resolve) => {
-    const stop = config.watch(() => {
-      stop();
-      resolve();
-    });
+  let noticed;
+  const changed = new Promise((resolve) => { noticed = resolve; });
+  const stop = config.watch(noticed);
+  // The watch does not keep Node running, so this timer does.
+  let late;
+  const deadline = new Promise((_, reject) => {
+    late = setTimeout(() => reject(new Error("the change was not noticed in 5 seconds")), 5000);
+  });
+  t.after(() => {
+    clearTimeout(late);
+    stop();
   });
   fs.writeFileSync(path.join(folder, "new.yml"), "a: 1\n");
   fs.renameSync(path.join(folder, "new.yml"), file);
-  await changed;
+  await Promise.race([changed, deadline]);
   assert.notEqual(config.signature(), "");
 });

@@ -52,6 +52,7 @@ class FakePluginBase {
   }
   addCommand(command) {
     this.commands.push(command);
+    return command;
   }
   registerEditorExtension(extension) {
     this.extensions.push(extension);

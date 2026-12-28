@@ -14,6 +14,8 @@ process.once("exit", (code) => finishScratch(tools, { success: code === 0 }));
 const shim = path.join(tools.dir, "bob");
 const log = path.join(tools.dir, "started");
 const clock = path.join(tools.dir, "clock");
+// While this file exists, `bob templates add` waits.
+const hold = path.join(tools.dir, "hold");
 const today = new Date();
 const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 0, 1);
 const date = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
@@ -23,6 +25,7 @@ fs.writeFileSync(shim, `#!/bin/sh
 printf '%s\\n' "$*" >> '${log}'
 export BOB_CONFIG_FILE="$XDG_CONFIG_HOME/bob/config.yml"
 export BOB_NOW="$(cat '${clock}')"
+case "$*" in "templates add"*) while [ -e '${hold}' ]; do sleep 0.05; done ;; esac
 exec '${process.env.BOB_BIN}' "$@"
 `, { mode: 0o755 });
 process.env.BOB_BIN = shim;
@@ -127,8 +130,21 @@ async function scenarios(client, { read }) {
   await shoot("ready");
   await cursor("^go", rows[0].indexOf("home"));
   assert.equal(await client.evaluate(`${TARGET}.state`), "none");
+  // The new tab is active before its note has finished opening, and a note
+  // opened in between would lose to it. So wait for the whole open.
+  await client.evaluate(`(() => {
+    const { workspace } = app;
+    const follow = workspace.openLinkText;
+    window.linkOpened = false;
+    workspace.openLinkText = async function (...link) {
+      workspace.openLinkText = follow;
+      await follow.apply(this, link);
+      window.linkOpened = true;
+    };
+  })()`);
   await key();
-  await wait(ACTIVE, (path) => path === "home.md", "the link opens");
+  await wait("window.linkOpened", (opened) => opened === true, "the link opens");
+  await wait(ACTIVE, (path) => path === "home.md", "the link's note");
   await open(NOTE);
   for (const [row, message] of [["^two", /move onto one/], ["^closed", /Ctrl\+T/], ["^bad", /No template/]]) {
     await cursor(row);
@@ -152,8 +168,13 @@ async function scenarios(client, { read }) {
   await client.evaluate(`${CHIPS}.templateCard.close()`);
   assert.deepEqual(adds(), []);
   await cursor("^go");
+  // Both presses have to land during one run, however fast bob is.
+  fs.writeFileSync(hold, "");
   await key();
   await key();
+  await wait("true", () => adds().length > 0, "the first press");
+  await shared.sleep(180);
+  fs.rmSync(hold);
   await wait(faces(".is-existing"), (items) => items.includes("Daily review"), "live ✓");
   await wait(HINT, (text) => /Open/.test(text), "Open hint");
   assert.deepEqual(adds(), ["templates add review --into dev.md"]);

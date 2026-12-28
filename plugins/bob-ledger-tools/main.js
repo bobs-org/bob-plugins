@@ -57983,6 +57983,7 @@ class BobLedgerToolsPlugin extends Plugin {
       // Pure recurrence rules and occurrence planners; independently
       // versioned so close surfaces can share one byte-producing contract.
       taskRecur: createTaskRecurApi(this),
+      taskDemote: this.taskDemoteApi(),
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
       taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
       refReparent: this.refReparentApi(), // v1: callable bob ref reparent + residence model
@@ -60292,7 +60293,13 @@ const TASK_MERGE_PLACES_TIMEOUT_MS = 10000;
 const TASK_MERGE_KEY_RE = /^[^@]+@[0-9a-f]{8}(?:~\d+)?$/u;
 
 function taskMergeDecodeReport(stdout, stderr) {
-  const label = "bob task merge";
+  return taskFilingDecodeReport(stdout, stderr, "merge");
+}
+
+// Both commands use the same filing envelope, including refusals and partial
+// writes. Preserve the whole error (in particular demote's merge_works).
+function taskFilingDecodeReport(stdout, stderr, verb) {
+  const label = `bob task ${verb}`;
   let body;
   try {
     body = JSON.parse(String(stdout === undefined ? "" : stdout));
@@ -60300,7 +60307,7 @@ function taskMergeDecodeReport(stdout, stderr) {
     return {
       ok: false,
       code: "unsupported",
-      message: "Update bob to merge tasks.",
+      message: `Update bob to ${verb} tasks.`,
       detail: statsFirstLine(stderr),
     };
   }
@@ -60338,7 +60345,18 @@ function taskMergeDecodeReport(stdout, stderr) {
       ...(wrote ? { report: body } : {}),
     };
   }
-  if (!Array.isArray(body.merges)) {
+  if (verb === "demote") {
+    const { task, home, planned_paths: paths, write_images: images } = body;
+    if (body.ok !== true || !task?.block_id || !home?.block_id || !home.path ||
+        !Number.isInteger(home.line) || home.line < 1 || !home.text ||
+        !Array.isArray(body.rows) || !body.rows.length || !Array.isArray(body.dropped) ||
+        !Array.isArray(body.renamed_block_ids) || !Array.isArray(paths) ||
+        !paths.includes(home.path) || !paths.includes(task.path) ||
+        !Array.isArray(images) || !paths.every((path) => images.some((image) =>
+          image?.path === path && image.before_sha256 && image.after_sha256))) {
+      return { ok: false, code: "bad-shape", message: `${label} returned an incomplete plan.` };
+    }
+  } else if (!Array.isArray(body.merges)) {
     return {
       ok: false,
       code: "bad-shape",
@@ -60505,6 +60523,45 @@ class BobLedgerToolsTaskMergeMixin {
       });
     }
     return this.taskMergeApiValue;
+  }
+
+  taskDemoteApi() {
+    if (!this.taskDemoteApiValue) {
+      this.taskDemoteApiValue = Object.freeze({
+        version: 1,
+        preview: (source, into) => this.apiTaskDemote(source, into, true),
+        apply: (source, into) => this.apiTaskDemote(source, into, false),
+      });
+    }
+    return this.taskDemoteApiValue;
+  }
+
+  // A row is one-based, just as in bob's report. Never fall back to looking
+  // for a home when the caller could not name the one the user picked.
+  async apiTaskDemote(source, into, dryRun) {
+    try {
+      if (!this.taskMergeIsDesktop()) {
+        return { ok: false, code: "desktop_only", message: "Bringing a task back needs the desktop app." };
+      }
+      const task = taskMergeLocatorText(source);
+      const row = into?.line !== undefined;
+      const target = row
+        ? Number.isInteger(into.line) && into.line > 0 && !into.blockId &&
+          taskMergeLocatorText({ path: into.path, blockId: into.line })
+        : taskMergeLocatorText(into);
+      if (!task || !target || into.drawer || into.section) {
+        return { ok: false, code: "missing", message: "Choose one task and a row or owner." };
+      }
+      return await this.taskMergeSpawn([
+        "task", "demote", ...(dryRun ? ["--dry-run"] : ["-o", "-r", TASK_MERGE_RETRY_SECONDS]),
+        "-f", "json", row ? "--row" : "--into", target, "--", task,
+      ], {
+        commandLabel: "bob task demote",
+        decode: (stdout, stderr) => taskFilingDecodeReport(stdout, stderr, "demote"),
+      });
+    } catch (_error) {
+      return { ok: false, code: "failed", message: "bob task demote failed." };
+    }
   }
 
   taskMergeIsDesktop() {

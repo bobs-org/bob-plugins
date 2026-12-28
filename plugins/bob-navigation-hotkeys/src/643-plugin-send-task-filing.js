@@ -182,6 +182,16 @@ class BobNavigationHotkeysSendTaskMixin {
     }
   }
 
+  async waitForFiledLine(path, line, text) {
+    // Bob wrote the file, and an editor that has it open takes a moment to
+    // read it again. A closed note is read when it opens.
+    for (let waited = 0; waited < SEND_TASK_FOLLOW_MS; waited += SEND_TASK_FOLLOW_STEP_MS) {
+      const editor = this.getOpenMarkdownEditorForPath(path);
+      if (!editor || findFiledLine(editor.getValue(), line, text) !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, SEND_TASK_FOLLOW_STEP_MS));
+    }
+  }
+
   // Put the cursor on the first new bullet, with a `Ctrl+O` back to the task.
   async followFiledTask(session, report) {
     const merges = Array.isArray(report.merges) ? report.merges : [];
@@ -197,13 +207,7 @@ class BobNavigationHotkeysSendTaskMixin {
         view.file.path === session.sourcePath && this.vimJumpOperationToken === token;
     };
     const line = landing.line - 1;
-    // Bob wrote the file, and an editor that has it open takes a moment to
-    // read it again. A closed note is read when it opens.
-    for (let waited = 0; waited < SEND_TASK_FOLLOW_MS; waited += SEND_TASK_FOLLOW_STEP_MS) {
-      const editor = this.getOpenMarkdownEditorForPath(landing.path);
-      if (!editor || findFiledLine(editor.getValue(), line, landing.text) !== null) break;
-      await new Promise((resolve) => setTimeout(resolve, SEND_TASK_FOLLOW_STEP_MS));
-    }
+    await this.waitForFiledLine(landing.path, line, landing.text);
     // Someone who went elsewhere meanwhile stays there.
     if (!stayed()) return false;
     const origin = this.createVimJumpContextWithOrigin({

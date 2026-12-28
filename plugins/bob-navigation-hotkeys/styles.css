@@ -8238,3 +8238,103 @@ body.bob-tab-numbers-lit .workspace-tabs.mod-active .workspace-tab-header.is-act
     transform: none !important;
   }
 }
+
+/* Bring back, from the link left by Ctrl+Shift+T. */
+.modal.bob-bring-back-modal {
+  width: min(520px, 92vw);
+  height: auto;
+  padding: 0;
+  overflow: hidden;
+}
+
+.bob-bring-back-modal .modal-content.bob-bring-back {
+  display: flex;
+  flex-direction: column;
+  max-height: 75vh;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.bob-bring-back-head,
+.bob-bring-back-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-4);
+  padding: var(--size-4-3) var(--size-4-5);
+}
+
+.bob-bring-back-head {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding-right: 44px;
+}
+
+.bob-bring-back-head .bob-key-card-title {
+  flex-shrink: 0;
+}
+
+.bob-bring-back-owner,
+.bob-bring-back-id {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  text-align: right;
+}
+
+.bob-bring-back-body {
+  overflow-y: auto;
+  padding: var(--size-4-4) var(--size-4-5);
+}
+
+.bob-bring-back-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) fit-content(36%);
+  gap: var(--size-4-2);
+  align-items: baseline;
+  font-weight: var(--font-medium);
+}
+
+.bob-bring-back-mark {
+  width: 20px;
+  text-align: center;
+  color: var(--text-accent);
+}
+
+.bob-bring-back-id {
+  font-family: var(--font-monospace);
+}
+
+.bob-bring-back-detail,
+.bob-bring-back-hint {
+  margin-top: var(--size-4-2);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  line-height: 1.6;
+}
+
+.bob-bring-back-detail {
+  padding-left: calc(20px + var(--size-4-2));
+}
+
+.bob-bring-back-drops {
+  color: var(--text-normal);
+  font-weight: var(--font-medium);
+}
+
+.bob-bring-back-actions {
+  border-top: 1px solid var(--background-modifier-border);
+  flex-wrap: wrap;
+  background: var(--background-secondary);
+}
+
+.bob-bring-back-actions button {
+  gap: var(--size-4-2);
+  padding: 0 var(--size-4-1);
+  box-shadow: none;
+  color: var(--text-normal);
+}
+
+.bob-bring-back-actions .bob-key-card-key {
+  min-width: 30px;
+  min-height: 24px;
+  background: var(--background-primary);
+}

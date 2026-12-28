@@ -83,6 +83,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysCountedTaskMoveMixin,
   BobNavigationHotkeysPomodoroSplitMixin,
   BobNavigationHotkeysTaskSplitMixin,
+  BobNavigationHotkeysBringBackMixin,
   BobNavigationHotkeysTaskSplitPersistMixin,
   BobNavigationHotkeysTaskUndoMixin,
   BobNavigationHotkeysVimJumpMixin,

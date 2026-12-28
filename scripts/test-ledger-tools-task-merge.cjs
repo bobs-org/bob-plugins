@@ -337,3 +337,57 @@ test("only the tasks of a note are listed in full", async () => {
     ["capture-complete", "-c", "19", "-f", "json", "--", "@dev+x > @sase+upg#"],
   ]);
 });
+
+// Demote shares the desktop bridge and filing envelope with merge.
+test("taskDemote v1 previews one precise row, then writes offline with a bounded lock wait", async () => {
+  const calls = [];
+  const body = {
+    schema_version: 1, ok: true, dry_run: true, task: { path: "inbox.md", block_id: "bench" },
+    home: { path: "db.md", line: 3, block_id: "bench", text: "- Bench ^bench" },
+    rows: ["  - Bench ^bench"], dropped: [], renamed_block_ids: [],
+    planned_paths: ["db.md", "inbox.md"],
+    write_images: ["db.md", "inbox.md"].map((path) => ({ path, before_sha256: "a", after_sha256: "b" })),
+  };
+  const plugin = makePlugin(async (args, { commandLabel, decode }) => {
+    calls.push(args);
+    assert.equal(commandLabel, "bob task demote");
+    return decode(JSON.stringify(body), "");
+  });
+  plugin.taskMergeIsDesktop = () => true;
+  const api = plugin.taskDemoteApi();
+  assert.equal(api.version, 1);
+  const row = { path: "db.md", line: 4 };
+  assert.deepEqual((await api.preview(BENCH, row)).report, body);
+  body.dry_run = false;
+  assert.ok((await api.apply(BENCH, row)).ok);
+  assert.deepEqual(calls, [
+    ["task", "demote", "--dry-run", "-f", "json", "--row", "db:4", "--", "inbox:bench"],
+    ["task", "demote", "-o", "-r", "10", "-f", "json", "--row", "db:4", "--", "inbox:bench"],
+  ]);
+  body.dry_run = true;
+  await api.preview(BENCH, { path: "db.md", blockId: "owner" });
+  assert.deepEqual(calls.at(-1).slice(-4), ["--into", "db:owner", "--", "inbox:bench"]);
+  for (const into of [{}, { ...row, line: 0 }, { ...row, blockId: "ship" }]) {
+    assert.equal((await api.apply(BENCH, into)).code, "missing");
+  }
+  plugin.taskMergeIsDesktop = () => false;
+  assert.equal((await api.preview(BENCH, row)).code, "desktop_only");
+  assert.equal(calls.length, 3);
+});
+
+test("demote keeps bob's merge hint and partial writes, and rejects missing Undo data", async () => {
+  let stdout;
+  const plugin = makePlugin(async (_args, { decode }) => decode(stdout, ""));
+  plugin.taskMergeIsDesktop = () => true;
+  const api = plugin.taskDemoteApi();
+  const row = { path: "db.md", line: 2 };
+  const error = { code: "demote_pomodoro", message: "A Pomodoro links to ^bench", merge_works: true };
+  stdout = JSON.stringify({ schema_version: 1, ok: false, error });
+  assert.deepEqual((await api.preview(BENCH, row)).error, error);
+  stdout = JSON.stringify({ schema_version: 1, ok: false, error, applied_paths: ["db.md"] });
+  assert.deepEqual((await api.apply(BENCH, row)).report.applied_paths, ["db.md"]);
+  stdout = JSON.stringify(okReport());
+  assert.equal((await api.preview(BENCH, row)).code, "bad-shape");
+  stdout = "";
+  assert.equal((await api.preview(BENCH, row)).code, "unsupported");
+});

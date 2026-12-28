@@ -291,3 +291,164 @@ test("a task without an ID is named by the stable key bob uses", () => {
   assert.equal(source(3), null);
   assert.equal(source(4), null);
 });
+
+// The same filing path from the split command, including a real card lifecycle.
+const { TransactionEditor } = require("./navigation-hotkeys-harness.cjs");
+const { pressKey } = require("./modal-harness.cjs");
+const OWNER = "- [ ] #task Ship import ^ship";
+const STUB = "  - [>] [[inbox#^empty|Old title]] [created_at:: 2026-12-21T10:30]";
+const NOTE_STUB = "  - [[inbox#^empty|Old title]]";
+
+function bringBackScene({ row = STUB, refusal, failed, note = false } = {}) {
+  const before = {
+    "db.md": `${OWNER}\n${row}\n`,
+    "inbox.md": "- [ ] #task Accept an empty file [priority:: P2] [scheduled:: 2027-01-06] ^empty\n  - Example ^why\n",
+    "other.md": "See [[inbox#^empty]] and [[inbox#^why]]\n",
+  };
+  const text = note ? "- Accept an empty file ^empty" : "- [ ] Accept an empty file [created_at:: 2026-12-21T10:30] ^empty";
+  const writes = {
+    "db.md": `\n${OWNER}\n  ${text}\n    - Example ^why\n`,
+    "other.md": "See [[db#^empty]] and [[db#^why]]\n",
+    "inbox.md": "",
+  };
+  const decorate = (report) => ({
+    ...report,
+    task: { title: "Accept an empty file", block_id: "empty", path: "inbox.md" },
+    home: { owner: { title: "Ship import" }, kind: note ? "note" : "row", text, line: 3, path: "db.md", block_id: "empty" },
+    rows: [`  ${text}`, "    - Example ^why"],
+    links_kept: 2, notes: 1, requirements: 0,
+    dropped: [{ kind: "priority", name: "priority", value: "P2" }, { kind: "schedule", name: "scheduled", value: "2027-01-06" }],
+    renamed_block_ids: [],
+  });
+  const editor = new TransactionEditor(before["db.md"], { line: 1, ch: 2 });
+  const world = scene({
+    disk: before, writes,
+    preview: (report) => refusal || { ok: true, report: decorate(report) },
+    apply: (report) => {
+      editor.content = writes["db.md"];
+      return { ok: true, report: decorate(report) };
+    },
+  });
+  const { app, plugin, calls, disk } = world;
+  const apis = app.plugins.plugins["bob-ledger-tools"].api;
+  apis.taskDemote = {
+    version: 1,
+    preview: (source, into) => apis.taskMerge.preview(source, into, {}),
+    apply: (source, into) => failed || apis.taskMerge.apply(source, into),
+  };
+  const view = { editor, file: { path: "db.md" } };
+  plugin.getActiveMarkdownView = () => view;
+  plugin.isMarkdownFile = () => true;
+  const undo = [];
+  plugin.showGuardedUndoNotice = (message, restores) => undo.push({ message, restores });
+  const run = () => plugin.splitBulletsIntoTasks(editor, view);
+  const open = async () => {
+    let card;
+    const proto = helpers.BringBackModal.prototype;
+    const onOpen = proto.onOpen;
+    proto.onOpen = function () { card = this; onOpen.call(this); };
+    try {
+      const done = run();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.ok(card?.attached, notices.at(-1));
+      const all = (el) => [el.textContent, ...el.children.flatMap(all)];
+      return { card, done, text: all(card.contentEl).join(" ") };
+    } finally {
+      proto.onOpen = onOpen;
+    }
+  };
+  return { app, plugin, before, writes, disk, editor, open, run, calls, undo, addEditor: world.open };
+}
+
+for (const note of [false, true]) {
+  test(`Bring back previews the exact ${note ? "note" : "requirement"} and restores all three notes`, async () => {
+    const world = bringBackScene({ row: note ? NOTE_STUB : STUB, note });
+    const { card, done, text } = await world.open();
+    assert.match(text, /Ship import/);
+    assert.match(text, /Accept an empty file/);
+    assert.doesNotMatch(text, /Old title|created_at/);
+    assert.ok(text.includes(note ? "•" : "◇"));
+    assert.match(text, /1 note comes along · 2 links still work/);
+    assert.match(text, /Drops .*P2 and Jan 6/);
+    assert.deepEqual(world.calls, [["preview", { path: "inbox", blockId: "empty" }, { path: "db.md", line: 2 }, undefined]]);
+    pressKey(card, "Enter", { repeat: true });
+    assert.ok(card.attached);
+    pressKey(card, "Enter");
+    assert.equal(await done, true);
+    assert.deepEqual(operations(world), ["preview", "apply"]);
+    assert.deepEqual(world.calls[0].slice(1), world.calls[1].slice(1));
+    assert.equal(world.editor.getCursor().line, 2);
+    assert.equal(world.undo.length, 1);
+    assert.equal(await world.plugin.restoreGuardedSnapshots(world.undo[0].restores), true);
+    for (const [path, value] of Object.entries(world.before)) assert.equal(world.disk.get(path), value);
+  });
+}
+
+test("Bring back only takes live task stubs and resolves an empty target against the current path", () => {
+  const at = (bullet, parent = OWNER) => {
+    const content = `${parent}\n${bullet}\n`;
+    const line = parent.split("\n").length;
+    return helpers.bringBackRequest("a/db.md", content, line, helpers.navReqInfoAtLine(content, line));
+  };
+  assert.deepEqual(at("  - [[#^id]]").source, { path: "a/db.md", blockId: "id" });
+  for (const bullet of ["  - [[note]]", "  - See [[#^id]]", "  - [[#^id]] extra", "  - [[#^a]] [[#^b]]",
+    "  - ![[#^id]]", "  - [-] [[#^id]]", "  - [ ] Test this", "  - [>] no link"]) {
+    assert.equal(at(bullet), null, bullet);
+  }
+  assert.equal(at(NOTE_STUB, `${OWNER}\n  \`\`\``), null);
+  assert.equal(at(NOTE_STUB, "## Heading"), null);
+});
+
+test("a refusal keeps Enter inert and offers Send only when bob permits a merge", async () => {
+  for (const merge_works of [true, false]) {
+    const refusal = { ok: false, code: "demote_pomodoro", message: "A Pomodoro links to ^empty", error: { merge_works } };
+    const world = bringBackScene({ refusal });
+    const { card, text, done } = await world.open();
+    assert.match(text, /A Pomodoro links to \^empty/);
+    assert.equal(text.includes("Ctrl+Shift+M"), merge_works);
+    pressKey(card, "Enter");
+    assert.ok(card.attached);
+    pressKey(card, "Escape");
+    await done;
+    assert.deepEqual(operations(world), ["preview"]);
+  }
+});
+
+test("Escape, changed editor, changed backlink note, and failed saves never apply", async () => {
+  for (const action of ["escape", "editor", "disk"]) {
+    const world = bringBackScene();
+    const { card, done } = await world.open();
+    if (action === "disk") world.disk.set("other.md", "A later edit");
+    if (action === "editor") world.editor.content += "another line";
+    pressKey(card, action === "escape" ? "Escape" : "Enter");
+    await done;
+    assert.deepEqual(operations(world), ["preview"]);
+    assert.deepEqual(world.undo, []);
+  }
+  const world = bringBackScene();
+  world.addEditor("dev.md", "unsaved", async () => { throw new Error("save failed"); });
+  const { card, done, text } = await world.open();
+  assert.match(text, /Could not save/);
+  pressKey(card, "Escape");
+  await done;
+  assert.deepEqual(world.calls, []);
+});
+
+test("an apply timeout says the outcome is unknown and never offers Undo", async () => {
+  const world = bringBackScene({ failed: { ok: false, code: "timeout" } });
+  const { card, done } = await world.open();
+  pressKey(card, "Enter");
+  assert.equal(await done, false);
+  assert.match(notices.at(-1), /result is unknown/);
+  assert.deepEqual(world.undo, []);
+});
+
+test("mobile and old bob keep the original carried and plain stub notices", async () => {
+  for (const code of ["desktop_only", "unsupported", "bob-not-found", "bad-version"]) {
+    for (const row of [NOTE_STUB, STUB]) {
+      const world = bringBackScene({ row, refusal: { ok: false, code } });
+      assert.equal(await world.run(), false);
+      assert.match(notices.at(-1), row === STUB ? /^Carried/ : /^Stub only links/);
+    }
+  }
+});

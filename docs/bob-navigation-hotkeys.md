@@ -305,26 +305,27 @@ editors, and confirm merges.
 
 ## Task splitting
 
-`Ctrl+Shift+T` splits the cursor bullet into a task; counted/visual forms split
-all touched bullets. On a task line it opens a title-scoped picker of
-splittable notes and requirements. `Tab` marks and
-advances, `Enter` splits the marked/highlighted row, `Esc` cancels. Section
-bullets enter `## Tasks`; daily-note splits/carries go to `[root::]` or the
-inbox. Same-note writes are one `Ctrl+Z`; cross-note writes persist
-destination-first under guard. **Undo split** restores only if every affected
-note still matches, else lists changed paths. The cursor lands on the first
-new task; `Ctrl+O` returns to source or names its path. It never advances `]s`.
-Each new task links back with a managed-zone 🪢 **LINKED FROM:** line. Split
-drops [note stamps](https://bobs-org.github.io/capture/#task-note-stamps)
-from title, alias, and minted ID.
+| `Ctrl+Shift+T` on | Result |
+| --- | --- |
+| Note | [Split](https://bobs-org.github.io/task-split/) into a task, stripping the [note stamp](https://bobs-org.github.io/capture/#task-note-stamps) |
+| Open requirement | Carry its branch, leaving a `[>]` link with its birth minute |
+| Task or drawer title | Pick rows. `Tab` marks and advances, `Enter` splits, `Esc` cancels |
 
-A requirement row carries its branch, preserving depth and notes;
-loose notes go in a new `NOTES` drawer, the row keeps a `[>]` stub (and any
-valid `[created_at::]`), and the new task reuses any trailing anchor. A
-requirement note carries its innermost requirement; counts take siblings.
-Dropped, carried, excluded, overlapping, or repeated-ID selections refuse.
-Links to moved rows follow in every note, and the notice names any
-[changed ID](https://bobs-org.github.io/task-split/#block-ids).
+Counts take siblings. Visual ranges split touched heads. A requirement’s
+note carries its innermost requirement. Section bullets enter `## Tasks`.
+Daily splits go to `[root::]` or the inbox. The new task keeps its ID
+and links back through 🪢 **LINKED FROM**. Loose notes go in a `Notes`
+drawer. Links follow [renamed IDs](https://bobs-org.github.io/task-split/#block-ids).
+The cursor lands on the first task without advancing review. `Ctrl+O` returns.
+Use `Ctrl+Z` locally or **Undo split** across notes.
+
+### Bring back
+
+Press `Ctrl+Shift+T` on the `[>]` link or plain link bullet under its task.
+[Bring back](https://bobs-org.github.io/task-demote/#bring-back) previews
+the requirement or note and any fields it loses. `Enter` confirms, `Esc`
+keeps the task. **Undo** restores every affected note if all still match.
+Requires desktop Obsidian, Bob Ledger Tools and `bob task demote`.
 
 ## Task properties, dependencies, and moves
 

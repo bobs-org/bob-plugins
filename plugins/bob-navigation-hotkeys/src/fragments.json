@@ -344,6 +344,7 @@
   "651a-pomodoro-move-today-confirm.js",
   "652-pomodoro-split.js",
   "653-plugin-task-split.js",
+  "653a-bring-back.js",
   "654-task-undo-notice.js",
   "655-plugin-inbox-route.js",
   "656-task-split-persist.js",

@@ -114005,8 +114005,8 @@ async function buildVaultUndoRestores(app, snapshots, report) {
   return { ok: true, restores };
 }
 // ---- src/429d-task-merge-run.js ----
-// Runs one `bob task merge` for a gesture: save, dry run, merge, Undo. A merge
-// from Ctrl+Shift+L and a filing from Send task to… both go through here.
+// Save, dry run, file, Undo. Links, Send, and Bring back all go through
+// here. Bob plans and writes both merges and demotions.
 //
 // Undo needs the text that every written file had before. Only bob knows which
 // files those are: a merge can change Today, a waiting task's note, or an
@@ -114026,9 +114026,13 @@ const TASK_MERGE_MESSAGES = Object.freeze({
 });
 
 function findTaskMergeApi(app) {
+  return findTaskFilingApi(app, "taskMerge");
+}
+
+function findTaskFilingApi(app, name) {
   const holder = app && app.plugins && app.plugins.plugins &&
     app.plugins.plugins["bob-ledger-tools"];
-  const api = holder && holder.api && holder.api.taskMerge;
+  const api = holder && holder.api && holder.api[name];
   return api && Number(api.version) >= 1 &&
     typeof api.preview === "function" && typeof api.apply === "function"
     ? api
@@ -114075,8 +114079,18 @@ async function openNotesAreSaved(app) {
 // `save: false`, for a check that nobody asked for, not even that is: when an
 // editor has text to save, it stops with `code: "unsaved"`.
 async function checkTaskMerge(app, request, options = {}) {
-  const api = findTaskMergeApi(app);
-  if (!api) return taskMergeRefusal("no-api");
+  return checkTaskFiling(app, request, "merge", options);
+}
+
+// Demote takes one source and either a numbered row or a chosen task.
+async function checkTaskDemote(app, request, options = {}) {
+  return checkTaskFiling(app, request, "demote", options);
+}
+
+async function checkTaskFiling(app, request, verb, options) {
+  const demote = verb === "demote";
+  const api = findTaskFilingApi(app, demote ? "taskDemote" : "taskMerge");
+  if (!api) return taskMergeRefusal("no-api", demote ? "Update Bob Ledger Tools to bring a task back." : "");
   if (options.save === false) {
     if (!(await openNotesAreSaved(app))) return taskMergeRefusal("unsaved");
   } else {
@@ -114085,15 +114099,17 @@ async function checkTaskMerge(app, request, options = {}) {
   }
   let result = null;
   try {
-    result = await api.preview(request.sources, request.into, { picks: request.picks });
+    result = demote
+      ? await api.preview(request.source, request.into)
+      : await api.preview(request.sources, request.into, { picks: request.picks });
   } catch (_error) {
     // Refused below.
   }
   if (!result || result.ok !== true) {
-    return taskMergeRefusal(
-      (result && result.code) || "failed",
-      (result && result.message) || "bob task merge preview failed.",
-    );
+    return {
+      ...taskMergeRefusal(result?.code || "failed", result?.message || `bob task ${verb} preview failed.`),
+      ...(result?.error ? { error: result.error } : {}),
+    };
   }
   return { ok: true, report: result.report };
 }
@@ -114114,14 +114130,26 @@ function taskMergeCheckIsCurrent(report, snapshots) {
 // a `message` beside it is a problem that came after, such as a failed commit.
 // `undo` is there whenever bob wrote a note, even if the run then failed.
 async function runTaskMerge(app, request, report, accepts = () => true) {
-  const api = findTaskMergeApi(app);
-  if (!api) return taskMergeRefusal("no-api");
+  return runTaskFiling(app, request, report, "merge", accepts);
+}
+
+async function runTaskDemote(app, request, report) {
+  return runTaskFiling(app, request, report, "demote", null);
+}
+
+async function runTaskFiling(app, request, report, verb, accepts) {
+  const demote = verb === "demote";
+  const api = findTaskFilingApi(app, demote ? "taskDemote" : "taskMerge");
+  if (!api) return taskMergeRefusal("no-api", demote ? "Update Bob Ledger Tools to bring a task back." : "");
   let plan = report;
   let kept = null;
   for (let checks = 1; ; checks += 1) {
     kept = await snapshotVaultDiskPaths(app, plan.planned_paths || [], { save: true });
     if (!kept || kept.ok !== true) return taskMergeDiskRefusal(kept);
     if (taskMergeCheckIsCurrent(plan, kept.snapshots)) break;
+    // A demote row is positional. Never substitute a fresh plan at an old
+    // line number: the user needs to see the row and every drop again.
+    if (demote) return taskMergeRefusal("changed", "The notes changed. Preview the task again.");
     const again = await checkTaskMerge(app, request);
     if (!again.ok) return again;
     plan = again.report;
@@ -114131,27 +114159,33 @@ async function runTaskMerge(app, request, report, accepts = () => true) {
   }
   let result = null;
   try {
-    result = await api.apply(request.sources, request.into, request.picks);
+    result = demote
+      ? await api.apply(request.source, request.into)
+      : await api.apply(request.sources, request.into, request.picks);
   } catch (_error) {
     // Refused below.
   }
   const written = result && result.report;
   if (!written) {
     const code = (result && result.code) || "failed";
-    return taskMergeRefusal(code, code === "timeout" ? "" : result && result.message);
+    const message = result?.message || `bob task ${verb} failed.`;
+    return {
+      ...taskMergeRefusal(code, code === "timeout" ? "" : message),
+      ...(result?.error ? { error: result.error } : {}),
+    };
   }
   return {
-    // Bob leaves the summary out when it could not write every note.
-    ok: result.ok === true || typeof written.summary === "string",
+    // A completed merge includes a summary even when a later commit fails.
+    ok: result.ok === true || (!demote && typeof written.summary === "string"),
     code: result.ok === true ? "" : String(result.code || "failed"),
     message: result.ok === true ? "" : String(result.message || TASK_MERGE_MESSAGES.failed),
     report: written,
-    undo: await buildTaskMergeUndo(app, kept.snapshots, written),
+    undo: await buildTaskMergeUndo(app, kept.snapshots, written, demote ? "demotion" : "merge"),
   };
 }
 
 // `{ ok: true, restores }`, or `{ ok: false, reason }` for the notice.
-async function buildTaskMergeUndo(app, snapshots, report) {
+async function buildTaskMergeUndo(app, snapshots, report, action = "merge") {
   if (!Array.isArray(report.planned_paths)) {
     return { ok: false, reason: "update bob to undo a merge" };
   }
@@ -114162,7 +114196,7 @@ async function buildTaskMergeUndo(app, snapshots, report) {
     ok: false,
     reason: undo.code === "unlisted"
       ? `bob also changed ${path}, which its check did not list`
-      : `${path} changed during the merge`,
+      : `${path} changed during the ${action}`,
   };
 }
 
@@ -158886,6 +158920,16 @@ class BobNavigationHotkeysSendTaskMixin {
     }
   }
 
+  async waitForFiledLine(path, line, text) {
+    // Bob wrote the file, and an editor that has it open takes a moment to
+    // read it again. A closed note is read when it opens.
+    for (let waited = 0; waited < SEND_TASK_FOLLOW_MS; waited += SEND_TASK_FOLLOW_STEP_MS) {
+      const editor = this.getOpenMarkdownEditorForPath(path);
+      if (!editor || findFiledLine(editor.getValue(), line, text) !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, SEND_TASK_FOLLOW_STEP_MS));
+    }
+  }
+
   // Put the cursor on the first new bullet, with a `Ctrl+O` back to the task.
   async followFiledTask(session, report) {
     const merges = Array.isArray(report.merges) ? report.merges : [];
@@ -158901,13 +158945,7 @@ class BobNavigationHotkeysSendTaskMixin {
         view.file.path === session.sourcePath && this.vimJumpOperationToken === token;
     };
     const line = landing.line - 1;
-    // Bob wrote the file, and an editor that has it open takes a moment to
-    // read it again. A closed note is read when it opens.
-    for (let waited = 0; waited < SEND_TASK_FOLLOW_MS; waited += SEND_TASK_FOLLOW_STEP_MS) {
-      const editor = this.getOpenMarkdownEditorForPath(landing.path);
-      if (!editor || findFiledLine(editor.getValue(), line, landing.text) !== null) break;
-      await new Promise((resolve) => setTimeout(resolve, SEND_TASK_FOLLOW_STEP_MS));
-    }
+    await this.waitForFiledLine(landing.path, line, landing.text);
     // Someone who went elsewhere meanwhile stays there.
     if (!stayed()) return false;
     const origin = this.createVimJumpContextWithOrigin({
@@ -161761,6 +161799,10 @@ class BobNavigationHotkeysTaskSplitMixin {
       } catch (_reqError) {
         reqInfo = null;
       }
+      if (described.ownerKind === "task" && !resolvedOptions.countExplicit) {
+        const request = bringBackRequest(sourceFile.path, sourceContent, cursor.line, reqInfo);
+        if (request) return this.bringTaskBack(editor, sourceContent, request, reqInfo);
+      }
       if (reqInfo) {
         return this.splitRequirementCarry(
           editor,
@@ -162098,6 +162140,179 @@ class BobNavigationHotkeysTaskSplitMixin {
       new Notice(`Split completed in ${destinationPath}`);
     }
     return true;
+  }
+}
+// ---- src/653a-bring-back.js ----
+// Ctrl+Shift+T on the link a split left under a task. Only recognize the
+// gesture here. Bob resolves the task, checks the row, and plans every edit.
+function bringBackRequest(path, content, line, req) {
+  if (req && !navReqIsCarried(req)) return null;
+  const lines = content.split(/\r?\n/);
+  const bullet = req ? `- ${reqBirthPeel(req.text)}` : lines[line];
+  if (taskReqLinkOnlyBullet(bullet) === null) return null;
+  const link = parseLinkPickerTaskLink(bullet);
+  if (!link) return null;
+  // A bullet inside a fence or beyond the end of a task is not its stub.
+  if (!req) {
+    const { live, parents, tasks } = taskMarkdownIndex(lines);
+    if (!live[line]) return null;
+    let parent = parents[line];
+    while (parent != null && !tasks.has(parent)) parent = parents[parent];
+    if (parent == null) return null;
+  }
+  return {
+    source: { path: link.target || path, blockId: link.blockId },
+    into: { path, line: line + 1 },
+  };
+}
+
+function bringBackCounts({ notes, requirements, links_kept: links }) {
+  const along = [];
+  if (requirements) along.push(`${requirements} requirement${requirements === 1 ? "" : "s"}`);
+  if (notes) along.push(`${notes} note${notes === 1 ? "" : "s"}`);
+  return [
+    along.length && `${along.join(" and ")} ${notes + requirements === 1 ? "comes" : "come"} along`,
+    `${links} ${links === 1 ? "link still works" : "links still work"}`,
+  ].filter(Boolean).join(" · ");
+}
+
+function bringBackDrop({ kind, name, value }) {
+  if (kind === "schedule") return reviewShortDate(value);
+  if (kind === "priority") {
+    const { property } = loadFreshnessDecayPrioritySnapshot();
+    const label = getBulletPropertyCurrentLabel(property, value);
+    if (label && label !== value) return label;
+  }
+  return `${name} ${value}`.trim();
+}
+
+class BringBackModal extends Modal {
+  constructor(app, check, settle) {
+    super(app);
+    this.check = check;
+    this.settle = settle;
+  }
+
+  onOpen() {
+    const { contentEl: card, modalEl, check } = this;
+    modalEl.addClass("bob-bring-back-modal");
+    card.addClass("bob-key-card");
+    card.addClass("bob-bring-back");
+    modalEl.setAttribute("aria-labelledby", "bob-bring-back-title");
+    const head = card.createDiv({ cls: "bob-bring-back-head" });
+    head.createSpan({
+      cls: "bob-key-card-title", text: "Bring back", attr: { id: "bob-bring-back-title" },
+    });
+    const body = card.createDiv({ cls: "bob-bring-back-body" });
+    if (check.ok) {
+      const { task, home, dropped, renamed_block_ids: renames } = check.report;
+      head.createSpan({ cls: "bob-bring-back-owner", text: home.owner?.title || home.path });
+      this.row(body, "◯", "Task", task.title, task.block_id);
+      body.createDiv({ cls: "bob-bring-back-mark", text: "↓", attr: { "aria-hidden": "true" } });
+      const note = home.kind === "note";
+      const words = taskReqListItemBody(home.text) || home.text;
+      const title = taskReqCleanText(note ? words : taskReqParseCheckbox(words)?.rest || words).text;
+      this.row(body, note ? "•" : "◇", note ? "Note" : "Requirement",
+        note ? title : reqBirthPeel(title), home.block_id);
+      const detail = body.createDiv({ cls: "bob-bring-back-detail" });
+      detail.createDiv({ text: bringBackCounts(check.report) });
+      for (const rename of renames) {
+        detail.createDiv({ text: `^${rename.old_block_id} is now ^${rename.new_block_id}` });
+      }
+      if (dropped.length) {
+        const list = new Intl.ListFormat("en").format(dropped.map(bringBackDrop));
+        detail.createDiv({ cls: "bob-bring-back-drops", text: `Drops ${list}` });
+      }
+    } else {
+      body.createDiv({ cls: "bob-bring-back-reason", text: check.message });
+      if (check.error?.merge_works === true) {
+        body.createDiv({ cls: "bob-bring-back-hint", text: "Use Ctrl+Shift+M on the task to merge it." });
+      }
+    }
+    const footer = card.createDiv({ cls: "bob-key-card-footer bob-bring-back-actions" });
+    if (check.ok) this.action(footer, "↵", "Bring back", true);
+    const keep = this.action(footer, "esc", "Keep the task", false);
+    card.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!check.ok || event.repeat || event.isComposing || event.ctrlKey ||
+          event.metaKey || event.altKey || event.shiftKey) return;
+      this.answer(event.target !== keep);
+    });
+  }
+
+  row(body, mark, label, title, id) {
+    const row = body.createDiv({ cls: "bob-bring-back-row" });
+    row.createSpan({ cls: "bob-bring-back-mark", text: mark, attr: { "aria-label": label } });
+    row.createSpan({ text: title });
+    row.createSpan({ cls: "bob-bring-back-id", text: `^${id}` });
+  }
+
+  action(footer, key, label, confirm) {
+    const button = footer.createEl("button", { cls: "mod-ghost", attr: { type: "button" } });
+    button.createSpan({ cls: "bob-key-card-key", text: key });
+    button.createSpan({ text: label });
+    button.addEventListener("click", () => this.answer(confirm));
+    return button;
+  }
+
+  answer(confirm) {
+    this.confirmed = confirm && this.check.ok;
+    this.close();
+  }
+
+  onClose() {
+    this.settle(this.confirmed === true);
+    this.contentEl.empty();
+  }
+}
+
+class BobNavigationHotkeysBringBackMixin {
+  async bringTaskBack(editor, content, request, req) {
+    if (this.bringBackBusy) return true;
+    this.bringBackBusy = true;
+    try {
+      const { path } = request.into;
+      const stayed = () => {
+        const view = this.getActiveMarkdownView();
+        return view?.editor === editor && view.file?.path === path;
+      };
+      const check = await checkTaskDemote(this.app, request);
+      if (["no-api", "desktop_only", "bob-not-found", "unsupported", "bad-version"].includes(check.code)) {
+        new Notice(req ? NAV_REQ_CARRIED_COPY : "Stub only links a task — split a note with its own text instead");
+        return false;
+      }
+      if (!stayed()) return false;
+      if (editor.getValue() !== content) {
+        new Notice(SEND_TASK_STALE_MESSAGE);
+        return false;
+      }
+      const confirmed = await new Promise((resolve) => new BringBackModal(this.app, check, resolve).open());
+      if (!confirmed) return true;
+      if (!stayed() || editor.getValue() !== content) {
+        new Notice(SEND_TASK_STALE_MESSAGE);
+        return false;
+      }
+      const filed = await runTaskDemote(this.app, request, check.report);
+      if (!filed.ok) {
+        showTaskMergeNotice(this, filed.message, filed.undo);
+        return false;
+      }
+      const { home, rows } = filed.report;
+      const line = home.line - 1;
+      await this.waitForFiledLine(home.path, line, rows[0]);
+      showTaskMergeNotice(this, `Brought back ^${home.block_id}`, filed.undo, {
+        successMessage: "Undid bring back", failureLabel: "Could not undo bring back",
+      });
+      if (stayed()) {
+        const at = findFiledLine(editor.getValue(), line, rows[0]);
+        if (at !== null) editor.setCursor(at, 0);
+      }
+      return true;
+    } finally {
+      this.bringBackBusy = false;
+    }
   }
 }
 // ---- src/654-task-undo-notice.js ----
@@ -180890,6 +181105,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysCountedTaskMoveMixin,
   BobNavigationHotkeysPomodoroSplitMixin,
   BobNavigationHotkeysTaskSplitMixin,
+  BobNavigationHotkeysBringBackMixin,
   BobNavigationHotkeysTaskSplitPersistMixin,
   BobNavigationHotkeysTaskUndoMixin,
   BobNavigationHotkeysVimJumpMixin,
@@ -185548,6 +185764,10 @@ Object.assign(module.exports.helpers, {
   buildTaskSplitPickerRows,
   taskSplitPickerPicks,
   TASK_SPLIT_PICKER_HINTS,
+  BringBackModal,
+  bringBackRequest,
+  checkTaskDemote,
+  runTaskDemote,
   TaskSplitPickerModal,
 });
 // ---- src/710-relation-merge-exports.js ----

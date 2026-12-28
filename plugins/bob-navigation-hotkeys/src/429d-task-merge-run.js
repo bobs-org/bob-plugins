@@ -1,5 +1,5 @@
-// Runs one `bob task merge` for a gesture: save, dry run, merge, Undo. A merge
-// from Ctrl+Shift+L and a filing from Send task to… both go through here.
+// Save, dry run, file, Undo. Links, Send, and Bring back all go through
+// here. Bob plans and writes both merges and demotions.
 //
 // Undo needs the text that every written file had before. Only bob knows which
 // files those are: a merge can change Today, a waiting task's note, or an
@@ -19,9 +19,13 @@ const TASK_MERGE_MESSAGES = Object.freeze({
 });
 
 function findTaskMergeApi(app) {
+  return findTaskFilingApi(app, "taskMerge");
+}
+
+function findTaskFilingApi(app, name) {
   const holder = app && app.plugins && app.plugins.plugins &&
     app.plugins.plugins["bob-ledger-tools"];
-  const api = holder && holder.api && holder.api.taskMerge;
+  const api = holder && holder.api && holder.api[name];
   return api && Number(api.version) >= 1 &&
     typeof api.preview === "function" && typeof api.apply === "function"
     ? api
@@ -68,8 +72,18 @@ async function openNotesAreSaved(app) {
 // `save: false`, for a check that nobody asked for, not even that is: when an
 // editor has text to save, it stops with `code: "unsaved"`.
 async function checkTaskMerge(app, request, options = {}) {
-  const api = findTaskMergeApi(app);
-  if (!api) return taskMergeRefusal("no-api");
+  return checkTaskFiling(app, request, "merge", options);
+}
+
+// Demote takes one source and either a numbered row or a chosen task.
+async function checkTaskDemote(app, request, options = {}) {
+  return checkTaskFiling(app, request, "demote", options);
+}
+
+async function checkTaskFiling(app, request, verb, options) {
+  const demote = verb === "demote";
+  const api = findTaskFilingApi(app, demote ? "taskDemote" : "taskMerge");
+  if (!api) return taskMergeRefusal("no-api", demote ? "Update Bob Ledger Tools to bring a task back." : "");
   if (options.save === false) {
     if (!(await openNotesAreSaved(app))) return taskMergeRefusal("unsaved");
   } else {
@@ -78,15 +92,17 @@ async function checkTaskMerge(app, request, options = {}) {
   }
   let result = null;
   try {
-    result = await api.preview(request.sources, request.into, { picks: request.picks });
+    result = demote
+      ? await api.preview(request.source, request.into)
+      : await api.preview(request.sources, request.into, { picks: request.picks });
   } catch (_error) {
     // Refused below.
   }
   if (!result || result.ok !== true) {
-    return taskMergeRefusal(
-      (result && result.code) || "failed",
-      (result && result.message) || "bob task merge preview failed.",
-    );
+    return {
+      ...taskMergeRefusal(result?.code || "failed", result?.message || `bob task ${verb} preview failed.`),
+      ...(result?.error ? { error: result.error } : {}),
+    };
   }
   return { ok: true, report: result.report };
 }
@@ -107,14 +123,26 @@ function taskMergeCheckIsCurrent(report, snapshots) {
 // a `message` beside it is a problem that came after, such as a failed commit.
 // `undo` is there whenever bob wrote a note, even if the run then failed.
 async function runTaskMerge(app, request, report, accepts = () => true) {
-  const api = findTaskMergeApi(app);
-  if (!api) return taskMergeRefusal("no-api");
+  return runTaskFiling(app, request, report, "merge", accepts);
+}
+
+async function runTaskDemote(app, request, report) {
+  return runTaskFiling(app, request, report, "demote", null);
+}
+
+async function runTaskFiling(app, request, report, verb, accepts) {
+  const demote = verb === "demote";
+  const api = findTaskFilingApi(app, demote ? "taskDemote" : "taskMerge");
+  if (!api) return taskMergeRefusal("no-api", demote ? "Update Bob Ledger Tools to bring a task back." : "");
   let plan = report;
   let kept = null;
   for (let checks = 1; ; checks += 1) {
     kept = await snapshotVaultDiskPaths(app, plan.planned_paths || [], { save: true });
     if (!kept || kept.ok !== true) return taskMergeDiskRefusal(kept);
     if (taskMergeCheckIsCurrent(plan, kept.snapshots)) break;
+    // A demote row is positional. Never substitute a fresh plan at an old
+    // line number: the user needs to see the row and every drop again.
+    if (demote) return taskMergeRefusal("changed", "The notes changed. Preview the task again.");
     const again = await checkTaskMerge(app, request);
     if (!again.ok) return again;
     plan = again.report;
@@ -124,27 +152,33 @@ async function runTaskMerge(app, request, report, accepts = () => true) {
   }
   let result = null;
   try {
-    result = await api.apply(request.sources, request.into, request.picks);
+    result = demote
+      ? await api.apply(request.source, request.into)
+      : await api.apply(request.sources, request.into, request.picks);
   } catch (_error) {
     // Refused below.
   }
   const written = result && result.report;
   if (!written) {
     const code = (result && result.code) || "failed";
-    return taskMergeRefusal(code, code === "timeout" ? "" : result && result.message);
+    const message = result?.message || `bob task ${verb} failed.`;
+    return {
+      ...taskMergeRefusal(code, code === "timeout" ? "" : message),
+      ...(result?.error ? { error: result.error } : {}),
+    };
   }
   return {
-    // Bob leaves the summary out when it could not write every note.
-    ok: result.ok === true || typeof written.summary === "string",
+    // A completed merge includes a summary even when a later commit fails.
+    ok: result.ok === true || (!demote && typeof written.summary === "string"),
     code: result.ok === true ? "" : String(result.code || "failed"),
     message: result.ok === true ? "" : String(result.message || TASK_MERGE_MESSAGES.failed),
     report: written,
-    undo: await buildTaskMergeUndo(app, kept.snapshots, written),
+    undo: await buildTaskMergeUndo(app, kept.snapshots, written, demote ? "demotion" : "merge"),
   };
 }
 
 // `{ ok: true, restores }`, or `{ ok: false, reason }` for the notice.
-async function buildTaskMergeUndo(app, snapshots, report) {
+async function buildTaskMergeUndo(app, snapshots, report, action = "merge") {
   if (!Array.isArray(report.planned_paths)) {
     return { ok: false, reason: "update bob to undo a merge" };
   }
@@ -155,7 +189,7 @@ async function buildTaskMergeUndo(app, snapshots, report) {
     ok: false,
     reason: undo.code === "unlisted"
       ? `bob also changed ${path}, which its check did not list`
-      : `${path} changed during the merge`,
+      : `${path} changed during the ${action}`,
   };
 }
 

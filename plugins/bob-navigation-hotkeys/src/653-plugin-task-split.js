@@ -558,6 +558,10 @@ class BobNavigationHotkeysTaskSplitMixin {
       } catch (_reqError) {
         reqInfo = null;
       }
+      if (described.ownerKind === "task" && !resolvedOptions.countExplicit) {
+        const request = bringBackRequest(sourceFile.path, sourceContent, cursor.line, reqInfo);
+        if (request) return this.bringTaskBack(editor, sourceContent, request, reqInfo);
+      }
       if (reqInfo) {
         return this.splitRequirementCarry(
           editor,

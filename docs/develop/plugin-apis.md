@@ -142,6 +142,7 @@ now Notice, with the destination-name segment omitted.
 | `answers` | 2 | Tell whether a task is a question with a filed answer, confirm the answer on the Answer Card, and file it through bob: [Answer Card v2](#answer-card-v2). |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog, what each label means, and the closest existing label; delegate hide, unhide, describe, and previewed rename writes to bob. |
+| `taskDemote` | 1 | Preview and return a task to a row or owner through [`taskDemote` v1](#taskdemote-v1). |
 | `taskMerge` | 1 | Merge tasks into a task, or file them as notes, through `bob task merge`, and list the places inside a note: [`taskMerge` v1](#taskmerge-v1). |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
 | `projectLifecycle` | 1 | Cancel, reopen, and settle projects through bob. A `reopen(path)` that bob refuses until someone confirms its TODOs carries the report as `agentTodo`: ask with [`confirmReport`](#agenttodoguard-v2), then call `reopen(path, { agentTodos: digest })`. |
@@ -513,6 +514,19 @@ after another, because they can share one new Pomodoro.
 
 Pomodoro names come from the daily note, so render them as text, never as HTML or
 Markdown.
+
+### `taskDemote` v1
+
+`preview(source, into)` runs [`bob task demote`](https://bobs-org.github.io/task-demote/#json)
+with `--dry-run`. `apply(source, into)` writes offline with a ten-second
+lock wait. The source is `{ path, blockId }`. A target of `{ path, line }`
+picks the exact row with `--row` (one-based), and `{ path, blockId }`
+picks the owner with `--into`.
+
+Both resolve `{ ok: true, report }` or `{ ok: false, code, message }`.
+A refusal includes bob’s `error` with `merge_works`. A partial write also
+includes the report for Undo. A timeout leaves the outcome unknown.
+Mobile returns `desktop_only`.
 
 ### `taskMerge` v1
 

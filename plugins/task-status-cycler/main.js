@@ -53263,9 +53263,9 @@ function cyclerTextEdge(span, edge, ch, lineLength) {
   return ch === text || ch === real ? real : text;
 }
 // ---- src/199i-task-text-keys.js ----
-// `I`, `A`, and Mac Ctrl+A and Ctrl+E stop at the words on `#task` headlines
-// and note bullets (199h-task-text-span.js finds the words). Every other line
-// keeps its stock keys. These keys only move the cursor.
+// `I`, `A`, and Mac Ctrl+A and Ctrl+E stop at the words on `#task` headlines,
+// requirements and note bullets. 199h-task-text-span.js finds the words.
+// Every other line keeps its stock keys. These keys only move the cursor.
 
 const CYCLER_TEXT_THEMATIC_BREAK_RE = /^[ \t]*(?:>[ \t]*)*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const CYCLER_TEXT_CHECKBOX_RE = /^[ \t]*(?:>[ \t]*)*(?:[-+*]|\d+[.)])[ \t]+\[[^\]\n]\](?:[ \t]|$)/;
@@ -53327,14 +53327,16 @@ function cyclerTextIsManagedRow(lines, index, row) {
   return false;
 }
 
-// Whether the zero-based line is a `#task` headline or a note bullet.
+// Whether the zero-based line is a `#task` headline, requirement or note bullet.
 function cyclerTextLineQualifies(doc, lineIndex) {
   const entry = cyclerTextDocument(doc);
   const line = entry.lines[lineIndex];
   if (line === undefined || lineIndex <= entry.frontmatterEnd) return false;
   if (CYCLER_TEXT_THEMATIC_BREAK_RE.test(line)) return false;
   const isTask = cyclerTextIsTaskLine(line);
-  if (!isTask && CYCLER_TEXT_CHECKBOX_RE.test(line)) return false;
+  if (!isTask && CYCLER_TEXT_CHECKBOX_RE.test(line)) {
+    return cyclerReqInfoForText(doc.toString(), lineIndex) !== null;
+  }
 
   let { lines, index } = entry;
   let row = lineIndex;

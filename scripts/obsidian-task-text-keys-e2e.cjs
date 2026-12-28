@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Real-Obsidian check of `I`, `A`, and Mac Ctrl+A and Ctrl+E on task headlines
-// and note bullets. The handlers rely on internals of the Vim engine Obsidian
+// Real-Obsidian check of `I`, `A`, and Mac Ctrl+A and Ctrl+E on tasks,
+// requirements and notes. The handlers rely on internals of the Vim engine Obsidian
 // bundles, so run this after every Obsidian upgrade. The runner owns a scratch
 // vault, profile and app process; it never opens the live vault.
 "use strict";
@@ -28,6 +28,7 @@ const FIXTURE = [
   "",
   "- [/] #task ⟦Add more intuitive support for the `I` and `A` keymaps in note bullets!⟧ [💡](https://keep.google.com/u/0/#NOTE/1a2b.81b \"Open in Google Keep\") [[agents/2026/bob-cli-17w|🤖 bob-cli-17w]] [created_at:: 2026-12-26T09:43] [created::2026-12-26] ^more-intuitive-i",
   "\t- *2026-12-26 10:00 · 🤖 bob-cli-17w* — ⟦a signed note⟧ [created::2026-12-26]",
+  "\t- [ ] ⟦Implement a recurring task that … versions of t⟧ [created_at:: 2026-12-27T21:10] ^a-req",
   "- [ ] #task #gtd ⟦Short one⟧ [type:: FIX] [created_at:: 2026-12-20T08:00] [created::2026-12-20] ^short-one",
   "- [ ] #task **0900-0930** ⟦Stand-up with quite a long title⟧ [📅](https://calendar.test/e) [created::2026-12-26]",
   "",
@@ -62,6 +63,7 @@ const rowOf = (needle) => {
 };
 const BEAD = rowOf("more-intuitive-i");
 const SIGNED = rowOf("a signed note");
+const REQ = rowOf("^a-req");
 const SHORT = rowOf("short-one");
 const EVENT = rowOf("Stand-up");
 const PROSE = rowOf("indented prose");
@@ -211,12 +213,13 @@ function snapshot(client) {
 }
 
 // The fixture text, Normal mode, and one cursor (or several) in the open note.
-async function reset(client, cursors, { vim = true } = {}) {
+async function reset(client, cursors, { vim = true, body = BODY } = {}) {
   if (vim) await send(client, "<Esc><Esc>");
   const list = Array.isArray(cursors[0]) ? cursors : [cursors];
   await client.evaluate(`(() => {
     const editor = app.workspace.activeLeaf.view.editor;
-    if (editor.getValue() !== ${JSON.stringify(BODY)}) editor.setValue(${JSON.stringify(BODY)});
+    const body = ${JSON.stringify(body)};
+    if (editor.getValue() !== body) editor.setValue(body);
     editor.cm.scrollDOM.scrollTop = 0;
     editor.setSelections(${JSON.stringify(list.map(([line, ch]) => ({ anchor: { line, ch }, head: { line, ch } })))});
     editor.focus();
@@ -294,14 +297,15 @@ async function repeats(client, checks) {
   };
   const ends = (rows, text) => Object.fromEntries(rows.map((row) => [row, [[ROWS[row].end, text]]]));
   const starts = (rows, text) => Object.fromEntries(rows.map((row) => [row, [[ROWS[row].start, text]]]));
-  await run("A then j. on each next row", [BEAD, 30], "A (urgent)<Esc>j.j.j.", ends([BEAD, SIGNED, SHORT, EVENT], " (urgent)"));
-  await run("I then j. on each next row", [BEAD, 30], "Inow <Esc>j.j.j.", starts([BEAD, SIGNED, SHORT, EVENT], "now "));
+  const consecutive = [BEAD, SIGNED, REQ, SHORT, EVENT];
+  await run("A then j. on each next row", [BEAD, 30], "A (urgent)<Esc>j.j.j.j.", ends(consecutive, " (urgent)"));
+  await run("I then j. on each next row", [BEAD, 30], "Inow <Esc>j.j.j.j.", starts(consecutive, "now "));
   await run("A. on prose appends at its end", [SHORT, 30], "A!<Esc>jjj.", ends([SHORT, PROSE], "!"));
   await run("3A! types three", [BEAD, 30], "3A!<Esc>", ends([BEAD], "!!!"));
-  await run("3A! repeats with its count", [BEAD, 30], "3A!<Esc>jj.", ends([BEAD, SHORT], "!!!"));
-  await run("2. overrides the count", [BEAD, 30], "A!<Esc>jj2.", { [BEAD]: [[ROWS[BEAD].end, "!"]], [SHORT]: [[ROWS[SHORT].end, "!!"]] });
+  await run("3A! repeats with its count", [BEAD, 30], "3A!<Esc>jj.", ends([BEAD, REQ], "!!!"));
+  await run("2. overrides the count", [BEAD, 30], "A!<Esc>jj2.", { [BEAD]: [[ROWS[BEAD].end, "!"]], [REQ]: [[ROWS[REQ].end, "!!"]] });
   await run("one undo restores the note", [BEAD, 30], "A!!<Esc>u", {});
-  await run("a macro repeats the edit", [BEAD, 30], "qaA!<Esc>jq2@a", ends([BEAD, SIGNED, SHORT], "!"));
+  await run("a macro repeats the edit", [BEAD, 30], "qaA!<Esc>jq2@a", ends([BEAD, SIGNED, REQ], "!"));
   await run("gI goes to column 0", [BEAD, 30], "gIZ<Esc>", { [BEAD]: [[0, "Z"]] });
   await reset(client, [[BEAD, 30], [SHORT, 25]]);
   await send(client, "A!<Esc>");
@@ -330,8 +334,10 @@ async function macKeys(client, checks) {
   await moves("Ctrl+A right after I", "I", [a], [0]);
   await moves("Ctrl+E right after A", "A", [e], [line.length]);
   await moves("Ctrl+E then Ctrl+A from inside the suffix", end + 12, [e, e, a, a], [end, line.length, start, 0]);
-  await moves("a signed note", ROWS[SIGNED].start + 3, [a, a, e, e], [ROWS[SIGNED].start, 0, ROWS[SIGNED].end, ROWS[SIGNED].line.length], SIGNED);
-  await moves("a quoted note", ROWS[QUOTED].start + 3, [a, a, e, e], [ROWS[QUOTED].start, 0, ROWS[QUOTED].end, ROWS[QUOTED].line.length], QUOTED);
+  for (const [name, row] of [["a signed note", SIGNED], ["a requirement", REQ], ["a quoted note", QUOTED]]) {
+    const { start, end, line } = ROWS[row];
+    await moves(name, start + 3, [a, a, e, e], [start, 0, end, line.length], row);
+  }
 
   // Every column of the bead's own line.
   const wrong = [];
@@ -418,32 +424,52 @@ async function recordLinuxShortcuts(client) {
   return seen;
 }
 
-// After `A` in Live Preview the caret line still draws its chips and icon link.
+// With no block ID, stock A would leave Backspace on the date's closing bracket.
+async function requirementBackspace(client, checks) {
+  const body = BODY.replace(" ^a-req", "");
+  await reset(client, [REQ, 30], { body });
+  await send(client, "A<Backspace>");
+  checks.state("Backspace after A removes only the last letter of the requirement", await snapshot(client), {
+    mode: "insert",
+    heads: atCaret(REQ, ROWS[REQ].end - 1),
+    text: body.replace("versions of t", "versions of "),
+  });
+}
+
+// After `A` in Live Preview, inspect only the line with the caret.
 async function folded(client, checks, outDir) {
-  const drawn = () => client.evaluate(`(() => {
+  const drawn = (row) => client.evaluate(`(() => {
     const cm = app.workspace.activeLeaf.view.editor.cm;
     const line = Array.from(cm.contentDOM.querySelectorAll(".cm-line")).find((node) => {
-      try { return cm.state.doc.lineAt(cm.posAtDOM(node)).number - 1 === ${BEAD}; } catch (_) { return false; }
+      try { return cm.state.doc.lineAt(cm.posAtDOM(node)).number - 1 === ${row}; } catch (_) { return false; }
     });
-    return line ? line.innerText : null;
+    if (!line) return null;
+    return {
+      text: line.innerText,
+      reqMark: Boolean(line.querySelector('.bob-date-mark[data-subject="req"]')),
+    };
   })()`);
   const raw = ["https://keep.google.com", "[created::", "[created_at::", "agents/2026/"];
   const open = (text) => raw.filter((token) => String(text).includes(token));
   for (const theme of ["light", "dark"]) {
     await shared.setTheme(client, theme);
-    await reset(client, [BEAD, 30]);
-    await send(client, "A");
-    await shared.sleep(350);
-    const text = await drawn();
-    checks.pass(`the suffix stays folded after A (${theme})`, text !== null && !open(text).length, { text, open: open(text) });
-    const shot = await shared.capture(client, outDir, `after-A-${theme}`, 1100, theme, "live");
-    checks.report.screenshots.push(shot.path);
+    for (const [name, row] of [["task", BEAD], ["requirement", REQ]]) {
+      await reset(client, [row, 30]);
+      await send(client, "A");
+      await shared.sleep(350);
+      const line = await drawn(row);
+      checks.pass(`the ${name} suffix stays folded after A (${theme})`,
+        line && !open(line.text).length && (row !== REQ || line.reqMark), line);
+      const shot = await shared.capture(client, outDir, `after-A-${name}-${theme}`, 1100, theme, "live");
+      checks.report.screenshots.push(shot.path);
+    }
   }
   await shared.setTheme(client, "light");
   // The stock landing opens the block ID or a chip, so the check above can fail.
   await setCursor(client, BEAD, ROWS[BEAD].end + 6);
   await shared.sleep(350);
-  checks.pass("the check sees an opened link", open(await drawn()).length > 0, await drawn());
+  const line = await drawn(BEAD);
+  checks.pass("the check sees an opened link", line && open(line.text).length > 0, line);
 }
 
 function compare(checks, off, on) {
@@ -456,7 +482,7 @@ async function platformPass(client, checks, { mac, outDir }) {
   const pass = async (enabled) => {
     checks.group = `${label}, plugin ${enabled ? "on" : "off"}`;
     await open(client, "source");
-    await insertKeys(client, checks, enabled, [BEAD, SIGNED, PROSE]);
+    await insertKeys(client, checks, enabled, [BEAD, SIGNED, REQ, PROSE]);
     const records = await recordUntouched(client, mac);
     if (!mac) Object.assign(records, await recordLinuxShortcuts(client));
     await open(client, "source", false);
@@ -470,11 +496,12 @@ async function platformPass(client, checks, { mac, outDir }) {
   else await repeats(client, checks);
   checks.group = `${label}, Live Preview`;
   await open(client, "live");
-  await insertKeys(client, checks, true, [BEAD, SIGNED, SHORT, EVENT, PROSE, CHECKBOX, FENCED, QUOTED]);
+  await insertKeys(client, checks, true, [BEAD, SIGNED, REQ, SHORT, EVENT, PROSE, CHECKBOX, FENCED, QUOTED]);
   if (mac) {
     await macKeys(client, checks);
   } else {
     await repeats(client, checks);
+    await requirementBackspace(client, checks);
     await folded(client, checks, outDir);
   }
 
@@ -585,7 +612,7 @@ function selfTest() {
   assert.throws(() => parseArgs(["--report"]), /requires a value/);
   assert.throws(() => parseArgs(["--unknown"]), /Unknown argument/);
   assert.throws(() => parseArgs(["-p", "windows"]), /linux or mac/);
-  assert.deepEqual(ROWS.filter((row) => row.words).length, 5);
+  assert.equal(ROWS.filter((row) => row.words).length, 6);
   for (const { line, start, end } of ROWS) assert.ok(start <= end && end <= line.length && !/[⟦⟧]/.test(line), line);
   assert.equal(edited({}), BODY);
   assert.equal(edited({ [SHORT]: [[ROWS[SHORT].end, "!"]] }), BODY.replace("Short one", "Short one!"));

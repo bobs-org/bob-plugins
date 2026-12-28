@@ -1,5 +1,5 @@
-// `I`, `A`, and Mac Ctrl+A and Ctrl+E stop at the words on `#task` headlines
-// and note bullets. The span finder is pure; the Vim handlers run against a
+// `I`, `A`, and Mac Ctrl+A and Ctrl+E stop at the words on tasks, requirements
+// and notes. The span finder is pure. The Vim handlers run against a
 // fake adapter with the engine's own mapping and last-edit rules, and the
 // keymap runs against real CodeMirror states.
 const assert = require("node:assert/strict");
@@ -38,6 +38,11 @@ const SPANS = [
   ["task: agent link", "- [ ] #task ⟦Fix it⟧ [[agents/2026/a|🤖 a]] ^a"],
   ["note: an agent link is words", "- ⟦see [[agents/2026/a|🤖 a]]⟧ ^a"],
   ["task: block id", "- [ ] #task ⟦Fix it⟧ ^a-1"],
+  ["requirement: birth minute", "\t- [ ] ⟦Implement a recurring task that … versions of t⟧ [created_at:: 2026-12-27T21:10]"],
+  ["requirement: birth minute and block id", "\t- [ ] ⟦Keep the date⟧ [created_at:: 2026-12-27T21:10] ^a-req"],
+  ["requirement: keep tags except #hide", "\t- [ ] #hide ⟦#gtd words #off⟧ #hide"],
+  ["requirement: carried link", "\t- [>] ⟦[[#^carried|Carry this]]⟧ [created_at:: 2026-12-27T21:10]"],
+  ["requirement: signed stamp and icon link", "\t- [ ] *2026-12-27 21:10 · 🤖 bob-cli-193* — ⟦Fix it⟧ [💡](https://keep.test/#x)"],
   // Words and their Markdown stay.
   ["links with words", "- [ ] #task ⟦[Docs](https://d.test) and [[note|the note]]⟧ ^a"],
   ["bold and inline code", "- [ ] #task ⟦**Fix** `[x:: y]`⟧ [created::2026-12-26]"],
@@ -112,15 +117,22 @@ const ROWS = [
   ["\t- 🅰️ **ANSWER:** Yes [k:: v]", "no"],
   ["\t\t- a note under the answer [k:: v]", "yes"],
   ["\t- ⛓️ **DEPENDS ON:** [[b#^b]] [k:: v]", "no"],
-  ["\t- [ ] a requirement [created_at:: 2026-12-26T09:43]", "no"],
+  ["\t- [ ] a requirement [created_at:: 2026-12-26T09:43]", "yes"],
+  ["\t\t- [ ] a nested requirement ^nested", "yes"],
   ["\t\t- a note under the requirement [k:: v]", "yes"],
+  ["\t\t\t- [ ] a checklist under that note [k:: v]", "no"],
+  ["\t- [-] a dropped requirement ^dropped", "yes"],
+  ["\t- [>] [[#^carried|Carry this]] [created_at:: 2026-12-27T21:10]", "yes"],
+  ["\t- [x] a hand-ticked requirement ^ticked", "yes"],
   ["\t- a loose note [k:: v]", "yes"],
+  ["\t\t- [ ] a checklist under a loose note [k:: v]", "no"],
   ["\t\t- a note under a note [k:: v]", "yes"],
   ["\t- how the #task tag works [k:: v]", "yes"],
   ["\t- ⚠️ AGENT: refused · fix it [k:: v]", "no"],
   ["\t- [[mail/2026/thread]]", "no"],
   ["\t- [ ] #task A subtask ^sub", "yes"],
   ["\t- **Notes**", "no"],
+  ["\t\t- [ ] a checklist in the Notes drawer [k:: v]", "no"],
   ["\t\t- a note in a drawer [k:: v]", "yes"],
   ["\t- 🛠️ **WORK LOG:**", "no"],
   ["\t\t- *2026-12-26 10:00* — worked [k:: v]", "no"],
@@ -133,10 +145,12 @@ const ROWS = [
   ["", "no"],
   ["```", "no"],
   ["- [ ] #task In a fence ^f", "no"],
+  ["\t- [ ] a checkbox under a fenced task [k:: v]", "no"],
   ["> - quoted in a fence [k:: v]", "no"],
   ["```", "no"],
   ["", "no"],
   ["> - [ ] #task A quoted task [k:: v]", "yes"],
+  [">\t- [ ] a checkbox under a quoted task [k:: v]", "no"],
   [">\t- 🛠️ **WORK LOG:**", "no"],
   [">\t\t- *2026-12-26 10:00* — worked [k:: v]", "no"],
   ["> - a quoted note [k:: v]", "yes"],
@@ -157,7 +171,7 @@ function documentOf(rows) {
   return EditorState.create({ doc: rows.map(([line]) => line).join("\n") }).doc;
 }
 
-test("only task headlines and note bullets qualify", () => {
+test("only task headlines, requirements and note bullets qualify", () => {
   const doc = documentOf(ROWS);
   ROWS.forEach(([line, want], row) => {
     assert.equal(cyclerTextLineQualifies(doc, row) && cyclerTextSpan(line) !== null, want === "yes", `${row}: ${line}`);

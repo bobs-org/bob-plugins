@@ -1,13 +1,14 @@
 ---
 title: "I, A, Ctrl+A and Ctrl+E"
-description: "Vim I and A, and Ctrl+A and Ctrl+E on a Mac, stop at your own words on tasks and notes."
+description: "Vim I and A, and Ctrl+A and Ctrl+E on a Mac, stop at your own words on tasks, requirements and notes."
 ---
 
-On a `#task` headline or a note bullet, these keys stop at the words you wrote
-and leave alone what Bob wrote around them. `⟦ ⟧` marks the two edges:
+On a `#task` headline, a requirement or a note bullet, these keys stop at the
+words you wrote. The brackets `⟦ ⟧` mark the two edges.
 
 ```text
 - [/] #task ⟦Add more intuitive … note bullets!⟧ [💡](…) [[agents/…|🤖 …]] [created::2026-12-26] ^more-intuitive-i
+	- [ ] ⟦Keep the date folded⟧ [created_at:: 2026-12-27T21:10] ^a-req
 	- *2026-12-26 10:00* — ⟦a note you wrote⟧ [created::2026-12-26]
 ```
 
@@ -19,20 +20,23 @@ and leave alone what Bob wrote around them. `⟦ ⟧` marks the two edges:
 | `Ctrl+E` (Mac) | Insert | End of your text, or the end of the line if already there |
 | `gI` | Normal | Column 0, as in stock Vim |
 
+On the requirement above, `A` puts the cursor after `folded`. The date stays
+folded in Live Preview. Backspace removes the final `d` and leaves the date intact.
+
 ## Press twice for the real edge
 
 A second press of `Ctrl+A` or `Ctrl+E` always reaches the real edge of the
 line, and further presses stay there. After `A`, one `Ctrl+E` is enough.
 
 `.` finds the text edge of the line it runs on, so `A` + ` (urgent)` + `Esc`
-and then `j.` adds the same words to the next task. Counts, macros, and undo
+and then `j.` adds the same words to the next row. Counts, macros, and undo
 work as in stock Vim. The keys only move the cursor. They never edit the note.
 
 ## Whose text is it?
 
 What the keys skip depends on the row:
 
-| On the line | `#task` headline | Note bullet |
+| On the line | `#task` headline | Requirement or note bullet |
 | --- | --- | --- |
 | Indent, `>` marks, list marker, checkbox | skipped | skipped |
 | Tags at either edge | all skipped | only `#hide` skipped |
@@ -47,10 +51,14 @@ Links with words in them, bold text, inline code, and properties in the middle
 of a sentence are text. On a task with no words yet, both edges are right after
 `#task `, where `O` leaves the cursor.
 
-Every other line keeps its stock keys: prose, frontmatter, fenced code,
-requirements and other checkboxes, drawer headers, answers, warnings, managed
-link lines, Gmail wires, and logs with their entries. Notes under a
-requirement, a drawer, or an answer count as notes.
+A checkbox without `#task` is a requirement when its parent is a task or
+another requirement. On a carried requirement, the link is the text.
+Top-level checkboxes without `#task` and checklists under notes, in drawers
+or in quotes keep their stock keys.
+
+Prose, frontmatter, fenced code, drawer headers, answers, warnings, managed
+link lines, Gmail wires and logs with their entries also keep their stock
+keys. Notes under a requirement, a drawer or an answer count as notes.
 
 ## Platforms and modes
 

@@ -270,7 +270,7 @@ function copyChipAuthorReady(snapshot) {
   return copyChipFreeze({ ok: true, snapshot });
 }
 
-// The chip either kind the card edits at an empty cursor: a `bob-copy` or
+// The chip the card edits at an empty cursor: a `bob-copy` or
 // `bob-run` fence holding the cursor line, else the chip under the cursor,
 // else the line's only chip. Two or more chips on the line with the cursor
 // on none is ambiguous; the task fallback never applies here. Frozen
@@ -605,18 +605,24 @@ function copyChipAuthorDraftState(snapshot, label, text, options) {
         uncheckedReason: opts.uncheckedReason,
       })
       : null;
+    // An ID can be syntactically valid but absent from the local list.
+    // Recheck on Save too, even if the list changed since the last paint.
+    const add = kind === "add" ? opts.add : null;
     const planOk = Boolean(plan && plan.ok);
-    const runOk = !run || run.canSave;
+    const canSave = planOk && (!run || run.canSave) && (kind !== "add" || Boolean(add?.plan));
     let reason = null;
-    if (!planOk) reason = (plan && plan.reason) || (validation && validation.reason);
-    else if (!runOk) reason = run.reason;
+    if (kind === "add" && !add?.plan) {
+      reason = add?.reason || add?.action || "Choose a template from Bob’s config.";
+    } else if (!planOk) reason = (plan && plan.reason) || (validation && validation.reason);
+    else if (run && !run.canSave) reason = run.reason;
     return copyChipFreeze({
       kind,
       label: label == null ? "" : String(label),
       text: text == null ? "" : String(text),
-      valid: planOk && runOk,
+      valid: canSave,
       reason,
-      warning: planOk && run && run.canSave ? run.warning : null,
+      warning: canSave ? (add?.reason || run?.warning || null) : null,
+      add,
       run,
       addBob: run ? run.addBob : null,
       form: planOk ? plan.form : (String(text || "").indexOf("\n") >= 0 ? "block" : "inline"),

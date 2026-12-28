@@ -23,6 +23,7 @@
   "080-fence.js",
   "081-author-model.js",
   "082-author-modal.js",
+  "082b-author-template.js",
   "083-author-command.js",
   "084-author-run.js",
   "085-command-fence.js",

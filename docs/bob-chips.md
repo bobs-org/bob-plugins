@@ -1,15 +1,11 @@
 ---
 title: "Bob Chips"
-description: "Type a copy: span or bob-copy fence to copy text, or a run: span or bob-run fence to run bob commands."
+description: "Copy text, run bob commands, or add tasks from a named template with a chip in a note."
 ---
 
-Bob Chips turns an inline code span that starts with `copy:` — or a
-`bob-copy` fence — into a chip with a solid blue copy well that copies the
-authored text exactly.
-A `run:` span becomes a command chip that runs a bob command through Bob
-Command Mode, and a `bob-run` fence becomes a sequence card; see
-[Command chips](#command-chips).
-`Ctrl+T` [adds tasks from a template](#add-tasks-from-a-template).
+Use `copy:` for literal text, `run:` for [bob commands](#command-chips),
+and `add:` for [task chips](#task-chips). For multiple lines use a
+`bob-copy` or `bob-run` fence. `Ctrl+T` [adds tasks from a template](#add-tasks-from-a-template).
 
 <!-- BEGIN GENERATED: facts -->
 ## Plugin facts
@@ -18,7 +14,7 @@ Command Mode, and a `bob-run` fence becomes a sequence card; see
 | --- | --- |
 | Name | Bob Chips |
 | ID | `bob-chips` |
-| Version | 0.18.0 |
+| Version | 0.19.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Click `copy:` to copy text, `run:` to run a bob command, or `add:` to add a template’s missing tasks or open the last one. ⌘↵ activates a command or task chip. Ctrl+T previews task templates. Supports `bob-copy` and `bob-run` fences. |
@@ -93,15 +89,15 @@ body selects text and never copies. Only the button copies, flipping to
 
 | Gesture | Where | Effect |
 | --- | --- | --- |
-| Click / tap a chip | Live Preview, Reading view, embeds, hover previews, Tasks query results | Copy the payload |
+| Click / tap a copy chip | Live Preview, Reading view, embeds, hover previews, Tasks query results | Copy the payload |
 | Copy button on a `bob-copy` card | Live Preview, Reading view, embeds | Copy the fence payload, byte-exact |
 | Palette "Copy chip at cursor" (`copy-on-cursor-line`) | Editor, Source mode and Live Preview | Copy the chip at the cursor, or the only chip in the cursor's task, and flash it like a yank |
 | `gy` (normal mode; mapped in the vault vimrc to `copy-on-cursor-line`) | Editor, normal mode | Copy the chip at the cursor, or the only chip in the cursor's task, and flash it |
 | `Mod+Y` then `C` (Copy card) | Copy card | Copy the chip at the cursor, or the only chip in the cursor's task, previewed first |
-| Palette "Make or edit chip" (`make-or-edit`), default Mod+Shift+Y | Editor, Source mode and Live Preview | Open the authoring card for the selection, chip, or cursor; it makes and edits both kinds |
-| Alt+Click a chip | Live Preview | Open the authoring card for that chip (copy or command) |
+| Palette "Make or edit chip" (`make-or-edit`), default Mod+Shift+Y | Editor, Source mode and Live Preview | Make or edit a copy, command, or task chip |
+| Alt+Click a chip | Live Preview | Edit that copy, command, or task chip |
 | Move the cursor into the span | Live Preview | Reveal the Markdown source, like a link |
-| Enter / Space on a focused chip | Live Preview (span) and Reading view (button) | Copy the payload |
+| Enter / Space on a focused copy chip | Live Preview (span) and Reading view (button) | Copy the payload |
 
 Live Preview never moves the caret on click: `mousedown` is prevented and the
 widget ignores events. A copy fires only on a primary-button release inside
@@ -149,42 +145,22 @@ flashes the card when one is visible.
 
 ## Look and feedback
 
-Every copy chip is a two-part capsule: a solid **well** in the copy hue
-holding a white Lucide `copy` glyph, beside a lightly tinted **body**
-holding the face in hue-tinted ink. The well is the beacon that says "this
-copies"; the body stays calm and readable. Unlabeled faces use the
-monospace font; labeled faces use the text font at weight 500.
+Copy chips pair a white Lucide `copy` glyph in a solid blue well with a
+tinted body. Unlabeled text is monospace. Labels use the text font at
+weight 500. Live Preview spans and Reading buttons look alike, including
+in embeds, hover previews and query results.
 
-- **Hue.** One identity hue, `var(--color-blue)` by default. It is free on
-  a daily note: links and command chips use the theme accent, inline code
-  is cyan, and task lanes are red, green, and yellow. A CSS snippet can
-  recolor every chip and `bob-copy` card by setting
-  `--bob-copy-chip-hue` (for example on `body`); there is no plugin
-  setting. All colors are theme variables mixed from that one ink: body
-  fill 10%, border 50%, face ink 30% over `--text-normal`, glyph in
-  `--text-on-accent`.
-- **Geometry.** Padding `0.1em 0.5em 0.12em`, font size `.92em`, inherited
-  line height, baseline-aligned, `box-decoration-break: clone`, and
-  `cursor: copy`. The vertical padding never grows the line, and the
-  well's box is exactly the body's.
-- **One look in every view.** Live Preview spans and the buttons in
-  Reading view, embeds, hover previews, and Tasks and Dataview results
-  compute the same fill, border, shadow, ink, padding, font, and outline in
-  every state; no chip picks up Obsidian's form-button fill or shadow.
-- **Wrapping.** Long faces wrap like inline code and never truncate, but
-  the glyph never sits alone at a line end: the chip never breaks between
-  the well and the face's first character, and its end cap never wraps
-  alone. Where a chip wraps, its cloned end cap may overhang the text
-  column by its own padding (about half an em), as clone-decorated inline
-  code does in Chromium.
-- **Tooltip.** Hovering or keyboard-focusing a chip shows what a click
-  copies after about 0.4 s: unlabeled chips say "Click to copy"; labeled
-  chips say "Copy: " plus a 120-character preview with newlines as `⏎`.
-  Live Preview adds " · Alt+Click to edit". The preview truncates; the
-  clipboard never does. The tooltip describes the chip for assistive
-  technology (`role="tooltip"`, `aria-describedby`). Like command-chip
-  tooltips, it may clip at the top edge of the editor on the first visible
-  line.
+- **Hue** defaults to `var(--color-blue)`. Set `--bob-copy-chip-hue` on
+  `body` in a CSS snippet to recolor copy chips and cards. Face ink mixes
+  30% hue into `--text-normal`. The glyph uses `--text-on-accent`.
+- **Geometry** uses `0.1em 0.5em 0.12em` padding, `.92em` type, inherited line
+  height, baseline alignment and `cursor: copy`. Long faces wrap without
+  truncation or isolated glyphs and end caps. With `box-decoration-break: clone`,
+  end padding can overhang the column by half an em.
+- **Tooltips** appear on hover or focus after 0.4 s. They say “Click to
+  copy” or, for labeled chips, “Copy” with a 120-character preview (⏎ for
+  line breaks). Live Preview adds “Alt+Click to edit”. Tooltips use
+  `role="tooltip"` and `aria-describedby`. They can clip at the editor's top edge.
 
 | State | Look |
 | --- | --- |
@@ -195,33 +171,23 @@ monospace font; labeled faces use the text font at weight 500.
 | Copied (about 1.2 s) | Green well with a white `check`, green-tinted body and border, one pulse in `--bob-yank-flash-bg` (fallback `rgba(80, 200, 120, .35)`), and a polite "Copied" announcement. No toast. |
 | Failed (about 2 s) | Red (`--text-error`) well with a white `alert-triangle`, plus exactly one `Couldn't copy: <reason>` Notice. Failures are never silent. |
 
-No state changes the border width, padding, weight, or the well's size; the
-glyph swaps in a fixed-size slot, so feedback never reflows the line.
+Feedback never reflows the line. The glyph slot, border width, padding
+and font weight stay fixed. The `bob-copy` card uses the same colors,
+an 8% tinted header and a Copy button with 12% fill, 50% border and full
+border ink on hover. Its `7.5em` minimum width fits “Copied ✓” and “Copy
+failed”. The card turns green or red for the same duration as a chip.
+The authoring card uses a matching blue, accent or pink icon for Copy,
+Run or Add.
+The show-all toggle stays muted until hovered.
 
-The `bob-copy` card wears the same identity: a blue-tinted frame, a header
-at 8% ink with the glyph in a solid rounded well, the title in the face
-ink, and a Copy button with the chip body's recipe (12% fill, 50% border,
-full-ink border on hover). The button keeps a fixed `7.5em` minimum width so
-"Copied ✓" and "Copy failed" never reflow the header, and a card copy or
-failure swaps the whole card to green or red for the same dwell. The
-show-all toggle stays muted until hovered. In the **Make or edit chip**
-card, the **COPY CHIP** header icon is the same solid well; the **COMMAND
-CHIP** header keeps the accent play glyph.
+Reduced motion keeps glyphs and state colors, removes pulses and transitions,
+and shows tooltips immediately. Print and PDF show plain inline code and
+unfolded fence bodies without controls.
 
-Reduced motion drops the pulse, the color transitions, and the tooltip's
-timed reveal (the tooltip shows at once); the glyph swap and state colors
-stay. Print and PDF export render every chip, in every state, as plain
-inline code: no border, fill, padding, well, tooltip, or weight, with the
-monospace face for unlabeled chips. Fence cards print the full body as
-plain text — the fold opens and the header fill, button, toggle, and glyph
-hide.
-
-Payloads live in `textContent` and JS closures or a `WeakMap`, never in
-`innerHTML`, `innerText`, `dataset`, or payload-bearing attributes. Tooltips
-are DOM text, so payload `::` never becomes an attribute Dataview rescans.
-Reading controls are real `<button type="button">` elements whose accessible
-name is `Copy` plus the visible face via `aria-labelledby`; literal payloads
-are never duplicated into `aria-label`.
+Payloads stay in `textContent`, closures or a `WeakMap`. No payload-bearing
+attributes or HTML means Dataview won't rescan `::` in a tooltip.
+Reading uses `<button type="button">` with `aria-labelledby` pointing to
+“Copy” and the visible face.
 
 ## Syntax fallback and exclusions
 
@@ -231,7 +197,7 @@ fence. Source mode always shows raw Markdown.
 These spans never become chips: link labels, wikilinks, fenced and indented
 code, math, comments, frontmatter, physical multiline spans, and empty or
 whitespace-only payloads. Dataview `=` / `$=` spans and neighboring Bob marks
-are untouched. Rendering and clicking never write the vault.
+are untouched. Rendering and copying never write the vault.
 
 ## Exactness contract
 
@@ -242,38 +208,29 @@ interpolated, HTML-decoded, or otherwise changed.
 
 ## Authoring
 
-Mod+Shift+Y (command **Make or edit chip**) opens one card that makes,
-converts, and edits both kinds and writes the chip Markdown in one
-undoable editor transaction. Alt+Click on a Live Preview chip of either
-kind opens the same card for that occurrence, and Alt+Click on a Live
-Preview `bob-run` card's Run button opens it for that fence. Payloads
-always come from the note source, never from rendered text.
+**Make or edit chip** (`Mod+Shift+Y`) works on all three kinds. Alt+Click
+a Live Preview chip or a `bob-run` card's Run button to edit that exact
+occurrence from source.
 
-Context, in this order:
+With the keyboard, the card uses the first match below.
 
-1. More than one selection: **One selection at a time**, no card.
-2. A nonempty selection: wrap that exact text. Reversed and Vim visual
-   ranges count. Label starts focused.
-3. An empty selection on a chip of either kind: edit it, filled from the
-   `bob-copy` or `bob-run` fence holding the cursor, the chip under the
-   cursor, or the only chip on that line. `Mod+Shift+Y` never uses the
-   task fallback. Two chips on the line with the cursor on neither, of
-   any kinds, is **N chips on this line · move onto one**.
-4. An empty selection inside a plain code span: convert that span's
-   CommonMark-normalized text. Spans inside fences, links, wikilinks,
-   frontmatter, math, or comments are left alone.
-5. Otherwise insert at the cursor. A best-effort clipboard read prefills
-   Text and selects it; an unavailable clipboard leaves Text empty. A late
-   read never overwrites typing or a closed card.
+1. Multiple selections give **One selection at a time**.
+2. A selection, even reversed or Vim visual, supplies the exact text.
+   Focus starts on Label.
+3. Edit the enclosing `bob-copy` or `bob-run` fence, chip under the cursor,
+   or sole chip on the line. With several, move onto one. There is no
+   task fallback.
+4. Convert a plain code span's CommonMark-normalized text, subject to
+   the exclusions above.
+5. Insert at the cursor. The card selects the clipboard prefill, if
+   available. A late read never overwrites typing or a closed card.
 
 ### Kind
 
-The **Kind** row is a two-button Copy | Run control in the Tab cycle; ←/→
-pick a kind and Space toggles it. The header reads **COPY CHIP** or
-**COMMAND CHIP** with the matching glyph — the COMMAND CHIP header is the
-solid run well — and Text is named **Command** in Run. Switching kinds
-keeps Label and Text exactly and only changes the grammar the card writes
-(`copy:` / `bob-copy` or `run:` / `bob-run`).
+Choose **Copy**, **Run**, or **Add** with a click, ←/→, or Space on the
+**Kind** row. All three share the optional **Label**. Copy and Run share
+the same text, called **Command** in Run. Add has a separate **Template**
+field, so switching back keeps a multiline draft intact.
 
 The starting kind is predictable and never switches on its own:
 
@@ -287,6 +244,19 @@ The starting kind is predictable and never switches on its own:
   Mode. A late clipboard prefill picks the kind once, unless you already
   picked one.
 
+### Make a task chip
+
+1. Press `Mod+Shift+Y` where you want the chip and choose **Add**.
+2. Tab to **Template**. Type part of a name or ID to filter the list, then
+   press ↑ or ↓ or click a match to fill in its ID. You can also type the
+   exact ID. An unknown ID blocks Save.
+3. Check **Tasks** for the titles, destinations, and dependencies. ＋ marks
+   what would be added and ✓ marks what already exists. The preview uses
+   the same cached list as `Ctrl+T`.
+4. Press Enter to save the chip. This edits the note without adding tasks.
+   To change it later, Alt+Click it in Live Preview or press `Mod+Shift+Y`
+   on the chip. Choose a different kind to convert it.
+
 ### Run validation
 
 In Run, a **Steps** row checks each `&&` step or fence line live against
@@ -294,7 +264,7 @@ Command Mode's catalog, without running anything:
 
 ```text
 ╭─ ▶ COMMAND CHIP ──────────────────────────────────────────────────╮
-│ Kind      [ Copy | ▶ Run ]                                        │
+│ Kind      [ Copy | ▶ Run | ＋ Add ]                               │
 │ Label     [ Sync calendar and inboxes                           ] │
 │ Command   [ bob gcal sync -n 2 && bob gkeep pull && bob gmail…  ] │
 │ Steps     ✓ Sync Calendar events         writes · preview skipped │
@@ -320,30 +290,19 @@ card rechecks when Command Mode's catalog changes.
 
 ### Preview, keys, and save
 
-Preview is a live, noninteractive chip or card in the chosen kind:
-**inline chip**, **block card · N lines** (Copy), or **sequence card · N
-steps** (Run), plus a scrollable Markdown row of the exact replacement
-bytes. A Run preview wears the face the chip would get on this host,
-including ⊘ for a refused command. Invalid drafts cannot save: **nothing
-to copy** or **nothing to run**, **whitespace only**, **labels are one
-line**, **can't put a block card in a table cell**, **can't put a bob-run
-fence in a table cell**, and, in Run, any ✗ step. A one-line draft writes
-an inline span; Shift+Enter starts another line, which makes a fence (a
-new step, in Run).
+The inert preview shows the chip or card, including ⊘ for a refused
+command. Markdown shows the exact replacement. Empty or whitespace-only
+text, multiline labels, fences in tables, unknown template IDs and ✗
+steps block Save. Shift+Enter starts another line in Text or Command,
+making a fence. Add always stays inline.
 
-Keys: Enter saves, Shift+Enter inserts a newline in Text, Tab / Shift+Tab
-cycle Kind, Label, Text, and Add bob, and Mod+Shift+Y saves. Esc, Ctrl+[
-(Ctrl alone), and q outside the fields cancel; q inside Label or Text
-types a q. A second Mod+Shift+Y while the card is open saves it.
+Tab and Shift+Tab cycle through Kind, Label, the current field and **Add bob**
+when offered. Esc, Ctrl+[ or q cancels. In text fields q types a q.
 
-Save writes one editor transaction, isolated from the typing that came
-before it, and parks the cursor after the chip. A fence nested in a list
-item indents to the item's content column using the line's own whitespace.
-If the note, editor, or captured source changed, save refuses with **The
-note changed — reopen the card** and writes nothing. Saving never runs a
-command chip.
-
-Authored payloads live on copy chips; live context lives on the Copy card, whose `C` row copies the chip at the cursor.
+Enter or `Mod+Shift+Y` writes one undoable edit and parks the cursor after
+the chip. Nested fences retain the list item's indentation. If the note,
+editor or captured source changed, **The note changed — reopen the card**
+appears and nothing changes. Saving never runs a command or adds tasks.
 
 ## Command chip grammar
 
@@ -372,11 +331,9 @@ label. The body is LF-joined and verbatim. A fence nested in a list item
 dedents under its opening, and an unclosed fence runs to the end of the
 note.
 
-One scanning pass finds both kinds. Command chips skip every span that
-copy chips skip: link labels, wikilinks, and physical multiline spans. The
-pure scanner also skips command chips inside inline math (`$…$`,
-`$$…$$`), `%%` comments, and HTML comments, because a command chip is a
-button. An unclosed comment opener shields the rest of its line, and the
+One pass finds all three kinds. Command and task chips skip link labels, wikilinks, and
+physical multiline spans. The scanner also ignores both kinds inside math
+(`$…$`, `$$…$$`), `%%` comments, and HTML comments. An unclosed comment opener shields the rest of its line, and the
 ⌘↵ rule also skips chips and `bob-run` fences inside multi-line `%%`,
 HTML-comment, and `$$` blocks. Dollar amounts such as `$5 and $6` stay
 prose.
@@ -387,26 +344,32 @@ body, even an indented one, so a body line never closes the fence early.
 A multi-line payload in a table cell is refused with **can't put a bob-run
 fence in a table cell**, and a blank one with **nothing to run**.
 
-### Which command chip ⌘↵ targets
+### Which chip ⌘↵ targets {#which-command-chip-targets}
+
+Command and task chips count together as **action chips**. For example, on
+a row with both `` `run: bob plan` `` and `` `add: week-review` ``, move the
+cursor onto the one you want. A copy chip never counts here. `gy` sees only
+copy chips.
 
 `api.commandChips.chipAt({ lines, line, ch, scope? })` is the pure rule
 that decides what ⌘↵ runs. Coordinates match `copyChips.chipAt`:
 
 1. The cursor is on or inside a `bob-run` fence: that fence. Any other
    fence, and frontmatter, is `none`.
-2. A command chip under the cursor (`from <= ch < to`): that chip.
+2. An action chip under the cursor (`from <= ch < to`): that chip.
 3. The cursor is on a link: `none`, so the existing ⌘↵ chain opens it.
    Links are Markdown links and images, wikilinks and embeds, autolinks,
    and bare `http(s)://` URLs outside code spans.
-4. One command chip on the line: that chip. Two or more is `ambiguous`:
-   **N command chips on this line · move onto one**.
+4. One action chip on the line: that chip. Two or more is `ambiguous`:
+   **N action chips on this line · move onto one**.
 5. The line holds any link: `none`, so the line's own target wins.
-6. The only command chip in the task scope: that chip. A touched `bob-run`
+6. The only action chip in the task scope: that chip. A touched `bob-run`
    fence counts once, and nested subtasks are outside the scope. Two or
-   more is `ambiguous`: **N command chips in this task · move onto one**.
+   more is `ambiguous`: **N action chips in this task · move onto one**.
 7. Otherwise `none`.
 
-Copy chips never count here, and `gy` never sees command chips.
+The result identifies a match by `chip.kind` (`run` or `add`). When every
+match is a command chip the notice says **command chips**.
 
 ### ⌘↵ and the hint
 
@@ -416,36 +379,28 @@ mode. The dispatcher asks Bob Chips first, which applies the rule above:
 
 | The rule finds | ⌘↵ does |
 | --- | --- |
-| One ready chip | Runs it exactly as a click would, with a brief accent pulse. A chip that is already running opens its live output. |
-| Two or more chips | Shows one Notice, **N command chips on this line · move onto one**, and nothing else |
+| One task chip | [Add or open its tasks](#task-chips) |
+| One ready command chip | Runs it exactly as a click would, with a brief accent pulse. A chip that is already running opens its live output. |
+| Several action chips and no clear target | Asks you to move onto one |
 | A chip that bob refuses | Shows one Notice with bob's reason, and nothing else |
 | No chip | Runs the existing chain: Highlights, then Gmail, then the link in a new tab |
 
 A refusal never falls through to a link. In a copy-only note, on mobile, or
-without Command Mode, the chip step is skipped, so ⌘↵ behaves exactly as
-before. The palette command **Run command chip at cursor**
+without Command Mode, ⌘↵ skips command chips. A targeted task chip
+explains why it cannot add. The palette command **Run command chip at cursor**
 (`run-at-cursor`) has no default hotkey. It uses the same rule, for hosts
 where the window manager takes Super+Enter, and it says so when nothing
 qualifies.
 
-When ⌘↵ would run a chip, the focused editor shows two cues:
+The focused editor marks the target with a border and soft halo. A line-end
+keycap shows the action, such as **⌘↵ Run**, **⌘↵ Output**, **⌘↵ Add 1 ·
+starts an agent**, or **⌘↵ Open**. A target elsewhere in the task adds its
+label. The chip cue replaces Gmail and Highlights cues.
 
-- The target chip is **armed**: a full-ink border and a soft halo, with no
-  size change.
-- A muted keycap capsule sits at the end of the cursor line. It reads
-  **⌘↵ Run**, or **⌘↵ Run · LABEL** when the target sits on another line
-  of the task, or **⌘↵ Output** while the target runs.
-
-The keycap reads the live binding of
-`bob-navigation-hotkeys:open-reference-pdf-in-highlights`. It uses macOS
-glyphs on a Mac and Emacs-style `M-↵` elsewhere, like the `⌘↵ Gmail` hint.
-It shows only when Bob Navigation Hotkeys reports that its dispatcher runs
-chips. A rebound key shows the new keycap, and no binding shows nothing. An
-ambiguous, refused, loading, or copy-only target never shows a keycap, and
-neither does a selection or an unfocused editor. While the rule claims the
-cursor, the `⌘↵ Gmail` capsule and the Highlights status chip and rail step
-aside, so only one ⌘↵ cue shows at a time. Once the binding is live, chip
-tooltips say "Click or ⌘↵ to run".
+The keycap follows the live `bob-navigation-hotkeys:open-reference-pdf-in-highlights`
+binding (`M-↵` off Mac). It hides without a binding or chip dispatcher,
+during selections, or for ambiguous, refused, loading or copy-only targets.
+Command tooltips include the bound key.
 
 ## Command chips
 
@@ -638,6 +593,46 @@ the header.
 - **Print.** Print and PDF export show the title over a plain code listing
   of the steps.
 
+## Task chips
+
+On a chore such as `` Review last week `add: week-review` ``, press **⌘↵**
+or click the pink chip to add the missing tasks. Press **Ctrl+Enter**
+separately when the chore itself is done. A Blocked chore still lets you
+add tasks. A stronger border separates the chip from the red row.
+
+A chip names one [task template](https://bobs-org.github.io/task-templates/)
+in Bob's local config. The draft and any agent instructions stay there.
+`` `add: week-review` `` shows the template name. `` `add[Review]: week-review` ``
+shows **Review** instead. Use the same label escapes and table rules as for
+copy chips. After the colon, use at most one space and one ID made of
+lowercase letters, digits, and hyphens. There is no fence form. With the
+plugin off, the chip reads as inline code.
+
+| What you see | What clicking or pressing ⌘↵ does |
+| --- | --- |
+| ＋ Week review · 2 | Adds both tasks |
+| ＋ Week review · 1 of 2 | Adds only the missing task |
+| Spinning icon | Waits for the current add without starting another |
+| ✓ Week review | Opens the last task. The check means the tasks exist, even if an agent failed. |
+| Dashed ⊘ | Explains the problem, such as a missing template |
+| Muted ＋ on a done or canceled chore | Leaves the chore alone and suggests `Ctrl+T` |
+| Clock | Checks today's templates before acting |
+
+Hover to see each task, its destination, whether it exists, and what it
+waits for. **Shift+Click** previews the template in the `Ctrl+T` card.
+**Alt+Click** (⌥Click) in Live Preview [edits the chip](#make-a-task-chip).
+
+A task's own route wins. For tasks without one the chip passes its source
+note to `bob templates add` as `--into`. Bob checks the destination and its
+archive again before writing. A task without a block ID is new every time.
+
+Chips appear in Live Preview, Reading view, embeds, hover previews, and
+Tasks and Dataview results. Adding requires desktop Bob Command Mode, a
+known source note and an unchanged chip. Chips cannot add from `mail/`,
+`ref/`, `ref_history/`, `.bob/` or `_conflicts/`. The chip uses the same
+cached list and note index as the card below. Drawing or scrolling chips
+runs no command.
+
 ## Add tasks from a template
 
 `Ctrl+T` opens a small card with the
@@ -692,6 +687,5 @@ change it.
 
 ## Non-goals
 
-Not a secret store: payloads are plain text in git. No variables, no snippet
-expansion, no `obsidian://copy` protocol handler, and no masked previews.
-Vimrc mappings and vault adoption land in later phases.
+Chip text is visible in Git and previews. Copy chips have no variables,
+snippet expansion or `obsidian://copy` handler.

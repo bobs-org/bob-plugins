@@ -1,4 +1,4 @@
-// Make-or-edit for command chips: the Copy | Run kind row, predictable kind
+// Make-or-edit for command chips: the Copy | Run | Add kind row, predictable kind
 // defaults, live per-step validation through Command Mode's real `resolve`
 // (fixture catalog), the Add bob fix, Run serialization, modal keys, one
 // undoable write, and Alt+Click from Live Preview chips and bob-run cards.
@@ -396,6 +396,8 @@ test("the card shows the Kind row and switches kinds keeping Label and Text", ()
   modal.copyChipOnKey(keyEvent(" ", { target: modal.kindButtons.copy }));
   assert.equal(modal.copyChipKind, "run");
   modal.copyChipOnKey(keyEvent(" ", { target: modal.kindButtons.run }));
+  assert.equal(modal.copyChipKind, "add");
+  modal.copyChipOnKey(keyEvent(" ", { target: modal.kindButtons.add }));
   assert.equal(modal.copyChipKind, "copy");
   assert.equal(modal.markdownEl.textContent, "`copy[Hi]: hello`");
 });

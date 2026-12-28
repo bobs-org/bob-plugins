@@ -8993,7 +8993,7 @@ function copyChipAuthorReady(snapshot) {
   return copyChipFreeze({ ok: true, snapshot });
 }
 
-// The chip either kind the card edits at an empty cursor: a `bob-copy` or
+// The chip the card edits at an empty cursor: a `bob-copy` or
 // `bob-run` fence holding the cursor line, else the chip under the cursor,
 // else the line's only chip. Two or more chips on the line with the cursor
 // on none is ambiguous; the task fallback never applies here. Frozen
@@ -9328,18 +9328,24 @@ function copyChipAuthorDraftState(snapshot, label, text, options) {
         uncheckedReason: opts.uncheckedReason,
       })
       : null;
+    // An ID can be syntactically valid but absent from the local list.
+    // Recheck on Save too, even if the list changed since the last paint.
+    const add = kind === "add" ? opts.add : null;
     const planOk = Boolean(plan && plan.ok);
-    const runOk = !run || run.canSave;
+    const canSave = planOk && (!run || run.canSave) && (kind !== "add" || Boolean(add?.plan));
     let reason = null;
-    if (!planOk) reason = (plan && plan.reason) || (validation && validation.reason);
-    else if (!runOk) reason = run.reason;
+    if (kind === "add" && !add?.plan) {
+      reason = add?.reason || add?.action || "Choose a template from Bob’s config.";
+    } else if (!planOk) reason = (plan && plan.reason) || (validation && validation.reason);
+    else if (run && !run.canSave) reason = run.reason;
     return copyChipFreeze({
       kind,
       label: label == null ? "" : String(label),
       text: text == null ? "" : String(text),
-      valid: planOk && runOk,
+      valid: canSave,
       reason,
-      warning: planOk && run && run.canSave ? run.warning : null,
+      warning: canSave ? (add?.reason || run?.warning || null) : null,
+      add,
       run,
       addBob: run ? run.addBob : null,
       form: planOk ? plan.form : (String(text || "").indexOf("\n") >= 0 ? "block" : "inline"),
@@ -9470,7 +9476,7 @@ function copyChipAuthorKeyAction(event, options) {
 // ---- src/082-author-modal.js ----
 // Make-or-edit chip modal. Theme-variable card; payloads are
 // never assigned to HTML strings or DOM attributes. The Kind row switches
-// Copy | Run without touching Label or Text; Run adds live per-step
+// Copy | Run | Add. Add uses the template store. Run adds per-step
 // validation from Command Mode's pure `resolve` and the Add bob fix.
 const COPY_CHIP_AUTHOR_FOOTER = "⏎ save · ⇧⏎ newline · Tab next field · Esc cancel";
 const RUN_CHIP_AUTHOR_FOOTER = "⏎ save · ⇧⏎ new step · Tab next field · Esc cancel";
@@ -9588,6 +9594,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
     this.copyChipScopeRefs = [];
     this.copyChipKeyHandler = null;
     this.copyChipCatalogOff = null;
+    this.templateField = null;
     this.copyChipLastDraft = null;
     this.iconEl = null;
     this.titleEl = null;
@@ -9659,8 +9666,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
     copyChipAuthorAttr(this.kindEl, "role", "radiogroup");
     copyChipAuthorAttr(this.kindEl, "aria-label", "Kind");
     this.kindButtons = {};
-    const kinds = [["copy", "Copy"], ["run", "Run"]];
-    if (this.copyChipSnapshot?.kind === "add") kinds.push(["add", "Add"]);
+    const kinds = [["copy", "Copy"], ["run", "Run"], ["add", "Add"]];
     for (const [kind, text] of kinds) {
       const button = copyChipAuthorMakeEl(doc, "button", "bob-copy-author-kind-option");
       if (!button) continue;
@@ -9784,6 +9790,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       if (textRow && this.textNameEl) textRow.appendChild(this.textNameEl);
       if (textRow && this.textEl) textRow.appendChild(this.textEl);
       if (fields && textRow) fields.appendChild(textRow);
+      this.templateField = new AddChipAuthorField(this, fields);
       this.copyChipRenderSteps(doc, fields);
       if (fields) content.appendChild(fields);
 
@@ -9850,9 +9857,16 @@ class CopyChipAuthorModal extends CopyChipsModal {
   copyChipDraft() {
     try {
       const label = this.labelEl ? String(this.labelEl.value || "") : "";
-      const text = this.textEl ? String(this.textEl.value || "") : "";
+      const text = this.copyChipField()?.value || "";
       const options = { kind: this.copyChipKind };
-      if (this.copyChipKind === "run") {
+      if (this.copyChipKind === "add") {
+        options.add = addChipModel(this.copyChipPlugin, { kind: "add", label: label.trim(), text },
+          { sourcePath: this.copyChipIdentity?.path });
+        if (!text && this.templateField.store?.list && !this.templateField.store.problem) {
+          options.add = { reason: this.templateField.store.list.templates.length
+            ? "Choose a template." : "No templates yet. Use Ctrl+T to see an example." };
+        }
+      } else if (this.copyChipKind === "run") {
         const engine = this.copyChipEngine();
         options.resolve = engine.resolve;
         options.uncheckedReason = engine.reason;
@@ -9878,13 +9892,15 @@ class CopyChipAuthorModal extends CopyChipsModal {
     }
     copyChipAuthorAttr(this.modalEl, "aria-label", copyChipAuthorTitle(snap.mode, kind));
     copyChipAuthorToggleClass(this.modalEl, "is-run", run);
+    copyChipAuthorToggleClass(this.modalEl, "is-add", kind === "add");
+    copyChipAuthorAttr(this.labelEl, "placeholder", kind === "add" ? "optional — defaults to the template name" : COPY_CHIP_AUTHOR_LABEL_PLACEHOLDER);
     for (const [name, button] of Object.entries(this.kindButtons || {})) {
       const active = name === kind;
       copyChipAuthorAttr(button, "aria-checked", active ? "true" : "false");
       copyChipAuthorAttr(button, "tabindex", active ? "0" : "-1");
       copyChipAuthorToggleClass(button, "is-active", active);
     }
-    copyChipAuthorSetText(this.textNameEl, run ? "Command" : kind === "add" ? "Template" : "Text");
+    copyChipAuthorSetText(this.textNameEl, run ? "Command" : "Text");
     try {
       if (this.textEl) {
         if (run) this.textEl.setAttribute("placeholder", RUN_CHIP_AUTHOR_COMMAND_PLACEHOLDER);
@@ -9895,7 +9911,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       // Placeholder is best-effort.
     }
     copyChipAuthorToggleClass(this.stepsRow, "is-hidden", !run);
-    copyChipAuthorSetText(this.footerEl, kind === "add" ? "⏎ save · Tab next field · Esc cancel" : run ? RUN_CHIP_AUTHOR_FOOTER : COPY_CHIP_AUTHOR_FOOTER);
+    copyChipAuthorSetText(this.footerEl, kind === "add" ? "↑↓ choose template · ⏎ save chip · Tab next field · Esc cancel" : run ? RUN_CHIP_AUTHOR_FOOTER : COPY_CHIP_AUTHOR_FOOTER);
   }
 
   copyChipPaintSteps(draft) {
@@ -9931,12 +9947,14 @@ class CopyChipAuthorModal extends CopyChipsModal {
       this.copyChipLastDraft = draft;
       this.copyChipPaintKind();
       this.copyChipPaintSteps(draft);
-      copyChipAuthorGrowTextarea(this.textEl);
+      const choosing = draft.kind === "add" && this.templateField.render(draft);
+      if (draft.kind !== "add") copyChipAuthorGrowTextarea(this.textEl);
       copyChipAuthorSetText(this.captionEl, draft.caption || "");
       copyChipAuthorSetText(this.markdownEl, draft.markdown || "");
-      const message = draft.valid ? (draft.warning || "") : (draft.reason || "");
+      const hint = draft.text ? "Choose a match to fill in its ID." : "";
+      const message = choosing ? hint : draft.valid ? (draft.warning || "") : (draft.reason || "");
       copyChipAuthorSetText(this.statusEl, message);
-      copyChipAuthorToggleClass(this.statusEl, "is-invalid", !draft.valid);
+      copyChipAuthorToggleClass(this.statusEl, "is-invalid", !draft.valid && !choosing);
       copyChipAuthorToggleClass(this.statusEl, "is-warning", Boolean(draft.valid && draft.warning));
       this.copyChipPaintPreview(draft);
     } catch (error) {
@@ -9980,7 +9998,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       }
       this.previewChip = null;
       const doc = copyChipAuthorOwnerDoc(this);
-      if (!doc || !draft || !draft.markdown) return;
+      if (!doc || !draft || !draft.markdown || (draft.kind === "add" && !draft.valid)) return;
       const chip = {
         label: draft.label && String(draft.label).trim() !== "" ? String(draft.label).trim() : null,
         text: copyChipNormalizeNewlines(draft.text),
@@ -9989,11 +10007,10 @@ class CopyChipAuthorModal extends CopyChipsModal {
       try {
         if (draft.kind === "add") {
           chip.kind = "add";
-          const plugin = this.copyChipPlugin;
-          const sourcePath = this.copyChipIdentity?.path;
+          if (!draft.add) return;
           el = commandChipBuildInline(doc, chip, { interactive: false });
           if (el) {
-            addChipPaint(el, addChipModel(plugin, chip, { sourcePath }), { plugin });
+            addChipPaint(el, draft.add, { plugin: this.copyChipPlugin });
             copyChipAuthorAttr(el, "tabindex", "-1");
           }
         } else if (draft.kind === "run") {
@@ -10027,6 +10044,10 @@ class CopyChipAuthorModal extends CopyChipsModal {
     }
   }
 
+  copyChipField() {
+    return this.copyChipKind === "add" ? this.templateField.input : this.textEl;
+  }
+
   // Switch kinds, keeping Label and Text. `user` marks a deliberate choice
   // (a late clipboard default never overrides it); `focus` keeps keyboard
   // focus on the newly active option.
@@ -10036,6 +10057,11 @@ class CopyChipAuthorModal extends CopyChipsModal {
       const opts = options && typeof options === "object" ? options : {};
       if (opts.user === true) this.copyChipKindTouched = true;
       if (next !== this.copyChipKind) {
+        if (next === "add") this.templateField.prefill(this.textEl.value);
+        if (this.copyChipKind === "add" && !this.copyChipTypedText &&
+            (!this.textEl.value || this.copyChipSnapshot.kind === "add") && this.copyChipLastDraft?.valid) {
+          this.textEl.value = this.templateField.input.value;
+        }
         this.copyChipKind = next;
         this.copyChipRefresh();
       }
@@ -10122,6 +10148,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       if (!event) return true;
       const target = event.target || null;
       const inField = copyChipAuthorTargetIsField(target);
+      if (this.copyChipKind === "add" && this.templateField.onKey(event)) return false;
       const inText = Boolean(this.textEl && (target === this.textEl));
       const onKind = this.copyChipTargetIsKind(target);
       const onButton = Boolean(this.addBobEl && target === this.addBobEl);
@@ -10206,7 +10233,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
       const kindButton = this.kindButtons && this.kindButtons[this.copyChipKind];
       if (kindButton) out.push(kindButton);
       if (this.labelEl) out.push(this.labelEl);
-      if (this.textEl) out.push(this.textEl);
+      if (this.copyChipField()) out.push(this.copyChipField());
       const addBob = this.addBobEl;
       const hidden = !addBob || (addBob.classList && addBob.classList.contains("is-hidden"));
       if (!hidden) out.push(addBob);
@@ -10273,7 +10300,7 @@ class CopyChipAuthorModal extends CopyChipsModal {
         try {
           if (modal.copyChipClosed) return;
           if (modal.copyChipClipboardGen !== gen) return;
-          if (modal.copyChipTypedText) return;
+          if (modal.copyChipTypedText || modal.copyChipKind === "add") return;
           const current = modal.textEl ? String(modal.textEl.value || "") : "";
           if (current !== "") return;
           const next = text == null ? "" : String(text);
@@ -10351,6 +10378,8 @@ class CopyChipAuthorModal extends CopyChipsModal {
       this.copyChipClosed = true;
       this.copyChipClipboardGen += 1;
       this.copyChipUnwireKeys();
+      this.templateField?.dispose();
+      this.templateField = null;
       try {
         if (typeof this.copyChipCatalogOff === "function") this.copyChipCatalogOff();
       } catch (error) {
@@ -10384,6 +10413,114 @@ class CopyChipAuthorModal extends CopyChipsModal {
     } catch (error) {
       // Close cleanup never throws.
     }
+  }
+}
+// ---- src/082b-author-template.js ----
+// Inline choices, not a second modal. Arrows and clicks fill the ID and
+// select it for replacement. Only an exact ID can be saved. The query and
+// the ordinary multiline Copy/Run buffer stay separate when changing kinds.
+class AddChipAuthorField {
+  constructor(modal, fields) {
+    this.modal = modal;
+    this.store = modal.copyChipPlugin?.templateStore;
+    this.query = "";
+    const row = templateEl(fields, "div", "bob-copy-author-row bob-add-author-row");
+    const label = templateEl(row, "label", "bob-copy-author-field-name", "Template");
+    const column = templateEl(row, "div", "bob-add-author-column");
+    // bob-text: literal template ID or name search
+    this.input = templateEl(column, "input", "bob-add-author-input");
+    const input = this.input;
+    label.setAttribute("for", "bob-add-author-template");
+    input.setAttribute("id", "bob-add-author-template");
+    input.setAttribute("type", "text");
+    input.setAttribute("spellcheck", "false");
+    input.setAttribute("placeholder", "Find by name or ID");
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-controls", "bob-add-author-options");
+    input.value = modal.copyChipKind === "add" ? modal.copyChipSnapshot.text : "";
+    this.list = templateEl(column, "div", "bob-add-author-list");
+    this.list.setAttribute("id", "bob-add-author-options");
+    this.list.setAttribute("role", "listbox");
+    this.list.setAttribute("aria-label", "Templates");
+    this.tasks = templateEl(fields, "div", "bob-copy-author-row bob-add-author-row");
+    templateEl(this.tasks, "span", "bob-copy-author-field-name", "Tasks");
+    this.preview = templateEl(this.tasks, "div", "bob-add-author-preview");
+    this.preview.setAttribute("aria-live", "polite");
+    input.addEventListener("input", () => {
+      this.query = input.value.toLowerCase().trim();
+      modal.copyChipRefresh();
+    });
+    this.stop = this.store?.onChange(() => {
+      if (modal.copyChipKind === "add") modal.copyChipRefresh();
+    });
+  }
+
+  dispose() {
+    this.stop?.();
+  }
+
+  prefill(text) {
+    if (!this.input.value && this.store?.template(text)) this.input.value = text;
+  }
+
+  choices() {
+    const templates = this.store?.list?.templates || [];
+    return templates.filter(({ id, name }) => id.includes(this.query) || name.toLowerCase().includes(this.query));
+  }
+
+  choose(id) {
+    this.input.value = id;
+    this.query = "";
+    this.modal.copyChipRefresh();
+    this.input.focus();
+    this.input.select();
+  }
+
+  onKey(event) {
+    if (event.target !== this.input || event.isComposing || event.keyCode === 229 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false;
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const choices = this.choices();
+    const at = choices.findIndex(({ id }) => id === this.input.value);
+    const next = at < 0 ? (step > 0 ? 0 : choices.length - 1) : (at + step + choices.length) % choices.length;
+    if (choices.length) this.choose(choices[next].id);
+    return true;
+  }
+
+  render(draft) {
+    const choices = this.choices();
+    // A name search is incomplete until a choice fills in the ID. Keep
+    // showing the real error for a saved chip whose ID has disappeared.
+    const choosing = !draft.add?.plan && choices.length > 0 && (!draft.text || this.query !== "");
+    this.list.textContent = "";
+    this.input.setAttribute("aria-expanded", String(choices.length > 0));
+    this.input.setAttribute("aria-invalid", String(Boolean(draft.text && !draft.valid && !choosing)));
+    commandChipRemoveAttr(this.input, "aria-activedescendant");
+    for (const [index, { id, name }] of choices.entries()) {
+      const selected = id === draft.text;
+      const option = templateEl(this.list, "div", "bob-add-author-option");
+      const key = "bob-add-author-option-" + index;
+      option.setAttribute("id", key);
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(selected));
+      templateEl(option, "span", "bob-add-author-name", name);
+      templateEl(option, "span", "bob-add-author-id", id);
+      option.addEventListener("mousedown", (event) => event.preventDefault());
+      option.addEventListener("click", () => this.choose(id));
+      if (selected) {
+        this.input.setAttribute("aria-activedescendant", key);
+        option.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+    this.preview.textContent = "";
+    const plan = draft.add?.plan;
+    this.tasks.hidden = !plan;
+    if (plan) templateRenderTasks(this.preview, plan);
+    return choosing;
   }
 }
 // ---- src/083-author-command.js ----
@@ -10751,7 +10888,7 @@ function copyChipAuthorRun(plugin, editor, view, extra) {
   }
 }
 
-// Alt+Click on a Live Preview chip of either kind: open the card for that
+// Alt+Click on a Live Preview chip of any kind: open the card for that
 // exact occurrence, after checking the document still holds that chip at
 // `[from, to)`. `chip` is `{ label, text, kind? }` (kind defaults to copy).
 // A stale span opens nothing. Returns true when the card opened.
@@ -12346,6 +12483,24 @@ function templateTaskFacts(task) {
   return task.waits;
 }
 
+// Shared by Ctrl+T and the inert Add preview in Make or edit chip.
+function templateRenderTasks(preview, plan) {
+  if (plan.problem) templateEl(preview, "div", "bob-template-problem", `⊘ ${plan.problem}`);
+  for (const task of plan.tasks) {
+    const row = templateEl(preview, "div", `bob-template-task${task.isAdded ? " is-added" : ""}`);
+    templateEl(row, "span", "bob-template-mark", task.isAdded ? "＋" : task.state === "blocked" ? "⊘" : "✓");
+    templateEl(row, "span", "bob-template-task-title", task.title);
+    if (task.isAgent) {
+      const agent = templateEl(row, "span", "bob-template-agent", "🤖");
+      agent.setAttribute("role", "img");
+      agent.setAttribute("aria-label", "starts an agent");
+    }
+    templateEl(row, "span", "bob-template-note", task.note);
+    for (const fact of templateTaskFacts(task)) templateEl(preview, "div", "bob-template-fact", fact);
+  }
+  for (const warning of plan.warnings) templateEl(preview, "div", "bob-template-warning", `! ${warning}`);
+}
+
 // Swallows Return in `view` until TEMPLATE_RETURN_MS after the last one, so
 // that a fast double press or a held key never types into the note.
 function templateShieldReturn(view) {
@@ -12529,20 +12684,7 @@ class TaskTemplateModal extends CopyChipsModal {
     // The card keeps its size while you look through the templates.
     const heights = plans.map(({ tasks }) => tasks.reduce((lines, task) => lines + 1 + templateTaskFacts(task).length, 0));
     preview.setAttribute("style", `--bob-template-lines: ${Math.max(...heights)}`);
-    if (plan.problem) templateEl(preview, "div", "bob-template-problem", `⊘ ${plan.problem}`);
-    for (const task of plan.tasks) {
-      const row = templateEl(preview, "div", `bob-template-task${task.isAdded ? " is-added" : ""}`);
-      templateEl(row, "span", "bob-template-mark", task.isAdded ? "＋" : task.state === "blocked" ? "⊘" : "✓");
-      templateEl(row, "span", "bob-template-task-title", task.title);
-      if (task.isAgent) {
-        const agent = templateEl(row, "span", "bob-template-agent", "🤖");
-        agent.setAttribute("role", "img");
-        agent.setAttribute("aria-label", "starts an agent");
-      }
-      templateEl(row, "span", "bob-template-note", task.note);
-      for (const fact of templateTaskFacts(task)) templateEl(preview, "div", "bob-template-fact", fact);
-    }
-    for (const warning of plan.warnings) templateEl(preview, "div", "bob-template-warning", `! ${warning}`);
+    templateRenderTasks(preview, plan);
   }
 
   renderEmpty(card) {
@@ -12661,7 +12803,7 @@ function templateSetup(plugin) {
 const ADD_CHIP_CLOSED = "This chore is done or canceled. Use Ctrl+T to add tasks.";
 const ADD_CHIP_ICONS = {
   ready: "plus", partial: "plus", adding: "loader-circle", existing: "check",
-  unavailable: "ban", closed: "plus", loading: "plus",
+  unavailable: "ban", closed: "plus", loading: "clock",
 };
 
 // Look up the owning checkbox, including chips on indented continuation

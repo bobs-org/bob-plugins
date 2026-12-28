@@ -362,7 +362,7 @@ function copyChipAuthorRun(plugin, editor, view, extra) {
   }
 }
 
-// Alt+Click on a Live Preview chip of either kind: open the card for that
+// Alt+Click on a Live Preview chip of any kind: open the card for that
 // exact occurrence, after checking the document still holds that chip at
 // `[from, to)`. `chip` is `{ label, text, kind? }` (kind defaults to copy).
 // A stale span opens nothing. Returns true when the card opened.

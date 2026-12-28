@@ -1,6 +1,6 @@
 ---
 title: "Copy Card"
-description: "Reference for the Cmd+Y Copy card: keys, task and bullet rows, template grammar, and copy.templates."
+description: "Reference for the Cmd+Y Copy card: keys, task and bullet rows, copy formats, and copy.templates."
 ---
 
 `Cmd+Y` (command `bob-navigation-hotkeys:copy-active-file-path`) opens the
@@ -12,11 +12,10 @@ block ID adds a `B` Bullet link row, including bank rows, notebook notes, and
 requirements under tasks. On a note bullet or an open or dropped requirement
 without an ID, press `B` to name the row and `↵` to save and copy its link.
 This action uses [Block ID Prompt](block-id-prompt.md).
-`copy.templates` in `~/.config/bob/config.yml` adds
-rows such as
+`copy.templates` in `~/.config/bob/config.yml` adds copy formats such as
 `the ^{block_id} task in the {path} file`. An optional `C` chip row copies
 the copy chip at the cursor, or the only chip in the cursor's task, when Bob
-Copy Chips is enabled. Preview and
+Chips is enabled. Preview and
 clipboard never disagree. Copying never writes the vault; only a name you save
 in the Block ID prompt does.
 
@@ -34,18 +33,18 @@ in the Block ID prompt does.
 | `C` | Chip (CHIP group; needs Bob Chips) | the payload of the copy chip at the cursor, or the only chip in the cursor's task |
 | `key:` or `1`–`9` | Each `copy.templates` entry | `the ^bank-records task in the ~/bob/bob.md file` |
 
-For example, pressing a configured `t` on a Task Link bullet copies a task
-template using the linked task's note path.
+For example, pressing a configured `t` on a Task Link bullet uses a copy
+format with the linked task's note path. To add tasks, use [Bob Chips](bob-chips.md#task-chips).
 
-A template like `^{block_id}` copies the caret form for anyone who wants it.
+A copy format like `^{block_id}` copies the caret form for anyone who wants it.
 
 `P F N L I K B C` are reserved even when their row is hidden, and `q` is reserved
 for closing, so a key never changes meaning. `Esc`, `q`, and `Ctrl+[` close
 the card without copying; `Shift+Q` closes like `q`. Other `Shift+letter`
 keys are ignored.
 Row order is fixed: file builtins (Path, File name, Note name, Note link),
-file-only templates, the diagnostic row, the `TASK` or `LINKED TASK` group
-(Block ID, Task link, task templates), the `BULLET` group, then the `CHIP` group. Templates keep the order
+file-only formats, the diagnostic row, the `TASK` or `LINKED TASK` group
+(Block ID, Task link, copy formats for the task), the `BULLET` group, then the `CHIP` group. Formats keep the order
 they have in `copy.templates`. The highlight starts on Path, or on the
 first copyable row when Path is unavailable. `↵` copies the highlighted
 row. `↑` / `↓` and `Ctrl+P` / `Ctrl+N` move the highlight among copyable
@@ -132,12 +131,12 @@ opens synchronously. For another note, it reads the target's open editor,
 then any open buffer, then the cached vault content, and opens after that read
 finishes. Any checkbox status is accepted, including closed tasks. A linked
 task uses the `LINKED TASK` divider and the linked note's path for `{path}`,
-`{absolute_path}`, `{file_name}`, and `{note_name}` in TASK-group templates.
-File rows and file-only templates continue to describe the active file. The
+`{absolute_path}`, `{file_name}`, and `{note_name}` in TASK-group formats.
+File rows and file-only formats continue to describe the active file. The
 Task link row uses the linked note, so a same-note `[[#^id]]` bullet still
 copies the full `[[bob#^id]]` form. A
 missing note, unreadable note, missing or duplicate ID, or non-`#task` target
-shows a dimmed unresolved group; `I` and block-ID templates announce the
+shows a dimmed unresolved group; `I` and block-ID formats announce the
 specific reason.
 
 The result has four states: `none` (no group), `no-id` (dimmed group with
@@ -150,7 +149,7 @@ path without `.md` when another note shares the basename or the note lives
 under `done/` (`[[notes/bob]]`, `[[done/bob]]`). The Note link needs only the
 vault-relative path, so it stays ready where absolute paths are unavailable.
 
-Tip: to keep an Absolute path row, add a template
+Tip: to keep an Absolute path row, add a copy format
 `{label: Absolute path, key: a, template: "{absolute_path}"}`.
 
 An optional `C` chip row copies the copy chip at the cursor, or the only chip
@@ -190,8 +189,8 @@ task's chip: the card reads only the live buffer in the current file.
 | `{note_name}` | `bob` |
 | `{block_id}` | Bare block ID (`bank-records`, so write `^{block_id}`) |
 
-In a TASK-group template, path variables name the task's note. For a linked
-task, those variables name the linked note; file rows and file-only templates
+In a TASK-group format, path variables name the task's note. For a linked
+task, those variables name the linked note; file rows and file-only formats
 always use the active file.
 
 ## Template grammar and errors

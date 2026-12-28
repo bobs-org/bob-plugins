@@ -1,7 +1,7 @@
 {
   "id": "bob-chips",
   "name": "Bob Chips",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "minAppVersion": "1.8.7",
   "description": "Click `copy:` to copy text, `run:` to run a bob command, or `add:` to add a template’s missing tasks or open the last one. ⌘↵ activates a command or task chip. Ctrl+T previews task templates. Supports `bob-copy` and `bob-run` fences.",
   "author": "Bryan",

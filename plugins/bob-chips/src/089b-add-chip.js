@@ -4,7 +4,7 @@
 const ADD_CHIP_CLOSED = "This chore is done or canceled. Use Ctrl+T to add tasks.";
 const ADD_CHIP_ICONS = {
   ready: "plus", partial: "plus", adding: "loader-circle", existing: "check",
-  unavailable: "ban", closed: "plus", loading: "plus",
+  unavailable: "ban", closed: "plus", loading: "clock",
 };
 
 // Look up the owning checkbox, including chips on indented continuation

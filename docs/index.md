@@ -20,7 +20,7 @@ See [plugin deployment](https://bobs-org.github.io/develop/plugins/deployment/) 
 | Plugin | Version | Minimum Obsidian version | Desktop only |
 | --- | ---: | ---: | --- |
 | [Block ID Prompt](block-id-prompt.md) | 1.50.1 | 1.8.7 | No |
-| [Bob Chips](bob-chips.md) | 0.18.0 | 1.8.7 | No |
+| [Bob Chips](bob-chips.md) | 0.19.0 | 1.8.7 | No |
 | [Bob Command Mode](bob-command-mode.md) | 0.8.0 | 1.8.7 | Yes |
 | [Bob Conflicts](bob-conflicts.md) | 0.1.0 | 1.8.7 | Yes |
 | [Bob Emoji](bob-emoji.md) | 0.2.0 | 1.8.7 | No |

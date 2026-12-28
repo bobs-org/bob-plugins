@@ -578,9 +578,22 @@ button.bob-run-chip.mobile-tap {
   color: var(--text-muted);
 }
 
+/* The pale pink fill almost disappears on a red Blocked row. Keep a
+   stronger edge there without changing the line height or armed halo. */
+:where([data-task="?"]) :is(span, button).bob-add-chip:where(:not(:hover, .is-armed)) {
+  border-color: color-mix(in srgb, var(--bob-run-chip-ink) 80%, var(--text-normal));
+}
+
 :is(span, button).bob-add-chip.is-unavailable {
   --bob-run-chip-ink: var(--text-muted);
   border-style: dashed;
+  border-color: var(--text-muted);
+}
+
+/* Obsidian puts a progress bar above .is-loading. The clock fits inline. */
+.bob-add-chip.is-loading::before,
+.bob-add-chip.is-loading::after {
+  display: none;
 }
 
 @media (forced-colors: active), (prefers-contrast: more) {
@@ -1290,6 +1303,81 @@ button.bob-run-fence-run.mobile-tap {
 
 .bob-copy-author-modal.is-run .bob-copy-author-icon svg.lucide-play {
   fill: currentColor;
+}
+
+/* Add keeps a single-line ID and a short list alongside the task preview. */
+.bob-copy-author-modal.is-add {
+  --bob-add-chip-ink: var(--bob-add-chip-hue, var(--color-pink));
+}
+
+.bob-copy-author-modal.is-add .bob-copy-author-icon {
+  --bob-copy-chip-ink: var(--bob-add-chip-ink);
+  color: var(--background-primary);
+}
+
+.bob-copy-author-modal.is-add .bob-copy-author-footer,
+.bob-copy-author-modal.is-add .bob-copy-author-label::placeholder {
+  color: var(--text-muted);
+}
+
+.bob-copy-author-modal.is-add .modal-content {
+  overflow-y: auto;
+}
+
+.bob-copy-author-modal.is-add .bob-copy-author-fields {
+  flex-shrink: 0;
+}
+
+.bob-copy-author-modal.is-add .bob-copy-author-row-text,
+.bob-copy-author-modal:not(.is-add) .bob-add-author-row,
+.bob-copy-author-modal .bob-add-author-row[hidden],
+.bob-add-author-list:empty {
+  display: none;
+}
+
+.bob-add-author-column input.bob-add-author-input {
+  width: 100%;
+  font-family: var(--font-monospace);
+}
+
+.bob-add-author-list,
+.bob-add-author-preview {
+  font-size: 0.9em;
+  overflow-y: auto;
+  max-height: min(16vh, 8em);
+}
+
+.bob-add-author-list {
+  margin-top: 4px;
+}
+
+.bob-add-author-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.bob-add-author-option:hover {
+  background: var(--background-modifier-hover);
+}
+
+.bob-add-author-option[aria-selected="true"] {
+  background: color-mix(in srgb, var(--bob-add-chip-ink) 12%, var(--background-primary));
+  box-shadow: inset 3px 0 0 var(--bob-add-chip-ink);
+}
+
+.bob-add-author-id {
+  font: 0.9em var(--font-monospace);
+  color: var(--text-muted);
+}
+
+.bob-add-author-preview {
+  padding-top: 0.35em;
 }
 
 .bob-copy-author-row-kind {

@@ -42,6 +42,24 @@ function templateTaskFacts(task) {
   return task.waits;
 }
 
+// Shared by Ctrl+T and the inert Add preview in Make or edit chip.
+function templateRenderTasks(preview, plan) {
+  if (plan.problem) templateEl(preview, "div", "bob-template-problem", `⊘ ${plan.problem}`);
+  for (const task of plan.tasks) {
+    const row = templateEl(preview, "div", `bob-template-task${task.isAdded ? " is-added" : ""}`);
+    templateEl(row, "span", "bob-template-mark", task.isAdded ? "＋" : task.state === "blocked" ? "⊘" : "✓");
+    templateEl(row, "span", "bob-template-task-title", task.title);
+    if (task.isAgent) {
+      const agent = templateEl(row, "span", "bob-template-agent", "🤖");
+      agent.setAttribute("role", "img");
+      agent.setAttribute("aria-label", "starts an agent");
+    }
+    templateEl(row, "span", "bob-template-note", task.note);
+    for (const fact of templateTaskFacts(task)) templateEl(preview, "div", "bob-template-fact", fact);
+  }
+  for (const warning of plan.warnings) templateEl(preview, "div", "bob-template-warning", `! ${warning}`);
+}
+
 // Swallows Return in `view` until TEMPLATE_RETURN_MS after the last one, so
 // that a fast double press or a held key never types into the note.
 function templateShieldReturn(view) {
@@ -225,20 +243,7 @@ class TaskTemplateModal extends CopyChipsModal {
     // The card keeps its size while you look through the templates.
     const heights = plans.map(({ tasks }) => tasks.reduce((lines, task) => lines + 1 + templateTaskFacts(task).length, 0));
     preview.setAttribute("style", `--bob-template-lines: ${Math.max(...heights)}`);
-    if (plan.problem) templateEl(preview, "div", "bob-template-problem", `⊘ ${plan.problem}`);
-    for (const task of plan.tasks) {
-      const row = templateEl(preview, "div", `bob-template-task${task.isAdded ? " is-added" : ""}`);
-      templateEl(row, "span", "bob-template-mark", task.isAdded ? "＋" : task.state === "blocked" ? "⊘" : "✓");
-      templateEl(row, "span", "bob-template-task-title", task.title);
-      if (task.isAgent) {
-        const agent = templateEl(row, "span", "bob-template-agent", "🤖");
-        agent.setAttribute("role", "img");
-        agent.setAttribute("aria-label", "starts an agent");
-      }
-      templateEl(row, "span", "bob-template-note", task.note);
-      for (const fact of templateTaskFacts(task)) templateEl(preview, "div", "bob-template-fact", fact);
-    }
-    for (const warning of plan.warnings) templateEl(preview, "div", "bob-template-warning", `! ${warning}`);
+    templateRenderTasks(preview, plan);
   }
 
   renderEmpty(card) {

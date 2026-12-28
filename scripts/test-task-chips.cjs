@@ -264,3 +264,89 @@ test("fifty live chips paint and unmount without any process or leaked listener"
   assert.equal(f.runs.length, 0);
   assert.equal(f.reads.length, 1);
 });
+
+function author(f, source = "") {
+  const snapshot = h.copyChipAuthorResolve({ source, selections: [{ from: 0, to: 0 }] }).snapshot;
+  const saves = [];
+  const modal = new h.CopyChipAuthorModal(f.app, {
+    plugin: f.plugin, snapshot, identity: { path: SOURCE },
+    onSave: (draft) => { saves.push(draft.markdown); return true; },
+  });
+  modal.open();
+  const field = modal.templateField;
+  const type = (value) => { field.input.value = value; field.input.dispatch("input"); };
+  const key = (key, extra) => modal.copyChipOnKey({
+    key, target: field.input, preventDefault() {}, stopPropagation() {}, ...extra,
+  });
+  return { modal, field, saves, key, type };
+}
+
+test("make an Add chip with a name search and the keyboard, using only the cache and source note", async () => {
+  const f = await start({ notes: { [HOME]: day }, list: listOf([
+    template("read", "r", [task("Read", null)]), template("weekly", "w", [DAY, WEEK], { name: "Plan review" }),
+  ]) });
+  const before = f.store.listeners.size;
+  const { modal, field, key, type, saves } = author(f);
+  key("ArrowLeft", { target: modal.kindButtons.copy });
+  assert.equal(modal.copyChipKind, "add");
+  assert.equal(modal.copyChipSave(), false);
+  assert.deepEqual(modal.copyChipFocusables(), [modal.kindButtons.add, modal.labelEl, field.input]);
+  type("review");
+  assert.equal(field.list.children.length, 1);
+  key("Enter");
+  assert.deepEqual(saves, []);
+  assert.match(modal.statusEl.textContent, /Choose a match/);
+  assert.equal(field.input.getAttribute("aria-invalid"), "false");
+  assert.equal(key("ArrowDown", { isComposing: true }), true);
+  assert.equal(field.input.value, "review");
+  key("ArrowDown");
+  assert.equal(field.input.value, "weekly");
+  assert.equal(modal.statusEl.textContent, "");
+  assert.equal(field.input.getAttribute("aria-activedescendant"), field.list.children[1].getAttribute("id"));
+  assert.match(field.preview.textContent, /✓Summarize.*＋Draft.*gtd_daily.*starts after/);
+  assert.equal(face(modal.previewChip), "Plan review · 1 of 2");
+  f.write(HOME, day + "\n" + week);
+  assert.equal(field.preview.querySelectorAll(".is-added").length, 0);
+  assert.ok(modal.previewChip.classList.contains("is-existing"));
+  key("Enter");
+  assert.deepEqual(saves, ["`add: weekly`"]);
+  assert.equal(f.store.listeners.size, before);
+  assert.equal(f.reads.length, 1);
+  assert.deepEqual(f.runs, []);
+});
+
+test("change a copy chip to Add, retaining the label and keeping its multiline text out of the ID", async () => {
+  const f = await start({ list: listOf([template("plants", null, [task("Water", null, { path: null, route: null })])]) });
+  const { modal, field, saves } = author(f, "```bob-copy Water\nfirst\nsecond\n```");
+  modal.kindButtons.add.dispatch("click");
+  assert.equal(field.input.value, "");
+  field.list.children[0].dispatch("click");
+  assert.match(field.preview.textContent, /Waterchoresnew every time/);
+  modal.kindButtons.copy.dispatch("click");
+  assert.equal(modal.textEl.value, "first\nsecond");
+  modal.kindButtons.add.dispatch("click");
+  assert.equal(modal.copyChipSave(), true);
+  assert.deepEqual(saves, ["`add[Water]: plants`"]);
+});
+
+test("edit an Add ID, block unknown or removed IDs even on repeat Save, and allow conversion to Copy", async () => {
+  const f = await start();
+  const { modal, field, key, type, saves } = author(f, "`add[Review]: week`");
+  assert.equal(field.input.value, "week");
+  type("typo");
+  assert.match(modal.statusEl.textContent, /No template named/);
+  assert.equal(field.input.getAttribute("aria-invalid"), "true");
+  key("Enter");
+  key("y", { ctrlKey: true, shiftKey: true });
+  assert.deepEqual(saves, []);
+  type("week");
+  assert.equal(modal.copyChipLastDraft.valid, true);
+  f.setList(listOf([]));
+  await f.store.refresh();
+  assert.equal(modal.copyChipLastDraft.valid, false);
+  assert.equal(field.list.children.length, 0);
+  assert.equal(modal.copyChipSave(), false);
+  modal.kindButtons.copy.dispatch("click");
+  assert.equal(modal.copyChipSave(), true);
+  assert.deepEqual(saves, ["`copy[Review]: week`"]);
+});

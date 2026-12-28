@@ -143,6 +143,25 @@ function scene(options = {}) {
   };
   const api = {
     taskMerge,
+    taskDemote: options.demote && {
+      version: 1,
+      preview: async (source, into) => {
+        calls.push(["checkDemote", source, into]);
+        const plan = options.demote;
+        if (options.checkDemote) return options.checkDemote(plan);
+        return plan.ok ? { ok: true, report: plan } : { ok: false, ...plan.error };
+      },
+      apply: async (source, into) => {
+        calls.push(["applyDemote", source, into]);
+        if (options.applyDemote) return options.applyDemote(options.demote);
+        const plan = options.demote;
+        for (const [name, text] of Object.entries(options.demoted)) {
+          disk.set(name, text);
+          if (views.has(name)) views.get(name).editor.content = text;
+        }
+        return { ok: true, report: { ...plan, dry_run: false, applied_paths: plan.planned_paths } };
+      },
+    },
     agentStops: { version: 1, forTasks: (tasks) => (options.agents || []).filter(
       (agent) => tasks.some((task) => task.text.includes(agent.task))) },
   };

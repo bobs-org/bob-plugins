@@ -1,6 +1,6 @@
 ---
 title: "Send task to…"
-description: "Ctrl+Shift+M moves a task to another note, files it as a note, or merges it into another task."
+description: "Ctrl+Shift+M moves a task, files it as a note, merges it, or makes it a requirement with its block ID."
 ---
 
 `Ctrl+Shift+M` sends the task under the cursor to another place. A count takes
@@ -35,6 +35,23 @@ note. Enter merges your task into the highlighted one. It becomes a requirement 
 with its notes, and the original is canceled with a link to that task.
 [Task merge](https://bobs-org.github.io/task-merge/) describes the result.
 
+To move a single task under the highlighted task with its block ID, press
+`Alt+Enter` (`Option+Return` on Mac). The preview shows
+**⌥↵ make it a requirement · keeps ^id** or Bob's reason for refusing.
+For example, a Pomodoro link on any day keeps it a task. You can still use
+Enter to merge when Bob allows it.
+
+[`bob task demote --into`](https://bobs-org.github.io/task-demote/) moves the
+task and its children, leaving no canceled copy. It fills the row a split
+left under that owner, or adds a last requirement. Links follow the move.
+Check the strip for renamed IDs and fields the requirement will lose, such
+as priority, schedule and type. If you press `Alt+Enter` before those changes
+appear, the picker asks you to review them and press `Alt+Enter` again.
+The cursor follows the requirement and **Undo** restores all changed notes.
+
+This shortcut needs desktop Obsidian and a `bob` that supports demotion.
+It is off for counted sends, sections, drawers and notebooks.
+
 Type `#` after a task, or press Tab on its row, to list its drawers. So
 `garden+beds#shops` is the **SHOPS** drawer of `^beds`. Your task becomes a plain note
 in the drawer. A name that is not there yet gets a **new drawer** row. When it is close
@@ -45,8 +62,9 @@ Records and prose notes hold no tasks.
 
 ### Tasks without a block ID {#block-ids}
 
-A merge links both tasks, so both need a block ID. When one is missing, Enter first
-suggests an ID. Change it or accept it, and then bob checks. With several IDs to add,
+Merging and making a requirement both need two block IDs. When one is missing,
+Enter or `Alt+Enter` first suggests an ID. Change it or accept it with Enter,
+and then bob checks the action you chose. With several IDs to add,
 each gets its own step, and nothing is written before the last.
 
 The picker takes the new IDs away again when bob refuses, or when you press Esc or pick
@@ -111,6 +129,7 @@ those rows are dimmed and the group says what is missing. Moves still work.
 | Key | Does |
 | --- | --- |
 | Enter | What the highlighted row says |
+| `Alt+Enter` | Make one task a requirement of the highlighted task |
 | `#`, or Tab | List the sections of a note, or the drawers of a task |
 | `+` | List the tasks of a note |
 | Backspace in an empty box | Back one step |

@@ -8,7 +8,9 @@ const {
 } = require("./send-task-picker-harness.cjs");
 
 const rest = () => tick(helpers.SEND_TASK_PREVIEW_SETTLE_MS + 40).then(settle);
-const recorded = (name) => ({ preview: async () => ({ ok: true, report: bob.merges[name] }) });
+const recorded = (name) => ({
+  preview: async () => ({ ok: true, report: bob.merges[name] }), demote: bob.demotions[name],
+});
 const lineOf = (text, part) => text.split("\n").find((line) => line.includes(part));
 
 // Merging into "Order the seeds", which had no block ID. Its ID is the one the
@@ -218,11 +220,175 @@ test("a task that waits on this one is a reason to ask twice", async () => {
   await rest();
   const waits = "“Wait for the disk” now waits on “Plant the beds”";
   assert.deepEqual(ui.strip(), ["Plant the beds", "- [ ] Buy a disk",
-    "The task here is cancelled and links to that task.", `⚠ ${waits}`]);
+    "The task here is cancelled and links to that task.", `⚠ ${waits}`,
+    "⌥↵ “Wait for the disk” (dev.md:13) depends on ^disk — merging it still works"]);
+  await ui.key("Enter", { altKey: true });
+  assert.equal(ui.status(), bob.demotions.task_waits.error.message);
+  assert.deepEqual(world.ran("applyDemote"), []);
   await ui.key("Enter");
   assert.equal(ui.status(), `Enter again to merge: ${waits}`);
   assert.equal(ui.hints(), "↵Merge it | escDon't");
   assert.deepEqual(world.ran("apply"), []);
+});
+
+// ---- Alt+Enter
+
+const ALT = { altKey: true };
+const DEMOTED = {
+  "garden.md": vault["garden.md"].replace("\t- Sun from noon",
+    [...bob.demotions.task.rows, "\t- **Notes**", "\t\t- Sun from noon"].join("\n")),
+  "dev.md": vault["dev.md"].replace(/- \[ \] #task Try the noodle place[^]*?(?=- \[ \] #task Buy)/, ""),
+};
+
+test("Alt+Enter uses the highlighted owner's demotion preview and follows the new row with Undo", async () => {
+  const world = scene({ ...recorded("task"), demoted: DEMOTED });
+  let undo;
+  world.plugin.showGuardedUndoNotice = (message, restores) => { undo = { message, restores }; };
+  const ui = await world.open();
+  await ui.type("garden+beds");
+  await rest();
+  assert.equal(ui.strip().at(-1), "⌥↵ make it a requirement · keeps ^noodle");
+  const args = [{ path: "dev.md", blockId: "noodle" }, { path: "garden.md", blockId: "beds" }];
+  assert.deepEqual(world.ran("save"), []);
+  assert.deepEqual(world.ran("checkDemote"), [["checkDemote", ...args]]);
+  await ui.key("Enter", { ...ALT, repeat: true });
+  assert.deepEqual(world.ran("applyDemote"), []);
+  await ui.key("Enter", ALT);
+  assert.equal(world.ran("checkDemote").length, 1);
+  assert.deepEqual(world.ran("applyDemote"), [["applyDemote", ...args]]);
+  assert.deepEqual(world.ran("apply"), []);
+  assert.equal(ui.picker.pickerOpen, false);
+  assert.equal(world.activePath(), "garden.md");
+  assert.equal(world.cursorLine(), bob.demotions.task.rows[0]);
+  assert.match(undo.message, /Made \^noodle a requirement of Plant the beds/);
+  assert.equal(await world.plugin.restoreGuardedSnapshots(undo.restores), true);
+  for (const name of Object.keys(DEMOTED)) assert.equal(world.views.get(name).editor.getValue(), vault[name]);
+});
+
+test("Alt+Enter never files a note, moves, merges a count or treats a notebook entry as a task", async () => {
+  for (const [query, count, task] of [
+    ["sase"], ["travel#ideas"], ["garden+beds#"], ["dev_ideas"], ["dev_ideas+"],
+    ["garden+beds", 1], ["garden+beds", 3, "^paper"],
+  ]) {
+    const world = scene({ ...recorded("task"), task });
+    const ui = await world.open(count);
+    await ui.type(query);
+    await rest();
+    assert.ok(ui.rows().length > 0, query);
+    assert.doesNotMatch(ui.strip().join(" "), /⌥↵/);
+    await ui.key("Enter", ALT);
+    for (const name of ["checkDemote", "applyDemote", "apply"]) assert.deepEqual(world.ran(name), [], query);
+    assert.deepEqual(world.moves, []);
+    assert.equal(ui.picker.pickerOpen, true);
+    ui.picker.close();
+  }
+});
+
+test("Enter merges without waiting for a pending demotion, even if it will be refused", async () => {
+  let release;
+  const world = scene({ writes: MERGED, demote: bob.demotions.task, checkDemote: () =>
+    new Promise((resolve) => { release = resolve; }) });
+  const ui = await world.open();
+  await ui.type("garden+beds");
+  await rest();
+  await ui.key("Enter");
+  assert.equal(world.ran("apply").length, 1);
+  assert.deepEqual(world.ran("applyDemote"), []);
+  release({ ok: false, message: "Too late" });
+  await settle();
+  assert.equal(ui.picker.pickerOpen, false);
+});
+
+test("a missing demotion API explains Alt+Enter and leaves Enter available", async () => {
+  const world = scene({ writes: MERGED });
+  const ui = await world.open();
+  await ui.type("garden+beds");
+  await rest();
+  assert.match(ui.strip().at(-1), /^⌥↵ Update Bob Ledger Tools/);
+  await ui.key("Enter", ALT);
+  assert.match(ui.status(), /Update Bob Ledger Tools/);
+  assert.doesNotMatch(ui.strip().join(" "), /Update Bob Ledger Tools/);
+  assert.deepEqual(world.ran("apply"), []);
+  await ui.key("Enter");
+  assert.equal(world.ran("apply").length, 1);
+});
+
+test("Esc during an Alt+Enter check stops the write and a late answer cannot follow the highlight", async () => {
+  let release;
+  const world = scene({ demote: bob.demotions.task, checkDemote: (report) =>
+    new Promise((resolve) => { release = () => resolve({ ok: true, report }); }) });
+  const ui = await world.open();
+  await ui.type("garden+");
+  await ui.key("Enter", ALT);
+  assert.equal(ui.status(), "Checking…");
+  await ui.key("Escape");
+  await ui.key("ArrowDown");
+  release();
+  await settle();
+  assert.equal(ui.selected(), "Water the beds");
+  assert.doesNotMatch(ui.strip().join(" "), /⌥↵/);
+  assert.deepEqual(world.ran("applyDemote"), []);
+  assert.deepEqual(world.ran("apply"), []);
+  ui.picker.close();
+});
+
+test("a quick Alt+Enter checks only the requested task and shows every drop and rename before filing", async () => {
+  const demote = {
+    ...bob.demotions.task,
+    home: { ...bob.demotions.task.home, block_id: "noodle-1" },
+    renamed_block_ids: [{ old_block_id: "noodle", new_block_id: "noodle-1" }],
+    dropped: [{ kind: "schedule", name: "scheduled", value: "2027-01-06" },
+      { kind: "type", name: "type", value: "test" }],
+  };
+  let send;
+  const world = scene({ demote,
+    places: () => new Promise((resolve) => { send = () => resolve({ ok: true, report: bob.tasks.garden }); }),
+    applyDemote: async () => ({ ok: false, code: "locked", message: "Vault busy" }),
+  });
+  const ui = await world.open();
+  await ui.type("garden+beds");
+  await ui.key("Enter", ALT);
+  send();
+  await settle();
+  assert.equal(ui.strip().at(-1), "⌥↵ make it a requirement · ^noodle → ^noodle-1 · drops Jan 6 and type test");
+  assert.match(ui.status(), /Alt\+Enter/);
+  assert.deepEqual(world.ran("applyDemote"), []);
+  await ui.key("Enter", ALT);
+  assert.equal(ui.status(), "Vault busy");
+  assert.equal(world.ran("applyDemote").length, 1);
+  assert.deepEqual(world.ran("apply"), []);
+});
+
+test("a stale demotion is never written, and moving to a drawer clears the shortcut", async () => {
+  const world = scene(recorded("task"));
+  const ui = await world.open();
+  await ui.type("garden+beds");
+  await rest();
+  const path = "garden.md";
+  world.disk.set(path, vault[path] + "\nEdit before Obsidian's reload\n");
+  await ui.key("Enter", ALT);
+  assert.match(ui.status(), /notes changed/i);
+  assert.deepEqual(world.ran("applyDemote"), []);
+  await ui.key("Tab");
+  assert.doesNotMatch(ui.strip().join(" "), /⌥↵/);
+  assert.deepEqual(world.ran("apply"), []);
+});
+
+test("missing IDs stay in the Alt+Enter flow and are taken back when bob refuses", async () => {
+  const world = scene({ task: "Tidy the desk", demote: bob.demotions.task_waits });
+  const ui = await world.open();
+  await ui.type("garden+seeds");
+  await ui.key("Enter", ALT);
+  assert.equal(ui.chip(), "garden › block ID 1 of 2");
+  await ui.key("Enter");
+  await ui.key("Enter");
+  assert.deepEqual(world.ran("checkDemote"), [["checkDemote",
+    { path: "dev.md", blockId: "tidy-desk" }, { path: "garden.md", blockId: "order-seeds" }]]);
+  assert.equal(ui.status(), bob.demotions.task_waits.error.message);
+  assert.deepEqual(world.ran("apply"), []);
+  assert.deepEqual(world.ran("applyDemote"), []);
+  assert.equal(world.editor.getValue(), vault["dev.md"]);
+  assert.equal(world.disk.get("garden.md"), vault["garden.md"]);
 });
 
 // ---- Block IDs
@@ -233,7 +399,7 @@ test("a task without an ID gets one first, and only then does bob check", async 
   await ui.type("garden+seeds");
   await rest();
   assert.deepEqual(ui.strip(),
-    ["This one has no block ID yet. Enter suggests one, and then bob checks."]);
+    ["This one has no block ID yet. Enter or ⌥↵ suggests one, and then bob checks."]);
   await ui.key("Enter");
   assert.equal(ui.chip(), "garden › block ID");
   assert.equal(ui.picker.inputEl.value, "order-seeds");
@@ -277,7 +443,7 @@ test("each task that needs an ID gets a step, and Esc goes back through them", a
   await ui.type("garden+seeds");
   await rest();
   assert.deepEqual(ui.strip(),
-    ["2 tasks here have no block ID yet. Enter suggests them, and then bob checks."]);
+    ["2 tasks here have no block ID yet. Enter or ⌥↵ suggests them, and then bob checks."]);
   await ui.key("Enter");
   assert.deepEqual([ui.chip(), ui.picker.inputEl.value], ["garden › block ID 1 of 2", "tidy-desk"]);
   assert.equal(ui.hints(), "↵Next ID | ⌫Back | escBack");
@@ -426,8 +592,9 @@ test("a link that leaves Today can go to the task, after one question", async ()
     const ui = await world.open();
     await ui.type("+beds");
     await rest();
-    assert.deepEqual(ui.strip().slice(-2), ["“Water the beds” leaves GARDEN",
-      "Enter asks whether “Plant the beds” takes its place there."]);
+    assert.deepEqual(ui.strip().slice(-3), ["“Water the beds” leaves GARDEN",
+      "Enter asks whether “Plant the beds” takes its place there.",
+      "⌥↵ A Pomodoro links to ^water (2026/20261224.md:7) — merging it still works"]);
     await ui.key("Enter");
     assert.equal(asked.length, 1);
     assert.match(asked[0][0], /GARDEN/);
@@ -463,7 +630,8 @@ test("a project's own task can be filed or merged, and never moved", async () =>
   await ui.type("garden+beds");
   await rest();
   assert.equal(ui.strip()[0], "Plant the beds");
-  assert.equal(ui.strip().at(-1), "⚠ Cancels the project “Mend the fence”");
+  assert.deepEqual(ui.strip().slice(-2), ["⚠ Cancels the project “Mend the fence”",
+    "⌥↵ ^prj is a project — merging it still works"]);
   await ui.key("Enter");
   assert.equal(ui.status(), "Enter again to merge: cancels the project “Mend the fence”");
   assert.deepEqual(world.ran("apply"), []);

@@ -17,6 +17,7 @@ const { stopGroup } = require("./e2e-process-group.cjs");
 const NOTES = require("./fixtures/send-task/vault.json");
 
 const SHIFT = 8;
+const ALT = 1;
 const PLUGINS = ["bob-ledger-tools", "bob-navigation-hotkeys"];
 // Each step below should take a second or two. A busy host gets more.
 const PATIENCE = 20000;
@@ -219,16 +220,38 @@ async function scenarios(client, files) {
   await undone();
   pass("Undo restores every note that bob changed, Today included");
 
+  // Alt+Enter moves the task and its ID, including the branch below it.
+  await open("^beds", "garden.md");
+  await type("dev+noodle");
+  seen = await settled("the demotion preview", ({ strip }) =>
+    strip.includes("⌥↵ make it a requirement · keeps ^beds"));
+  assert.equal(seen.picked, "Try the noodle place");
+  await looks("demote");
+  assert.deepEqual(files.all(), before);
+  runs = files.calls().length;
+  await press("Enter", ALT);
+  await cursorOn("dev.md", /^\t- \[ \] Plant the beds .*\^beds$/);
+  assert.doesNotMatch(files.read("garden.md"), /\^beds\b/);
+  assert.match(files.read("dev.md"), /\^beds\n\t\t- Sun from noon\n\t\t- \*\*SHOPS\*\*\n\t\t\t- Green Barn/);
+  assert.ok(!files.calls().slice(runs).includes("file"));
+  await undone();
+  pass("Alt+Enter moves the task under its new owner and Undo restores both notes");
+
   // Into a task without a block ID, for a task that is in Today.
   await open("^noodle");
   await type("garden+");
-  seen = await settled("the strip of a task", ({ chip, strip }) => chip === "garden › task" && strip[0] === "Plant the beds");
+  seen = await settled("the strip of a task", ({ chip, strip }) =>
+    chip === "garden › task" && strip.at(-1).startsWith("⌥↵ A Pomodoro links to ^noodle"));
   assert.deepEqual(seen.rows,
     ["Plant the beds", "Water the beds", "Fix the gate", "Paint the gate", "Order the seeds"]);
-  assert.deepEqual(seen.strip.slice(1), ["- [ ] Try the noodle place", "- 2 notes copied",
+  assert.deepEqual(seen.strip.slice(1, -1), ["- [ ] Try the noodle place", "- 2 notes copied",
     "The task here is cancelled and links to that task.", "“Try the noodle place” leaves FOOD",
     "Enter asks whether “Plant the beds” takes its place there."]);
   await looks("tasks");
+  await press("Enter", ALT);
+  await look("the demotion refusal", ({ status }) => status.startsWith("A Pomodoro links to ^noodle"));
+  assert.deepEqual(files.all(), before);
+  pass("Alt+Enter on a linked task explains why and leaves the picker open for a merge");
   await type("seeds");
   await settled("the note about the ID", ({ strip }) => strip[0].startsWith("This one has no block ID yet."));
   await press("Enter");
@@ -334,7 +357,7 @@ async function scenarios(client, files) {
   // A project's own task. It comes last, because bob then syncs the project notes.
   await open("^prj", "garden_fence.md");
   await type("garden+beds");
-  await settled("the strip of a project", ({ strip }) => /^⚠ Cancels the project “Mend the fence”/.test(strip.at(-1)));
+  await settled("the strip of a project", ({ strip }) => strip.some((line) => /^⚠ Cancels the project “Mend the fence”/.test(line)));
   await press("Enter");
   await look("the question", ({ status }) => status.startsWith("Enter again to merge: cancels the project"));
   await press("Enter");

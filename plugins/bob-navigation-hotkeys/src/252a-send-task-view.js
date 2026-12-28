@@ -193,7 +193,8 @@ function renderSendTaskChip(modal) {
 function renderSendTaskStatus(modal) {
   const { statusEl, work, armed, screen } = modal;
   if (!statusEl) return;
-  const confirm = armed ? formatSendTaskConfirm(armed.reasons, modal.verb) : "";
+  const confirm = armed?.demote ? "Check the changes, then press Alt+Enter to make it a requirement."
+    : armed ? formatSendTaskConfirm(armed.reasons, modal.verb) : "";
   // With no rows, their place already says why.
   const said = screen.rows.length > 0 || modal.message !== screen.empty ? modal.message : "";
   const note = said || (screen.rows.length > 0 && screen.message) || "";
@@ -219,6 +220,9 @@ function sendTaskFooterHints(modal) {
     return work.step === "filing" ? [] : [{ keys: ["esc"], label: "Stop" }];
   }
   const commit = modal.verb === "merge" ? "Merge it" : "File it";
+  if (armed?.demote) {
+    return [{ keys: ["⌥↵"], label: "Make it a requirement" }, { keys: ["esc"], label: "Don't" }];
+  }
   if (armed) {
     return [{ keys: ["↵"], label: commit }, { keys: ["esc"], label: "Don't" }];
   }

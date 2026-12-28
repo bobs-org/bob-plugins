@@ -1,6 +1,6 @@
 // The strip under the rows of the Send task to… picker: what bob would write
-// for the highlighted row, before Enter. It is the dry run of `bob task merge`
-// (429d), so nothing here works out a result of its own.
+// for the highlighted row, before Enter. A single task can also be demoted,
+// so ask bob for that dry run after the merge. Each has its own answer.
 //
 // Bob takes a second or so, so the strip never holds up a key. One dry run goes
 // at a time, once the highlight has rested, and only while every open note is
@@ -9,13 +9,13 @@ const SEND_TASK_PREVIEW_SETTLE_MS = 250;
 const SEND_TASK_PREVIEW_BULLETS = 4;
 
 class SendTaskPreview {
-  // `requestFor(into)` names the picker's tasks for bob, or refuses.
+  // `requestFor(into, demote)` names the picker's tasks for bob, or refuses.
   // `onChange` runs when the strip may have something else to show.
   constructor(app, { requestFor, onChange }) {
     this.app = app;
     this.requestFor = requestFor;
     this.onChange = onChange;
-    // Place -> its dry run. Any note can matter to bob, so a change in one
+    // Place and action -> dry run. Any note can matter to bob, so a change in one
     // empties this.
     this.results = new Map();
     this.age = 0;
@@ -44,22 +44,29 @@ class SendTaskPreview {
   vaultChanged() {
     this.age += 1;
     this.results.clear();
-    this.want(this.wanted);
+    this.want(this.wanted, this.demote);
     this.onChange();
   }
 
-  get(into) {
-    return this.results.get(JSON.stringify(into)) || null;
+  get(into, demote = false) {
+    return this.results.get(JSON.stringify([into, demote])) || null;
+  }
+
+  nextCheck() {
+    if (!this.wanted) return null;
+    if (!this.get(this.wanted)) return "merge";
+    return this.demote && !this.get(this.wanted, true) ? "demote" : null;
   }
 
   // The place under the highlight, or null when Enter would not file. Every
   // key calls this, so all it does is start the wait again.
-  want(into) {
+  want(into, demote = false) {
     clearTimeout(this.timer);
     this.timer = null;
     this.wanted = into;
+    this.demote = demote;
     this.unsaved = false;
-    if (into && !this.get(into)) {
+    if (this.nextCheck()) {
       this.timer = setTimeout(() => {
         this.timer = null;
         void this.run();
@@ -70,9 +77,11 @@ class SendTaskPreview {
   // The highlight can move on during a dry run. The newest place goes next.
   async run() {
     while (this.running) await this.running;
-    while (this.wanted && !this.timer && !this.running && !this.get(this.wanted)) {
+    while (!this.timer && !this.running) {
+      const next = this.nextCheck();
+      if (!next) return;
       const { wanted } = this;
-      const result = await this.check(wanted, { save: false });
+      const result = await this.check(wanted, next === "demote", { save: false });
       if (result.code === "unsaved") {
         // Obsidian saves within seconds, and that change asks again.
         this.unsaved = this.wanted === wanted;
@@ -86,29 +95,32 @@ class SendTaskPreview {
   // Otherwise save the open notes and check again. A refusal is always checked
   // again, because it has no hashes to compare. Null when `isWanted` says that
   // the user stopped waiting.
-  async take(into, isWanted) {
+  async take(into, isWanted, demote = false) {
     this.want(null);
-    while (this.running) await this.running;
-    const known = this.get(into);
-    if (known && known.ok && await openNotesAreSaved(this.app) && this.get(into) === known) {
+    // Enter needn't wait for the optional demote preview.
+    while (this.running && !this.get(into, demote)?.ok) await this.running;
+    const known = this.get(into, demote);
+    if (known?.ok && await openNotesAreSaved(this.app) && this.get(into, demote) === known) {
       return known;
     }
-    return isWanted() ? this.check(into, { save: true }) : null;
+    while (this.running) await this.running;
+    return isWanted() ? this.check(into, demote, { save: true }) : null;
   }
 
-  // Resolves what `checkTaskMerge` does, plus the `request` it checked.
-  async check(into, options) {
+  // Keep the request alongside the answer for the preview and the write.
+  async check(into, demote, options) {
     const { age } = this;
+    const check = demote ? checkTaskDemote : checkTaskMerge;
     this.running = (async () => {
-      const request = this.requestFor(into);
+      const request = this.requestFor(into, demote);
       return request.ok
-        ? { ...await checkTaskMerge(this.app, request, options), request }
+        ? { ...await check(this.app, request, options), request }
         : request;
-    })().catch(() => taskMergeRefusal("failed"));
+    })().catch(() => taskMergeRefusal("failed", demote ? "bob task demote preview failed." : ""));
     const result = await this.running;
     this.running = null;
     if (age === this.age && result.code !== "unsaved") {
-      this.results.set(JSON.stringify(into), result);
+      this.results.set(JSON.stringify([into, demote]), result);
       this.onChange();
     }
     return result;
@@ -121,6 +133,18 @@ class SendTaskPreview {
 // Bob marks code with backticks, which the picker shows as plain text.
 function sendTaskPlainMessage(message) {
   return String(message || "").replace(/`/g, "");
+}
+
+function describeSendTaskDemote(result) {
+  if (!result.ok) return `⌥↵ ${sendTaskPlainMessage(result.message)}`;
+  const { task, home, dropped, renamed_block_ids: renames } = result.report;
+  const parts = ["⌥↵ make it a requirement"];
+  if (task.block_id === home.block_id) parts.push(`keeps ^${home.block_id}`);
+  for (const rename of renames) {
+    parts.push(`^${rename.old_block_id} → ^${rename.new_block_id}`);
+  }
+  if (dropped.length) parts.push(`drops ${new Intl.ListFormat("en").format(dropped.map(bringBackDrop))}`);
+  return parts.join(" · ");
 }
 
 // The dry run in the words of the strip. `stops` are the agents that stop with
@@ -207,8 +231,18 @@ function describeSendTaskPreview(result, { stops = [], level = 2 } = {}) {
 // ---------------------------------------------------------------------------
 // How it looks
 
-function renderSendTaskPreview(stripEl, view) {
+function renderSendTaskPreview(stripEl, view, demote) {
   stripEl.empty();
+  if (view) renderSendTaskMergePreview(stripEl, view);
+  if (demote) {
+    stripEl.createDiv({
+      cls: `bob-cnp-send-preview-demote${demote.ok ? "" : " is-refused"}`,
+      text: describeSendTaskDemote(demote),
+    });
+  }
+}
+
+function renderSendTaskMergePreview(stripEl, view) {
   const add = (parent, name, text) =>
     parent.createDiv({ cls: `bob-cnp-send-preview-${name}`, text });
   if (view.refusal) {

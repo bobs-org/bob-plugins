@@ -358,9 +358,11 @@ embed (the `![[target#^ref-…]]` line) opens the same picker and
 keeps the pane and cursor; other embeds fall through, as do gestures
 without the capability.
 
-`Ctrl+Shift+M` ([Send task to…](send-task.md)) moves the current task, or files it
-as a note, and follows it; `N<Ctrl+Shift+M>` adds the next N tasks.
-Neither advances review; `]s` / `[s` resumes at the task's walk neighbour. `Ctrl+O`
+`Ctrl+Shift+M` ([Send task to…](send-task.md)) moves or files the current task
+and follows it. `N<Ctrl+Shift+M>` adds the next N tasks. In the [task list](send-task.md#tasks)
+opened with `+`, Enter merges. For a single task, `Alt+Enter` makes it a
+requirement with its block ID when Bob allows it.
+Review stays put. `]s` / `[s` resumes at the task's walk neighbour. `Ctrl+O`
 returns to the source, `Ctrl+I` to the first sent task; neither undoes. Moves and
 inbox routes reach only areas and open projects. Open child note hides
 `_generated/`.

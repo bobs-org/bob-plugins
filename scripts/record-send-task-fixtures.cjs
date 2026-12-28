@@ -1,6 +1,6 @@
 // Records what `bob` answers for the Send task to… picker, from the scratch
 // vault in fixtures/send-task/vault.json, into fixtures/send-task/bob.json.
-// Run it after bob's completion rows or merge report change:
+// Run it after bob's completion rows, merge or demotion reports change:
 //
 //   node scripts/record-send-task-fixtures.cjs [path to bob]
 //
@@ -121,13 +121,17 @@ async function main() {
   const version = await new Promise((resolve, reject) =>
     execFile(BOB, ["--version"], { env, encoding: "utf8" }, (error, stdout) =>
       error ? reject(error) : resolve(stdout.trim())));
-  const [sections, tasks, drawers, merges] = await Promise.all([
+  const [sections, tasks, drawers, merges, demotions] = await Promise.all([
     Promise.all(Object.entries(TYPED).map(([note, typed]) => recordNote(note, typed))),
     Promise.all(TASKS.map(async (note) => [note, await complete(`@${note}+`, ["-a"])])),
     Promise.all(Object.entries(DRAWERS).map(([task, typed]) => recordDrawers(task, typed))),
     Promise.all(Object.entries(MERGES).map(async ([name, args]) => [
       name,
       await bob(["task", "merge", "-d", "-f", "json", ...args]),
+    ])),
+    Promise.all(["task", "task_waits", "task_today", "task_project"].map(async (name) => [
+      name,
+      await bob(["task", "demote", "-d", "-f", "json", ...MERGES[name]]),
     ])),
   ]);
   const out = {
@@ -137,6 +141,7 @@ async function main() {
     tasks: Object.fromEntries(tasks),
     drawers: Object.fromEntries(drawers),
     merges: Object.fromEntries(merges),
+    demotions: Object.fromEntries(demotions),
   };
   fs.writeFileSync(path.join(FIXTURES, "bob.json"), `${JSON.stringify(out, null, 1)}\n`);
   console.log(`Recorded ${sections.length} notes and ${merges.length} merges from ${version}`);

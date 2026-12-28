@@ -1,4 +1,4 @@
-// What Send task to… (253) does around `bob task merge`: name the tasks for
+// What Send task to… (253) does around a merge or demotion: name the tasks for
 // bob, give an ID to the ones that need it, ask about Today, and afterwards
 // park the review, say what happened, and follow the task to its bullet.
 const SEND_TASK_FOLLOW_MS = 3000;
@@ -9,7 +9,9 @@ const SEND_TASK_STALE_MESSAGE =
 function formatTaskFiledNotice(session, filed, stops) {
   const { report } = filed;
   const { discovery } = session;
-  const summary = typeof report.summary === "string" ? report.summary : "";
+  const summary = filed.ok && report.home
+    ? `Made ^${report.home.block_id} a requirement of ${report.home.owner?.title || report.home.path}`
+    : typeof report.summary === "string" ? report.summary : "";
   const clamped = summary && discovery.clamped === true
     ? ` (requested ${discovery.requestedCount}; reached end of note)`
     : "";
@@ -51,9 +53,8 @@ function sendTasksWithoutId(session, note) {
 }
 
 class BobNavigationHotkeysSendTaskMixin {
-  // The `bob task merge` request for the picker's tasks. A task with no block
-  // ID is named by its text, so read the lines as they are now.
-  sendTaskRequest(session, into) {
+  // A merge can name a task by its text. Demotion needs both block IDs.
+  sendTaskRequest(session, into, demote = false) {
     const contents = String(session.editor.getValue() || "");
     const { lines } = splitMarkdownContent(contents);
     const { targets } = session.discovery;
@@ -64,6 +65,15 @@ class BobNavigationHotkeysSendTaskMixin {
       taskMergeSourceAt(session.sourcePath, contents, target.line));
     if (sources.includes(null)) {
       return taskMergeRefusal("unnamed", "Bob can't file this task from here.");
+    }
+    if (demote) {
+      if (!findTaskFilingApi(this.app, "taskDemote")) {
+        return taskMergeRefusal("no-api", "Update Bob Ledger Tools to make a task a requirement.");
+      }
+      if (sources.length !== 1 || !sources[0].blockId || !into.blockId || into.drawer) {
+        return taskMergeRefusal("missing", "Making a requirement needs two tasks with block IDs.");
+      }
+      return { ok: true, source: sources[0], into };
     }
     return { ok: true, sources, into, picks: null };
   }
@@ -197,7 +207,9 @@ class BobNavigationHotkeysSendTaskMixin {
     const merges = Array.isArray(report.merges) ? report.merges : [];
     const merge = merges.find((row) => row && row.landing &&
       (row.outcome === "merged" || row.outcome === "linked"));
-    const { landing } = merge || {};
+    // Demotion removes the task. Its home text is trimmed, but rows[0]
+    // includes the indentation we need to find the exact line.
+    const landing = report.home ? { ...report.home, text: report.rows[0] } : merge?.landing;
     const file = landing && this.app.vault.getAbstractFileByPath(landing.path);
     if (!file) return false;
     const token = this.vimJumpOperationToken;
@@ -212,7 +224,7 @@ class BobNavigationHotkeysSendTaskMixin {
     if (!stayed()) return false;
     const origin = this.createVimJumpContextWithOrigin({
       path: session.sourcePath,
-      line: this.filedTaskSourceLine(session, merge),
+      line: merge ? this.filedTaskSourceLine(session, merge) : session.cursor.line,
       ch: 0,
     });
     return this.focusTaskAnchor(file, {

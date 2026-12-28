@@ -1937,6 +1937,15 @@ button.bob-cnp-send-chip {
   color: var(--text-error, var(--text-normal));
 }
 
+.bob-cnp-send-preview-demote {
+  margin-top: var(--size-4-1);
+  color: var(--text-accent);
+}
+
+.bob-cnp-send-preview-demote.is-refused {
+  color: var(--text-muted);
+}
+
 button.bob-cnp-send-chip.is-hidden,
 .bob-cnp-send-preview.is-hidden,
 .bob-cnp-send-status.is-hidden {

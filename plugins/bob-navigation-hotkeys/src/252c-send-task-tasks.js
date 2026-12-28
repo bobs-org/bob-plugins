@@ -155,11 +155,12 @@ function buildSendTaskDrawerRows(text, reply) {
 
 // The strip of a row that can't be tried out yet. `sources` counts the tasks
 // being sent without an ID, and `into` says that the row has none either.
-function formatSendTaskIdNote(sources, into) {
+function formatSendTaskIdNote(sources, into, canDemote = false) {
   const count = sources + (into ? 1 : 0);
   if (count === 0) return "";
   const which = count > 1 ? `${count} tasks here have` : into ? "This one has" : "The task you send has";
-  return `${which} no block ID yet. Enter suggests ${count > 1 ? "them" : "one"}, and then bob checks.`;
+  const keys = canDemote ? "Enter or ⌥↵" : "Enter";
+  return `${which} no block ID yet. ${keys} suggests ${count > 1 ? "them" : "one"}, and then bob checks.`;
 }
 
 // The one row of the ID step: what Enter would add, or what is wrong with it.

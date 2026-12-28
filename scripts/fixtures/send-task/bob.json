@@ -1,5 +1,5 @@
 {
- "recorded_from": "bob 0.10.0+269.gba39a3b",
+ "recorded_from": "bob 0.10.0+321.g941629f",
  "typed": {
   "dev": [
    "",
@@ -76,7 +76,7 @@
    "2026": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 18,
     "replacement": {
      "start": 14,
@@ -98,7 +98,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 14,
     "replacement": {
      "start": 14,
@@ -141,7 +141,7 @@
    "futur": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 19,
     "replacement": {
      "start": 14,
@@ -163,7 +163,7 @@
    "\"futur\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 21,
     "replacement": {
      "start": 14,
@@ -189,7 +189,7 @@
    "future-work": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 25,
     "replacement": {
      "start": 14,
@@ -208,7 +208,7 @@
    "\"Future Work\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 27,
     "replacement": {
      "start": 14,
@@ -227,7 +227,7 @@
    "futre-work": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 24,
     "replacement": {
      "start": 14,
@@ -242,7 +242,7 @@
    "\"futre work\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 26,
     "replacement": {
      "start": 14,
@@ -262,7 +262,7 @@
    "\"Futre Work\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 26,
     "replacement": {
      "start": 14,
@@ -282,7 +282,7 @@
    "work": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 18,
     "replacement": {
      "start": 14,
@@ -308,7 +308,7 @@
    "plans": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 19,
     "replacement": {
      "start": 14,
@@ -328,7 +328,7 @@
    "new-thing": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 23,
     "replacement": {
      "start": 14,
@@ -348,7 +348,7 @@
    "\"iOS stuff\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 25,
     "replacement": {
      "start": 14,
@@ -368,7 +368,7 @@
    "ios-stuff": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 23,
     "replacement": {
      "start": 14,
@@ -388,7 +388,7 @@
    "\"C++\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 19,
     "replacement": {
      "start": 14,
@@ -406,7 +406,7 @@
    "\"éclair\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 23,
     "replacement": {
      "start": 14,
@@ -426,7 +426,7 @@
    "tasks": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 19,
     "replacement": {
      "start": 14,
@@ -441,7 +441,7 @@
    "-ideas": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 14,
@@ -456,7 +456,7 @@
    "\"-ideas\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 22,
     "replacement": {
      "start": 14,
@@ -476,7 +476,7 @@
    "\"iOS stu\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 23,
     "replacement": {
      "start": 14,
@@ -496,7 +496,7 @@
    "\"say \\\"hi\\\"\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 26,
     "replacement": {
      "start": 14,
@@ -516,7 +516,7 @@
    "\"a\\\\b\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 14,
@@ -536,7 +536,7 @@
    "\"2026\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 14,
@@ -564,7 +564,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 15,
     "replacement": {
      "start": 15,
@@ -576,7 +576,7 @@
    "notes": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 15,
@@ -596,7 +596,7 @@
    "\"C++\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 15,
@@ -610,7 +610,7 @@
    "ideas": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 15,
@@ -634,7 +634,7 @@
    "ideas": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 22,
     "replacement": {
      "start": 17,
@@ -655,7 +655,7 @@
    "shelves": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 29,
     "replacement": {
      "start": 22,
@@ -676,7 +676,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 20,
@@ -736,7 +736,7 @@
    "git": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 23,
     "replacement": {
      "start": 20,
@@ -784,7 +784,7 @@
    "gi": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 22,
     "replacement": {
      "start": 20,
@@ -835,7 +835,7 @@
    "\"gi\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 24,
     "replacement": {
      "start": 20,
@@ -883,7 +883,7 @@
    "dockr": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 25,
     "replacement": {
      "start": 20,
@@ -934,7 +934,7 @@
    "\"Dockr\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 27,
     "replacement": {
      "start": 20,
@@ -980,7 +980,7 @@
    "plans": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 25,
     "replacement": {
      "start": 20,
@@ -1028,7 +1028,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 20,
@@ -1065,7 +1065,7 @@
    "ideas": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 25,
     "replacement": {
      "start": 20,
@@ -1113,7 +1113,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 20,
@@ -1175,7 +1175,7 @@
    "git": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 23,
     "replacement": {
      "start": 20,
@@ -1242,7 +1242,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 16,
     "replacement": {
      "start": 16,
@@ -1267,7 +1267,7 @@
    "cau": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 19,
     "replacement": {
      "start": 16,
@@ -1286,7 +1286,7 @@
    "\"cau\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 21,
     "replacement": {
      "start": 16,
@@ -1312,7 +1312,7 @@
    "fixs": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 20,
     "replacement": {
      "start": 16,
@@ -1327,7 +1327,7 @@
    "\"fixs\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 22,
     "replacement": {
      "start": 16,
@@ -1347,7 +1347,7 @@
    "fixes": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 21,
     "replacement": {
      "start": 16,
@@ -1368,7 +1368,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 29,
     "replacement": {
      "start": 29,
@@ -1393,7 +1393,7 @@
    "read": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 33,
     "replacement": {
      "start": 29,
@@ -1415,7 +1415,7 @@
    "\"read\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 35,
     "replacement": {
      "start": 29,
@@ -1441,7 +1441,7 @@
    "readngs": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 36,
     "replacement": {
      "start": 29,
@@ -1456,7 +1456,7 @@
    "\"readngs\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 38,
     "replacement": {
      "start": 29,
@@ -1476,7 +1476,7 @@
    "notes": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 34,
     "replacement": {
      "start": 29,
@@ -1497,7 +1497,7 @@
    "ideas": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 32,
     "replacement": {
      "start": 27,
@@ -1514,7 +1514,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 31,
     "replacement": {
      "start": 31,
@@ -1529,7 +1529,7 @@
   "dev": {
    "ok": true,
    "schema_version": 1,
-   "grammar": 63,
+   "grammar": 65,
    "cursor": 5,
    "replacement": {
     "start": 5,
@@ -1642,7 +1642,7 @@
   "garden": {
    "ok": true,
    "schema_version": 1,
-   "grammar": 63,
+   "grammar": 65,
    "cursor": 8,
    "replacement": {
     "start": 8,
@@ -1754,7 +1754,7 @@
   "garden_fence": {
    "ok": true,
    "schema_version": 1,
-   "grammar": 63,
+   "grammar": 65,
    "cursor": 14,
    "replacement": {
     "start": 14,
@@ -1799,7 +1799,7 @@
   "sase": {
    "ok": true,
    "schema_version": 1,
-   "grammar": 63,
+   "grammar": 65,
    "cursor": 6,
    "replacement": {
     "start": 6,
@@ -1827,7 +1827,7 @@
   "dev_ideas": {
    "ok": true,
    "schema_version": 1,
-   "grammar": 63,
+   "grammar": 65,
    "cursor": 11,
    "replacement": {
     "start": 11,
@@ -1893,7 +1893,7 @@
   "dev_empty": {
    "ok": true,
    "schema_version": 1,
-   "grammar": 63,
+   "grammar": 65,
    "cursor": 11,
    "replacement": {
     "start": 11,
@@ -1921,7 +1921,7 @@
   "essay": {
    "ok": true,
    "schema_version": 1,
-   "grammar": 63,
+   "grammar": 65,
    "cursor": 7,
    "replacement": {
     "start": 7,
@@ -1952,7 +1952,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 22,
     "replacement": {
      "start": 21,
@@ -2010,7 +2010,7 @@
    "sho": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 25,
     "replacement": {
      "start": 21,
@@ -2083,7 +2083,7 @@
    "shops": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 27,
     "replacement": {
      "start": 21,
@@ -2140,7 +2140,7 @@
    "\"Sho\"": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 27,
     "replacement": {
      "start": 21,
@@ -2213,7 +2213,7 @@
    "tools": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 27,
     "replacement": {
      "start": 21,
@@ -2233,7 +2233,7 @@
       "entry_count": 0,
       "group": "recent",
       "note_count": 1,
-      "last_seen": 1798237817,
+      "last_seen": 1798420520,
       "detail": "used in 1 note · today",
       "creates": true,
       "consequence": "Creates TOOLS under ^beds",
@@ -2272,7 +2272,7 @@
    "paint": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 27,
     "replacement": {
      "start": 21,
@@ -2331,7 +2331,7 @@
    "": {
     "ok": true,
     "schema_version": 1,
-    "grammar": 63,
+    "grammar": 65,
     "cursor": 21,
     "replacement": {
      "start": 20,
@@ -3730,6 +3730,139 @@
      "path": "dev.md"
     }
    ]
+  }
+ },
+ "demotions": {
+  "task": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dropped": [],
+   "dry_run": true,
+   "error": null,
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "home": {
+    "block_id": "noodle",
+    "depth": 1,
+    "kind": "task",
+    "line": 9,
+    "owner": {
+     "block_id": "beds",
+     "line": 8,
+     "title": "Plant the beds"
+    },
+    "path": "garden.md",
+    "text": "- [ ] Try the noodle place [created_at:: 2026-12-24T12:00] ^noodle"
+   },
+   "links_kept": 0,
+   "notes": 1,
+   "ok": true,
+   "owner_notes_filed": 1,
+   "planned_paths": [
+    "garden.md",
+    "dev.md"
+   ],
+   "recovery_directory": null,
+   "renamed_block_ids": [],
+   "repaired_files": [],
+   "requirements": 1,
+   "rows": [
+    "\t- [ ] Try the noodle place [created_at:: 2026-12-24T12:00] ^noodle",
+    "\t\t- [ ] Ask Ana",
+    "\t\t- Closed on Mondays"
+   ],
+   "schema_version": 1,
+   "task": {
+    "block_id": "noodle",
+    "line": 8,
+    "path": "dev.md",
+    "title": "Try the noodle place"
+   },
+   "write_images": [
+    {
+     "after_sha256": "7f1a58efb4383bb24c4ac957ffecf7db78fd514ad9797e0336c075f6a2618862",
+     "before_sha256": "4198c8ddea7adbad0e2a0d443a2501c15e7712c39a25c0683b7c23a4ec192ae8",
+     "path": "garden.md"
+    },
+    {
+     "after_sha256": "582980b8a22c8dca253f9719624a9b10730ecad323254090c407d20bdde6ecde",
+     "before_sha256": "b2e2587cbcd59848f2c4dae81b04e114e4e824ed9cc11143f5b4e65c76217a2a",
+     "path": "dev.md"
+    }
+   ]
+  },
+  "task_waits": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": {
+    "code": "demote_dependency",
+    "hint": null,
+    "merge_works": true,
+    "message": "“Wait for the disk” (dev.md:13) depends on ^disk — merging it still works",
+    "stage": "plan"
+   },
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "ok": false,
+   "planned_paths": [],
+   "recovery_directory": null,
+   "schema_version": 1,
+   "write_images": []
+  },
+  "task_today": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": {
+    "code": "demote_pomodoro",
+    "hint": null,
+    "merge_works": true,
+    "message": "A Pomodoro links to ^water (2026/20261224.md:7) — merging it still works",
+    "stage": "plan"
+   },
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "ok": false,
+   "planned_paths": [],
+   "recovery_directory": null,
+   "schema_version": 1,
+   "write_images": []
+  },
+  "task_project": {
+   "applied_paths": [],
+   "deferred_paths": [],
+   "dry_run": true,
+   "error": {
+    "code": "demote_project",
+    "hint": null,
+    "merge_works": true,
+    "message": "^prj is a project — merging it still works",
+    "stage": "plan"
+   },
+   "git": {
+    "commit": null,
+    "mode": "dry_run",
+    "post_sync": null,
+    "pre_sync": null
+   },
+   "ok": false,
+   "planned_paths": [],
+   "recovery_directory": null,
+   "schema_version": 1,
+   "write_images": []
   }
  }
 }

@@ -1,8 +1,7 @@
 // Send task to… (Ctrl+Shift+M). One box finds every place a task can go. A
 // move keeps it a task: the picker closes and `commitTaskMoveSession` writes,
-// as it always has. Filing makes it a note, or merges it into another task.
-// `bob task merge` writes that (643), so the picker stays open until bob has
-// answered.
+// as it always has. Bob writes a filing, merge or demotion (643), so the
+// picker stays open until bob has answered.
 //
 // `place` is what the picker looks inside, or null for all notes. Its `kind` is
 // "section" or "task" in a `note`, "drawer" in a `task` of it, or "id" for a
@@ -45,7 +44,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     this.takenBack = null;
     this.previewHeight = 0;
     this.preview = new SendTaskPreview(app, {
-      requestFor: (into) => plugin.sendTaskRequest(this.session, into),
+      requestFor: (into, demote) => plugin.sendTaskRequest(this.session, into, demote),
       onChange: () => this.renderPreview(),
     });
     const cache = app && app.metadataCache;
@@ -238,6 +237,13 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     return place && place.kind === "task" && place.note.kind !== "notebook" ? "merge" : "file";
   }
 
+  // A notebook's + rows look like tasks but name notes. A count can
+  // reach the end of the note with only one task left.
+  canDemote(row = this.visibleItems[this.selectedIndex]) {
+    return this.verb === "merge" && this.session.discovery.requestedCount === 1 &&
+      this.screen.ready && row?.action === "file" && !row.isNote && !this.rowRefusal(row);
+  }
+
   // Why a row can't be tried out yet, or "": bob needs an ID first.
   idNote(row) {
     const { place } = this;
@@ -248,6 +254,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     return formatSendTaskIdNote(
       sendTasksWithoutId(this.session, place.note).length,
       kind === "task" && !row.blockId,
+      this.canDemote(row),
     );
   }
 
@@ -266,7 +273,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   // Everything around the rows: the strip, the status line, the hints, and the
   // box.
   renderAnswer() {
-    this.preview.want(this.work ? null : this.highlightedPlace());
+    this.preview.want(this.work ? null : this.highlightedPlace(), this.canDemote());
     this.renderPreview();
     renderSendTaskStatus(this);
     this.footerHints = sendTaskFooterHints(this);
@@ -316,17 +323,21 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     const row = this.visibleItems[this.selectedIndex];
     const last = this.shown;
     let result = into && this.preview.get(into);
+    const option = into && this.canDemote(row) && this.preview.get(into, true);
+    // Once a refusal is in the status line, don't repeat it in the strip.
+    const demote = this.message && this.message === sendTaskPlainMessage(option?.message) ? null : option;
     if (!into && !looking && !this.work) {
       const note = this.idNote(row);
-      result = note && (last && last.result.note === note ? last.result : { note });
+      result = note && (last?.result?.note === note ? last.result : { note });
     }
-    if (result && (!last || last.result !== result)) {
-      const stops = result.ok
+    if ((result || demote) && (last?.result !== result || last?.demote !== demote)) {
+      const stops = result?.ok
         ? this.plugin.sendTaskAgentStops(this.session, result.request, result.report)
         : [];
-      this.shown = { result, view: describeSendTaskPreview(result, { stops, level: row.level }) };
-      renderSendTaskPreview(previewEl, this.shown.view);
-    } else if (!into && !looking && !result) {
+      const view = result ? describeSendTaskPreview(result, { stops, level: row.level }) : null;
+      this.shown = { result, view, demote };
+      renderSendTaskPreview(previewEl, view, demote);
+    } else if ((!into && !looking && !result) || (last?.demote && !demote && !this.isFiling())) {
       this.shown = null;
     }
     const { shown } = this;
@@ -339,9 +350,9 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       });
     }
     // After Enter, the status line has the refusal.
-    const said = Boolean(shown && shown.view.refusal) && shown.view.refusal === this.message;
+    const said = !demote && Boolean(shown?.view?.refusal) && shown.view.refusal === this.message;
     const hidden = (!shown && !waiting) || said;
-    const stale = Boolean(shown) && !result && !this.isFiling();
+    const stale = Boolean(shown) && !result && !demote && !this.isFiling();
     const redrawn = waiting || shown !== last || hidden !== previewEl.classList.contains("is-hidden");
     previewEl.classList.toggle("is-hidden", hidden);
     previewEl.classList.toggle("is-stale", stale);
@@ -598,10 +609,11 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     if (!this.enterWaits) {
       return;
     }
+    const demote = this.enterWaits === "demote";
     this.enterWaits = false;
     const row = this.visibleItems[0];
-    if (row && this.selectedIndex === 0 && this.isTyped(row)) {
-      void this.openItemAtIndex(0);
+    if (row && this.selectedIndex === 0 && this.isTyped(row) && (!demote || this.canDemote(row))) {
+      void this.openItemAtIndex(0, demote);
     } else {
       this.renderAnswer();
     }
@@ -629,7 +641,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
 
   // Enter on a row that bob can't merge into before some tasks have IDs. Each
   // one gets a step with a suggestion, and nothing is written until the last.
-  async askForIds(row) {
+  async askForIds(row, demote) {
     const work = { step: "checking" };
     const { place, session } = this;
     const into = this.placeOf(row);
@@ -656,12 +668,12 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       void this.loadRows();
       return;
     }
-    this.openIdStep(into, asked.requests, 0, row.id);
+    this.openIdStep(into, asked.requests, 0, demote, row.id);
   }
 
-  openIdStep(into, requests, index, rowId = "id") {
+  openIdStep(into, requests, index, demote, rowId = "id") {
     const { path, rawLine, content } = requests[index];
-    this.openPlace({ kind: "id", note: this.place.note, into, requests, index },
+    this.openPlace({ kind: "id", note: this.place.note, into, requests, index, demote },
       { text: this.getRawQuery(), rowId });
     this.setBox(suggestPromptBlockId(rawLine, content, { reservedIds: this.reservedIds() }) || "");
     this.renderResults();
@@ -669,34 +681,34 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   }
 
   async acceptId(id) {
-    const { into, index } = this.place;
+    const { into, index, demote } = this.place;
     const requests = this.place.requests.map((request, at) =>
       (at === index ? { ...request, id } : request));
     if (index + 1 < requests.length) {
-      this.openIdStep(into, requests, index + 1);
+      this.openIdStep(into, requests, index + 1, demote);
       return;
     }
     while (this.place.kind === "id") {
       this.closePlace();
     }
     const target = requests.find((request) => request.into);
-    await this.fileInto(target ? { ...into, blockId: target.id } : into, requests);
+    await this.fileInto(target ? { ...into, blockId: target.id } : into, requests, demote);
   }
 
   // ---- Enter
 
   openSelectedItem() {
     if (!this.work && this.place && !this.screen.ready) {
-      this.enterWaits = true;
+      this.enterWaits = "file";
       this.renderAnswer();
       return;
     }
     super.openSelectedItem();
   }
 
-  async openItemAtIndex(index) {
+  async openItemAtIndex(index, demote = false) {
     const row = this.visibleItems[index];
-    if (!row || this.work || (this.place && !this.screen.ready)) {
+    if (!row || this.work || (this.place && !this.screen.ready) || (demote && !this.canDemote(row))) {
       return;
     }
     if (index !== this.selectedIndex) {
@@ -714,11 +726,11 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     } else if (row.action === "name") {
       await this.acceptId(row.blockId);
     } else if (this.armed) {
-      await this.fileInto(this.armed.into);
+      await this.fileInto(this.armed.into, [], demote);
     } else if (this.idNote(row)) {
-      await this.askForIds(row);
+      await this.askForIds(row, demote);
     } else {
-      await this.fileInto(this.placeOf(row));
+      await this.fileInto(this.placeOf(row), [], demote);
     }
   }
 
@@ -730,11 +742,15 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
   // to, then file. A refusal or a question stays in the picker with nothing
   // written, except for the block IDs of `requests`: bob reads notes on disk, so
   // those come first, and go again when nothing is filed.
-  async fileInto(into, requests = []) {
+  async fileInto(into, requests = [], demote = false) {
     const { plugin, armed } = this;
+    const seen = this.shown?.demote;
     const work = { step: "checking", into };
-    let { ids = null, report = null, picks = null } = armed || {};
-    const agreed = new Set((armed ? armed.reasons : []).map((reason) => reason.text));
+    let ids = armed?.ids;
+    // A second key can change the operation. Only the IDs carry over.
+    const merge = !demote && armed && !armed.demote ? armed : null;
+    let { report = null, picks = null } = merge || {};
+    const agreed = new Set((merge ? merge.reasons : []).map((reason) => reason.text));
     // Its IDs are in use, so `clearAnswer` must not take them back.
     this.armed = null;
     this.clearAnswer();
@@ -778,7 +794,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
         }
       }
       const { session } = this;
-      const request = plugin.sendTaskRequest(session, into);
+      const request = plugin.sendTaskRequest(session, into, demote);
       if (!request.ok) {
         stop(request.message);
         return;
@@ -787,7 +803,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
         sendTaskConfirmReasons(next, plugin.sendTaskAgentStops(session, request, next));
       const isAgreed = (next) => reasonsOf(next).every((reason) => agreed.has(reason.text));
       if (!report) {
-        const check = await this.preview.take(into, () => this.work === work);
+        const check = await this.preview.take(into, () => this.work === work, demote);
         if (ended()) return;
         if (!check.ok) {
           stop(check.message);
@@ -798,12 +814,17 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
           stop(report.summary || "It is already there, so nothing was filed.");
           return;
         }
-        if (!isAgreed(report)) {
+        // A fast Alt+Enter must not discard fields or rename IDs unseen.
+        if (demote && seen !== check && (report.dropped.length || report.renamed_block_ids.length)) {
+          stop("", { demote: true });
+          return;
+        }
+        if (!demote && !isAgreed(report)) {
           stop("", { report, reasons: reasonsOf(report) });
           return;
         }
       }
-      if (picks === null) {
+      if (!demote && picks === null) {
         picks = await plugin.pickSendTaskOffers(report);
         if (ended()) return;
         if (picks.length > 0) {
@@ -823,14 +844,17 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
       }
       work.step = "filing";
       this.renderAnswer();
-      const stops = plugin.sendTaskAgentStops(session, request, report);
-      const filed = await runTaskMerge(this.app, { ...request, picks }, report, isAgreed);
+      const stops = demote ? [] : plugin.sendTaskAgentStops(session, request, report);
+      const filed = demote
+        ? await runTaskDemote(this.app, request, report)
+        : await runTaskMerge(this.app, { ...request, picks }, report, isAgreed);
       if (filed.code === "timeout") {
         // Bob may still write, and its links need the IDs.
         ids = null;
       }
       if (!filed.ok && !filed.undo) {
-        const again = filed.code === "changed" ? reasonsOf(filed.report) : [];
+        if (demote) this.preview.vaultChanged();
+        const again = !demote && filed.code === "changed" ? reasonsOf(filed.report) : [];
         stop(filed.message, again.length > 0 ? { report: filed.report, reasons: again } : null);
         return;
       }
@@ -847,7 +871,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
         if (work.step === "filing") ids = null;
         stop(work.step === "filing"
           ? "Filing stopped, so the result is unknown. Check the note before you try again."
-          : TASK_MERGE_MESSAGES.failed);
+          : demote ? "bob task demote failed." : TASK_MERGE_MESSAGES.failed);
       }
     }
   }
@@ -911,6 +935,20 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     }
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
     const { place } = this;
+    // The base picker treats every modified Enter as Enter. Never fall
+    // through to a move, merge or filing when demotion is unavailable.
+    if (event.key === "Enter" && event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.work || event.repeat || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (this.verb === "merge" && this.session.discovery.requestedCount === 1 && !this.screen.ready) {
+        this.enterWaits = "demote";
+        this.renderAnswer();
+      } else {
+        void this.openItemAtIndex(this.selectedIndex, true);
+      }
+      return;
+    }
     const back = event.key === "Backspace" && place && this.inputEl.value === "";
     const tab = event.key === "Tab" && plain;
     if (back || tab || (event.key === "Enter" && event.repeat === true)) {

@@ -118616,7 +118616,7 @@ function reviewIsChecklistTier(tier) {
 
 // Machine walk tier for a queue entry: v4 `tier` (plus `projects`,
 // legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers,
-// the v9 `recurring` tier, `gmail`, and `in_review`), else the legacy v3 `state`
+// the v9 `recurring` tier, `gmail`, `in_review`, and `ref`), else the legacy v3 `state`
 // mapping (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
 // `tickler` for a v7 ledger api. Returns "". This is where the row walks;
 // `reviewEntryAnswerTier` says what its keys do.
@@ -118631,6 +118631,7 @@ function reviewEntryMachineTier(entry) {
     tier === "new" ||
     tier === "projects" ||
     tier === "in_review" ||
+    tier === "ref" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -118688,6 +118689,7 @@ function reviewIsCommitmentTier(tier) {
     tier === "new" ||
     tier === "projects" ||
     tier === "in_review" ||
+    tier === "ref" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -119590,6 +119592,102 @@ function reviewLandingOptions(entry, options) {
       return { ok: true, line: at.line, ch: Math.max(0, agentWalkLinkColumn(line, link)) };
     },
   };
+}
+// ---- src/472b-review-ref-rows.js ----
+// REF review rows (`docs/freshness.md` §4 in bob-cli). REF gathers due reading
+// tasks from NEW, PENDING, NEXT, TICKLER and ROTTEN. It only moves the row:
+// `baseTier` keeps the group it came from, and its keys act as they do there
+// (`reviewEntryAnswerTier`). `references` is another, long retired group.
+
+// Landing detail for a REF row: why it is due, then its base group's own
+// words: `new`, `in WIP · confirmed yesterday`, `rotten 2d · every 7d`. Used
+// only when Ledger Tools' `reviewEntryView` is missing or fails.
+function reviewRefDetail(entry, options) {
+  const base = reviewEntryAnswerTier(entry);
+  if (base === "ref") return "";
+  if (base === "new") return "new";
+  const detail = reviewEntryTierDetail(entry, base, options);
+  if (base === "pending") return `in WIP · ${detail}`;
+  return base === "next" ? `in NEXT · ${detail}` : detail;
+}
+
+// Why a row is due, in the words of group `tier`; "" when it says nothing.
+function reviewEntryTierDetail(entry, tier, options) {
+  const { todayText, trackers } = options;
+  let detail = "";
+  if (tier === "gmail") {
+    detail = reviewMailDetail(entry, todayText);
+  } else if (tier === "ref") {
+    detail = reviewRefDetail(entry, options);
+  } else if (tier === "in_review") {
+    detail = reviewAgentDetail(entry) || reviewLaneConfirmedDetail(entry, todayText);
+  } else if ((tier === "projects" || tier === "references") && trackers) {
+    const fresh =
+      entry && typeof entry.fresh === "string" && entry.fresh
+        ? entry.fresh
+        : null;
+    const interval =
+      entry && Number.isInteger(entry.interval) ? entry.interval : null;
+    const every = interval !== null ? ` · every ${interval}d` : "";
+    const kind = tier === "projects" ? "Empty project" : "Reference";
+    if (!fresh) {
+      detail = `${kind} · never confirmed${every}`;
+    } else {
+      const overdue =
+        entry && Number.isFinite(entry.daysOverdue)
+          ? Math.max(0, Math.floor(entry.daysOverdue))
+          : null;
+      const lead =
+        overdue === null
+          ? entry && typeof entry.dueOn === "string" && entry.dueOn
+            ? `due ${reviewShortDate(entry.dueOn)}`
+            : "due"
+          : overdue < 1
+            ? "due today"
+            : `${overdue}d overdue`;
+      detail = `${kind} · ${lead} · confirmed ${reviewShortDate(fresh)}${every}`;
+    }
+  } else if (tier === "pending" || tier === "next") {
+    detail = reviewLaneConfirmedDetail(entry, todayText);
+  } else if (tier === "recurring") {
+    const overdue =
+      entry && Number.isFinite(entry.daysOverdue)
+        ? Math.max(0, Math.floor(entry.daysOverdue))
+        : null;
+    detail =
+      overdue === null || overdue < 1
+        ? "due today"
+        : `${overdue}d overdue`;
+  } else if (tier === "tickler") {
+    const since =
+      entry && typeof entry.dueOn === "string" && entry.dueOn
+        ? entry.dueOn
+        : entry && typeof entry.fresh === "string"
+          ? entry.fresh
+          : "";
+    if (since && entry && entry.returnedBy === "unblocked") {
+      detail = `unblocked ${reviewShortDate(since)}`;
+    } else {
+      detail = since ? `back since ${reviewShortDate(since)}` : "tickler";
+    }
+  } else if (tier === "rotten") {
+    const interval =
+      entry && Number.isInteger(entry.interval) ? entry.interval : null;
+    const every = interval !== null ? ` · every ${interval}d` : "";
+    const overdue =
+      entry && Number.isFinite(entry.daysOverdue)
+        ? Math.max(0, Math.floor(entry.daysOverdue))
+        : null;
+    detail =
+      overdue === null || overdue < 1
+        ? `due today${every}`
+        : `rotten ${overdue}d${every}`;
+  } else if (tier === "pre") {
+    detail = "checklist";
+  } else if (tier === "post") {
+    detail = "closeout";
+  }
+  return detail;
 }
 // ---- src/473-window-hint-view.js ----
 // Pure painter for the Ctrl+W window-prefix hint. Renders only from the view
@@ -121673,6 +121771,7 @@ function planReviewJump(queue, options = {}) {
         remaining,
         anchor,
         direction,
+        options.passOver,
       );
       if (!resolved) {
         return Object.freeze({ kind: "empty" });
@@ -121815,7 +121914,8 @@ function resolveReviewQueueLine(content, entry) {
 // NEW has no detail; PROJECTS names the empty-project confirmation;
 // PENDING/NEXT name the confirmation age; TICKLER names the return
 // date; ROTTEN names the overdue age and interval (or `due today`);
-// GMAIL names the reason and the sender; REVIEW names the waiting agent.
+// GMAIL names the reason and the sender; REVIEW names the waiting agent;
+// REF names its base group first.
 // Lane tiers add a second line with the keep/release/today actions.
 // Legacy v3 entries keep today's state text.
 function formatReviewJumpNoticeFromView(entry, rank, total, options = {}) {
@@ -121886,77 +121986,7 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     const label = reviewEntryTierLabel(entry) || "REVIEW";
     const tier = reviewEntryMachineTier(entry);
     const head = `Review ${rank}/${total} · ${label} ${entry.tierRank}/${entry.tierTotal}`;
-    let detail = "";
-    if (tier === "gmail") {
-      detail = reviewMailDetail(entry, todayText);
-    } else if (tier === "in_review") {
-      detail = reviewAgentDetail(entry) || reviewLaneConfirmedDetail(entry, todayText);
-    } else if ((tier === "projects" || tier === "references") && trackers) {
-      const fresh =
-        entry && typeof entry.fresh === "string" && entry.fresh
-          ? entry.fresh
-          : null;
-      const interval =
-        entry && Number.isInteger(entry.interval) ? entry.interval : null;
-      const every = interval !== null ? ` · every ${interval}d` : "";
-      const kind = tier === "projects" ? "Empty project" : "Reference";
-      if (!fresh) {
-        detail = `${kind} · never confirmed${every}`;
-      } else {
-        const overdue =
-          entry && Number.isFinite(entry.daysOverdue)
-            ? Math.max(0, Math.floor(entry.daysOverdue))
-            : null;
-        const lead =
-          overdue === null
-            ? entry && typeof entry.dueOn === "string" && entry.dueOn
-              ? `due ${reviewShortDate(entry.dueOn)}`
-              : "due"
-            : overdue < 1
-              ? "due today"
-              : `${overdue}d overdue`;
-        detail = `${kind} · ${lead} · confirmed ${reviewShortDate(fresh)}${every}`;
-      }
-    } else if (tier === "pending" || tier === "next") {
-      detail = reviewLaneConfirmedDetail(entry, todayText);
-    } else if (tier === "recurring") {
-      const overdue =
-        entry && Number.isFinite(entry.daysOverdue)
-          ? Math.max(0, Math.floor(entry.daysOverdue))
-          : null;
-      detail =
-        overdue === null || overdue < 1
-          ? "due today"
-          : `${overdue}d overdue`;
-    } else if (tier === "tickler") {
-      const since =
-        entry && typeof entry.dueOn === "string" && entry.dueOn
-          ? entry.dueOn
-          : entry && typeof entry.fresh === "string"
-            ? entry.fresh
-            : "";
-      if (since && entry && entry.returnedBy === "unblocked") {
-        detail = `unblocked ${reviewShortDate(since)}`;
-      } else {
-        detail = since ? `back since ${reviewShortDate(since)}` : "tickler";
-      }
-    } else if (tier === "rotten") {
-      const interval =
-        entry && Number.isInteger(entry.interval) ? entry.interval : null;
-      const every = interval !== null ? ` · every ${interval}d` : "";
-      const overdue =
-        entry && Number.isFinite(entry.daysOverdue)
-          ? Math.max(0, Math.floor(entry.daysOverdue))
-          : null;
-      detail =
-        overdue === null || overdue < 1
-          ? `due today${every}`
-          : `rotten ${overdue}d${every}`;
-    } else if (tier === "pre") {
-      detail = "checklist";
-    } else if (tier === "post") {
-      detail = "closeout";
-    }
+    const detail = reviewEntryTierDetail(entry, tier, { todayText, trackers });
     const lines = [detail ? `${head} · ${detail}` : head];
     const answerTier = reviewEntryAnswerTier(entry);
     if (options.omitActionHint !== true && answerTier === "pending") {
@@ -122571,6 +122601,7 @@ const REVIEW_GROUP_TIER_ORDER = Object.freeze([
   "new",
   "projects",
   "in_review",
+  "ref",
   "pending",
   "next",
   "recurring",
@@ -129953,6 +129984,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         answer: { seq: origin.seq, path: origin.path, line: origin.line },
         preamble,
         originTier: tier || null,
+        finished: reviewFinishedTask(landedEntry, input, todayText),
         stopBeforeChecklist: kind === "complete",
         closeOnPostWrap: tier === "post",
         remaining,
@@ -130076,12 +130108,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
       return { advanced: false, stopped: false };
     }
     const planOnce = (walkQueue) =>
-      planReviewJump(walkQueue, {
-        direction: 1,
-        cursor: null,
-        anchor,
-        todayText,
-      });
+      this.planReviewAdvance(walkQueue, { anchor, todayText }, settings.finished);
     let plan = planOnce(queue);
     if (plan.kind === "empty") {
       this.reviewLanding = null;
@@ -131047,6 +131074,59 @@ class BobNavigationHotkeysReviewTimingsMixin {
     );
   }
 }
+// ---- src/536g-plugin-review-pass-over.js ----
+// Pass over reports that are about to close (`docs/freshness.md` §6 in
+// bob-cli). Task Status Cycler lands the walk before it asks bob to finish the
+// tasks waiting on the one just closed. A linked report in REF could then
+// close under the cursor, and a second Ctrl+Enter would reopen it. So a Done
+// answer picks another landing when it can.
+//
+// Ledger Tools only guesses which reports will close. A passed row stays due,
+// counted and out of the journal, and `[s` or the wrap still reaches it.
+
+// The task a Done answer finished, as `{ path, blockId }` from its pre-write
+// queue row; null for any other answer or a row without a block ID.
+function reviewFinishedTask(entry, outcome, todayText) {
+  if (!entry || reviewJournalOutcome(outcome, todayText) !== "done") return null;
+  const blockId = navReviewEntryBlockId(entry);
+  return blockId ? { path: entry.path, blockId } : null;
+}
+
+class BobNavigationHotkeysReviewPassOverMixin {
+  // Keys of the REF rows that will likely close with `finished`. Empty when
+  // Ledger Tools is missing, older, or cannot tell.
+  reviewClosingKeys(queue, finished) {
+    try {
+      const closeAfter = this.app.plugins.plugins["bob-ledger-tools"].api.closeAfter;
+      return new Set(
+        matchReviewIdentityRefs(queue, closeAfter.closing([finished]))
+          .filter(({ entry }) => reviewEntryMachineTier(entry) === "ref")
+          .map(({ key }) => key),
+      );
+    } catch (error) {
+      return new Set();
+    }
+  }
+
+  // Where an answer lands: the next entry after the anchor. Only a step into
+  // REF asks for hints, and a hint never leads onto a checklist row.
+  planReviewAdvance(queue, options, finished) {
+    const step = { ...options, direction: 1, cursor: null };
+    const plan = planReviewJump(queue, step);
+    if (!finished || plan.kind !== "jump" || reviewEntryMachineTier(plan.entry) !== "ref") {
+      return plan;
+    }
+    const passOver = this.reviewClosingKeys(queue, finished);
+    const isPassed = (entry) => passOver.has(reviewQueueEntryKey(entry));
+    if (!isPassed(plan.entry)) return plan;
+    const other = planReviewJump(queue, { ...step, passOver });
+    return other.kind !== "jump" ||
+      isPassed(other.entry) ||
+      reviewIsChecklistTier(reviewEntryMachineTier(other.entry))
+      ? plan
+      : other;
+  }
+}
 // ---- src/537-plugin-review-move-park.js ----
 // A Ctrl+Shift+M move never advances the walk. A move that started on a
 // landing consumes the landing and parks the walk on a text-identified
@@ -131786,8 +131866,9 @@ function buildReviewAnchor(queue, handledKeys, fallbackRank, day, options = {}) 
 // resolve by path and exact text first; a ref that does not resolve is
 // skipped and never falls back to its line key. A `null` ref resolves
 // its aligned key exactly as before; anchors without refs keep the
-// key-only path.
-function resolveReviewAnchorTarget(remaining, anchor, direction) {
+// key-only path. Forward steps skip the keys in `passOver` while another
+// entry is left; those rows still count in the ranks and the total.
+function resolveReviewAnchorTarget(remaining, anchor, direction, passOver) {
   try {
     const rest = Array.isArray(remaining) ? remaining : [];
     if (rest.length === 0) {
@@ -131863,6 +131944,9 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
         wrapped: true,
       });
     }
+    const isPassed = (entry) =>
+      passOver instanceof Set && passOver.has(reviewQueueEntryKey(entry));
+    const first = Math.max(0, rest.findIndex((entry) => !isPassed(entry)));
     const after = anchor && Array.isArray(anchor.afterKeys) ? anchor.afterKeys : [];
     const afterRefs =
       anchor && Array.isArray(anchor.afterRefs) ? anchor.afterRefs : null;
@@ -131876,7 +131960,7 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
           } catch (error) {
             found = -1;
           }
-          if (found >= 0) {
+          if (found >= 0 && !isPassed(rest[found])) {
             return Object.freeze({
               entry: rest[found],
               rank: found + 1,
@@ -131889,7 +131973,7 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
         const key = index < after.length ? after[index] : undefined;
         if (typeof key === "string") {
           const found = atRest(key);
-          if (found >= 0) {
+          if (found >= 0 && !isPassed(rest[found])) {
             return Object.freeze({
               entry: rest[found],
               rank: found + 1,
@@ -131900,15 +131984,15 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
         }
       }
       return Object.freeze({
-        entry: rest[0],
-        rank: 1,
+        entry: rest[first],
+        rank: first + 1,
         total: rest.length,
         wrapped: true,
       });
     }
     for (const key of after) {
       const found = atRest(key);
-      if (found >= 0) {
+      if (found >= 0 && !isPassed(rest[found])) {
         return Object.freeze({
           entry: rest[found],
           rank: found + 1,
@@ -131918,8 +132002,8 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
       }
     }
     return Object.freeze({
-      entry: rest[0],
-      rank: 1,
+      entry: rest[first],
+      rank: first + 1,
       total: rest.length,
       wrapped: true,
     });
@@ -181238,6 +181322,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysReviewTimingsMixin,
   BobNavigationHotkeysReviewAnswersMixin,
   BobNavigationHotkeysReviewAnswerJumpMixin,
+  BobNavigationHotkeysReviewPassOverMixin,
   BobNavigationHotkeysReviewDueRowMixin,
   BobNavigationHotkeysReviewWalkFollowMixin,
   BobNavigationHotkeysWalkLandingMixin,

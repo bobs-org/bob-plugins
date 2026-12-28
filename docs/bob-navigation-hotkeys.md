@@ -430,24 +430,24 @@ Unresolved complete links show a faint hint; Enter still submits.
 ## Review walk
 
 `Ctrl+Alt+J/K` walks the tiered freshness review queue PRE → GMAIL → NEW →
-PROJECTS → REVIEW → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST
-vault-wide, wrapping with notice. Ledger Tools fills GMAIL with due email tasks
-and REVIEW with due PENDING tasks whose agent waits on you; keys act as in each
-task's own group. A REVIEW landing names the agent, and **Open agent card**
-opens it, as after [`]a`](agent-walk.md). Except in PRE and POST, a note's due
-rows walk together. `N]s` / `N[s` jump N entries in one landing. `]s` / `[s`
-away from the current review task first return to it (`Back to current review
-task`); `<C-o>` goes back, and the next press steps on. `[S` / `]S` jump to the
-first due task of the previous / next occupied review group, cycling. With no
-origin, `]S` enters the first group and `[S` the last. `N]S` / `N[S` move N
-occupied groups. Group jumps skip that return. Vault mappings bind `[S` / `]S`
+PROJECTS → REVIEW → REF → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST
+vault-wide, wrapping with notice. GMAIL holds due email tasks, REVIEW due PENDING
+tasks whose agent waits on you, and REF due reading tasks; keys act as in each
+task's own group. A REVIEW landing names the agent; **Open agent card** opens
+it, like [`]a`](agent-walk.md). Finishing a task passes over REF
+[reports about to close](../../develop/plugins/plugin-apis.md#closeafter-v1) with
+it; `[s` reaches them. Except in PRE and POST, a note's due rows walk together.
+`N]s` / `N[s` jump N entries in one landing. `]s` / `[s` away from the current
+review task first return to it; `<C-o>` goes back, and the next press steps on.
+`[S` / `]S` jump to the first due task of the previous / next occupied review
+group, cycling, without that return. With no origin, `]S` enters the first group
+and `[S` the last. `N]S` / `N[S` move N occupied groups. Vault mappings bind them
 to the legacy command IDs `jump-to-first-due-task` / `jump-to-last-due-task`.
-Before switching notes in one pane, the plugin saves and verifies the
-editor against disk. Failure keeps the note open. If the new note displays
-the previous text, the walk stops with an eight-second warning. Bob rechecks
-disk after Obsidian's save debounce. Other-tab landings (including links
-from pinned tabs) skip this check. See “Clobbered notes” in the Bob CLI
-vault-git-sync docs.
+Before switching notes in one pane, the plugin saves and verifies the editor
+against disk; failure keeps the note open. If the new note shows the previous
+text, the walk stops with an eight-second warning. Bob rechecks disk after
+Obsidian's save debounce. Other-tab landings (and links from pinned tabs) skip
+this. See “Clobbered notes” in vault-git-sync.
 
 `Alt+F` and `Ctrl+Alt+F` stamp the cursor task or dedicated Task Link target
 through Ledger Tools' `keepLine`; a count adds the next N targets. An exact due keep counts once per review day on its rung (WIP, Next,

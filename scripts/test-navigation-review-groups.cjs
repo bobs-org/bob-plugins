@@ -53,6 +53,7 @@ const TIERS = [
   "new",
   "projects",
   "in_review",
+  "ref",
   "pending",
   "next",
   "recurring",
@@ -156,6 +157,7 @@ test("canonical group order includes legacy references between tickler and rotte
     "new",
     "projects",
     "in_review",
+    "ref",
     "pending",
     "next",
     "recurring",
@@ -639,7 +641,7 @@ test("groupJump bypasses return-to-current and wins over endpoint", async () => 
     await plugin.jumpToDueTask(-1, { groupJump: true, endpoint: "first" }),
     true,
   );
-  assert.deepEqual(seen.landEntries, [firstOf(queue, "in_review").key]);
+  assert.deepEqual(seen.landEntries, [firstOf(queue, "ref").key]);
 });
 
 test("stale group retry pins the original origin; a vanished target recomputes from it", async () => {

@@ -89,6 +89,44 @@ test("mayClose uses only memory, covers the triggering vectors and follows repla
   assert.equal(indexed(example("CA41").notes).api.mayClose([root]), false);
 });
 
+test("closing hints only at open tasks whose one close-after link points at the finished task", () => {
+  const hints = (notes, tasks = [root], config) => {
+    const { ledger, api } = indexed(notes, config);
+    ledger.app = null;
+    ledger.flushRelationIndexPublish = () => assert.fail("no republish");
+    ledger.taskRelateSpawn = () => assert.fail("no process");
+    return { ledger, api, rows: api.closing(tasks) };
+  };
+  const report = (links, { mark = " ", id = " ^r" } = {}) => ({
+    "work.md": "- [ ] #task Build it ^build\n- [ ] #task Test it ^test",
+    [reportPath]: [`- [${mark}] #task Some report${id}`, "\t- 🪢 **LINKS:** " + links].join("\n"),
+  });
+  const link = (block, words = "closed after") => `${words} [[work#^${block}]]`;
+  const found = [{ path: reportPath, blockId: "r" }];
+
+  const known = hints(first.notes);
+  assert.deepEqual(known.rows, found);
+  assert.deepEqual(hints(report(link("build"))).rows, found);
+  assert.deepEqual(hints(report(link("build") + " • " + link("test", "see also"))).rows, found, "a plain link beside it");
+  assert.deepEqual(hints(report(link("build", "see also"))).rows, [], "a plain link");
+  assert.deepEqual(hints(report(link("build") + " • " + link("test"))).rows, [], "two close-after links");
+  assert.deepEqual(hints(report(link("build") + " • " + link("gone"))).rows, [], "one of them unresolved");
+  for (const mark of ["x", "-"]) assert.deepEqual(hints(report(link("build"), { mark })).rows, [], "closed");
+  assert.deepEqual(hints(report(link("build"), { id: "" })).rows, [], "no block ID");
+  for (const blockId of ["build", "v2"]) {
+    assert.deepEqual(hints(example("CA10").notes, [{ path: "work.md", blockId }]).rows, [], "a replaced task");
+  }
+  assert.deepEqual(hints(first.notes, [root], "{}").rows, [], "the rule is off");
+  assert.deepEqual(hints(first.notes, [{ path: "work.md" }, null]).rows, []);
+  assert.deepEqual(known.api.closing(), []);
+
+  known.ledger.relationIndexState.ready = false;
+  assert.deepEqual(known.api.closing([root]), [], "a cold index");
+  known.ledger.relationIndexState.ready = true;
+  known.ledger.agentWaitsRuleMemo = null;
+  assert.deepEqual(known.api.closing([root]), [], "no cached labels");
+});
+
 function setup({ source = "- [ ] #task Build it ^build", active = root.path, line = 0, extra = {} } = {}) {
   notices.length = 0;
   const notes = { ...first.notes, [root.path]: source, ...extra };

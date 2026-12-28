@@ -106,11 +106,11 @@ test("Alt+P previews the same roll on a REVIEW row", () => {
   assert.deepEqual(review, pending);
 });
 
-test("REVIEW is a commitment group between PROJECTS and PENDING", () => {
+test("REVIEW is a commitment group between PROJECTS and REF", () => {
   const { REVIEW_GROUP_TIER_ORDER: order } = helpers;
   assert.deepEqual(
     order.slice(order.indexOf("in_review") - 1, order.indexOf("in_review") + 2),
-    ["projects", "in_review", "pending"],
+    ["projects", "in_review", "ref"],
   );
   assert.equal(helpers.reviewIsCommitmentTier("in_review"), true);
   assert.equal(helpers.reviewEntryMachineTier({ tier: "in_review" }), "in_review");

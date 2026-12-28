@@ -7,6 +7,7 @@ const REVIEW_GROUP_TIER_ORDER = Object.freeze([
   "new",
   "projects",
   "in_review",
+  "ref",
   "pending",
   "next",
   "recurring",

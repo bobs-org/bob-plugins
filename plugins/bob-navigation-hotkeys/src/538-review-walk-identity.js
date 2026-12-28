@@ -461,8 +461,9 @@ function buildReviewAnchor(queue, handledKeys, fallbackRank, day, options = {}) 
 // resolve by path and exact text first; a ref that does not resolve is
 // skipped and never falls back to its line key. A `null` ref resolves
 // its aligned key exactly as before; anchors without refs keep the
-// key-only path.
-function resolveReviewAnchorTarget(remaining, anchor, direction) {
+// key-only path. Forward steps skip the keys in `passOver` while another
+// entry is left; those rows still count in the ranks and the total.
+function resolveReviewAnchorTarget(remaining, anchor, direction, passOver) {
   try {
     const rest = Array.isArray(remaining) ? remaining : [];
     if (rest.length === 0) {
@@ -538,6 +539,9 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
         wrapped: true,
       });
     }
+    const isPassed = (entry) =>
+      passOver instanceof Set && passOver.has(reviewQueueEntryKey(entry));
+    const first = Math.max(0, rest.findIndex((entry) => !isPassed(entry)));
     const after = anchor && Array.isArray(anchor.afterKeys) ? anchor.afterKeys : [];
     const afterRefs =
       anchor && Array.isArray(anchor.afterRefs) ? anchor.afterRefs : null;
@@ -551,7 +555,7 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
           } catch (error) {
             found = -1;
           }
-          if (found >= 0) {
+          if (found >= 0 && !isPassed(rest[found])) {
             return Object.freeze({
               entry: rest[found],
               rank: found + 1,
@@ -564,7 +568,7 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
         const key = index < after.length ? after[index] : undefined;
         if (typeof key === "string") {
           const found = atRest(key);
-          if (found >= 0) {
+          if (found >= 0 && !isPassed(rest[found])) {
             return Object.freeze({
               entry: rest[found],
               rank: found + 1,
@@ -575,15 +579,15 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
         }
       }
       return Object.freeze({
-        entry: rest[0],
-        rank: 1,
+        entry: rest[first],
+        rank: first + 1,
         total: rest.length,
         wrapped: true,
       });
     }
     for (const key of after) {
       const found = atRest(key);
-      if (found >= 0) {
+      if (found >= 0 && !isPassed(rest[found])) {
         return Object.freeze({
           entry: rest[found],
           rank: found + 1,
@@ -593,8 +597,8 @@ function resolveReviewAnchorTarget(remaining, anchor, direction) {
       }
     }
     return Object.freeze({
-      entry: rest[0],
-      rank: 1,
+      entry: rest[first],
+      rank: first + 1,
       total: rest.length,
       wrapped: true,
     });

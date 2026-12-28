@@ -129,6 +129,7 @@ function planReviewJump(queue, options = {}) {
         remaining,
         anchor,
         direction,
+        options.passOver,
       );
       if (!resolved) {
         return Object.freeze({ kind: "empty" });
@@ -271,7 +272,8 @@ function resolveReviewQueueLine(content, entry) {
 // NEW has no detail; PROJECTS names the empty-project confirmation;
 // PENDING/NEXT name the confirmation age; TICKLER names the return
 // date; ROTTEN names the overdue age and interval (or `due today`);
-// GMAIL names the reason and the sender; REVIEW names the waiting agent.
+// GMAIL names the reason and the sender; REVIEW names the waiting agent;
+// REF names its base group first.
 // Lane tiers add a second line with the keep/release/today actions.
 // Legacy v3 entries keep today's state text.
 function formatReviewJumpNoticeFromView(entry, rank, total, options = {}) {
@@ -342,77 +344,7 @@ function buildReviewJumpNotice(entry, rank, total, options = {}) {
     const label = reviewEntryTierLabel(entry) || "REVIEW";
     const tier = reviewEntryMachineTier(entry);
     const head = `Review ${rank}/${total} · ${label} ${entry.tierRank}/${entry.tierTotal}`;
-    let detail = "";
-    if (tier === "gmail") {
-      detail = reviewMailDetail(entry, todayText);
-    } else if (tier === "in_review") {
-      detail = reviewAgentDetail(entry) || reviewLaneConfirmedDetail(entry, todayText);
-    } else if ((tier === "projects" || tier === "references") && trackers) {
-      const fresh =
-        entry && typeof entry.fresh === "string" && entry.fresh
-          ? entry.fresh
-          : null;
-      const interval =
-        entry && Number.isInteger(entry.interval) ? entry.interval : null;
-      const every = interval !== null ? ` · every ${interval}d` : "";
-      const kind = tier === "projects" ? "Empty project" : "Reference";
-      if (!fresh) {
-        detail = `${kind} · never confirmed${every}`;
-      } else {
-        const overdue =
-          entry && Number.isFinite(entry.daysOverdue)
-            ? Math.max(0, Math.floor(entry.daysOverdue))
-            : null;
-        const lead =
-          overdue === null
-            ? entry && typeof entry.dueOn === "string" && entry.dueOn
-              ? `due ${reviewShortDate(entry.dueOn)}`
-              : "due"
-            : overdue < 1
-              ? "due today"
-              : `${overdue}d overdue`;
-        detail = `${kind} · ${lead} · confirmed ${reviewShortDate(fresh)}${every}`;
-      }
-    } else if (tier === "pending" || tier === "next") {
-      detail = reviewLaneConfirmedDetail(entry, todayText);
-    } else if (tier === "recurring") {
-      const overdue =
-        entry && Number.isFinite(entry.daysOverdue)
-          ? Math.max(0, Math.floor(entry.daysOverdue))
-          : null;
-      detail =
-        overdue === null || overdue < 1
-          ? "due today"
-          : `${overdue}d overdue`;
-    } else if (tier === "tickler") {
-      const since =
-        entry && typeof entry.dueOn === "string" && entry.dueOn
-          ? entry.dueOn
-          : entry && typeof entry.fresh === "string"
-            ? entry.fresh
-            : "";
-      if (since && entry && entry.returnedBy === "unblocked") {
-        detail = `unblocked ${reviewShortDate(since)}`;
-      } else {
-        detail = since ? `back since ${reviewShortDate(since)}` : "tickler";
-      }
-    } else if (tier === "rotten") {
-      const interval =
-        entry && Number.isInteger(entry.interval) ? entry.interval : null;
-      const every = interval !== null ? ` · every ${interval}d` : "";
-      const overdue =
-        entry && Number.isFinite(entry.daysOverdue)
-          ? Math.max(0, Math.floor(entry.daysOverdue))
-          : null;
-      detail =
-        overdue === null || overdue < 1
-          ? `due today${every}`
-          : `rotten ${overdue}d${every}`;
-    } else if (tier === "pre") {
-      detail = "checklist";
-    } else if (tier === "post") {
-      detail = "closeout";
-    }
+    const detail = reviewEntryTierDetail(entry, tier, { todayText, trackers });
     const lines = [detail ? `${head} · ${detail}` : head];
     const answerTier = reviewEntryAnswerTier(entry);
     if (options.omitActionHint !== true && answerTier === "pending") {

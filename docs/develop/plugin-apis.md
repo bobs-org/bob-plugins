@@ -538,6 +538,13 @@ Bob Ledger Tools accepts task references shaped as `{ path, blockId }`.
   `message`. Apply checks the written paths, their SHA-256 hashes and each
   reported line before exposing a receipt. Only `closed` carries the
   `before` and `after` lines for undo.
+- `closing(tasks)` lists open tasks that will likely close once `tasks` are
+  Done, as `{ path, blockId }`. It answers synchronously from the cached labels
+  and the last published index. A task is listed when its only close-after link
+  points straight at one of `tasks`; replaced tasks and chains are left out.
+  It returns `[]` while the index is loading or the rule is off. This is a hint
+  for choosing a walk landing, because bob can still hold a listed task.
+  Feature-detect it: older v1 builds have no `closing`.
 - `related(tasks)` returns indexed source rows for matching receipts to
   members of a batch and naming linked Done tasks after restart. It grants
   no authority to edit a task.
@@ -1198,7 +1205,10 @@ transaction.
 Navigation methods settle to result objects or `null`, not rejected promises.
 `reviewWalk.capture(editor)` returns `null` without a current landing;
 `continue(origin, outcome)` resolves the advance result, with v2 parking then
-landing on `outcome.follow`. `reviewWalk.timings()` returns frozen rows, oldest
+landing on `outcome.follow`. After a Done answer whose next stop is in the `ref`
+tier, it asks Ledger Tools' `closeAfter.closing` for likely matches and lands
+past them when it can. The result, counts and journal don't change.
+`reviewWalk.timings()` returns frozen rows, oldest
 first: `{ at, noteChanged, openTabs, answerMs, openMs, paintMs }`. `at` is the
 local time of day, and the milliseconds count from the key or click. `answerMs`
 is `null` when the walk moved without an answer, and `paintMs` is `null` until

@@ -35,6 +35,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysReviewTimingsMixin,
   BobNavigationHotkeysReviewAnswersMixin,
   BobNavigationHotkeysReviewAnswerJumpMixin,
+  BobNavigationHotkeysReviewPassOverMixin,
   BobNavigationHotkeysReviewDueRowMixin,
   BobNavigationHotkeysReviewWalkFollowMixin,
   BobNavigationHotkeysWalkLandingMixin,

@@ -60,6 +60,7 @@ class BobLedgerToolsCloseAfterMixin {
         if (!policy || !this.relationIndexState?.ready) return true;
         return this.closeAfterRelated(tasks, true).length > 0;
       },
+      closing: (tasks) => this.closeAfterClosing(tasks),
       related: (tasks) => this.closeAfterRelated(tasks, false),
       linkMessage: (sources, target, label) => this.closeAfterLinkMessage(sources, target, label),
       preview: (task) => this.closeAfterRun([task], true),
@@ -126,6 +127,32 @@ class BobLedgerToolsCloseAfterMixin {
           ...source, title: agentCardTaskTitle(source.text),
         });
         queue.push(source);
+      }
+    }
+    return Array.from(rows.values());
+  }
+
+  // Open tasks that will likely close once `tasks` are Done: a hint for the
+  // review walk, from memory alone. A source counts when its only close-after
+  // link points straight at one of `tasks`. Chains and tasks that were
+  // replaced are left out, and bob can still hold what is listed.
+  closeAfterClosing(tasks) {
+    const rule = this.agentWaitsRuleMemo?.after;
+    const index = this.relationIndexState;
+    if (!rule?.labels.size || !index?.ready || !Array.isArray(tasks)) return [];
+    const isWaitingLink = (edge) => rule.labels.has(relationLabelKey(edge.label));
+    const isReplacement = (edge) => rule.replacements.has(relationLabelKey(edge.label));
+    const rows = new Map();
+    for (const task of tasks) {
+      if (!task?.path || !task.blockId) continue;
+      const target = relationIdentity(task.path, task.blockId);
+      if ((index.forward.get(target) || []).some(isReplacement)) continue;
+      for (const edge of index.reverse.get(target) || []) {
+        const { path, blockId, status } = edge.source;
+        if (!isWaitingLink(edge) || edge.struck || !blockId) continue;
+        if (!status || ["DONE", "CANCELLED"].includes(status)) continue;
+        const key = relationIdentity(path, blockId);
+        if ((index.forward.get(key) || []).filter(isWaitingLink).length === 1) rows.set(key, { path, blockId });
       }
     }
     return Array.from(rows.values());

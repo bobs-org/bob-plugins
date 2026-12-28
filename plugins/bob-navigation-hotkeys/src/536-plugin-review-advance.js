@@ -516,6 +516,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
         answer: { seq: origin.seq, path: origin.path, line: origin.line },
         preamble,
         originTier: tier || null,
+        finished: reviewFinishedTask(landedEntry, input, todayText),
         stopBeforeChecklist: kind === "complete",
         closeOnPostWrap: tier === "post",
         remaining,
@@ -639,12 +640,7 @@ class BobNavigationHotkeysReviewAdvanceMixin {
       return { advanced: false, stopped: false };
     }
     const planOnce = (walkQueue) =>
-      planReviewJump(walkQueue, {
-        direction: 1,
-        cursor: null,
-        anchor,
-        todayText,
-      });
+      this.planReviewAdvance(walkQueue, { anchor, todayText }, settings.finished);
     let plan = planOnce(queue);
     if (plan.kind === "empty") {
       this.reviewLanding = null;

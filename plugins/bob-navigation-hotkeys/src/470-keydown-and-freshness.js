@@ -125,7 +125,7 @@ function reviewIsChecklistTier(tier) {
 
 // Machine walk tier for a queue entry: v4 `tier` (plus `projects`,
 // legacy references from namespaces <=10, v7 `pre`/`post` checklist tiers,
-// the v9 `recurring` tier, `gmail`, and `in_review`), else the legacy v3 `state`
+// the v9 `recurring` tier, `gmail`, `in_review`, and `ref`), else the legacy v3 `state`
 // mapping (`resurfaced` reads as the TICKLER tier). A `returned` tier reads as
 // `tickler` for a v7 ledger api. Returns "". This is where the row walks;
 // `reviewEntryAnswerTier` says what its keys do.
@@ -140,6 +140,7 @@ function reviewEntryMachineTier(entry) {
     tier === "new" ||
     tier === "projects" ||
     tier === "in_review" ||
+    tier === "ref" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -197,6 +198,7 @@ function reviewIsCommitmentTier(tier) {
     tier === "new" ||
     tier === "projects" ||
     tier === "in_review" ||
+    tier === "ref" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||

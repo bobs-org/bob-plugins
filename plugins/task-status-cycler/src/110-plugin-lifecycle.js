@@ -199,8 +199,9 @@ class TaskStatusCyclerPlugin extends Plugin {
       this.demotionSectionPicker.close();
       this.demotionSectionPicker = null;
     }
-    // `cycler_polish`: reopen receipts are in-memory only and die with the
-    // plugin (they also expire at local midnight on next use).
+    // Both receipt stores last at most a session. The successor ledger
+    // receipt also expires at local midnight.
+    this.closeAfterReceipts?.clear();
     if (this.successorReopenReceiptStore) {
       this.successorReopenReceiptStore.clear();
     }

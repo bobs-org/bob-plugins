@@ -58,6 +58,7 @@ class BobNavigationHotkeysSkipStopMixin {
       });
       try {
         await cycler.finalizeClosedTasks([identity], {
+          closeAfterBatch: picker.reviewOrigin ? (picker.closeAfterBatch ||= {}) : null,
           editor: sameEditor ? picker.editor : null,
           activePath: path,
         });

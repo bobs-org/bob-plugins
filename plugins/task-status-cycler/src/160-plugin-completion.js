@@ -404,7 +404,7 @@ class TaskStatusCyclerCompletionMixin {
     // appends it to the walk toast it already shows.
     if (identity || reqCloseOwners.length > 0) {
       const active = options && typeof options === "object" ? options : {};
-      const finalizeContext = { editor, activePath, successorNoticeTarget: "return" };
+      const finalizeContext = { editor, activePath, successorNoticeTarget: "return", closeAfterBatch: active.closeAfterBatch };
       if (active.successorJumpTarget === "return") {
         finalizeContext.successorJumpTarget = "return";
         if (active.successorJumpBox && typeof active.successorJumpBox === "object") {
@@ -626,6 +626,7 @@ class TaskStatusCyclerCompletionMixin {
           context.successorJumpBox = options.successorJumpBox;
         }
       }
+      context.closeAfterBatch = options?.closeAfterBatch;
       this.addTookFinalizationContext(context, options, localIdentity, closing);
       if (closing) {
         const finalized = await this.finalizeClosedTasks(identities, context);

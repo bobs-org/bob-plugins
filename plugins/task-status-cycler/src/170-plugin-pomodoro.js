@@ -568,6 +568,7 @@ class TaskStatusCyclerPomodoroMixin {
     );
     if (!reopenPass) return false;
     targetContext.reopenPass = reopenPass;
+    const opened = [];
     const seen = new Set();
 
     for (const candidate of candidates) {
@@ -586,10 +587,8 @@ class TaskStatusCyclerPomodoroMixin {
         }
         seen.add(key);
         if (isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
-          await this.reopenResolvedTranscludedTaskTarget(
-            resolvedTarget,
-            targetContext,
-          );
+          const result = await this.reopenResolvedTranscludedTaskTarget(resolvedTarget, targetContext);
+          if (result?.changed) opened.push({ path: resolvedTarget.file.path, blockId: resolvedTarget.blockId });
         }
       } catch (error) {
         // Best effort: one stale or unreadable source must not block siblings or
@@ -624,6 +623,8 @@ class TaskStatusCyclerPomodoroMixin {
       );
     }
     if (reopened) {
+      if (pomodoroIdentity) opened.push(pomodoroIdentity);
+      try { await this.takeBackCloseAfter(opened, targetContext); } catch (_) {}
       this.clearReopenedPomodoroMarkers(editor, context.pomodoroLine);
       await this.showMovedDependentsReopenNotice({
         file: activeFile,

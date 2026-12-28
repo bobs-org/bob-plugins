@@ -473,6 +473,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
           expectedCloseEffects,
           expectedCancelEffects,
           deferCloseFinalization: true, confirmMintedIds: this.confirmMintedIds,
+          closeAfterBatch: (this.closeAfterBatch ||= {}),
         });
         if (!outcome.ok) {
           if (isMintConfirmCancelled(outcome)) return false;
@@ -523,9 +524,10 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
         remove: removals.map(toRef),
         relabel: relabels.map(toRef),
         expected,
-          expectedCloseEffects,
+        expectedCloseEffects,
         expectedCancelEffects,
-          deferCloseFinalization: true, confirmMintedIds: this.confirmMintedIds,
+        deferCloseFinalization: true, confirmMintedIds: this.confirmMintedIds,
+        closeAfterBatch: (this.closeAfterBatch ||= {}),
       });
       if (!outcome.ok) {
         if (isMintConfirmCancelled(outcome)) return false;

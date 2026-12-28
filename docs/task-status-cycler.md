@@ -331,7 +331,7 @@ or not ready after the feature is gated on, the close still succeeds and reports
 `relation links`). A relation-only picker titles `Starts after “T”` with caption
 `“T” is done` and tag `your links · not dependents`; mixed pickers keep their
 existing title. A picked notice reads `🪢 Next in DEST: S · label “T”` (or the plural linked
-form). Cancel recovers dependents and never consults the relation index.
+form). Cancel recovers dependents and skips successor offers.
 
 A completion that lets [waiting agents](agent-waits.md#before) go adds
 `· starts 1 agent`.
@@ -349,6 +349,22 @@ their statuses from an in-memory receipt — nothing is stored — deleting ever
 open entry the take-back empties. Edited links and next-day reopens stay put.
 `Alt+]` / `Alt+[` moves into Done join the same pass, while moves into
 Cancelled recover only.
+
+## Undoing a close-after finish
+
+Bob checks [waiting tasks](task-relations.md#finishing-a-waiting-task)
+once per managed close, including status cycling, recurring tasks,
+Task Links, Pomodoros and complete labels. After successor choices, any
+Took record and the walk landing, a notice names what closed or stayed
+open. A task waiting on another link stays quiet.
+
+Press `Ctrl+Enter` again on the finished task in the same session to
+restore the tasks Bob closed with it. Bob leaves edited lines alone and
+names those tasks. After a restart, Bob names linked Done tasks it can
+still find and leaves them closed.
+
+If bob fails, the original close stands. The notice gives the
+`bob task close-after` command to repair a missed finish.
 
 ## Lanes, projects, and review handoffs
 
@@ -391,25 +407,6 @@ is open unless its leading glyph is ✅ or ❌, including ⚠️ rows. With no
 catalog it falls back to the legacy `🧩 **Sub-projects:**` marker. A
 malformed `[!projects` opener is treated as open. The shared vectors live in
 `plugins/task-status-cycler/scripts/fixtures/project_catalog/vectors.json`.
-
-The plugin exposes a versioned cross-plugin surface the same way the other
-plugins do (plugins never import one another's `main.js`):
-`recoverBlockedDependents` runs the same Blocked-dependent recovery
-`Ctrl+Enter` uses — including the strictly-future-`scheduled` guard — without
-retiring references, and `completeTaskAtCursor` closes the cursor `#task`
-(a recurring row through `commitClose`), appending its additive
-`successorNotice` line to the walk toast on review landings. The api is
-version 4: `completeTaskLineText(lineText, { date, minute }?)` returns a frozen
-result with the exact local-fallback Done bytes (no freshness stamp; a
-`minute` on `date`, or the clock when `minute` is omitted, adds `closed_at`),
-leaves already-closed lines unchanged and refuses recurring and non-task
-lines. `finalizeClosedTasks(identities, context?)` runs the post-Done pass —
-recovery, embed retirement, the Unblocked notice, and the successor picker —
-so complete-label commits close from the same bytes and the same pass.
-`offerParkedSuccessors(identities, { slot }?)` plans relation-only
-starts-after offers for a Pending task with no live Task Link left today,
-presents the nav picker with `event: parked`, and resolves
-`{ offered, picked }` without throwing.
 
 ## Requirement lines
 
@@ -650,9 +647,9 @@ shared Bob config file controls successor offers: `plan.keep_moving` defaults
 to `true` and disables only the leaf-project keep-moving group when `false`;
 `plan.link_unblocked` controls successor offers generally, including relation
 standing offers. `relations.successor_labels` defaults to an empty list (no
-relation offers). Invalid entries warn and skip; a label in more than one
-list is dropped, except that a successor label may also
-[hold agents](agent-waits.md).
+relation offers). The independent `relations.close_after_labels` list defaults
+to empty and skips labels that already have an effect. Other overlaps
+disable both effects unless a successor label also [holds agents](agent-waits.md).
 
 ## Related
 

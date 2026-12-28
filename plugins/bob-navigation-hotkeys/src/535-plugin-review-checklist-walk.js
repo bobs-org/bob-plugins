@@ -224,7 +224,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
   // false when nothing was completed, and null when it was completed but the
   // landing gave up: the caller then leaves the walk lock alone.
   async completeReviewChecklistRow(cm, options = {}) {
-    const walk = { releaseHold: WALK_NO_REFRESH_HOLD, landing: null };
+    const walk = { releaseHold: WALK_NO_REFRESH_HOLD, landing: null, closeAfterBatch: {} };
     try {
       const done = await this.completeChecklistRowAndLand(cm, options, walk);
       if (!walk.landing) return done;
@@ -233,6 +233,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
     } finally {
       walk.releaseHold();
       this.finishReviewWalkLanding(walk.landing);
+      void walk.closeAfterBatch.run?.();
     }
   }
 
@@ -307,7 +308,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
     let result;
     try {
       result = Number(cycler.version) >= 6
-        ? await cycler.completeTaskAtCursor(cm, { successorJumpTarget: "return" })
+        ? await cycler.completeTaskAtCursor(cm, { successorJumpTarget: "return", closeAfterBatch: walk.closeAfterBatch })
         : await cycler.completeTaskAtCursor(cm);
     } catch (error) {
       new Notice("Not completed — not-closed");

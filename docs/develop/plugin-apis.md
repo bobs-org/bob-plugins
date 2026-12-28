@@ -142,6 +142,7 @@ now Notice, with the destination-name segment omitted.
 | `answers` | 2 | Tell whether a task is a question with a filed answer, confirm the answer on the Answer Card, and file it through bob: [Answer Card v2](#answer-card-v2). |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog, what each label means, and the closest existing label; delegate hide, unhide, describe, and previewed rename writes to bob. |
+| `closeAfter` | 1 | Check the relation index and delegate preview and completion of waiting tasks to bob. |
 | `taskDemote` | 1 | Preview and return a task to a row or owner through [`taskDemote` v1](#taskdemote-v1). |
 | `taskMerge` | 1 | Merge tasks into a task, or file them as notes, through `bob task merge`, and list the places inside a note: [`taskMerge` v1](#taskmerge-v1). |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
@@ -514,6 +515,26 @@ after another, because they can share one new Pomodoro.
 
 Pomodoro names come from the daily note, so render them as text, never as HTML or
 Markdown.
+
+### `closeAfter` v1
+
+Bob Ledger Tools accepts task references shaped as `{ path, blockId }`.
+
+- `mayClose(tasks)` checks the last published reverse index and cached label
+  settings synchronously. It follows replacement links. An empty setting
+  returns false. While the index is loading it returns true so bob can decide.
+- `preview(task)` runs `bob task close-after --dry-run -f json`, which can
+  model an open task as Done. `apply(tasks)` runs the offline writer once for
+  the distinct locators. Both wait for walk holds, save open Markdown views
+  and check command support on desktop. They return a promise for
+  `{ ok: true, report }` or `{ ok: false, code, message }`.
+- The schema 1 report includes `closed`, `held`, `waiting` and bob's
+  `message`. Apply checks the written paths, their SHA-256 hashes and each
+  reported line before exposing a receipt. Only `closed` carries the
+  `before` and `after` lines for undo.
+- `related(tasks)` returns indexed source rows for matching receipts to
+  members of a batch and naming linked Done tasks after restart. It grants
+  no authority to edit a task.
 
 ### `taskDemote` v1
 
@@ -1314,7 +1335,11 @@ A request describes one gesture:
   verdict paths do not open a requirement audit. A normal caller's pinned offer
   lands after retirement and its notice; a walk owner opts into
   `context.successorJumpTarget: "return"` and receives the jump to park and
-  follow.
+  follow. A caller that still has a walk landing or other writes to finish
+  passes an empty `context.closeAfterBatch` object and calls its optional
+  `run()` once afterwards. Status cycles can share that object across Done
+  and Cancelled passes. The same option works on `completeTaskAtCursor`
+  and on cancellation through `recoverBlockedDependents`.
 - `captureReqCloseOwners(identities, { preCloseNotes?, activePath?, editor? }?)`
   is the read-only pre-close capture for external managed Done writers. It
   returns opaque owner snapshots in identity order; pass the result to

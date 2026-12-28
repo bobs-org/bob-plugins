@@ -132,11 +132,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
     });
   }
 
-  // Shared cancel completion: close the modal as soon as the writes land,
-  // recover Blocked dependents through Task Status Cycler's versioned API
-  // (skipped silently when missing, throwing, or rejecting — the hooks
-  // recover them later), then show exactly one Cancelled notice card after
-  // recovery settles.
+  // Close the modal, recover dependents and show the Cancelled card.
+  // Waiting tasks are checked after the walk settles.
   async finishTaskCancelNotice(picker, details = {}) {
     // Review-walk auto-advance (nav-gestures): the cancel card must precede
     // the landing toast, but this route closes the picker before its notice.
@@ -158,10 +155,11 @@ class BobNavigationHotkeysCancelPropertyMixin {
     const identities = Array.isArray(details.identities)
       ? details.identities
       : [];
+    const closeAfterBatch = {};
     const effects = details.effects
       ? details.effects
       : await this.runPostCancelEffects({
-          identities,
+          identities, closeAfterBatch,
           activePath: details.activePath,
           editor: details.editor,
           pomodoroSnapshot: details.pomodoroSnapshot,
@@ -207,11 +205,12 @@ class BobNavigationHotkeysCancelPropertyMixin {
     // toast follows it. Pickers without review state no-op here.
     try {
       if (picker && typeof picker.settleReviewOrigin === "function") {
-        picker.settleReviewOrigin();
+        await picker.settleReviewOrigin();
       }
     } catch (error) {
       // Settle is best effort after the notice.
     }
+    void closeAfterBatch.run?.();
     return true;
   }
 

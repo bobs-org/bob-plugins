@@ -173,6 +173,7 @@ class TaskStatusCyclerTaskRecurCloseMixin {
     if (!identity && !(reqCloseOwners && reqCloseOwners.length > 0)) return { successorNotice: null };
     const context = { editor, activePath, reqCloseOwners };
     const active = options && typeof options === "object" ? options : {};
+    context.closeAfterBatch = active.closeAfterBatch;
     this.addTodayLinksContext(context, active, activePath);
     if (active.successorNoticeTarget === "return") {
       context.successorNoticeTarget = "return";

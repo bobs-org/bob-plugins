@@ -524,10 +524,12 @@ class BobNavigationHotkeysRelationCompleteComposeMixin {
       successors: null,
       successorNotice: null,
     };
+    const closeAfterBatch = picker?.closeAfterBatch || {};
     if (relationCompleteCyclerApiAvailable(api)) {
       try {
         const successorJumpBox = {};
         const actual = await api.finalizeClosedTasks(identities, {
+          closeAfterBatch,
           activePath,
           editor,
           successorNoticeTarget: "return",
@@ -597,6 +599,7 @@ class BobNavigationHotkeysRelationCompleteComposeMixin {
     } catch (_error) {
       noticeDisplayed = false;
     }
+    void closeAfterBatch.run?.();
     const completed = Object.freeze({
       ...result,
       completedIdentities: identities,

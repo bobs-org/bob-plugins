@@ -178,6 +178,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRelationLabelsMixin,
   BobLedgerToolsTaskMergeMixin,
   BobLedgerToolsTaskRelateMixin,
+  BobLedgerToolsCloseAfterMixin,
   BobLedgerToolsRefReparentMixin,
   BobLedgerToolsRefReparentPickerMixin,
   BobLedgerToolsRefYamlReparentOfferMixin,

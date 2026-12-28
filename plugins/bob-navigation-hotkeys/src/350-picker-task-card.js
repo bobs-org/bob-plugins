@@ -836,13 +836,16 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     // after it. The cancel route defers and settles after its own notice.
     if (this.reviewOrigin && this.reviewSettleDeferred !== true) {
       const picker = this;
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
-          picker.settleReviewOrigin();
+          await picker.settleReviewOrigin();
         } catch (error) {
           // Settle is best effort after close.
         }
+        void picker.closeAfterBatch?.run?.();
       }, 0);
+    } else if (!this.reviewSettleDeferred) {
+      void this.closeAfterBatch?.run?.();
     }
     if (this.modalEl) {
       this.modalEl.removeClass("bob-task-card-modal");

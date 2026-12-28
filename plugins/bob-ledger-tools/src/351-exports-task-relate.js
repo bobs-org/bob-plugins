@@ -9,6 +9,7 @@ try {
       TASK_RELATE_MOBILE_MESSAGE,
       TASK_RELATE_UPDATE_BOB_MESSAGE,
       TASK_RELATE_UPDATE_LEDGER_MESSAGE,
+      closeAfterPolicy,
       taskRelateDecodeReport,
       taskRelateDecodeHelp,
       taskRelateLocatorList,

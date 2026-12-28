@@ -628,11 +628,14 @@ class BulletPropertyPickerRelationMoveCommitMixin {
           preimages.snapshots,
           applied.report,
         );
+        // The delegated transaction already includes any close-after writes.
+        // Its guarded Undo covers them too. Never run the cycler a second time.
         const notice = formatRelationMoveSuccessNotice(appliedSummary, label);
+        const message = [notice, applied.report.close_after?.message].filter(Boolean).join("\n");
         let shown = false;
         if (undo.ok === true && this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
           try {
-            this.plugin.showGuardedUndoNotice(notice, undo.restores, {
+            this.plugin.showGuardedUndoNotice(this.reviewOrigin || landedJump ? notice : message, undo.restores, {
               actionLabel: RELATION_MOVE_UNDO_ACTION,
               successMessage: RELATION_MOVE_UNDO_SUCCESS,
               failureLabel: RELATION_MOVE_UNDO_FAILURE,
@@ -642,8 +645,8 @@ class BulletPropertyPickerRelationMoveCommitMixin {
             shown = false;
           }
         }
-        shown = await this.settleRelationMoveWalk(notice, landedJump) || shown;
-        if (!shown) new Notice(notice);
+        shown = await this.settleRelationMoveWalk(message, landedJump) || shown;
+        if (!shown) new Notice(message);
       }
       await this.hideRelationMoveOneOff(label);
       try {

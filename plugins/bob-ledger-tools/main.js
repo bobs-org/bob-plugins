@@ -57076,6 +57076,13 @@ function createBurstRefreshCoordinator(options = {}) {
   const queued = new Map();
   const slices = new Map();
   const holds = new Set();
+  // A pending writer must run once per gesture. Unlike a refresh lane it
+  // cannot be coalesced with a later write or forgotten at teardown.
+  const waiting = new Set();
+  function releaseWriters() {
+    for (const resolve of waiting) resolve(!disposed);
+    waiting.clear();
+  }
   let candidatePaths = new Set();
   let candidateStartedAt = null;
   let active = false;
@@ -57172,12 +57179,14 @@ function createBurstRefreshCoordinator(options = {}) {
       sliceTimer = null;
       holdTimer = schedule(() => {
         holds.clear();
+        releaseWriters();
         resumeAfterHold();
       }, maxHoldMs);
     }
     holds.add(token);
     return () => {
       if (!holds.delete(token) || holds.size > 0) return;
+      releaseWriters();
       if (active) {
         // The burst's own quiet timer decides when its lanes run. Forget the
         // paused drain, or it would swallow new work for lanes it already ran.
@@ -57320,6 +57329,10 @@ function createBurstRefreshCoordinator(options = {}) {
     hold() {
       return takeHold();
     },
+    afterHolds() {
+      if (holds.size === 0) return Promise.resolve(!disposed);
+      return new Promise((resolve) => waiting.add(resolve));
+    },
     // True during a burst or while any hold is live.
     isActive() {
       return active || holds.size > 0;
@@ -57340,6 +57353,7 @@ function createBurstRefreshCoordinator(options = {}) {
       sliceTimer = null;
       holdTimer = null;
       holds.clear();
+      releaseWriters();
       candidatePaths.clear();
       candidateStartedAt = null;
       queued.clear();
@@ -57986,6 +58000,7 @@ class BobLedgerToolsPlugin extends Plugin {
       taskRecur: createTaskRecurApi(this),
       taskDemote: this.taskDemoteApi(),
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
+      closeAfter: this.closeAfterApi(),
       taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
       refReparent: this.refReparentApi(), // v1: callable bob ref reparent + residence model
       openRefReparent: Object.assign( // shared reference home picker for every entry point
@@ -61120,6 +61135,161 @@ class BobLedgerToolsTaskRelateMixin {
     } catch (_error) {
       return { ok: false, code: "failed", message: "bob task relate failed." };
     }
+  }
+}
+// ---- src/174c-plugin-close-after-api.js ----
+// Bob alone decides what finishes. The reverse index only rules out a
+// needless process, attributes receipts and supplies names after a restart.
+const CLOSE_AFTER_VERSION = 1;
+const CLOSE_AFTER_COMMAND = "bob task close-after";
+
+function closeAfterPolicy(parsed) {
+  const relations = parsed?.relations || {};
+  const labels = new Set(agentWaitLabelList(relations, "close_after_labels").entries.map(({ key }) => key));
+  const replacements = new Set(["merged into"]);
+  if (labels.size) {
+    // Existing effects take priority, even when they conflict with one another.
+    for (const list of AGENT_WAIT_EFFECT_LISTS) {
+      for (const { key, moves } of agentWaitLabelList(relations, list).entries) {
+        labels.delete(key);
+        if (moves || list === "merge_labels") replacements.add(key);
+      }
+    }
+  }
+  return { labels, replacements };
+}
+
+function closeAfterDecodeHelp(stdout, stderr, exitCode) {
+  return (exitCode == null || exitCode === 0) && /\btask[ -]close-after\b/i.test(stdout)
+    ? { ok: true, report: { present: true } }
+    : { ok: false, code: "unsupported", message: "Update bob to finish waiting tasks." };
+}
+
+function closeAfterDecodeReport(stdout, stderr, exitCode) {
+  const invalid = { ok: false, code: "bad-report", message: "Could not verify the close-after result." };
+  let report;
+  try { report = JSON.parse(stdout); } catch (_) { return invalid; }
+  if (report?.schema_version !== CLOSE_AFTER_VERSION) return invalid;
+  if (report.ok === false || (exitCode != null && exitCode !== 0)) {
+    return {
+      ok: false, code: report.error?.code || "failed",
+      message: report.error?.message || statsFirstLine(stderr) || invalid.message,
+      applied: report.applied,
+    };
+  }
+  if (report.ok !== true || typeof report.dry_run !== "boolean" || typeof report.message !== "string" ||
+      ![report.tasks, report.closed, report.held, report.waiting, report.applied].every(Array.isArray) ||
+      !taskRelateHasWriteScope(report)) return invalid;
+  const paths = new Set(report.planned_paths);
+  if (report.write_images.length !== paths.size ||
+      report.write_images.some((image) => !image.after_sha256) ||
+      report.closed.some((row) => !row || !paths.has(row.path) ||
+        !Number.isInteger(row.line) || row.line < 1 || typeof row.title !== "string" ||
+        typeof row.before !== "string" || typeof row.after !== "string" ||
+        /[\r\n]/u.test(row.before + row.after) || row.before === row.after)) return invalid;
+  return { ok: true, report };
+}
+
+class BobLedgerToolsCloseAfterMixin {
+  closeAfterApi() {
+    return Object.freeze({
+      version: CLOSE_AFTER_VERSION,
+      mayClose: (tasks) => {
+        const policy = this.agentWaitsRuleMemo?.after;
+        if (policy?.labels.size === 0) return false;
+        if (!policy || !this.relationIndexState?.ready) return true;
+        return this.closeAfterRelated(tasks, true).length > 0;
+      },
+      related: (tasks) => this.closeAfterRelated(tasks, false),
+      preview: (task) => this.closeAfterRun([task], true),
+      apply: (tasks) => this.closeAfterRun(tasks, false),
+    });
+  }
+
+  // Never flush or rebuild the index here. Walk backwards over replacement
+  // links. Only the receipt lookup continues through chains of waiting tasks.
+  closeAfterRelated(tasks, firstOpen) {
+    const rule = this.agentWaitsRuleMemo?.after;
+    if (!rule?.labels.size || !this.relationIndexState) return [];
+    const queue = Array.isArray(tasks) ? tasks.slice() : [];
+    const seen = new Set();
+    const rows = new Map();
+    for (const task of queue) {
+      if (!task?.path || !task.blockId) continue;
+      const key = relationIdentity(task.path, task.blockId);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      for (const edge of this.relationIndexState.reverse.get(key) || []) {
+        const label = relationLabelKey(edge.label);
+        const source = edge.source;
+        if (rule.replacements.has(label)) queue.push(source);
+        if (!rule.labels.has(label)) continue;
+        if (firstOpen) {
+          if (!["DONE", "CANCELLED"].includes(source.status)) return [source];
+          continue;
+        }
+        rows.set(relationTaskLineNumberIdentity(source.path, source.line), {
+          ...source, title: agentCardTaskTitle(source.text),
+        });
+        queue.push(source);
+      }
+    }
+    return Array.from(rows.values());
+  }
+
+  async closeAfterRun(tasks, dryRun) {
+    try {
+      const refs = taskRelateLocatorList(tasks);
+      if (!refs.ok || !refs.locators.length) {
+        return { ok: false, code: "missing", message: "Choose a task with a block ID." };
+      }
+      if (!this.taskRelateIsDesktop()) {
+        return { ok: false, code: "desktop_only", message: "Finishing waiting tasks needs the desktop app." };
+      }
+      // The walk may still be painting the note after continue() resolves.
+      const coordinator = this.burstRefreshCoordinator;
+      if (coordinator && !await coordinator.afterHolds()) {
+        return { ok: false, code: "unloaded", message: "Bob Ledger Tools was unloaded." };
+      }
+      const saved = await this.projectLifecycleSaveOpenMarkdownViews();
+      if (!saved.ok) return saved;
+      const path = this.taskRelateResolvedBobPath();
+      if (this.closeAfterSupportedPath !== path) {
+        const probe = await this.taskRelateSpawn(["task", "close-after", "--help"], {
+          decode: closeAfterDecodeHelp, commandLabel: CLOSE_AFTER_COMMAND + " --help",
+        });
+        if (!probe.ok) return probe;
+        this.closeAfterSupportedPath = path;
+      }
+      const args = ["task", "close-after", dryRun ? "--dry-run" : "-o", "-f", "json", "--", ...refs.locators];
+      const result = await this.taskRelateSpawn(args, {
+        commandLabel: CLOSE_AFTER_COMMAND, decode: closeAfterDecodeReport,
+      });
+      if (!result.ok) return result;
+      const { report } = result;
+      if (report.dry_run !== dryRun || (!dryRun && !await this.closeAfterVerified(report).catch(() => false))) {
+        return { ok: false, code: "unverified", applied: report.applied, message: "Check the notes Bob wrote." };
+      }
+      return result;
+    } catch (_) {
+      return { ok: false, code: "failed", message: "Could not finish waiting tasks." };
+    }
+  }
+
+  async closeAfterVerified(report) {
+    const applied = new Set(report.applied);
+    if (applied.size !== report.planned_paths.length) return false;
+    const vault = this.app.vault;
+    for (const image of report.write_images) {
+      if (!applied.has(image.path)) return false;
+      const bytes = vault.adapter?.readBinary
+        ? Buffer.from(await vault.adapter.readBinary(image.path))
+        : Buffer.from(await vault.read(vault.getAbstractFileByPath(image.path)), "utf8");
+      if (snapshotServiceSha256Hex(bytes) !== image.after_sha256) return false;
+      const lines = bytes.toString("utf8").replace(/^\uFEFF/, "").split(/\r?\n/);
+      if (report.closed.some((row) => row.path === image.path && lines[row.line - 1] !== row.after)) return false;
+    }
+    return true;
   }
 }
 // ---- src/174c-plugin-ref-reparent-model.js ----
@@ -246622,6 +246792,7 @@ class BobLedgerToolsAgentWaitsMixin {
   }
 
   setupAgentWaits() {
+    this.agentWaitsReadRule();
     const changed = () => this.scheduleAgentWaitsRefresh();
     const stale = () => {
       this.agentWaitsEpoch += 1;
@@ -246668,7 +246839,9 @@ class BobLedgerToolsAgentWaitsMixin {
     const rule = status === "ok" || isAbsent
       ? agentWaitRule(isAbsent ? null : snapshot.parsed)
       : agentWaitBrokenRule(`the config is ${status}`);
-    this.agentWaitsRuleMemo = { key, rule };
+    // Share this refresh with close-after. No config I/O during mayClose().
+    const after = closeAfterPolicy(status === "ok" ? snapshot.parsed : null);
+    this.agentWaitsRuleMemo = { key, rule, after };
     return rule;
   }
 
@@ -314733,6 +314906,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsRelationLabelsMixin,
   BobLedgerToolsTaskMergeMixin,
   BobLedgerToolsTaskRelateMixin,
+  BobLedgerToolsCloseAfterMixin,
   BobLedgerToolsRefReparentMixin,
   BobLedgerToolsRefReparentPickerMixin,
   BobLedgerToolsRefYamlReparentOfferMixin,
@@ -318536,6 +318710,7 @@ try {
       TASK_RELATE_MOBILE_MESSAGE,
       TASK_RELATE_UPDATE_BOB_MESSAGE,
       TASK_RELATE_UPDATE_LEDGER_MESSAGE,
+      closeAfterPolicy,
       taskRelateDecodeReport,
       taskRelateDecodeHelp,
       taskRelateLocatorList,

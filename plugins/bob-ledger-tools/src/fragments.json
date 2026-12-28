@@ -139,6 +139,7 @@
   "173-plugin-attachments-api.js",
   "174-plugin-task-merge-api.js",
   "174b-plugin-task-relate-api.js",
+  "174c-plugin-close-after-api.js",
   "174c-plugin-ref-reparent-model.js",
   "174d-plugin-ref-reparent-api.js",
   "174e-plugin-ref-reparent-picker.js",

@@ -17793,12 +17793,9 @@ function planSuccessorRelations(options = {}) {
   });
 }
 // ---- src/089e-successor-relation-policy.js ----
-// Cached successor-label policy (`docs/task-relations.md` §20 SU2 and
-// `docs/task-dependencies.md` §12.18). Three effect lists share one
-// overlap check so a key listed in two or more of cancel/complete/successor
-// has no effect. Independent of navigation's private loaders. Missing YAML
-// support or an unreadable config never throws from a gesture.
-
+// One label policy for LINKS effects. A successor may also hold an agent.
+// A close-after overlap drops only the new effect, preserving the older
+// lists' own overlap rules (bob-cli task-relations §25).
 const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
   cancel:
     "invalid relations.cancel_labels in %s: expected a list of relation labels; cancelling nothing",
@@ -17808,6 +17805,8 @@ const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
     "invalid relations.successor_labels in %s: expected a list of relation labels; offering nothing",
   merge:
     "invalid relations.merge_labels in %s: expected a list of relation labels; merging nothing",
+  closeAfter:
+    "invalid relations.close_after_labels in %s: expected a list of relation labels; closing nothing",
   agentWait:
     "invalid relations.agent_wait_labels in %s: expected a list of relation labels; holding nothing",
 });
@@ -17897,6 +17896,7 @@ function emptyRelationCloseLabels() {
     successor: emptyRelationLabelList(),
     merge: emptyRelationLabelList(),
     agentWait: emptyRelationLabelList(),
+    closeAfter: emptyRelationLabelList(),
     warnings: Object.freeze([]),
   });
 }
@@ -17956,6 +17956,9 @@ function relationLabelEffectForKey(key, closeConfig) {
     relationLabelListSet(closeConfig.merge).has(normalized)
   ) {
     return "merge";
+  }
+  if (closeConfig?.closeAfter && relationLabelListSet(closeConfig.closeAfter).has(normalized)) {
+    return "closeAfter";
   }
   return null;
 }
@@ -18073,15 +18076,8 @@ function loadRelationSuccessorLabels(options = {}) {
   const relations = config && config.relations;
   const warnings = [];
   const parseList = (kind) => {
-    const field = kind === "cancel"
-      ? "cancel_labels"
-      : kind === "complete"
-        ? "complete_labels"
-        : kind === "merge"
-          ? "merge_labels"
-          : kind === "agentWait"
-            ? "agent_wait_labels"
-            : "successor_labels";
+    const field = kind === "agentWait" ? "agent_wait_labels"
+      : kind === "closeAfter" ? "close_after_labels" : `${kind}_labels`;
     const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
@@ -18157,6 +18153,10 @@ function loadRelationSuccessorLabels(options = {}) {
         warnInvalid("illegal label");
         continue;
       }
+      if (kind === "closeAfter" && (key === "recurred from" || key === "recurred to")) {
+        warnInvalid("reserved for recurring tasks");
+        continue;
+      }
       if (seen.has(key)) {
         const previous = seen.get(key);
         if (previous !== dependents) {
@@ -18190,6 +18190,17 @@ function loadRelationSuccessorLabels(options = {}) {
   const overlap = [...new Set([
     ...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys, ...agentWait.keys,
   ])].filter((key) => countIn(key) > 1 && !offersAndHolds(key));
+  const after = parseList("closeAfter");
+  const retained = after.keys.filter((key) => {
+    if (!countIn(key)) return true;
+    if (!overlap.includes(key)) {
+      warnings.push(`relations: “${after.labels[key]}” already has an effect in ${configPath}; skipping it in close_after_labels`);
+    }
+    return false;
+  });
+  const closeAfter = freezeRelationLabelList(
+    retained, Object.fromEntries(retained.map((key) => [key, after.labels[key]])), [],
+  );
   if (overlap.length > 0) {
     const cancelKeys = cancel.keys.filter((key) => !overlap.includes(key));
     const completeKeys = complete.keys.filter((key) => !overlap.includes(key));
@@ -18264,6 +18275,7 @@ function loadRelationSuccessorLabels(options = {}) {
     successor,
     merge,
     agentWait,
+    closeAfter,
     warnings: Object.freeze(warnings.slice()),
   }));
 }
@@ -23712,8 +23724,9 @@ class TaskStatusCyclerPlugin extends Plugin {
       this.demotionSectionPicker.close();
       this.demotionSectionPicker = null;
     }
-    // `cycler_polish`: reopen receipts are in-memory only and die with the
-    // plugin (they also expire at local midnight on next use).
+    // Both receipt stores last at most a session. The successor ledger
+    // receipt also expires at local midnight.
+    this.closeAfterReceipts?.clear();
     if (this.successorReopenReceiptStore) {
       this.successorReopenReceiptStore.clear();
     }
@@ -24725,18 +24738,15 @@ class TaskStatusCyclerReferencesMixin {
     return this.enqueueTaskReferenceMutation(run);
   }
 
-  // Versioned cross-plugin API for keymaps that close tasks through their own
-  // writes (e.g. the Space cancel picker): recover Blocked dependents
-  // of `closedIdentities` without retiring references. Resolves to
-  // `{ reopened, failures }` and never throws; failures are returned, not
-  // raised. Each identity is `{ path, blockId, taskId }` with at least one
-  // of `blockId`/`taskId`. Exposed frozen as `this.api` (see `onload`).
+  // External writers recover Blocked dependents without retiring references.
+  // Task Card cancellations also join their gesture's close-after batch.
   recoverBlockedDependents(closedIdentities, context) {
     const closed = normalizeClosedTaskIdentities(closedIdentities);
     if (closed.length === 0) {
       return Promise.resolve({ reopened: 0, failures: [] });
     }
     const run = async () => {
+      if (context?.closeAfterBatch) await this.stageCloseAfter(closed, null, context);
       try {
         return await this.recoverBlockedDependentsNow(closed, context || {});
       } catch (error) {
@@ -24795,6 +24805,7 @@ class TaskStatusCyclerReferencesMixin {
           let jump = null;
           try { successorNotice = this.presentSuccessorModel(successors, active); } catch (_error) {}
           try { jump = await this.landSuccessorJump(successors, active); } catch (_error) {}
+          await this.stageCloseAfter([], successors, active);
           return {
             reopened: 0,
             retired: 0,
@@ -24898,6 +24909,7 @@ class TaskStatusCyclerReferencesMixin {
       } catch (_error) {
         jump = null;
       }
+      await this.stageCloseAfter(closed, successors, context);
       return {
         reopened,
         retired: retirement.retired,
@@ -26694,7 +26706,8 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           done.push(identity);
         }
       }
-      const active = context && typeof context === "object" ? context : {};
+      const closeAfterBatch = {};
+      const active = { ...context, closeAfterBatch };
       if (done.length === 0 && Array.isArray(active.reqCloseOwners) &&
           active.reqCloseOwners.length > 0) {
         try {
@@ -26703,7 +26716,6 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           // Requirement-only cards are best effort, like the ordinary pass.
         }
       }
-      if (done.length === 0 && cancelled.length === 0) return;
       if (done.length > 0) {
         try {
           await this.finalizeClosedTasks(done, active);
@@ -26724,6 +26736,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           // Best effort: the cycle write already landed.
         }
       }
+      await closeAfterBatch.run?.();
     } catch (error) {
       // Never throw out of a cycle gesture.
     }
@@ -26740,6 +26753,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
   // receipt is dropped; a different day is a no-op. Shows the `↩` notice
   // only when at least one link was taken back. Never throws.
   async consumeSuccessorReopenReceipt(opened, context) {
+    try { await this.takeBackCloseAfter(opened, context); } catch (_) {}
     try {
       const store = this.successorReopenReceipts();
       if (!store || store.size === 0) {
@@ -26973,7 +26987,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           for (const status of items) {
             try {
               const lines = String(editor.getValue() || "").split(/\r?\n/);
-              const at = lines.findIndex((line) => line === status.after_line);
+              const at = successorReceiptLineIndex(lines, status);
               if (at < 0) {
                 continue;
               }
@@ -26994,6 +27008,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
                 { line: at, ch: 0 },
                 { line: at, ch: status.after_line.length },
               );
+              receipt.restored?.add(status);
               restored += 1;
             } catch (error) {
               // One stale line must not block its siblings.
@@ -27014,12 +27029,13 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           continue;
         }
         try {
+          const written = [];
           await vault.process(target, (liveText) => {
             const ending = String(liveText || "").includes("\r\n") ? "\r\n" : "\n";
             const lines = String(liveText || "").split(/\r?\n/);
             let changed = false;
             for (const status of items) {
-              const at = lines.findIndex((line) => line === status.after_line);
+              const at = successorReceiptLineIndex(lines, status);
               if (at < 0) {
                 continue;
               }
@@ -27034,10 +27050,12 @@ class TaskStatusCyclerSuccessorReceiptMixin {
               }
               lines[at] = next;
               changed = true;
-              restored += 1;
+              written.push(status);
             }
             return changed ? lines.join(ending) : String(liveText || "");
           });
+          for (const status of written) receipt.restored?.add(status);
+          restored += written.length;
         } catch (error) {
           // Best effort: see the editor branch.
         }
@@ -27221,6 +27239,139 @@ function removeSuccessorReceiptLineFromEditor(editor, at) {
   } catch (error) {
     return false;
   }
+}
+// ---- src/136a-plugin-close-after.js ----
+// One bob call per gesture. Walks, the Took settle and a deferred jump
+// own the end of their gesture, so they take a single-use callback with them.
+function closeAfterNames(rows) {
+  const names = rows.slice(0, 2).map((row) => `“${row.title || row.path}”`);
+  if (rows.length > 2) names.push(`and ${rows.length - 2} more`);
+  return names.join(" · ");
+}
+
+function closeAfterRepair(tasks, uncertain) {
+  const locators = tasks.map(({ path, blockId }) => {
+    const ref = path.replace(/\.md$/, "") + ":" + blockId;
+    return /^[a-zA-Z0-9_./:]+$/.test(ref) ? ref : "'" + ref.replace(/'/g, "'\\''") + "'";
+  });
+  const message = uncertain ? "Check the waiting tasks" : "Waiting tasks stayed open";
+  return `The original close stands. ${message}. Run bob task close-after -- ${locators.join(" ")}`;
+}
+
+class TaskStatusCyclerCloseAfterMixin {
+  async stageCloseAfter(closed, successors, context) {
+    const tasks = [...closed, ...(successors?.resolved || [])].filter((task) => task?.path && task.blockId);
+    if (!tasks.length) return;
+    const batch = context?.closeAfterBatch;
+    if (!batch) return this.finishCloseAfter(tasks);
+    if (!batch.tasks) {
+      batch.tasks = [];
+      batch.run = () => {
+        const pending = batch.tasks.splice(0);
+        if (pending.length) return this.enqueueTaskReferenceMutation(() => this.finishCloseAfter(pending));
+      };
+    }
+    batch.tasks.push(...tasks);
+  }
+
+  async finishCloseAfter(identities) {
+    const tasks = Array.from(new Map(identities.map((task) => [this.successorReceiptKeysFor(task)[0], task])).values());
+    const api = getSuccessorTaskLedgerApi(this.app)?.closeAfter;
+    if (!api || api.version < 1) return;
+    let message;
+    try {
+      for (const task of tasks) this.closeAfterReceipts?.delete(this.successorReceiptKeysFor(task)[0]);
+      if (!api.mayClose(tasks)) return;
+      const result = await api.apply(tasks);
+      if (result?.ok && result.report) {
+        const report = result.report;
+        if (report.closed.length) this.rememberCloseAfter(tasks, report.closed, api);
+        message = report.message;
+      } else {
+        message = closeAfterRepair(tasks, result?.applied?.length || result?.code === "unverified");
+      }
+    } catch (_) {
+      message = closeAfterRepair(tasks, false);
+    }
+    if (message) {
+      try { new Notice(message); } catch (_) {}
+    }
+  }
+
+  // Keep these receipts for the session, independently of the daily ledger.
+  // A Pomodoro or counted gesture can finish independent families at once.
+  // Share a row across its triggers so reopening either takes it back once.
+  rememberCloseAfter(tasks, closed, api) {
+    const store = this.closeAfterReceipts ||= new Map();
+    const statuses = closed.map((row) => ({
+      path: row.path, title: row.title, blockId: row.block_id, line: row.line,
+      before_line: row.before, after_line: row.after,
+    }));
+    const owners = tasks.map((task) => ({
+      key: this.successorReceiptKeysFor(task)[0],
+      related: tasks.length > 1 ? api.related?.([task]) || [] : [],
+    }));
+    for (const owner of owners) store.set(owner.key, []);
+    for (const status of statuses) {
+      const matches = owners.filter(({ related }) => related.some((source) =>
+        source.path === status.path && (status.blockId ? source.blockId === status.blockId : source.line === status.line),
+      ));
+      // A cold index cannot attribute one row to a single member of a batch.
+      // Restore such a row only when all those tasks reopen together.
+      if (!matches.length && owners.length > 1) status.requireAll = owners.map(({ key }) => key);
+      for (const owner of matches.length ? matches : owners) store.get(owner.key).push(status);
+    }
+  }
+
+  async takeBackCloseAfter(opened, context) {
+    const tasks = (Array.isArray(opened) ? opened : [opened]).filter((task) => task?.blockId);
+    if (!tasks.length) return;
+    const keys = new Set(tasks.map((task) => this.successorReceiptKeysFor(task)[0]));
+    const store = this.closeAfterReceipts;
+    const statuses = new Set();
+    const missing = [];
+    for (const task of tasks) {
+      const key = this.successorReceiptKeysFor(task)[0];
+      const rows = store?.get(key);
+      if (!rows) missing.push(task);
+      else for (const row of rows) statuses.add(row);
+      store?.delete(key);
+    }
+    const keep = [];
+    const restore = [];
+    for (const row of statuses) {
+      if (row.requireAll && !row.requireAll.every((key) => keys.has(key))) keep.push(row);
+      else restore.push(row);
+    }
+    const restored = new Set();
+    if (restore.length) {
+      for (const [key, rows] of store) store.set(key, rows.filter((row) => !statuses.has(row)));
+      await this.restoreSuccessorStatuses({ restored }, restore, context);
+      keep.push(...restore.filter((row) => !restored.has(row)));
+    }
+    if (missing.length) {
+      // No before-image survives a restart. Name the linked Done tasks,
+      // without inferring how they closed or changing any of their lines.
+      const api = getSuccessorTaskLedgerApi(this.app)?.closeAfter;
+      keep.push(...(api?.related?.(missing) || []).filter((row) => row.status === "DONE"));
+    }
+    const parts = [];
+    if (restored.size) parts.push("↩ Also reopened " + (keep.length ? restored.size : closeAfterNames([...restored])));
+    if (keep.length) parts.push("Left unchanged · " + closeAfterNames(keep));
+    if (parts.length) new Notice(parts.join("\n"));
+  }
+}
+
+// With no block ID only the recorded line is safe. An exact line carrying
+// its block ID can move within the note, but it must remain unique.
+function successorReceiptLineIndex(lines, status) {
+  if (status.line && !status.blockId) {
+    return lines[status.line - 1] === status.after_line ? status.line - 1 : -1;
+  }
+  const at = lines.indexOf(status.after_line);
+  if (at >= 0 && status.blockId && lines.some((line, i) =>
+    i !== at && getTrailingBlockId(line) === status.blockId)) return -1;
+  return at;
 }
 // ---- src/137-plugin-successor-project.js ----
 // Successor-offer wiring (plan:202610/cycler_successor_offers.md).
@@ -34920,7 +35071,7 @@ class TaskStatusCyclerCompletionMixin {
     // appends it to the walk toast it already shows.
     if (identity || reqCloseOwners.length > 0) {
       const active = options && typeof options === "object" ? options : {};
-      const finalizeContext = { editor, activePath, successorNoticeTarget: "return" };
+      const finalizeContext = { editor, activePath, successorNoticeTarget: "return", closeAfterBatch: active.closeAfterBatch };
       if (active.successorJumpTarget === "return") {
         finalizeContext.successorJumpTarget = "return";
         if (active.successorJumpBox && typeof active.successorJumpBox === "object") {
@@ -35142,6 +35293,7 @@ class TaskStatusCyclerCompletionMixin {
           context.successorJumpBox = options.successorJumpBox;
         }
       }
+      context.closeAfterBatch = options?.closeAfterBatch;
       this.addTookFinalizationContext(context, options, localIdentity, closing);
       if (closing) {
         const finalized = await this.finalizeClosedTasks(identities, context);
@@ -35586,6 +35738,7 @@ class TaskStatusCyclerCompletionLinksMixin {
     const gesture = {
       ...options,
       todayLinksPath: this.todayLinksGesturePath(),
+      closeAfterBatch: {},
       successorNoticeBox: options.successorNoticeBox || {},
       successorJumpBox: options.successorJumpBox || {},
       ...(options.reviewOrigin ? {
@@ -35794,6 +35947,7 @@ class TaskStatusCyclerCompletionLinksMixin {
       );
     const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
       ...context,
+      closeAfterBatch: options.closeAfterBatch,
       reqCloseOwners: result.reqCloseOwners || [],
       ...(choice ? { tookDayPath: choice.dayPath, tookRetirementIdentity: identity } : {}),
     }, options);
@@ -37574,6 +37728,7 @@ class TaskStatusCyclerTookLifecycleMixin {
     const successorJumpBox = {};
     const options = {
       ctrlEnterGesture: true,
+      closeAfterBatch: {},
       ctrlEnterView: view,
       todayLinksPath: this.todayLinksGesturePath(),
       openingKeys: ["Control", "Enter"],
@@ -37654,6 +37809,10 @@ class TaskStatusCyclerTookLifecycleMixin {
       }
     }
 
+    // Release the walk gesture lock immediately. The reference queue keeps
+    // a following reopen behind the pending write and its receipt.
+    const finish = options.closeAfterBatch?.run?.();
+    if (!reviewOrigin) await finish;
     const gapOffer = tookResult && tookResult.gap_note && tookResult.gap_note.offer;
     if (gapOffer) await this.openCtrlEnterGapNoteOffer(gapOffer);
   }
@@ -38549,6 +38708,7 @@ class TaskStatusCyclerPomodoroMixin {
     );
     if (!reopenPass) return false;
     targetContext.reopenPass = reopenPass;
+    const opened = [];
     const seen = new Set();
 
     for (const candidate of candidates) {
@@ -38567,10 +38727,8 @@ class TaskStatusCyclerPomodoroMixin {
         }
         seen.add(key);
         if (isTranscludedReopenableStatus(resolvedTarget.taskStatus)) {
-          await this.reopenResolvedTranscludedTaskTarget(
-            resolvedTarget,
-            targetContext,
-          );
+          const result = await this.reopenResolvedTranscludedTaskTarget(resolvedTarget, targetContext);
+          if (result?.changed) opened.push({ path: resolvedTarget.file.path, blockId: resolvedTarget.blockId });
         }
       } catch (error) {
         // Best effort: one stale or unreadable source must not block siblings or
@@ -38605,6 +38763,8 @@ class TaskStatusCyclerPomodoroMixin {
       );
     }
     if (reopened) {
+      if (pomodoroIdentity) opened.push(pomodoroIdentity);
+      try { await this.takeBackCloseAfter(opened, targetContext); } catch (_) {}
       this.clearReopenedPomodoroMarkers(editor, context.pomodoroLine);
       await this.showMovedDependentsReopenNotice({
         file: activeFile,
@@ -40407,6 +40567,7 @@ class TaskStatusCyclerTaskRecurCloseMixin {
     if (!identity && !(reqCloseOwners && reqCloseOwners.length > 0)) return { successorNotice: null };
     const context = { editor, activePath, reqCloseOwners };
     const active = options && typeof options === "object" ? options : {};
+    context.closeAfterBatch = active.closeAfterBatch;
     this.addTodayLinksContext(context, active, activePath);
     if (active.successorNoticeTarget === "return") {
       context.successorNoticeTarget = "return";
@@ -53521,6 +53682,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerReferencesMixin,
   TaskStatusCyclerSuccessorsMixin,
   TaskStatusCyclerSuccessorReceiptMixin,
+  TaskStatusCyclerCloseAfterMixin,
   TaskStatusCyclerOfferCloseApplyMixin,
   TaskStatusCyclerSuccessorOfferCloseIntegrationMixin,
   TaskStatusCyclerSuccessorProjectMixin,

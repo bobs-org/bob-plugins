@@ -34,6 +34,7 @@ class BobLedgerToolsAgentWaitsMixin {
   }
 
   setupAgentWaits() {
+    this.agentWaitsReadRule();
     const changed = () => this.scheduleAgentWaitsRefresh();
     const stale = () => {
       this.agentWaitsEpoch += 1;
@@ -80,7 +81,9 @@ class BobLedgerToolsAgentWaitsMixin {
     const rule = status === "ok" || isAbsent
       ? agentWaitRule(isAbsent ? null : snapshot.parsed)
       : agentWaitBrokenRule(`the config is ${status}`);
-    this.agentWaitsRuleMemo = { key, rule };
+    // Share this refresh with close-after. No config I/O during mayClose().
+    const after = closeAfterPolicy(status === "ok" ? snapshot.parsed : null);
+    this.agentWaitsRuleMemo = { key, rule, after };
     return rule;
   }
 

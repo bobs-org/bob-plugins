@@ -216,6 +216,7 @@ class TaskStatusCyclerTookLifecycleMixin {
     const successorJumpBox = {};
     const options = {
       ctrlEnterGesture: true,
+      closeAfterBatch: {},
       ctrlEnterView: view,
       todayLinksPath: this.todayLinksGesturePath(),
       openingKeys: ["Control", "Enter"],
@@ -296,6 +297,10 @@ class TaskStatusCyclerTookLifecycleMixin {
       }
     }
 
+    // Release the walk gesture lock immediately. The reference queue keeps
+    // a following reopen behind the pending write and its receipt.
+    const finish = options.closeAfterBatch?.run?.();
+    if (!reviewOrigin) await finish;
     const gapOffer = tookResult && tookResult.gap_note && tookResult.gap_note.offer;
     if (gapOffer) await this.openCtrlEnterGapNoteOffer(gapOffer);
   }

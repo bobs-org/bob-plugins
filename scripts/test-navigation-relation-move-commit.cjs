@@ -1154,3 +1154,15 @@ test("moving block-ID copy pins subtitle and footer labels", () => {
     { keys: ["esc"], label: "Cancel" },
   ]);
 });
+
+test("delegated complete shows bob's close-after message once on the landing", async () => {
+  const fixture = completeReport();
+  const message = "✓ Source · also closed “Some report”";
+  fixture.report.close_after = { message };
+  const { picker, calls } = makePicker({ effect: "complete", fixture });
+  assert.equal(await picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]), true);
+  assert.equal(calls.apply.length, 1);
+  assert.equal(calls.walk.length, 1);
+  assert.ok(calls.walk[0].extra.notice.endsWith(message));
+  assert.equal(calls.undo[0][0].includes(message), false);
+});

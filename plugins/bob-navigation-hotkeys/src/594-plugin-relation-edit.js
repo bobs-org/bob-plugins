@@ -877,7 +877,7 @@ class BobNavigationHotkeysRelationEditMixin {
       let recovered = 0;
       if (committedCancelled.length > 0) {
         const effects = await this.runPostCancelEffects({
-          identities: committedCancelled,
+          identities: committedCancelled, closeAfterBatch: args.closeAfterBatch,
           activePath: liveSources[0] && liveSources[0].path,
           editor: this.findRelationEditOpenEditor(liveSources[0] && liveSources[0].path),
           pomodoroSnapshot, dailyCleanupPlan, cleanupHandled,

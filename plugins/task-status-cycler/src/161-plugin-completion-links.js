@@ -13,6 +13,7 @@ class TaskStatusCyclerCompletionLinksMixin {
     const gesture = {
       ...options,
       todayLinksPath: this.todayLinksGesturePath(),
+      closeAfterBatch: {},
       successorNoticeBox: options.successorNoticeBox || {},
       successorJumpBox: options.successorJumpBox || {},
       ...(options.reviewOrigin ? {
@@ -221,6 +222,7 @@ class TaskStatusCyclerCompletionLinksMixin {
       );
     const order = await finalizeTaskLinkCloseForJump(this, result.closed, {
       ...context,
+      closeAfterBatch: options.closeAfterBatch,
       reqCloseOwners: result.reqCloseOwners || [],
       ...(choice ? { tookDayPath: choice.dayPath, tookRetirementIdentity: identity } : {}),
     }, options);

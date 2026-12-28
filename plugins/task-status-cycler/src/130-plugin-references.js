@@ -8,18 +8,15 @@ class TaskStatusCyclerReferencesMixin {
     return this.enqueueTaskReferenceMutation(run);
   }
 
-  // Versioned cross-plugin API for keymaps that close tasks through their own
-  // writes (e.g. the Space cancel picker): recover Blocked dependents
-  // of `closedIdentities` without retiring references. Resolves to
-  // `{ reopened, failures }` and never throws; failures are returned, not
-  // raised. Each identity is `{ path, blockId, taskId }` with at least one
-  // of `blockId`/`taskId`. Exposed frozen as `this.api` (see `onload`).
+  // External writers recover Blocked dependents without retiring references.
+  // Task Card cancellations also join their gesture's close-after batch.
   recoverBlockedDependents(closedIdentities, context) {
     const closed = normalizeClosedTaskIdentities(closedIdentities);
     if (closed.length === 0) {
       return Promise.resolve({ reopened: 0, failures: [] });
     }
     const run = async () => {
+      if (context?.closeAfterBatch) await this.stageCloseAfter(closed, null, context);
       try {
         return await this.recoverBlockedDependentsNow(closed, context || {});
       } catch (error) {
@@ -78,6 +75,7 @@ class TaskStatusCyclerReferencesMixin {
           let jump = null;
           try { successorNotice = this.presentSuccessorModel(successors, active); } catch (_error) {}
           try { jump = await this.landSuccessorJump(successors, active); } catch (_error) {}
+          await this.stageCloseAfter([], successors, active);
           return {
             reopened: 0,
             retired: 0,
@@ -181,6 +179,7 @@ class TaskStatusCyclerReferencesMixin {
       } catch (_error) {
         jump = null;
       }
+      await this.stageCloseAfter(closed, successors, context);
       return {
         reopened,
         retired: retirement.retired,

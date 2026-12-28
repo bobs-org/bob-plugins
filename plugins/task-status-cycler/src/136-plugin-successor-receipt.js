@@ -166,7 +166,8 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           done.push(identity);
         }
       }
-      const active = context && typeof context === "object" ? context : {};
+      const closeAfterBatch = {};
+      const active = { ...context, closeAfterBatch };
       if (done.length === 0 && Array.isArray(active.reqCloseOwners) &&
           active.reqCloseOwners.length > 0) {
         try {
@@ -175,7 +176,6 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           // Requirement-only cards are best effort, like the ordinary pass.
         }
       }
-      if (done.length === 0 && cancelled.length === 0) return;
       if (done.length > 0) {
         try {
           await this.finalizeClosedTasks(done, active);
@@ -196,6 +196,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           // Best effort: the cycle write already landed.
         }
       }
+      await closeAfterBatch.run?.();
     } catch (error) {
       // Never throw out of a cycle gesture.
     }
@@ -212,6 +213,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
   // receipt is dropped; a different day is a no-op. Shows the `↩` notice
   // only when at least one link was taken back. Never throws.
   async consumeSuccessorReopenReceipt(opened, context) {
+    try { await this.takeBackCloseAfter(opened, context); } catch (_) {}
     try {
       const store = this.successorReopenReceipts();
       if (!store || store.size === 0) {
@@ -445,7 +447,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           for (const status of items) {
             try {
               const lines = String(editor.getValue() || "").split(/\r?\n/);
-              const at = lines.findIndex((line) => line === status.after_line);
+              const at = successorReceiptLineIndex(lines, status);
               if (at < 0) {
                 continue;
               }
@@ -466,6 +468,7 @@ class TaskStatusCyclerSuccessorReceiptMixin {
                 { line: at, ch: 0 },
                 { line: at, ch: status.after_line.length },
               );
+              receipt.restored?.add(status);
               restored += 1;
             } catch (error) {
               // One stale line must not block its siblings.
@@ -486,12 +489,13 @@ class TaskStatusCyclerSuccessorReceiptMixin {
           continue;
         }
         try {
+          const written = [];
           await vault.process(target, (liveText) => {
             const ending = String(liveText || "").includes("\r\n") ? "\r\n" : "\n";
             const lines = String(liveText || "").split(/\r?\n/);
             let changed = false;
             for (const status of items) {
-              const at = lines.findIndex((line) => line === status.after_line);
+              const at = successorReceiptLineIndex(lines, status);
               if (at < 0) {
                 continue;
               }
@@ -506,10 +510,12 @@ class TaskStatusCyclerSuccessorReceiptMixin {
               }
               lines[at] = next;
               changed = true;
-              restored += 1;
+              written.push(status);
             }
             return changed ? lines.join(ending) : String(liveText || "");
           });
+          for (const status of written) receipt.restored?.add(status);
+          restored += written.length;
         } catch (error) {
           // Best effort: see the editor branch.
         }

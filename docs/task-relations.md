@@ -6,14 +6,11 @@ description: "How 🪢 LINKS and LINKED FROM rows render as live chips, and how 
 A task relates to another task with an entry on its `🪢 **LINKS:**` line. The
 reverse `🪢 **LINKED FROM:**` line is generated output: reconcile rebuilds it
 from other tasks' LINKS lines, so edit the source side and let the mirror
-converge. Relations never block, promote, consume, schedule, stamp, or route
-anything. The two status exceptions are both commit-time and both close the
-source: an explicit commit with a configured cancel label cancels it, as
-described in
-[bob's cancel-label contract](https://bobs-org.github.io/task-relations/#17-cancel-labels),
-and an explicit commit with a configured complete label (such as
-`implemented by`) marks it Done, as described in
-[bob's complete-label contract](https://bobs-org.github.io/task-relations/#18-complete-labels).
+converge. A plain relation leaves both tasks alone. Committing a configured
+[cancel label](https://bobs-org.github.io/task-relations/#17-cancel-labels)
+cancels the source. A [complete label](https://bobs-org.github.io/task-relations/#18-complete-labels)
+such as `implemented by` marks it Done at commit time. A [close-after label](#finishing-a-waiting-task)
+can finish it later.
 
 Both rows render as live chips in Live Preview and Reading view from the
 relation index (`api.relationIndex`), never the stored mirror:
@@ -46,6 +43,31 @@ relation index (`api.relationIndex`), never the stored mirror:
 - The shared `toggle-dependency-chips` command covers both rows.
 
 Without this plugin, both lines still read as English.
+
+## Finishing a waiting task
+
+With `closed after` in `relations.close_after_labels`, put
+`closed after [[work#^build]]` on the report task's LINKS line. Finishing
+**Build it** with `Ctrl+Enter` can then show
+`✓ Build it · also closed “Some report”`. The report counts as read in the
+reference library. Adding the link leaves the report open, even if Build it
+is already Done. A queued report that arrives later stays open too.
+
+Bob waits for **all** the task's close-after links. A merge or a label that
+moves dependents redirects the wait to the replacement. Cancellation without
+a replacement leaves the report open and names it. If finishing would need
+your input, Bob explains why the task stayed open. See
+[the full rule](https://bobs-org.github.io/task-relations/#25-close-after-labels)
+and [how to undo a close](task-status-cycler.md#undoing-a-close-after-finish).
+
+An absent or empty list disables the effect. If a label already has another
+effect, Bob skips it in this list. A pair has one label, so changing it to
+`implemented by` completes the report immediately when that label is configured
+to complete its source.
+
+A direct checkbox click, a phone edit, calendar settling and reconcile leave
+waiting tasks alone. To repair a missed finish, run
+`bob task close-after work:build`. Add `--dry-run` to preview the change.
 
 ## Text mentions
 

@@ -526,6 +526,7 @@ class BobLedgerToolsPlugin extends Plugin {
       taskRecur: createTaskRecurApi(this),
       taskDemote: this.taskDemoteApi(),
       taskMerge: this.taskMergeApi(), // v1: Links-stage merge preview/apply
+      closeAfter: this.closeAfterApi(),
       taskRelate: this.taskRelateApi(), // v1: moving cancel/complete preview/apply
       refReparent: this.refReparentApi(), // v1: callable bob ref reparent + residence model
       openRefReparent: Object.assign( // shared reference home picker for every entry point

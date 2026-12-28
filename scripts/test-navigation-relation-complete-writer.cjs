@@ -603,3 +603,46 @@ test("relation-complete without a walk origin lands on the returned jump", async
   assert.equal(outcome.noticeDisplayed, true);
   assert.match(notices.at(-1), /↗ “Next task”/);
 });
+
+test("a complete label finishes waiting tasks once after the walk settles", async () => {
+  const initial = "- [ ] #task Source ^source\n- [ ] #task Target ^target";
+  const harness = makePlugin({ "Tasks.md": initial, "Report.md": "- [ ] #task Report ^r" });
+  const { plugin, cycler, api, store } = harness;
+  cycler.app = plugin.app;
+  api.finalizeClosedTasks = cycler.finalizeClosedTasks.bind(cycler);
+  const steps = [];
+  plugin.app.plugins.plugins["bob-ledger-tools"] = {
+    api: { closeAfter: {
+      version: 1,
+      mayClose(tasks) { return tasks.some(({ blockId }) => blockId === "source"); },
+      async apply(tasks) {
+        steps.push(tasks.map(({ blockId }) => blockId));
+        const before = store.get("Report.md");
+        const after = before.replace("[ ]", "[x]");
+        store.set("Report.md", after);
+        return { ok: true, report: {
+          closed: [{ path: "Report.md", block_id: "r", line: 1, title: "Report", before, after }],
+          message: "✓ Source · also closed “Report”",
+        } };
+      },
+    } },
+  };
+  const editor = new TestEditor(initial);
+  harness.openEditors.set("Tasks.md", editor);
+  plugin.activeBulletPropertyPicker = {
+    filePath: "Tasks.md", editor, reviewOrigin: { seq: 1 },
+    close() {}, clearPendingBatch() {},
+    async settleReviewOrigin() { steps.push("landed"); },
+  };
+  const outcome = await plugin.applyRelationEdit(writerArgs(
+    [{ path: "Tasks.md", line: 0, blockId: "source" }],
+    [{ path: "Tasks.md", blockId: "target", label: "implemented by" }],
+  ));
+  await cycler.referenceMutationQueue;
+  assert.ok(outcome.ok);
+  assert.deepEqual(steps, ["landed", ["source"]]);
+  assert.equal(store.get("Report.md"), "- [x] #task Report ^r");
+  assert.equal(notices.at(-1), "✓ Source · also closed “Report”");
+  await cycler.consumeSuccessorReopenReceipt(outcome.completedIdentities);
+  assert.equal(store.get("Report.md"), "- [ ] #task Report ^r");
+});

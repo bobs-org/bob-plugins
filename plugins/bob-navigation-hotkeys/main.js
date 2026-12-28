@@ -5925,11 +5925,9 @@ function loadRelationsCancelLabels(options = {}) {
   return loaded;
 }
 // ---- src/022-relations-close-labels.js ----
-// Combined cancel/complete/successor/merge label policy
-// (`docs/task-relations.md` §§17–18, §20 SU2, and §21 ML1). The four kinds
-// share one cache and one overlap check so a configured label can never
-// carry more than one effect: a key listed in two or more lists has no
-// effect and is dropped from every list.
+// One label policy for LINKS effects. A successor may also hold an agent.
+// A close-after overlap drops only the new effect, preserving the older
+// lists' own overlap rules (bob-cli task-relations §25).
 const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
   cancel:
     "invalid relations.cancel_labels in %s: expected a list of relation labels; cancelling nothing",
@@ -5939,6 +5937,8 @@ const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
     "invalid relations.successor_labels in %s: expected a list of relation labels; offering nothing",
   merge:
     "invalid relations.merge_labels in %s: expected a list of relation labels; merging nothing",
+  closeAfter:
+    "invalid relations.close_after_labels in %s: expected a list of relation labels; closing nothing",
   agentWait:
     "invalid relations.agent_wait_labels in %s: expected a list of relation labels; holding nothing",
 });
@@ -5956,6 +5956,7 @@ function emptyRelationsCloseLabels() {
     successor: emptyRelationsCancelLabels(),
     merge: emptyRelationsCancelLabels(),
     agentWait: emptyRelationsCancelLabels(),
+    closeAfter: emptyRelationsCancelLabels(),
     warnings: Object.freeze([]),
   });
 }
@@ -5998,6 +5999,9 @@ function relationLabelEffectForKey(key, closeConfig) {
     relationCancelLabelsSet(closeConfig.merge).has(normalized)
   ) {
     return "merge";
+  }
+  if (closeConfig?.closeAfter && relationCancelLabelsSet(closeConfig.closeAfter).has(normalized)) {
+    return "closeAfter";
   }
   return null;
 }
@@ -6129,15 +6133,8 @@ function loadRelationsCloseLabels(options = {}) {
   const relations = config && config.relations;
   const warnings = [];
   const parseList = (kind) => {
-    const field = kind === "cancel"
-      ? "cancel_labels"
-      : kind === "complete"
-        ? "complete_labels"
-        : kind === "merge"
-          ? "merge_labels"
-          : kind === "agentWait"
-            ? "agent_wait_labels"
-            : "successor_labels";
+    const field = kind === "agentWait" ? "agent_wait_labels"
+      : kind === "closeAfter" ? "close_after_labels" : `${kind}_labels`;
     const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
@@ -6215,6 +6212,10 @@ function loadRelationsCloseLabels(options = {}) {
         warnInvalid("illegal label");
         continue;
       }
+      if (kind === "closeAfter" && (key === "recurred from" || key === "recurred to")) {
+        warnInvalid("reserved for recurring tasks");
+        continue;
+      }
       if (seen.has(key)) {
         const previous = seen.get(key);
         if (previous !== dependents) {
@@ -6248,6 +6249,17 @@ function loadRelationsCloseLabels(options = {}) {
   const overlap = [...new Set([
     ...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys, ...agentWait.keys,
   ])].filter((key) => countIn(key) > 1 && !offersAndHolds(key));
+  const after = parseList("closeAfter");
+  const retained = after.keys.filter((key) => {
+    if (!countIn(key)) return true;
+    if (!overlap.includes(key)) {
+      warnings.push(`relations: “${after.labels[key]}” already has an effect in ${configPath}; skipping it in close_after_labels`);
+    }
+    return false;
+  });
+  const closeAfter = freezeRelationsCancelLabels(
+    retained, Object.fromEntries(retained.map((key) => [key, after.labels[key]])), [],
+  );
   if (overlap.length > 0) {
     const cancelKeys = cancel.keys.filter((key) => !overlap.includes(key));
     const completeKeys = complete.keys.filter((key) => !overlap.includes(key));
@@ -6327,6 +6339,7 @@ function loadRelationsCloseLabels(options = {}) {
       successor,
       merge,
       agentWait,
+      closeAfter,
       warnings: Object.freeze(warnings.slice()),
     }),
   );
@@ -94345,13 +94358,16 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     // after it. The cancel route defers and settles after its own notice.
     if (this.reviewOrigin && this.reviewSettleDeferred !== true) {
       const picker = this;
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
-          picker.settleReviewOrigin();
+          await picker.settleReviewOrigin();
         } catch (error) {
           // Settle is best effort after close.
         }
+        void picker.closeAfterBatch?.run?.();
       }, 0);
+    } else if (!this.reviewSettleDeferred) {
+      void this.closeAfterBatch?.run?.();
     }
     if (this.modalEl) {
       this.modalEl.removeClass("bob-task-card-modal");
@@ -107308,6 +107324,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
           expectedCloseEffects,
           expectedCancelEffects,
           deferCloseFinalization: true, confirmMintedIds: this.confirmMintedIds,
+          closeAfterBatch: (this.closeAfterBatch ||= {}),
         });
         if (!outcome.ok) {
           if (isMintConfirmCancelled(outcome)) return false;
@@ -107358,9 +107375,10 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
         remove: removals.map(toRef),
         relabel: relabels.map(toRef),
         expected,
-          expectedCloseEffects,
+        expectedCloseEffects,
         expectedCancelEffects,
-          deferCloseFinalization: true, confirmMintedIds: this.confirmMintedIds,
+        deferCloseFinalization: true, confirmMintedIds: this.confirmMintedIds,
+        closeAfterBatch: (this.closeAfterBatch ||= {}),
       });
       if (!outcome.ok) {
         if (isMintConfirmCancelled(outcome)) return false;
@@ -113571,11 +113589,14 @@ class BulletPropertyPickerRelationMoveCommitMixin {
           preimages.snapshots,
           applied.report,
         );
+        // The delegated transaction already includes any close-after writes.
+        // Its guarded Undo covers them too. Never run the cycler a second time.
         const notice = formatRelationMoveSuccessNotice(appliedSummary, label);
+        const message = [notice, applied.report.close_after?.message].filter(Boolean).join("\n");
         let shown = false;
         if (undo.ok === true && this.plugin && typeof this.plugin.showGuardedUndoNotice === "function") {
           try {
-            this.plugin.showGuardedUndoNotice(notice, undo.restores, {
+            this.plugin.showGuardedUndoNotice(this.reviewOrigin || landedJump ? notice : message, undo.restores, {
               actionLabel: RELATION_MOVE_UNDO_ACTION,
               successMessage: RELATION_MOVE_UNDO_SUCCESS,
               failureLabel: RELATION_MOVE_UNDO_FAILURE,
@@ -113585,8 +113606,8 @@ class BulletPropertyPickerRelationMoveCommitMixin {
             shown = false;
           }
         }
-        shown = await this.settleRelationMoveWalk(notice, landedJump) || shown;
-        if (!shown) new Notice(notice);
+        shown = await this.settleRelationMoveWalk(message, landedJump) || shown;
+        if (!shown) new Notice(message);
       }
       await this.hideRelationMoveOneOff(label);
       try {
@@ -128901,7 +128922,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
   // false when nothing was completed, and null when it was completed but the
   // landing gave up: the caller then leaves the walk lock alone.
   async completeReviewChecklistRow(cm, options = {}) {
-    const walk = { releaseHold: WALK_NO_REFRESH_HOLD, landing: null };
+    const walk = { releaseHold: WALK_NO_REFRESH_HOLD, landing: null, closeAfterBatch: {} };
     try {
       const done = await this.completeChecklistRowAndLand(cm, options, walk);
       if (!walk.landing) return done;
@@ -128910,6 +128931,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
     } finally {
       walk.releaseHold();
       this.finishReviewWalkLanding(walk.landing);
+      void walk.closeAfterBatch.run?.();
     }
   }
 
@@ -128984,7 +129006,7 @@ class BobNavigationHotkeysChecklistWalkMixin {
     let result;
     try {
       result = Number(cycler.version) >= 6
-        ? await cycler.completeTaskAtCursor(cm, { successorJumpTarget: "return" })
+        ? await cycler.completeTaskAtCursor(cm, { successorJumpTarget: "return", closeAfterBatch: walk.closeAfterBatch })
         : await cycler.completeTaskAtCursor(cm);
     } catch (error) {
       new Notice("Not completed — not-closed");
@@ -137584,6 +137606,7 @@ class BobNavigationHotkeysSkipStopMixin {
       });
       try {
         await cycler.finalizeClosedTasks([identity], {
+          closeAfterBatch: picker.reviewOrigin ? (picker.closeAfterBatch ||= {}) : null,
           editor: sameEditor ? picker.editor : null,
           activePath: path,
         });
@@ -140087,11 +140110,8 @@ class BobNavigationHotkeysCancelPropertyMixin {
     });
   }
 
-  // Shared cancel completion: close the modal as soon as the writes land,
-  // recover Blocked dependents through Task Status Cycler's versioned API
-  // (skipped silently when missing, throwing, or rejecting — the hooks
-  // recover them later), then show exactly one Cancelled notice card after
-  // recovery settles.
+  // Close the modal, recover dependents and show the Cancelled card.
+  // Waiting tasks are checked after the walk settles.
   async finishTaskCancelNotice(picker, details = {}) {
     // Review-walk auto-advance (nav-gestures): the cancel card must precede
     // the landing toast, but this route closes the picker before its notice.
@@ -140113,10 +140133,11 @@ class BobNavigationHotkeysCancelPropertyMixin {
     const identities = Array.isArray(details.identities)
       ? details.identities
       : [];
+    const closeAfterBatch = {};
     const effects = details.effects
       ? details.effects
       : await this.runPostCancelEffects({
-          identities,
+          identities, closeAfterBatch,
           activePath: details.activePath,
           editor: details.editor,
           pomodoroSnapshot: details.pomodoroSnapshot,
@@ -140162,11 +140183,12 @@ class BobNavigationHotkeysCancelPropertyMixin {
     // toast follows it. Pickers without review state no-op here.
     try {
       if (picker && typeof picker.settleReviewOrigin === "function") {
-        picker.settleReviewOrigin();
+        await picker.settleReviewOrigin();
       }
     } catch (error) {
       // Settle is best effort after the notice.
     }
+    void closeAfterBatch.run?.();
     return true;
   }
 
@@ -141222,6 +141244,7 @@ class BobNavigationHotkeysPostCancelEffectsMixin {
           recoveryAvailable = true;
           recoveryRan = true;
           const result = await api.recoverBlockedDependents(identities, {
+            closeAfterBatch: details.closeAfterBatch,
             activePath: details.activePath,
             editor: details.editor,
           });
@@ -147801,7 +147824,7 @@ class BobNavigationHotkeysRelationEditMixin {
       let recovered = 0;
       if (committedCancelled.length > 0) {
         const effects = await this.runPostCancelEffects({
-          identities: committedCancelled,
+          identities: committedCancelled, closeAfterBatch: args.closeAfterBatch,
           activePath: liveSources[0] && liveSources[0].path,
           editor: this.findRelationEditOpenEditor(liveSources[0] && liveSources[0].path),
           pomodoroSnapshot, dailyCleanupPlan, cleanupHandled,
@@ -151148,10 +151171,12 @@ class BobNavigationHotkeysRelationCompleteComposeMixin {
       successors: null,
       successorNotice: null,
     };
+    const closeAfterBatch = picker?.closeAfterBatch || {};
     if (relationCompleteCyclerApiAvailable(api)) {
       try {
         const successorJumpBox = {};
         const actual = await api.finalizeClosedTasks(identities, {
+          closeAfterBatch,
           activePath,
           editor,
           successorNoticeTarget: "return",
@@ -151221,6 +151246,7 @@ class BobNavigationHotkeysRelationCompleteComposeMixin {
     } catch (_error) {
       noticeDisplayed = false;
     }
+    void closeAfterBatch.run?.();
     const completed = Object.freeze({
       ...result,
       completedIdentities: identities,

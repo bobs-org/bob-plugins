@@ -22,6 +22,7 @@ installTaskStatusCyclerMixins(TaskStatusCyclerPlugin, [
   TaskStatusCyclerReferencesMixin,
   TaskStatusCyclerSuccessorsMixin,
   TaskStatusCyclerSuccessorReceiptMixin,
+  TaskStatusCyclerCloseAfterMixin,
   TaskStatusCyclerOfferCloseApplyMixin,
   TaskStatusCyclerSuccessorOfferCloseIntegrationMixin,
   TaskStatusCyclerSuccessorProjectMixin,

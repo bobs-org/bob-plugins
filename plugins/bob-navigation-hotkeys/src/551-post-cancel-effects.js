@@ -61,6 +61,7 @@ class BobNavigationHotkeysPostCancelEffectsMixin {
           recoveryAvailable = true;
           recoveryRan = true;
           const result = await api.recoverBlockedDependents(identities, {
+            closeAfterBatch: details.closeAfterBatch,
             activePath: details.activePath,
             editor: details.editor,
           });

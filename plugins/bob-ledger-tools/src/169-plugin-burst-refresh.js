@@ -16,6 +16,13 @@ function createBurstRefreshCoordinator(options = {}) {
   const queued = new Map();
   const slices = new Map();
   const holds = new Set();
+  // A pending writer must run once per gesture. Unlike a refresh lane it
+  // cannot be coalesced with a later write or forgotten at teardown.
+  const waiting = new Set();
+  function releaseWriters() {
+    for (const resolve of waiting) resolve(!disposed);
+    waiting.clear();
+  }
   let candidatePaths = new Set();
   let candidateStartedAt = null;
   let active = false;
@@ -112,12 +119,14 @@ function createBurstRefreshCoordinator(options = {}) {
       sliceTimer = null;
       holdTimer = schedule(() => {
         holds.clear();
+        releaseWriters();
         resumeAfterHold();
       }, maxHoldMs);
     }
     holds.add(token);
     return () => {
       if (!holds.delete(token) || holds.size > 0) return;
+      releaseWriters();
       if (active) {
         // The burst's own quiet timer decides when its lanes run. Forget the
         // paused drain, or it would swallow new work for lanes it already ran.
@@ -260,6 +269,10 @@ function createBurstRefreshCoordinator(options = {}) {
     hold() {
       return takeHold();
     },
+    afterHolds() {
+      if (holds.size === 0) return Promise.resolve(!disposed);
+      return new Promise((resolve) => waiting.add(resolve));
+    },
     // True during a burst or while any hold is live.
     isActive() {
       return active || holds.size > 0;
@@ -280,6 +293,7 @@ function createBurstRefreshCoordinator(options = {}) {
       sliceTimer = null;
       holdTimer = null;
       holds.clear();
+      releaseWriters();
       candidatePaths.clear();
       candidateStartedAt = null;
       queued.clear();

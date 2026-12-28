@@ -1,9 +1,6 @@
-// Cached successor-label policy (`docs/task-relations.md` §20 SU2 and
-// `docs/task-dependencies.md` §12.18). Three effect lists share one
-// overlap check so a key listed in two or more of cancel/complete/successor
-// has no effect. Independent of navigation's private loaders. Missing YAML
-// support or an unreadable config never throws from a gesture.
-
+// One label policy for LINKS effects. A successor may also hold an agent.
+// A close-after overlap drops only the new effect, preserving the older
+// lists' own overlap rules (bob-cli task-relations §25).
 const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
   cancel:
     "invalid relations.cancel_labels in %s: expected a list of relation labels; cancelling nothing",
@@ -13,6 +10,8 @@ const RELATIONS_CLOSE_LABELS_LIST_WARNINGS = Object.freeze({
     "invalid relations.successor_labels in %s: expected a list of relation labels; offering nothing",
   merge:
     "invalid relations.merge_labels in %s: expected a list of relation labels; merging nothing",
+  closeAfter:
+    "invalid relations.close_after_labels in %s: expected a list of relation labels; closing nothing",
   agentWait:
     "invalid relations.agent_wait_labels in %s: expected a list of relation labels; holding nothing",
 });
@@ -102,6 +101,7 @@ function emptyRelationCloseLabels() {
     successor: emptyRelationLabelList(),
     merge: emptyRelationLabelList(),
     agentWait: emptyRelationLabelList(),
+    closeAfter: emptyRelationLabelList(),
     warnings: Object.freeze([]),
   });
 }
@@ -161,6 +161,9 @@ function relationLabelEffectForKey(key, closeConfig) {
     relationLabelListSet(closeConfig.merge).has(normalized)
   ) {
     return "merge";
+  }
+  if (closeConfig?.closeAfter && relationLabelListSet(closeConfig.closeAfter).has(normalized)) {
+    return "closeAfter";
   }
   return null;
 }
@@ -278,15 +281,8 @@ function loadRelationSuccessorLabels(options = {}) {
   const relations = config && config.relations;
   const warnings = [];
   const parseList = (kind) => {
-    const field = kind === "cancel"
-      ? "cancel_labels"
-      : kind === "complete"
-        ? "complete_labels"
-        : kind === "merge"
-          ? "merge_labels"
-          : kind === "agentWait"
-            ? "agent_wait_labels"
-            : "successor_labels";
+    const field = kind === "agentWait" ? "agent_wait_labels"
+      : kind === "closeAfter" ? "close_after_labels" : `${kind}_labels`;
     const allowDependents = kind === "cancel" || kind === "complete";
     const value = relations && relations[field];
     if (value === undefined || value === null) {
@@ -362,6 +358,10 @@ function loadRelationSuccessorLabels(options = {}) {
         warnInvalid("illegal label");
         continue;
       }
+      if (kind === "closeAfter" && (key === "recurred from" || key === "recurred to")) {
+        warnInvalid("reserved for recurring tasks");
+        continue;
+      }
       if (seen.has(key)) {
         const previous = seen.get(key);
         if (previous !== dependents) {
@@ -395,6 +395,17 @@ function loadRelationSuccessorLabels(options = {}) {
   const overlap = [...new Set([
     ...cancel.keys, ...complete.keys, ...successor.keys, ...merge.keys, ...agentWait.keys,
   ])].filter((key) => countIn(key) > 1 && !offersAndHolds(key));
+  const after = parseList("closeAfter");
+  const retained = after.keys.filter((key) => {
+    if (!countIn(key)) return true;
+    if (!overlap.includes(key)) {
+      warnings.push(`relations: “${after.labels[key]}” already has an effect in ${configPath}; skipping it in close_after_labels`);
+    }
+    return false;
+  });
+  const closeAfter = freezeRelationLabelList(
+    retained, Object.fromEntries(retained.map((key) => [key, after.labels[key]])), [],
+  );
   if (overlap.length > 0) {
     const cancelKeys = cancel.keys.filter((key) => !overlap.includes(key));
     const completeKeys = complete.keys.filter((key) => !overlap.includes(key));
@@ -469,6 +480,7 @@ function loadRelationSuccessorLabels(options = {}) {
     successor,
     merge,
     agentWait,
+    closeAfter,
     warnings: Object.freeze(warnings.slice()),
   }));
 }

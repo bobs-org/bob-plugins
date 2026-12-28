@@ -1,8 +1,7 @@
 class TaskStatusCyclerPlugin extends Plugin {
   onload() {
-    // Handle for a deferred `zz`-style center of the newly created Pomodoro
-    // placeholder after a completion keymap. Tracked so repeated presses cancel
-    // the previous pending center instead of stacking stale scrolls.
+    // Pomodoro placeholders and Ctrl+Shift+O notes share one deferred `zz`
+    // so repeated presses cancel the previous pending scroll.
     this.pendingPomodoroCenterDeferred = null;
     this.pendingRenderedTasksScrollDeferred = null;
     this.referenceMutationQueue = Promise.resolve();

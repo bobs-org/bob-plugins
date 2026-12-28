@@ -611,25 +611,21 @@ and notes. Use Vim `I` and `A`, and Insert mode `Ctrl+A` and `Ctrl+E` on a Mac.
 
 ### Ctrl+Shift+O notes
 
-`Ctrl+Shift+O` opens an empty note and enters insert mode, with the same
-planner in Vim normal, insert, and non-Vim. On a `#task` headline or a
-managed line of that task it uses the note-home rules:
+`Ctrl+Shift+O` opens an empty note in insert mode and centers it like Vim's
+`zz` to keep it clear of the status bar. Near document edges, the editor
+scrolls as far as it can.
 
-The legacy `open-child-bullet-line-below` command id runs the same planner, so
-existing vault bindings of `Ctrl+Shift+O` land at the task's note home.
+Vim normal and insert modes, non-Vim, and the legacy
+`open-child-bullet-line-below` command share these placement rules.
+On a `#task` headline or managed line, the first match wins.
 
-1. A `^prj` task uses the project's `## Notes` section, creating it with the
-   first note when missing.
-2. Any task with an existing `Notes` drawer (any spelling of the `NOTES` key,
-   such as `**Notes**` or `**NOTES**`) gets a new last entry of that drawer,
-   before the drawer's own managed logs.
-3. A req-owning task without a Notes drawer creates `**Notes**` with the first
-   note.
-4. A zero-req task without a Notes drawer uses the loose authored slot. It
-   follows the leading Cancel Log, managed links, requirements, and authored
-   children, then stops before the first drawer or trailing log. When that
-   prefix is empty, the note goes before the first child or at the end of the
-   block.
+1. For `^prj`, use the project's `## Notes` section, creating it if needed.
+2. In an existing `Notes` drawer (case-insensitive, including `**NOTES**`),
+   append the note before the drawer's managed logs.
+3. If the task has requirements, create `**Notes**` with the first note.
+4. Otherwise, add a loose note after any leading Cancel Log, managed links,
+   and authored children, before the first drawer or trailing log. With no
+   such prefix, insert before the first child or at the end of the block.
 
 On a req, drawer header, or note bullet it opens a child of that line: a
 nested note at the end of a req's subtree, a new last entry of a drawer

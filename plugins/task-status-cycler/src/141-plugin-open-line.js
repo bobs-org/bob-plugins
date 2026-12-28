@@ -424,6 +424,8 @@ class TaskStatusCyclerOpenLineMixin {
     if (fromTask && this.openLineScaffold && this.openLineScaffold.scaffold.kind === "note") {
       this.openLineScaffold.scaffold.creationNote = true;
     }
+    // A nearest-edge scroll can leave the new note under the status bar.
+    this.scheduleCenterEditorLineInView(cm, plan.cursorLine, plan.cursorCh);
     const mode = typeof this.getCurrentVimMode === "function"
       ? this.getCurrentVimMode(cm)
       : "normal";

@@ -315,6 +315,36 @@ const VIM_CASES = [
     },
   },
 ];
+
+// Start on a visible headline with the new note well off screen and ample
+// space below it to distinguish centering from a nearest-edge scroll.
+const intro = ["Project overview.", "Some context.", ""];
+const throughDrawer = [
+  ...intro,
+  "- [ ] #task Ship",
+  "\t- **Notes**",
+  ...Array.from({ length: 60 }, (_, i) => "\t\t- Note " + (i + 1)),
+];
+const following = ["", ...Array.from({ length: 60 }, (_, i) => "More prose " + (i + 1))];
+for (const { mode, setup, ...options } of [
+  { mode: "vim normal", vim: true, setup: ["Escape"] },
+  { mode: "vim insert", vim: true, setup: ["Escape", "i"] },
+  { mode: "non-Vim", setup: [] },
+]) {
+  VIM_CASES.push({
+    name: mode + " Ctrl+Shift+O centers the new note in a long drawer",
+    ...options,
+    doc: [...throughDrawer, ...following].join("\n"),
+    caret: [intro.length, 8],
+    keys: [...setup, { key: "O", modifiers: CTRL | SHIFT }, "f", "o", "o"],
+    expect: {
+      doc: [...throughDrawer, "\t\t- foo", ...following].join("\n"),
+      caret: [throughDrawer.length, "\t\t- foo".length],
+      centered: true,
+    },
+  });
+}
+
 const TOGGLE_START = "- [ ] #task Ship\n\t- loose a\n\t- note to req";
 const TOGGLE_DONE = "- [ ] #task Ship\n\t- [ ] note to req\n\t- **Notes**\n\t\t- loose a";
 const TOGGLE_CASES = [
@@ -876,13 +906,51 @@ async function readEditor(client) {
   );
 }
 
+async function measureCaret(client) {
+  return client.evaluate(`(() => {
+    const cm = window.app.workspace.activeLeaf.view.editor.cm;
+    const caret = cm.coordsAtPos(cm.state.selection.main.head);
+    if (!caret) return null;
+    const viewport = cm.scrollDOM.getBoundingClientRect();
+    const bar = document.querySelector(".status-bar");
+    return {
+      offset: (caret.top + caret.bottom - viewport.top - viewport.bottom) / 2,
+      lineHeight: cm.defaultLineHeight,
+      bottom: caret.bottom,
+      statusTop: bar?.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        ? bar.getBoundingClientRect().top : null,
+    };
+  })()`);
+}
+
 async function runCase(client, entry) {
   await setMode(client, entry.vim || /^vim /.test(entry.name), entry.autopair !== false);
   await setDoc(client, entry.doc, entry.caret);
-  for (const input of entry.keys) await key(client, input);
-  await sleep(250);
-  const state = await readEditor(client);
   const problems = [];
+  const centered = entry.expect.centered;
+  const measurements = {};
+  if (centered) {
+    await client.evaluate("window.app.workspace.activeLeaf.view.editor.cm.scrollDOM.scrollTop = 0");
+  }
+  for (const input of entry.keys) {
+    await key(client, input);
+    if (centered && input.key === "O" && input.modifiers === (CTRL | SHIFT)) {
+      // Allow the deferred center and CodeMirror's following layout to render.
+      await client.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+      measurements.beforeTyping = await measureCaret(client);
+    }
+  }
+  await sleep(250);
+  if (centered) {
+    measurements.afterTyping = await measureCaret(client);
+    for (const phase of ["beforeTyping", "afterTyping"]) {
+      const m = measurements[phase];
+      if (!m || Math.abs(m.offset) > 2 * m.lineHeight || (m.statusTop !== null && m.bottom > m.statusTop)) {
+        problems.push("centered " + phase + " " + (m ? JSON.stringify(m) : "missing caret coordinates"));
+      }
+    }
+  }
+  const state = await readEditor(client);
   if (state.doc !== entry.expect.doc) problems.push("doc " + JSON.stringify(state.doc) + " != " + JSON.stringify(entry.expect.doc));
   if (entry.expect.caret && JSON.stringify(state.caret) !== JSON.stringify(entry.expect.caret)) {
     problems.push("caret " + JSON.stringify(state.caret) + " != " + JSON.stringify(entry.expect.caret));
@@ -897,6 +965,7 @@ async function runCase(client, entry) {
     if (undone.doc !== entry.thenUndo) problems.push("one Undo gave " + JSON.stringify(undone.doc) + " != " + JSON.stringify(entry.thenUndo));
   }
   if (problems.length) throw new Error(problems.join("; "));
+  if (centered) return JSON.stringify(measurements);
 }
 
 async function closeStrayModals(client) {

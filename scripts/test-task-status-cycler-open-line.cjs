@@ -179,11 +179,17 @@ function assertInsert(plan, expected) {
   if (expected.createdDrawer !== undefined) assert.equal(plan.createdDrawer, expected.createdDrawer);
 }
 
-function makePlugin(path = "Daily.md") {
+function openLinePlugin(calls = []) {
+  const plugin = new TaskStatusCyclerPlugin();
+  plugin.scheduleCenterEditorLineInView = (...args) => calls.push(["center", ...args]);
+  plugin.enterVimInsertMode = (cm) => calls.push(["insert", cm]);
+  return plugin;
+}
+
+function makePlugin(path = "Daily.md", calls) {
   notices.length = 0;
   const { app } = createInMemoryObsidianApp({ [path]: "" });
-  const plugin = new TaskStatusCyclerPlugin();
-  plugin.enterVimInsertMode = () => {};
+  const plugin = openLinePlugin(calls);
   plugin.app = {
     ...app,
     workspace: {
@@ -215,10 +221,9 @@ function wrapEditor(text, cursor) {
   return editor;
 }
 
-function registeredOpenNoteCommands() {
+function registeredOpenNoteCommands(calls) {
   const commands = new Map();
-  const plugin = new TaskStatusCyclerPlugin();
-  plugin.enterVimInsertMode = () => {};
+  const plugin = openLinePlugin(calls);
   plugin.addCommand = (spec) => commands.set(spec.id, spec);
   plugin.registerEvent = () => {};
   plugin.registerChildBulletInputListeners = () => {};
@@ -581,18 +586,54 @@ test("registered legacy and note commands run the same planner once", () => {
   assert.match(outside.text, /^- plain bullet\n\t- \n- sibling$/);
 });
 
-test("registered note commands check task headlines in Vim normal and insert modes", () => {
-  for (const commandId of ["open-child-bullet-line-below", "open-task-note"]) {
-    const command = registeredOpenNoteCommands().get(commandId);
-    for (const mode of ["normal", "insert"]) {
-      const editor = wrapEditor("- [ ] #task Ship", { line: 0, ch: 8 });
-      const view = Object.assign(new MarkdownView(), {
-        editor,
-        file: { path: "bob.md" },
-      });
-      editor.emit("vim-mode-change", { mode });
-      assert.equal(command.editorCheckCallback(true, editor, view), true, `${commandId}: ${mode}`);
+test("Ctrl+Shift+O centers the new note once before insert through keydown and both commands", () => {
+  for (const [text, line, ch] of [
+    [screencastBlock("\t"), 6, 4],
+    ["- [ ] #task Ship\n\t- [ ] req", 3, 4],
+    [prjNote(false), 7, 2],
+    ["plain prose", 1, 3],
+  ]) {
+    for (const path of ["keydown", "open-child-bullet-line-below", "open-task-note"]) {
+      const calls = [];
+      const cm = wrapEditor(text, { line: 0, ch: 8 });
+      cm.state = { vim: { insertMode: false } };
+      const editor = { cm: { cm } };
+      const view = Object.assign(new MarkdownView(), { editor, file: { path: "bob.md" } });
+      if (path === "keydown") {
+        assert.equal(fireOpenNoteKey(makePlugin("bob.md", calls), cm, view), true);
+      } else {
+        const command = registeredOpenNoteCommands(calls).get(path);
+        assert.equal(command.editorCheckCallback(true, editor, view), true);
+        assert.deepEqual(calls, []);
+        assert.equal(command.editorCheckCallback(false, editor, view), true);
+      }
+      assert.deepEqual(cm.getCursor(), { line, ch }, path);
+      assert.deepEqual(calls, [["center", cm, line, ch], ["insert", cm]], path);
     }
+  }
+});
+
+test("registered note commands center without re-entering Vim insert mode", () => {
+  for (const commandId of ["open-child-bullet-line-below", "open-task-note"]) {
+    const calls = [];
+    const command = registeredOpenNoteCommands(calls).get(commandId);
+    const cm = wrapEditor("- [ ] #task Ship", { line: 0, ch: 8 });
+    cm.state = { vim: { insertMode: true } };
+    const editor = { cm: { cm } };
+    const view = Object.assign(new MarkdownView(), { editor, file: { path: "bob.md" } });
+    assert.equal(command.editorCheckCallback(true, editor, view), true);
+    assert.deepEqual(calls, []);
+    assert.equal(command.editorCheckCallback(false, editor, view), true);
+    assert.deepEqual(calls, [["center", cm, 1, 3]], commandId);
+  }
+});
+
+test("Vim o and O leave scrolling to the editor", () => {
+  for (const direction of ["below", "above"]) {
+    const calls = [];
+    const cm = wrapEditor("- [ ] #task Ship\n\t- a note", { line: 1, ch: 4 });
+    makePlugin("bob.md", calls).applyVimOpenLine(cm, direction);
+    assert.deepEqual(calls, [["insert", cm]], direction);
   }
 });
 

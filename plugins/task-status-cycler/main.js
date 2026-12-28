@@ -23513,9 +23513,8 @@ class DemotionSectionPickerModal extends Modal {
 // ---- src/110-plugin-lifecycle.js ----
 class TaskStatusCyclerPlugin extends Plugin {
   onload() {
-    // Handle for a deferred `zz`-style center of the newly created Pomodoro
-    // placeholder after a completion keymap. Tracked so repeated presses cancel
-    // the previous pending center instead of stacking stale scrolls.
+    // Pomodoro placeholders and Ctrl+Shift+O notes share one deferred `zz`
+    // so repeated presses cancel the previous pending scroll.
     this.pendingPomodoroCenterDeferred = null;
     this.pendingRenderedTasksScrollDeferred = null;
     this.referenceMutationQueue = Promise.resolve();
@@ -31612,6 +31611,8 @@ class TaskStatusCyclerOpenLineMixin {
     if (fromTask && this.openLineScaffold && this.openLineScaffold.scaffold.kind === "note") {
       this.openLineScaffold.scaffold.creationNote = true;
     }
+    // A nearest-edge scroll can leave the new note under the status bar.
+    this.scheduleCenterEditorLineInView(cm, plan.cursorLine, plan.cursorCh);
     const mode = typeof this.getCurrentVimMode === "function"
       ? this.getCurrentVimMode(cm)
       : "normal";

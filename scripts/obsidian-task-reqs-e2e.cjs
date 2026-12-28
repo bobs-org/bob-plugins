@@ -609,7 +609,8 @@ function findExecutable(override) {
 // portal and keyring lookups (the update check never finishes and DevTools
 // never answers), and isolation means it must not touch the desktop anyway.
 function launchEnv(extra) {
-  const env = { ...process.env, ...extra };
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(SASE|AI_AGENT|BOB_)/.test(key)));
+  Object.assign(env, extra);
   delete env.ELECTRON_RUN_AS_NODE;
   env.DBUS_SESSION_BUS_ADDRESS = "disabled:";
   return env;
@@ -1160,6 +1161,11 @@ async function runE2e(args, options = {}) {
   const profile = path.join(runRoot, "profile");
   const configHome = path.join(runRoot, "xdg");
   buildFixture(vault, profile, configHome, options.configLines);
+  for (const [name, note] of Object.entries(options.notes || {})) {
+    const file = path.join(vault, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, note);
+  }
   const fixturePath = fs.realpathSync(vault);
   const port = await freePort();
   // Obsidian gets its own private display: sharing the runner's Xvfb made
@@ -1173,7 +1179,11 @@ async function runE2e(args, options = {}) {
     "--remote-allow-origins=http://127.0.0.1/*", fixturePath,
   ]), {
     cwd: fixturePath,
-    env: launchEnv({ BOB_DIR: fixturePath, TMPDIR: scratchBase(), XDG_CONFIG_HOME: configHome }),
+    env: launchEnv({
+      HOME: runRoot, TMPDIR: scratchBase(), XDG_CONFIG_HOME: configHome, XDG_STATE_HOME: path.join(runRoot, "state"),
+      BOB_DIR: fixturePath, BOB_VAULT_SYNC_LOCK_FILE: path.join(runRoot, "lock"),
+      BOB_VAULT_SYNC_STATE_FILE: path.join(runRoot, "sync.json"),
+    }),
     detached: true,
     stdio: ["ignore", logFd, logFd],
   });
@@ -1222,7 +1232,7 @@ async function runE2e(args, options = {}) {
     for (const group of args.only ? [args.only] : defaultGroups) {
       for (const entry of groups[group].cases) {
         try {
-          const detail = await groups[group].run(client, entry);
+          const detail = await groups[group].run(client, entry, { vault, args });
           record(entry.name, "pass", typeof detail === "string" ? detail : "");
         }
         catch (error) { record(entry.name, "fail", error && error.message ? error.message : String(error)); }

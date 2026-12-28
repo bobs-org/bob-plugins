@@ -115,3 +115,18 @@ class BobNavigationHotkeysDependencyMirrorGuardMixin {
     return true;
   }
 }
+
+// A split creates LINKED FROM in the settled transaction, bob task demote
+// removes it by disk reload, and guarded Undo restores it through the move
+// writer. Keep the mirrors running, but don't warn about editing Bob's line.
+function generatedRelationUpdate(update) {
+  const writes = update.transactions?.filter((tr) => tr?.docChanged);
+  return Boolean(writes?.length && writes.every((tr) =>
+    typeof tr.isUserEvent === "function" && (
+      tr.isUserEvent("bob.taskSettle") ||
+      tr.isUserEvent("set") ||
+      tr.isUserEvent(RELATIONS_MACHINE_WRITE_ANNOTATION) ||
+      tr.isUserEvent(BLOCKS_MACHINE_WRITE_ANNOTATION)
+    ),
+  ));
+}

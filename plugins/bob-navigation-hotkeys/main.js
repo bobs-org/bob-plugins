@@ -33526,6 +33526,8 @@ function replaceEditorLine(cm, line, oldLineText, newLineText) {
   return true;
 }
 // ---- src/180-editor-transactions.js ----
+// Obsidian passes the second argument to CM6 as the user event. The
+// transaction object's annotation alone only reaches editor adapters.
 function applyEditorLineChanges(cm, originalLines, nextLines, finalCursor = null, annotation = null) {
   if (
     !cm ||
@@ -33562,7 +33564,7 @@ function applyEditorLineChanges(cm, originalLines, nextLines, finalCursor = null
     if (cursor) {
       transaction.selection = { from: cursor, to: cursor };
     }
-    cm.transaction(transaction);
+    cm.transaction(transaction, annotation || undefined);
     return true;
   }
 
@@ -33664,7 +33666,7 @@ function applyEditorContentTransaction(
     if (selection) {
       transaction.selection = { from: selection, to: selection };
     }
-    cm.transaction(transaction);
+    cm.transaction(transaction, annotation || undefined);
     return true;
   }
   if (typeof cm.replaceRange !== "function") {
@@ -151764,6 +151766,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       removedText,
       baselineLine,
     );
+    const warn = relationChange.linkedFromChanged && !opts.generatedOnly;
     if (relationChange.linksChanged && relationOnly) {
       const relationMirror = await this.mirrorRelationHandEdit(
         editor,
@@ -151772,12 +151775,12 @@ class BobNavigationHotkeysDependencyMirrorMixin {
         baselineLine,
         editedLine,
       );
-      if (relationChange.linkedFromChanged) {
+      if (warn) {
         new Notice(TASK_LINKED_FROM_LINE_NOTICE);
       }
       return relationMirror;
     }
-    if (relationChange.linkedFromChanged) {
+    if (warn) {
       new Notice(TASK_LINKED_FROM_LINE_NOTICE);
     }
     if (relationChange.changed && !plan) {
@@ -151998,6 +152001,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
     }
     this.enqueueDependencyHandEditMirror(editor, parentPath, newContent, editedLine, {
       baseline,
+      generatedOnly: generatedRelationUpdate(update),
       baselineEditedLine,
       changes:
         update.changes && typeof update.changes.mapPos === "function"
@@ -152119,6 +152123,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       editor,
       parentPath,
       oldContent,
+      generatedOnly: opts.generatedOnly === true && (!pending || pending.generatedOnly),
       // The latest edited line (current-document) re-arms the pass while
       // the cursor stays on it; the mapped owner line below is what the
       // plan runs on.
@@ -152180,7 +152185,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
         snapshot.oldContent,
         Number.isInteger(snapshot.ownerLine) ? snapshot.ownerLine : snapshot.editedLine,
         snapshot.removedText,
-        { baselineLine: snapshot.baselineEditedLine },
+        { baselineLine: snapshot.baselineEditedLine, generatedOnly: snapshot.generatedOnly },
       );
       // §19 courtesy write (MN18): after the dependency and LINKS mirrors
       // run, converge changed mention targets. Silent; reconcile heals.
@@ -152331,6 +152336,21 @@ class BobNavigationHotkeysDependencyMirrorGuardMixin {
     this.cancelPendingDependencyHandEditMirror();
     return true;
   }
+}
+
+// A split creates LINKED FROM in the settled transaction, bob task demote
+// removes it by disk reload, and guarded Undo restores it through the move
+// writer. Keep the mirrors running, but don't warn about editing Bob's line.
+function generatedRelationUpdate(update) {
+  const writes = update.transactions?.filter((tr) => tr?.docChanged);
+  return Boolean(writes?.length && writes.every((tr) =>
+    typeof tr.isUserEvent === "function" && (
+      tr.isUserEvent("bob.taskSettle") ||
+      tr.isUserEvent("set") ||
+      tr.isUserEvent(RELATIONS_MACHINE_WRITE_ANNOTATION) ||
+      tr.isUserEvent(BLOCKS_MACHINE_WRITE_ANNOTATION)
+    ),
+  ));
 }
 // ---- src/600b-dependency-hand-edit-settle.js ----
 // R9 half of the hand-edit mirror: drop linkless Depends-On lines and settle
@@ -158733,6 +158753,7 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
             change.before,
             change.after,
             finalCursor,
+            RELATIONS_MACHINE_WRITE_ANNOTATION,
           );
         }
       } catch (error) {
@@ -162414,6 +162435,7 @@ class BobNavigationHotkeysTaskUndoMixin {
       const container = notice && notice.noticeEl;
       if (container && typeof container.createEl === "function") {
         const button = container.createEl("button", {
+          cls: "bob-task-undo",
           text: options.actionLabel || "Undo",
         });
         button.addEventListener("click", () => {

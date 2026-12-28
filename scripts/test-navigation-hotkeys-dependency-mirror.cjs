@@ -564,3 +564,32 @@ test("BLOCKS mirror still works after a note switch", async () => {
   assert.equal(plugin.pendingDependencyMirror, null);
   assert.match(editor.getValue(), /- \[\?\] #task Q \[dependsOn:: B__z\] \^q$/m);
 });
+
+test("LINKED FROM warns on hand edits but stays quiet for split, reload and guarded Undo", async () => {
+  const { EditorState } = require("@codemirror/state");
+  const before = "- [ ] #task Ship import ^ship\n- [ ] #task Check the file ^check\n";
+  const linked = "\t- 🪢 **LINKED FROM:** [[#^ship]] (💬 mentions)\n";
+  for (const [event, expected] of [
+    ["bob.taskSettle", false],
+    ["set", false],
+    [helpers.RELATIONS_MACHINE_WRITE_ANNOTATION, false],
+    ["input.paste", true],
+    ["undo", true],
+  ]) {
+    notices.length = 0;
+    const plugin = new NavigationHotkeysPlugin();
+    const state = EditorState.create({ doc: before });
+    const tr = state.update({ changes: { from: before.length, insert: linked }, userEvent: event });
+    const editor = new TransactionEditor(tr.newDoc.toString(), { line: 0, ch: 0 });
+    plugin.getActiveMarkdownView = () => ({ editor, file: { path: "dev.md" } });
+    let mirrored = false;
+    plugin.mirrorMentionHandEdit = async () => { mirrored = true; };
+    plugin.scheduleDependencyHandEditMirrorFromUpdate({
+      docChanged: true, startState: state, state: tr.state, changes: tr.changes, transactions: [tr],
+    });
+    clearTimeout(plugin.pendingDependencyMirror);
+    await plugin.fireDependencyHandEditMirror(plugin.pendingDependencyMirrorSnapshot);
+    assert.equal(mirrored, true, event);
+    assert.deepEqual(notices, expected ? [helpers.TASK_LINKED_FROM_LINE_NOTICE] : [], event);
+  }
+});

@@ -36,6 +36,7 @@ Object.assign(BobNavigationHotkeysNotesMoveMixin.prototype, {
             change.before,
             change.after,
             finalCursor,
+            RELATIONS_MACHINE_WRITE_ANNOTATION,
           );
         }
       } catch (error) {

@@ -1,15 +1,16 @@
 #!/usr/bin/env node
-// Real-Obsidian CDP verification of same-note Task Split on an LF note that
-// ends with a final newline — the shape that rolled back before 1d551c94.
+// Real Task Split and Bring back through CDP. Includes the LF final-newline
+// regression (1d551c94) and the round trip for links to a requirement branch.
 // Owned scratch vault/profile. Never opens the live vault.
 //
-//   xvfb-run -a node scripts/obsidian-task-split-e2e.cjs [-e PATH] [-r REPORT]
+//   node --experimental-websocket scripts/obsidian-task-split-e2e.cjs [-e PATH] [-r REPORT]
 //   node scripts/obsidian-task-split-e2e.cjs --self-test
 "use strict";
 
 const fs = require("node:fs");
 const path = require("node:path");
 const base = require("./obsidian-task-reqs-e2e.cjs");
+const roundTrip = require("./obsidian-task-split-round-trip.cjs");
 
 const COMMAND = "bob-navigation-hotkeys:split-bullets-into-tasks";
 const ROLLBACK = "Split task anchor could not be resolved; the split was rolled back";
@@ -20,16 +21,17 @@ const SOURCE = [
   "    - include pg_dump timing",
   "",
 ].join("\n");
-const GROUPS = ["split"];
+const GROUPS = ["split", "round-trip"];
 const HELP = [
   "Usage: node scripts/obsidian-task-split-e2e.cjs [OPTIONS]",
   "",
-  "Verify same-note Task Split in an isolated real Obsidian vault through CDP.",
+  "Verify Task Split and Bring back in an isolated real Obsidian vault through CDP.",
   "Never opens the live vault.",
   "",
-  "  -e, --executable PATH   Obsidian executable (default: /snap/bin/obsidian)",
+  "  -e, --executable PATH   Obsidian executable (default: /snap/obsidian/current/app/obsidian)",
   "  -h, --help              Print help",
-  "  -r, --report PATH       Write the structured JSON report",
+  "      --only NAME         Run just split or round-trip (needs bob task demote)",
+  "  -r, --report PATH       Write the JSON report and round-trip screenshots beside it",
   "  -s, --self-test         Run offline self-tests",
 ].join("\n");
 
@@ -135,6 +137,7 @@ function selfTest() {
   if (!source.includes("Never opens the live vault")) {
     throw new Error("e2e must declare it never opens the live vault");
   }
+  roundTrip.selfTest();
   console.log("offline self-test complete (not an Obsidian pass)");
 }
 
@@ -150,8 +153,10 @@ async function main() {
   }
   await base.runE2e(args, {
     defaultGroups: GROUPS,
+    ...(!args.only || args.only === "round-trip" ? roundTrip.fixture() : {}),
     groups: {
       split: { cases: CASES, run: runSplitCase },
+      "round-trip": { cases: roundTrip.cases, run: roundTrip.run },
     },
   });
 }

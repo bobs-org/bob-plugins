@@ -202,19 +202,26 @@ half. `--self-test` is an offline check only.
 
 ### Same-note Task Split check
 
-Same-note Task Split used to roll back on LF notes that end with a newline.
-Confirm it in real Obsidian after a related nav-hotkeys change:
+The split check runs Obsidian under its own Xvfb display with a disposable
+vault and profile. Use a `bob` with `task demote` on your path, or set
+`BOB_BIN` to its absolute path.
 
 ```bash
-xvfb-run -a node scripts/obsidian-task-split-e2e.cjs \
-  -e /snap/bin/obsidian \
-  -r /tmp/bob-task-split-e2e.json
+node --experimental-websocket scripts/obsidian-task-split-e2e.cjs \
+  -r "$TMPDIR/task-split/report.json"
 ```
 
-The check launches an owned scratch vault and profile, never opens the live
-vault, and drives `split-bullets-into-tasks` through CDP.
-`node scripts/obsidian-task-split-e2e.cjs --self-test` is an offline check
-only, never an Obsidian pass.
+- `--only split` checks the original rollback bug on an LF note with a
+  final newline. It needs no `bob` binary.
+- `--only round-trip` pastes links to a requirement and its child note.
+  It clicks both in Live Preview before and after `Ctrl+Shift+T` and again
+  after **Bring back**. The same-note case checks exact bytes. The daily
+  note case follows both links from a third note through two ID collisions.
+  Undo must restore every Markdown file.
+
+By default both groups run. The report directory also gets light and dark
+screenshots of the marks and the Send and Bring back cards.
+`--self-test` checks the fixtures offline.
 
 ## Distribution scope
 

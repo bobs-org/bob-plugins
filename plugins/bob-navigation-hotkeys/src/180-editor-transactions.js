@@ -1,3 +1,5 @@
+// Obsidian passes the second argument to CM6 as the user event. The
+// transaction object's annotation alone only reaches editor adapters.
 function applyEditorLineChanges(cm, originalLines, nextLines, finalCursor = null, annotation = null) {
   if (
     !cm ||
@@ -34,7 +36,7 @@ function applyEditorLineChanges(cm, originalLines, nextLines, finalCursor = null
     if (cursor) {
       transaction.selection = { from: cursor, to: cursor };
     }
-    cm.transaction(transaction);
+    cm.transaction(transaction, annotation || undefined);
     return true;
   }
 
@@ -136,7 +138,7 @@ function applyEditorContentTransaction(
     if (selection) {
       transaction.selection = { from: selection, to: selection };
     }
-    cm.transaction(transaction);
+    cm.transaction(transaction, annotation || undefined);
     return true;
   }
   if (typeof cm.replaceRange !== "function") {

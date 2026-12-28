@@ -531,6 +531,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       removedText,
       baselineLine,
     );
+    const warn = relationChange.linkedFromChanged && !opts.generatedOnly;
     if (relationChange.linksChanged && relationOnly) {
       const relationMirror = await this.mirrorRelationHandEdit(
         editor,
@@ -539,12 +540,12 @@ class BobNavigationHotkeysDependencyMirrorMixin {
         baselineLine,
         editedLine,
       );
-      if (relationChange.linkedFromChanged) {
+      if (warn) {
         new Notice(TASK_LINKED_FROM_LINE_NOTICE);
       }
       return relationMirror;
     }
-    if (relationChange.linkedFromChanged) {
+    if (warn) {
       new Notice(TASK_LINKED_FROM_LINE_NOTICE);
     }
     if (relationChange.changed && !plan) {
@@ -765,6 +766,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
     }
     this.enqueueDependencyHandEditMirror(editor, parentPath, newContent, editedLine, {
       baseline,
+      generatedOnly: generatedRelationUpdate(update),
       baselineEditedLine,
       changes:
         update.changes && typeof update.changes.mapPos === "function"
@@ -886,6 +888,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
       editor,
       parentPath,
       oldContent,
+      generatedOnly: opts.generatedOnly === true && (!pending || pending.generatedOnly),
       // The latest edited line (current-document) re-arms the pass while
       // the cursor stays on it; the mapped owner line below is what the
       // plan runs on.
@@ -947,7 +950,7 @@ class BobNavigationHotkeysDependencyMirrorMixin {
         snapshot.oldContent,
         Number.isInteger(snapshot.ownerLine) ? snapshot.ownerLine : snapshot.editedLine,
         snapshot.removedText,
-        { baselineLine: snapshot.baselineEditedLine },
+        { baselineLine: snapshot.baselineEditedLine, generatedOnly: snapshot.generatedOnly },
       );
       // §19 courtesy write (MN18): after the dependency and LINKS mirrors
       // run, converge changed mention targets. Silent; reconcile heals.

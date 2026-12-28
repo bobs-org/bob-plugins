@@ -7,6 +7,7 @@ class BobNavigationHotkeysTaskUndoMixin {
       const container = notice && notice.noticeEl;
       if (container && typeof container.createEl === "function") {
         const button = container.createEl("button", {
+          cls: "bob-task-undo",
           text: options.actionLabel || "Undo",
         });
         button.addEventListener("click", () => {

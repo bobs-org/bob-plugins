@@ -48,12 +48,14 @@ the top of the card is the agent's own.
 | Row | Meaning |
 | --- | --- |
 | `Working on sase-lk` | The run is not over yet |
-| `Also closed sase-lk` | The run has ended, and that bead is closed |
+| `Also closed sase-lk` | This run delivered the bead |
+| `sase-lk was closed without this run` | Someone or something else closed the bead |
 | `sase-lk stays open` | The run has ended, and that bead is still open |
 | `For sase-lk` | The note names the bead but doesn't say what became of it |
 
-Look at this row when you review. If the bead closed and the work doesn't settle it, use
-**Request changes**, or reopen the bead yourself.
+If the bead closed without this run, check whether you still want the run's work.
+If this run closed the bead and the work doesn't settle it, use **Request changes**
+or reopen the bead yourself.
 
 The row is in the same solid box as Host-attested, because the dispatch host writes it from
 what SASE says about the bead, not from what the agent says. It reads the sparse

@@ -43914,6 +43914,7 @@ function agentForBeadRow(facts) {
     const { bead, state } = named;
     let text = `For ${bead}`;
     if (state === "closed") text = `Also closed ${bead}`;
+    else if (state === "closed_elsewhere") text = `${bead} was closed without this run`;
     else if (state === "open") text = `${bead} stays open`;
     else if (state === "working" && AGENT_UNFINISHED_STATES.includes(facts.state)) text = `Working on ${bead}`;
     return Object.freeze({ source: "host", label: "Bead", text, empty: false });

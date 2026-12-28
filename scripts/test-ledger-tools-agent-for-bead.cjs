@@ -27,6 +27,7 @@ test("AFB1: the row says what became of the bead", () => {
   for (const state of ["review", "review_thin", "failed", "declined", "accepted", "dropped"]) {
     assert.equal(textOf({ ...DONE, ...named("open"), state, outcome: "done" }), "garden-lk stays open", state);
     assert.equal(textOf({ ...DONE, ...named("closed"), state, outcome: "partial" }), "Also closed garden-lk", state);
+    assert.equal(textOf({ ...DONE, ...named("closed_elsewhere"), state }), "garden-lk was closed without this run", state);
   }
 });
 
@@ -54,12 +55,12 @@ test("AFB3: no row without a readable ID, or on a damaged note", () => {
 
 test("AFB4: the row sits in the host's box, apart from what the agent says", () => {
   const doc = makeDom();
-  const el = h.buildAgentCardElement(doc, cardOf({ ...DONE, ...named("closed"), task_changes_state: "missed", task_changes_missed: 1 }));
+  const el = h.buildAgentCardElement(doc, cardOf({ ...DONE, ...named("closed_elsewhere"), task_changes_state: "missed", task_changes_missed: 1 }));
   const groups = el.querySelector(".bob-agent-card-facts").children;
   assert.deepEqual(groups.map((node) => node.querySelector(".bob-agent-card-facts-label").textContent),
     ["Task changes", "Bead", "Host-attested", "Agent says"]);
   const [, row, , claims] = groups;
-  assert.equal(row.querySelector(".bob-agent-card-facts-text").textContent, "Also closed garden-lk");
+  assert.equal(row.querySelector(".bob-agent-card-facts-text").textContent, "garden-lk was closed without this run");
   assert.equal(row.getAttribute(h.AGENT_CARD_SOURCE_ATTR), "host");
   assert.match(row.getAttribute("class"), /\bbob-agent-card-attested\b/);
   assert.equal(claims.getAttribute(h.AGENT_CARD_SOURCE_ATTR), "agent");
@@ -68,7 +69,7 @@ test("AFB4: the row sits in the host's box, apart from what the agent says", () 
 });
 
 test("AFB5: the chip reads as it did", () => {
-  for (const [extra, state] of [[{}, "working"], [DONE, "closed"], [DONE, "open"]]) {
+  for (const [extra, state] of [[{}, "working"], [DONE, "closed"], [DONE, "closed_elsewhere"], [DONE, "open"]]) {
     const chip = (more) => h.agentChipModel(factsOf({ ...extra, ...more }), NOW, "garden-9");
     assert.deepEqual(chip(named(state)), chip({}), state);
   }
@@ -79,6 +80,7 @@ test("AFB6: the docs give each wording of the row", () => {
   const table = page.slice(page.indexOf("## On the Agent Card")).split("\n").filter((line) => line.startsWith("| `")).map((line) => line.split("`")[1]);
   assert.deepEqual(table, [
     textOf(named("working", "sase-lk")), textOf({ ...DONE, ...named("closed", "sase-lk") }),
+    textOf({ ...DONE, ...named("closed_elsewhere", "sase-lk") }),
     textOf({ ...DONE, ...named("open", "sase-lk") }), textOf({ ...DONE, ...named("", "sase-lk") }),
   ]);
 });

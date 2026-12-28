@@ -11694,8 +11694,13 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
 .bob-agent-card-facts-group[data-bob-agent-card-empty="true"] .bob-agent-card-facts-text,
 .bob-agent-card-history-empty,
 .bob-agent-card-history-earlier,
+.bob-agent-card-close-after,
 .bob-agent-card-hint {
   color: var(--text-muted);
+}
+
+.bob-agent-card-close-after:empty {
+  display: none;
 }
 
 .bob-agent-card-actions {

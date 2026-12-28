@@ -523,8 +523,14 @@ Bob Ledger Tools accepts task references shaped as `{ path, blockId }`.
 - `mayClose(tasks)` checks the last published reverse index and cached label
   settings synchronously. It follows replacement links. An empty setting
   returns false. While the index is loading it returns true so bob can decide.
+- `linkMessage(sources, target, label)` returns a promise for the sentence
+  under the selected label. It reads `relation_updates[].close_after_message`
+  from a `bob task relate` dry run. For one open task without a block ID it
+  asks `bob capture-complete` for `relation_close_after.message` using the
+  other task's ID. An unavailable sentence leaves the badge in place.
 - `preview(task)` runs `bob task close-after --dry-run -f json`, which can
-  model an open task as Done. `apply(tasks)` runs the offline writer once for
+  model an open task as Done. The Agent Card displays the dry run's optional
+  `accept_message` above Accept. `apply(tasks)` runs the offline writer once for
   the distinct locators. Both wait for walk holds, save open Markdown views
   and check command support on desktop. They return a promise for
   `{ ok: true, report }` or `{ ok: false, code, message }`.

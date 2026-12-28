@@ -61,9 +61,43 @@ class BobLedgerToolsCloseAfterMixin {
         return this.closeAfterRelated(tasks, true).length > 0;
       },
       related: (tasks) => this.closeAfterRelated(tasks, false),
+      linkMessage: (sources, target, label) => this.closeAfterLinkMessage(sources, target, label),
       preview: (task) => this.closeAfterRun([task], true),
       apply: (tasks) => this.closeAfterRun(tasks, false),
     });
+  }
+
+  // Preview the link, not a finish. Only bob knows whether this is a new
+  // edge, which task replaced the target, or whether it is already Done.
+  async closeAfterLinkMessage(sources, target, label) {
+    if (sources.length === 1 && (!sources[0].blockId || !target?.blockId)) {
+      return this.closeAfterDraftMessage(sources[0], target, label);
+    }
+    const result = await this.apiTaskRelatePreview(sources, target, label);
+    if (!result.ok) return "";
+    const messages = result.report.relation_updates
+      .map((row) => row.close_after_message).filter((text) => typeof text === "string" && text);
+    if (messages.length < 2) return messages[0] || "";
+    return messages[0] + " · and " + (messages.length - 1) + " more";
+  }
+
+  // An open task without an ID can be the unwritten end of a completion
+  // draft. Use ~ or ~~ so bob still resolves the other end. No ID is minted.
+  async closeAfterDraftMessage(source, target, label) {
+    const reverse = !target?.blockId;
+    const other = reverse ? source : target;
+    const status = reverse ? agentChipLineStatus(target?.rawLine) : source.status;
+    const title = reverse ? agentCardTaskTitle(target?.rawLine) : source.text;
+    if (!other.blockId || !title || ![" ", "*", "/", "?"].includes(status)) return "";
+    const note = JSON.stringify(other.path.replace(/\.md$/u, ""));
+    const draft = `${title} ${reverse ? "~~" : "~"}${note}:${other.blockId}|"${label}`;
+    const cursor = String(new TextEncoder().encode(draft).length);
+    const result = await this.taskRelateSpawn(["capture-complete", "-c", cursor, "-f", "json", "--", draft], {
+      commandLabel: "bob capture-complete", decode: taskMergeDecodePlaces,
+    });
+    const message = result.ok && result.report.relation_close_after?.message;
+    // A title containing capture syntax may have been parsed as a directive.
+    return typeof message === "string" && message.includes(`“${title}”`) ? message : "";
   }
 
   // Never flush or rebuild the index here. Walk backwards over replacement

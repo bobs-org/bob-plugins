@@ -1056,7 +1056,7 @@ const MAIL_LINK = "[[mail/2026/invoice|Made-up invoice]]";
 
 // An open card, with actions on, for a run in review whose task note is
 // `rows` (or cannot be read). `reply` is bob's `[stdout, exit code]`.
-async function emailCard(rows, reply) {
+async function emailCard(rows, reply, closeAfter) {
   noticeCalls.length = 0;
   const app = fakeApp({
     [RUN_PATH]: { frontmatter: { ...DISPATCH, state: "review", task: "[[work#^email]]" }, text: NOTE_TEXT },
@@ -1066,6 +1066,7 @@ async function emailCard(rows, reply) {
   }, makeDom());
   const plugin = cardPlugin(app);
   plugin.agentCardActionsEnabled = () => true;
+  plugin.api = { closeAfter };
   plugin.agentCardSpawnJson = async (args, decode) => decode(JSON.stringify(reply[0]), "", reply[1]);
   const card = plugin.openAgentCard({ pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
   await card.historyRead;
@@ -1082,6 +1083,77 @@ async function emailCard(rows, reply) {
     },
   };
 }
+
+test("Accept previews in place and reports only what bob actually closed or held", async () => {
+  const { words, vectors } = require("../plugins/bob-ledger-tools/scripts/fixtures/close_after/vectors.json");
+  const { promise, resolve } = Promise.withResolvers();
+  const calls = [];
+  const message = vectors.find((v) => v.id === "CA22").message;
+  const at = await emailCard(["- [/] #task Build it ^email"], [{ ok: true, close_after: { message } }, 0], {
+    mayClose: (tasks) => { calls.push(["mayClose", tasks]); return true; },
+    preview: (task) => { calls.push(["preview", task]); return promise; },
+  });
+  const task = { path: "work.md", blockId: "email" };
+  assert.deepEqual(calls, [["mayClose", [task]], ["preview", task]]);
+  const { card } = at;
+  const actions = card.cardEl.querySelector(".bob-agent-card-actions");
+  const preview = card.cardEl.querySelector(".bob-agent-card-close-after");
+  assert.equal(preview.textContent, "");
+  assert.equal(at.label(), "Accept & close", "actions draw before the dry run returns");
+  assert.equal(card.cardEl.children.indexOf(preview) + 1, card.cardEl.children.indexOf(actions));
+  assert.equal(preview.getAttribute("aria-live"), "polite");
+  resolve({ ok: true, report: {
+    accept_message: words.accept,
+    closed: [{ title: "Some report" }], held: [{ title: "Question" }], waiting: [{ title: "Later" }],
+  } });
+  await card.closeAfterRead;
+  assert.equal(preview.textContent, words.accept);
+  assert.equal(card.cardEl.querySelector(".bob-agent-card-actions"), actions);
+  assert.equal(at.app.calls.filter(([name]) => name === "read").length, 1);
+  await at.accept();
+  assert.deepEqual(noticeCalls, ["Accepted and closed.\n" + message]);
+  card.close();
+});
+
+test("Accept skips unnecessary previews and never updates a dismissed card", async () => {
+  const row = "- [ ] #task Work ^email";
+  let checked = 0;
+  let previews = 0;
+  for (const text of [row, "- [x] #task Done ^email", "- [ ] #task Gone ^other", `- [ ] #task ${MAIL_LINK} ^email`]) {
+    const { card } = await emailCard([text], null, {
+      mayClose() { checked++; return false; },
+      preview() { previews++; },
+    });
+    card.close();
+  }
+  assert.equal(checked, 1);
+  assert.equal(previews, 0);
+  const { promise, resolve } = Promise.withResolvers();
+  const { card } = await emailCard([row], null, { mayClose: () => true, preview: () => promise });
+  const preview = card.cardEl.querySelector(".bob-agent-card-close-after");
+  card.close();
+  resolve({ ok: true, report: { accept_message: "Late", closed: [{ title: "Late" }] } });
+  await card.closeAfterRead;
+  assert.equal(preview.textContent, "");
+});
+
+test("Accept uses bob's sentence verbatim and stays quiet for old, held-only or failed dry runs", async () => {
+  const closed = ["First", "Second", "Third", "Fourth", "Fifth"].map((title) => ({ title }));
+  const message = "Accepting also closes “First”, “Second” and 3 more";
+  for (const [result, expected] of [
+    [{ ok: true, report: { closed, accept_message: message } }, message],
+    [{ ok: true, report: { closed, message: "also closed" } }, ""],
+    [{ ok: true, report: { closed: [], held: [{ title: "First" }] } }, ""],
+    [{ ok: false }, ""],
+  ]) {
+    const { card } = await emailCard(["- [ ] #task Work ^email"], null, {
+      mayClose: () => true, preview: async () => result,
+    });
+    await card.closeAfterRead;
+    assert.equal(card.cardEl.querySelector(".bob-agent-card-close-after").textContent, expected);
+    card.close();
+  }
+});
 
 test("AC-card-17: the button reads Accept only when the bound task is a Gmail Task", async () => {
   for (const [why, ...rows] of [

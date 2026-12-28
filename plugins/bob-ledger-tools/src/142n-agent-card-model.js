@@ -441,6 +441,23 @@ function paintAgentCardHistory(body, history, doc) {
   }
 }
 
+// The card and its actions are already usable. Only the dry run's closed
+// rows belong here, never held tasks or tasks waiting on another link.
+async function agentCardPreviewCloseAfter(modal, api, task) {
+  const card = modal.cardEl;
+  try {
+    if (!api?.mayClose([task])) return;
+    const result = await api.preview(task);
+    if (modal.closed || modal.cardEl !== card || modal.agentCardActionPending || !result.ok) return;
+    const message = result.report.accept_message;
+    if (typeof message === "string" && message) {
+      card.querySelector(".bob-agent-card-close-after").textContent = message;
+    }
+  } catch (_) {
+    // The accepted change has its own authoritative notice.
+  }
+}
+
 function agentCardFactsSection(doc, facts, className) {
   const section = agentCardEl(doc, "section", "bob-agent-card-facts-group " + className);
   section.setAttribute(AGENT_CARD_SOURCE_ATTR, facts.source);
@@ -486,6 +503,10 @@ function buildAgentCardElement(doc, model) {
     if (model.forBead) facts.appendChild(agentCardFactsSection(doc, model.forBead, "bob-agent-card-attested bob-agent-card-for-bead"));
     facts.appendChild(agentCardFactsSection(doc, model.host, "bob-agent-card-attested"));
     facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
+    if (model.actions.some((action) => action.id === "accept" && action.enabled) && !model.emailTask) {
+      const preview = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-close-after"));
+      preview.setAttribute("aria-live", "polite");
+    }
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
     for (const action of model.actions) {
       const button = actions.appendChild(agentCardEl(doc, "button", "bob-agent-card-action" + (["accept", "open-note"].includes(action.id) ? " mod-cta" : "")));

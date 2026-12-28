@@ -209,6 +209,33 @@ class BulletPropertyPickerRelationStageViewMixin {
     this.consequenceStripEl = el;
     return el;
   }
+
+  // Renders and focus changes can repeat while bob is reading the notes.
+  // Share that read for this stage. A later selection owns a different span.
+  async showCloseAfterMessage(el, item) {
+    el.empty();
+    const span = el.createSpan({ cls: "bob-cnp-consequence-strip-text", text: RELATION_CLOSE_AFTER_BADGE });
+    const api = this.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.closeAfter;
+    if (!api?.linkMessage) return;
+    try {
+      if (this.relationCloseAfterPreview?.key !== item.key) {
+        const { sources, closeAfterTarget } = item.closePreview;
+        if (!closeAfterTarget) return;
+        this.relationCloseAfterPreview = {
+          key: item.key,
+          message: api.linkMessage(sources, closeAfterTarget, item.label),
+        };
+      }
+      const message = await this.relationCloseAfterPreview.message;
+      if (message && span.parentElement === el && this.stage === "relation-label") {
+        span.setText(message);
+        span.setAttribute("title", message);
+      }
+    } catch (_) {
+      // A missing preview never blocks a link or changes Return.
+    }
+  }
+
   refreshRelationConsequenceStrip() {
     if (!this.isRelationStage() && this.stage !== "relation-label") {
       if (this.consequenceStripEl) this.consequenceStripEl.setText("");
@@ -218,6 +245,10 @@ class BulletPropertyPickerRelationStageViewMixin {
     if (!el) return;
     const item = (this.visibleItems || [])[this.selectedIndex] || null;
     if (this.stage === "relation-label") {
+      if (item?.configuredCloseAfter) {
+        void this.showCloseAfterMessage(el, item);
+        return;
+      }
       if (item && item.configuredMerge === true) {
         const mergePreview = this.relationMergePreview || null;
         const mergeArmed = Boolean(mergePreview) &&

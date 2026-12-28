@@ -15,7 +15,7 @@ class BulletPropertyPickerRelationLabelQuestionMixin extends FilteredPickerModal
     const api = this.relationLabelsApi();
     try {
       const close = this.relationCloseLabelsConfig();
-      const effects = [close.cancel, close.complete, close.successor, close.merge]
+      const effects = [close.cancel, close.complete, close.successor, close.merge, close.closeAfter]
         .flatMap((policy) => (policy && policy.keys) || []);
       standing = api && typeof api.standing === "function" ? api.standing(label, { effects }) : null;
     } catch (_error) {

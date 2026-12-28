@@ -80925,6 +80925,7 @@ function blocksStageSubtitle(stage, markedDiff, options = {}) {
 // participle rule cannot produce; every other two-word `‹participle› by`
 // label derives a lowercase inverse. Never stored. Never throws.
 const RELATION_INVERSE_NAMED_PAIRS = Object.freeze({
+  "closed after": "closes",
   "duplicate of": "duplicated by",
   "follow-up of": "followed up by",
   "merged into": "merged from",
@@ -83039,14 +83040,16 @@ function mergeRelationSuccessorLabelSuggestions(rows, policy, query = "") {
   return out;
 }
 
-// Labels that hold agents are suggestions before their first use, too.
-function mergeRelationAgentWaitLabelSuggestions(rows, policy, query = "") {
+// Labels that act later are suggestions before their first use, too.
+function mergeRelationAgentWaitLabelSuggestions(rows, policy, query = "", closeAfter) {
   const out = rows.map((row) => ({ ...row }));
-  for (const [key, label] of Object.entries((policy && policy.labels) || {})) {
-    const known = out.find((row) => relationCancelLabelKey(row.key || row.label) === key);
-    if (known) known.configuredAgentWait = true;
-    else if (!query || fuzzyMatchesText(label, query)) {
-      out.push({ key, label, count: 0, hidden: false, inverse: null, configuredAgentWait: true });
+  for (const [list, flag] of [[policy, "configuredAgentWait"], [closeAfter, "configuredCloseAfter"]]) {
+    for (const [key, label] of Object.entries(list?.labels || {})) {
+      const known = out.find((row) => relationCancelLabelKey(row.key || row.label) === key);
+      if (known) known[flag] = true;
+      else if (!query || fuzzyMatchesText(label, query)) {
+        out.push({ key, label, count: 0, hidden: false, inverse: null, [flag]: true });
+      }
     }
   }
   return out;
@@ -108035,6 +108038,33 @@ class BulletPropertyPickerRelationStageViewMixin {
     this.consequenceStripEl = el;
     return el;
   }
+
+  // Renders and focus changes can repeat while bob is reading the notes.
+  // Share that read for this stage. A later selection owns a different span.
+  async showCloseAfterMessage(el, item) {
+    el.empty();
+    const span = el.createSpan({ cls: "bob-cnp-consequence-strip-text", text: RELATION_CLOSE_AFTER_BADGE });
+    const api = this.app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.closeAfter;
+    if (!api?.linkMessage) return;
+    try {
+      if (this.relationCloseAfterPreview?.key !== item.key) {
+        const { sources, closeAfterTarget } = item.closePreview;
+        if (!closeAfterTarget) return;
+        this.relationCloseAfterPreview = {
+          key: item.key,
+          message: api.linkMessage(sources, closeAfterTarget, item.label),
+        };
+      }
+      const message = await this.relationCloseAfterPreview.message;
+      if (message && span.parentElement === el && this.stage === "relation-label") {
+        span.setText(message);
+        span.setAttribute("title", message);
+      }
+    } catch (_) {
+      // A missing preview never blocks a link or changes Return.
+    }
+  }
+
   refreshRelationConsequenceStrip() {
     if (!this.isRelationStage() && this.stage !== "relation-label") {
       if (this.consequenceStripEl) this.consequenceStripEl.setText("");
@@ -108044,6 +108074,10 @@ class BulletPropertyPickerRelationStageViewMixin {
     if (!el) return;
     const item = (this.visibleItems || [])[this.selectedIndex] || null;
     if (this.stage === "relation-label") {
+      if (item?.configuredCloseAfter) {
+        void this.showCloseAfterMessage(el, item);
+        return;
+      }
       if (item && item.configuredMerge === true) {
         const mergePreview = this.relationMergePreview || null;
         const mergeArmed = Boolean(mergePreview) &&
@@ -108172,6 +108206,7 @@ class BulletPropertyPickerRelationStageViewMixin {
 // on line two (`docs/task-relations.md` §16, RV11). Also what a relation
 // badge says on hover in the Links stages.
 const RELATION_LABEL_NO_DESCRIPTION = "No description yet";
+const RELATION_CLOSE_AFTER_BADGE = "✓ completes later";
 
 function relationLabelRowMeaning(row) {
   const description = typeof row.description === "string" ? row.description : "";
@@ -108179,7 +108214,7 @@ function relationLabelRowMeaning(row) {
   // missing sentence is noticed here.
   const unusedEffect = !row.count && Boolean(
     row.configuredCancel || row.configuredComplete || row.configuredSuccessor || row.configuredMerge ||
-      row.configuredAgentWait,
+      row.configuredAgentWait || row.configuredCloseAfter,
   );
   return {
     inverse: row.inverse || relationInverseForLabel(row.label || row.name) || null,
@@ -108197,6 +108232,7 @@ function relationLabelEffects(label, closeConfig) {
   return {
     configuredCancel: effect === "cancel",
     configuredComplete: effect === "complete",
+    configuredCloseAfter: effect === "closeAfter",
     configuredSuccessor: effect === "successor",
     configuredMerge: effect === "merge",
     configuredAgentWait: relationLabelHoldsAgents(label, closeConfig),
@@ -108210,6 +108246,7 @@ function renderRelationLabelBadges(el, item) {
   const moves = item.configuredMovesDependents === true;
   if (item.configuredCancel) badge("cancel", moves ? relationMoveLabelRowMeta("cancel") : "⊘ cancels");
   if (item.configuredComplete) badge("complete", moves ? relationMoveLabelRowMeta("complete") : "✓ completes");
+  if (item.configuredCloseAfter) badge("close-after", RELATION_CLOSE_AFTER_BADGE);
   if (item.configuredSuccessor) badge("successor", relationSuccessorSuggestionMeta());
   if (item.configuredMerge) badge("merge", relationMergeSuggestionMeta());
   if (item.configuredAgentWait) badge("agent-wait", AGENT_WAIT_COPY_HOLDS);
@@ -109261,6 +109298,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     this.relationLabelSubscriptions = [];
     const refresh = () => {
       if (this.stage === "relation-label" && typeof this.renderResults === "function") {
+        this.relationCloseAfterPreview = null;
         this.renderResults();
       }
     };
@@ -109284,6 +109322,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
   }
 
   clearRelationLabelSubscriptions() {
+    this.relationCloseAfterPreview = null;
     const subscriptions = Array.isArray(this.relationLabelSubscriptions)
       ? this.relationLabelSubscriptions
       : [];
@@ -109785,6 +109824,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       configured: Boolean(normalized && configuredKeys.has(relationCancelLabelKey(normalized))),
       configuredComplete: Boolean(normalized && completeKeys.has(relationCancelLabelKey(normalized))),
       configuredSuccessor,
+      closeAfterTarget: edgeTargets.length === 1 ? edgeTargets[0] : null,
       sources: Object.freeze(sources),
       cancels: Object.freeze(cancels),
       refusal,
@@ -109938,6 +109978,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const successorConfig = closeConfig.successor || emptyRelationsCancelLabels();
     const mergeConfig = closeConfig.merge || emptyRelationsCancelLabels();
     const configuredComplete = relationCompleteLabelsSet(completeConfig);
+    const configuredCloseAfter = relationCancelLabelsSet(closeConfig.closeAfter);
     const configuredSuccessorKeys = relationSuccessorLabelsSet(successorConfig);
     const configuredMergeKeys = relationMergeLabelsSet(mergeConfig);
     const suggestions = mergeRelationAgentWaitLabelSuggestions(mergeRelationMergeLabelSuggestions(
@@ -109956,7 +109997,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       ),
       mergeConfig,
       raw,
-    ), closeConfig.agentWait, raw);
+    ), closeConfig.agentWait, raw, closeConfig.closeAfter);
     const ghosts = this.relationLabelGhosts instanceof Map
       ? this.relationLabelGhosts
       : new Map();
@@ -109979,12 +110020,13 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       const mergeRowLabel = item.configuredMerge === true ||
         configuredMergeKeys.has(relationCancelLabelKey(item.label));
       const holdsAgents = relationLabelHoldsAgents(item.label, closeConfig);
+      const closesAfter = configuredCloseAfter.has(relationCancelLabelKey(item.label));
       const movesDependents = relationCloseMovesDependents(item.label, closeConfig);
       const inverse = relationCancelInverseLabel(item.label, config) ||
         relationCompleteInverseLabel(item.label, completeConfig) ||
         relationSuccessorInverseLabel(item.label, successorConfig) ||
         relationMergeInverseLabel(item.label, mergeConfig);
-      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || holdsAgents || inverse
+      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || holdsAgents || closesAfter || inverse
         ? this.relationCancelPreviewForLabel(item.label)
         : null;
       const movePreview = movesDependents && typeof this.relationMoveStateForLabel === "function"
@@ -110004,6 +110046,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         configuredSuccessor: successorLabel,
         configuredMerge: mergeRowLabel,
         configuredAgentWait: holdsAgents,
+        configuredCloseAfter: closesAfter,
         configuredMovesDependents: movesDependents,
         cancelPreview: preview,
         closePreview: preview,
@@ -110075,6 +110118,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       + (Array.isArray(config && config.keys) ? config.keys.length : 0)
       + (Array.isArray(completeConfig && completeConfig.keys) ? completeConfig.keys.length : 0)
       + (Array.isArray(successorConfig && successorConfig.keys) ? successorConfig.keys.length : 0)
+      + (closeConfig.closeAfter?.keys.length || 0)
       + (closeConfig.agentWait ? closeConfig.agentWait.keys.length : 0);
     const toItem = (row) => decorate({
       kind: "relation-label",
@@ -111488,7 +111532,7 @@ class BulletPropertyPickerRelationLabelQuestionMixin extends FilteredPickerModal
     const api = this.relationLabelsApi();
     try {
       const close = this.relationCloseLabelsConfig();
-      const effects = [close.cancel, close.complete, close.successor, close.merge]
+      const effects = [close.cancel, close.complete, close.successor, close.merge, close.closeAfter]
         .flatMap((policy) => (policy && policy.keys) || []);
       standing = api && typeof api.standing === "function" ? api.standing(label, { effects }) : null;
     } catch (_error) {

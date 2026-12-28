@@ -16,6 +16,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     this.relationLabelSubscriptions = [];
     const refresh = () => {
       if (this.stage === "relation-label" && typeof this.renderResults === "function") {
+        this.relationCloseAfterPreview = null;
         this.renderResults();
       }
     };
@@ -39,6 +40,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
   }
 
   clearRelationLabelSubscriptions() {
+    this.relationCloseAfterPreview = null;
     const subscriptions = Array.isArray(this.relationLabelSubscriptions)
       ? this.relationLabelSubscriptions
       : [];
@@ -540,6 +542,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       configured: Boolean(normalized && configuredKeys.has(relationCancelLabelKey(normalized))),
       configuredComplete: Boolean(normalized && completeKeys.has(relationCancelLabelKey(normalized))),
       configuredSuccessor,
+      closeAfterTarget: edgeTargets.length === 1 ? edgeTargets[0] : null,
       sources: Object.freeze(sources),
       cancels: Object.freeze(cancels),
       refusal,
@@ -693,6 +696,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const successorConfig = closeConfig.successor || emptyRelationsCancelLabels();
     const mergeConfig = closeConfig.merge || emptyRelationsCancelLabels();
     const configuredComplete = relationCompleteLabelsSet(completeConfig);
+    const configuredCloseAfter = relationCancelLabelsSet(closeConfig.closeAfter);
     const configuredSuccessorKeys = relationSuccessorLabelsSet(successorConfig);
     const configuredMergeKeys = relationMergeLabelsSet(mergeConfig);
     const suggestions = mergeRelationAgentWaitLabelSuggestions(mergeRelationMergeLabelSuggestions(
@@ -711,7 +715,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       ),
       mergeConfig,
       raw,
-    ), closeConfig.agentWait, raw);
+    ), closeConfig.agentWait, raw, closeConfig.closeAfter);
     const ghosts = this.relationLabelGhosts instanceof Map
       ? this.relationLabelGhosts
       : new Map();
@@ -734,12 +738,13 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       const mergeRowLabel = item.configuredMerge === true ||
         configuredMergeKeys.has(relationCancelLabelKey(item.label));
       const holdsAgents = relationLabelHoldsAgents(item.label, closeConfig);
+      const closesAfter = configuredCloseAfter.has(relationCancelLabelKey(item.label));
       const movesDependents = relationCloseMovesDependents(item.label, closeConfig);
       const inverse = relationCancelInverseLabel(item.label, config) ||
         relationCompleteInverseLabel(item.label, completeConfig) ||
         relationSuccessorInverseLabel(item.label, successorConfig) ||
         relationMergeInverseLabel(item.label, mergeConfig);
-      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || holdsAgents || inverse
+      const preview = configuredCancel || completeLabel || successorLabel || mergeRowLabel || holdsAgents || closesAfter || inverse
         ? this.relationCancelPreviewForLabel(item.label)
         : null;
       const movePreview = movesDependents && typeof this.relationMoveStateForLabel === "function"
@@ -759,6 +764,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
         configuredSuccessor: successorLabel,
         configuredMerge: mergeRowLabel,
         configuredAgentWait: holdsAgents,
+        configuredCloseAfter: closesAfter,
         configuredMovesDependents: movesDependents,
         cancelPreview: preview,
         closePreview: preview,
@@ -830,6 +836,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
       + (Array.isArray(config && config.keys) ? config.keys.length : 0)
       + (Array.isArray(completeConfig && completeConfig.keys) ? completeConfig.keys.length : 0)
       + (Array.isArray(successorConfig && successorConfig.keys) ? successorConfig.keys.length : 0)
+      + (closeConfig.closeAfter?.keys.length || 0)
       + (closeConfig.agentWait ? closeConfig.agentWait.keys.length : 0);
     const toItem = (row) => decorate({
       kind: "relation-label",

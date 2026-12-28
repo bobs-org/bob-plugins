@@ -32,7 +32,9 @@ Module._load = function loadWithObsidianStubs(request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 const { helpers } = require("../plugins/bob-navigation-hotkeys/main.js");
-const ledger = require("../plugins/bob-ledger-tools/main.js").helpers;
+const Ledger = require("../plugins/bob-ledger-tools/main.js");
+const ledger = Ledger.helpers;
+const { words } = require("../plugins/bob-navigation-hotkeys/scripts/fixtures/close_after/vectors.json");
 Module._load = originalLoad;
 global.window = global.window || {};
 global.window.setTimeout = (callback) => callback();
@@ -95,17 +97,17 @@ const taskAt = (line) => ({
   displayText: lines[line].replace(/^- \[ \] #task /u, "").replace(/ \^\S+$/u, ""),
 });
 
-function openStage(ledgerApi, { sources = [0], targets = [2], mode = "add", from = false } = {}) {
+function openStage(ledgerApi, { sources = [0], targets = [2], mode = "add", from = false, closeAfter, config = CONFIG } = {}) {
   notices.length = 0;
   const edits = [];
-  const app = { plugins: { plugins: { "bob-ledger-tools": { api: { relationLabels: ledgerApi } } } } };
+  const app = { plugins: { plugins: { "bob-ledger-tools": { api: { relationLabels: ledgerApi, closeAfter } } } } };
   const picker = Object.create(helpers.BulletPropertyPickerModal.prototype);
   const modal = new ModalStub(app);
   Object.assign(picker, {
     app, containerEl: modal.containerEl, modalEl: modal.modalEl, contentEl: modal.contentEl,
     plugin: {
       app,
-      loadRelationsCloseLabels: () => CONFIG,
+      loadRelationsCloseLabels: () => config,
       loadRelationsCancelLabels: () => CONFIG.cancel,
       readDependencyVaultFileList: () => [{ path: "Tasks.md" }],
       prepareDependencyTargetNote: async () => ({ ok: true }),
@@ -183,6 +185,88 @@ test("a row holds the label's facts on line one and its sentence on line two", (
   assert.equal(textOf(one(rowOf(picker, "obsoleted by"), "bob-cnp-relation-label-inverse")), "⇄ obsoletes");
   assert.deepEqual(byClass(picker.resultsEl, "bob-cnp-kbd").map(textOf), ["⇥"], "one row wears the Tab keycap");
   assert.equal(byClass(rowOf(picker, "superseded by"), "bob-cnp-kbd").length, 1);
+});
+
+const afterConfig = { ...CONFIG, closeAfter: policy(words.label, "finished with") };
+
+test("close-after rows use bob's link dry run in either direction, without a close gesture", async () => {
+  for (const [message, from] of [[words.before, false], [words.replaced, true], [words.already_closed, false]]) {
+    const calls = [];
+    const plugin = new Ledger();
+    plugin.taskRelateSpawn = async (args) => {
+      calls.push(args);
+      return { ok: true, report: { relation_updates: [{ close_after_message: message }] } };
+    };
+    const { picker, edits } = openStage(labelsApi().api, {
+      from, closeAfter: plugin.closeAfterApi(), config: afterConfig,
+    });
+    const row = rowOf(picker, words.label);
+    assert.equal(textOf(one(row, "bob-cnp-relation-close-after-meta")), words.badge);
+    assert.equal(textOf(one(row, "bob-cnp-relation-label-inverse")), "⇄ " + words.inverse);
+    assert.equal(lineTwo(picker, words.label).textContent, "No description yet");
+    assert.equal(calls.length, 0, "a visible but unselected label spawns nothing");
+    type(picker, words.label);
+    picker.renderResults();
+    await settle();
+    assert.deepEqual(calls, [[
+      "task", "relate", "--dry-run", "-f", "json", "-l", words.label, "-t",
+      from ? "Tasks:fix" : "Tasks:plan", from ? "Tasks:plan" : "Tasks:fix",
+    ]]);
+    assert.equal(textOf(picker.consequenceStripEl), message);
+    assert.equal(one(picker.consequenceStripEl, "bob-cnp-consequence-strip-text").getAttribute("title"), message);
+    assert.equal(footer(picker).some((hint) => /complete|confirm/.test(hint)), false);
+    await press(picker, "Enter");
+    assert.equal(edits.length, 1);
+  }
+});
+
+test("an open end without a block ID gets bob's completion sentence without minting an ID", async () => {
+  for (const from of [false, true]) {
+    const plugin = new Ledger();
+    const calls = [];
+    const message = from ? "✓ Completes “Fix the trip” when “Pack for the trip” is done"
+      : "✓ Completes “Pack for the trip” when “Fix the trip” is done";
+    plugin.taskRelateSpawn = async (args, { decode }) => {
+      calls.push(args);
+      return decode(JSON.stringify({
+        ok: true, schema_version: 1, context: "relation_label", candidates: [],
+        relation_close_after: { message },
+      }));
+    };
+    const { picker, edits } = openStage(labelsApi().api, {
+      sources: [3], targets: [0], from, config: afterConfig, closeAfter: plugin.closeAfterApi(),
+    });
+    type(picker, words.label);
+    await settle();
+    assert.equal(textOf(picker.consequenceStripEl), message);
+    const draft = `Pack for the trip ${from ? "~~" : "~"}"Tasks":fix|"closed after`;
+    assert.deepEqual(calls, [["capture-complete", "-c", String(Buffer.byteLength(draft)), "-f", "json", "--", draft]]);
+    assert.equal(edits.length, 0);
+  }
+});
+
+test("hidden labels keep their badge, and late and unavailable previews cannot mislabel a row", async () => {
+  const { promise, resolve } = Promise.withResolvers();
+  const { picker } = openStage(labelsApi({ hidden: [words.label] }).api, {
+    config: afterConfig, closeAfter: { linkMessage: () => promise },
+  });
+  assert.equal(rowOf(picker, words.label), undefined);
+  type(picker, words.label);
+  assert.equal(textOf(one(rowOf(picker, words.label), "bob-cnp-relation-close-after-meta")), words.badge);
+  type(picker, "inspired by");
+  const next = textOf(picker.consequenceStripEl);
+  resolve(words.before);
+  await settle();
+  assert.equal(textOf(picker.consequenceStripEl), next);
+
+  const old = openStage(labelsApi().api, { config: afterConfig });
+  type(old.picker, "finished with");
+  assert.equal(textOf(old.picker.consequenceStripEl), words.badge);
+  await press(old.picker, "Enter");
+  assert.equal(old.edits.length, 1, "older Ledger Tools does not prevent linking");
+  const off = openStage(labelsApi().api);
+  type(off.picker, words.label);
+  assert.equal(byClass(off.picker.resultsEl, "bob-cnp-relation-close-after-meta").length, 0);
 });
 
 test("temporary states take over line two, and a row never changes height", async () => {

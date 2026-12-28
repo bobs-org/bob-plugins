@@ -278,14 +278,16 @@ function mergeRelationSuccessorLabelSuggestions(rows, policy, query = "") {
   return out;
 }
 
-// Labels that hold agents are suggestions before their first use, too.
-function mergeRelationAgentWaitLabelSuggestions(rows, policy, query = "") {
+// Labels that act later are suggestions before their first use, too.
+function mergeRelationAgentWaitLabelSuggestions(rows, policy, query = "", closeAfter) {
   const out = rows.map((row) => ({ ...row }));
-  for (const [key, label] of Object.entries((policy && policy.labels) || {})) {
-    const known = out.find((row) => relationCancelLabelKey(row.key || row.label) === key);
-    if (known) known.configuredAgentWait = true;
-    else if (!query || fuzzyMatchesText(label, query)) {
-      out.push({ key, label, count: 0, hidden: false, inverse: null, configuredAgentWait: true });
+  for (const [list, flag] of [[policy, "configuredAgentWait"], [closeAfter, "configuredCloseAfter"]]) {
+    for (const [key, label] of Object.entries(list?.labels || {})) {
+      const known = out.find((row) => relationCancelLabelKey(row.key || row.label) === key);
+      if (known) known[flag] = true;
+      else if (!query || fuzzyMatchesText(label, query)) {
+        out.push({ key, label, count: 0, hidden: false, inverse: null, [flag]: true });
+      }
     }
   }
   return out;

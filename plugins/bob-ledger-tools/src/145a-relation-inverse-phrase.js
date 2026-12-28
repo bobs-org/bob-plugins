@@ -3,6 +3,7 @@
 // participle rule cannot produce; every other two-word `‹participle› by`
 // label derives a lowercase inverse. Never stored. Never throws.
 const RELATION_INVERSE_NAMED_PAIRS = Object.freeze({
+  "closed after": "closes",
   "duplicate of": "duplicated by",
   "follow-up of": "followed up by",
   "merged into": "merged from",

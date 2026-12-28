@@ -75,6 +75,8 @@ class ElementStub {
     for (const child of children) this.appendChild(child);
   }
 
+  get parentElement() { return this.parent; }
+
   get className() {
     return this.classes.join(" ");
   }

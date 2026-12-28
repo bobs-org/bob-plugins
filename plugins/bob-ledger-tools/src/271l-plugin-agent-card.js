@@ -88,6 +88,8 @@ function agentCardActionNotice(action, result, emailTask) {
   if (result && result.ok) {
     if (action === "accept") {
       if (result.report && result.report.task_left_open) return "Accepted. The email task is still open.";
+      const message = result.report?.close_after?.message;
+      if (typeof message === "string" && message) return "Accepted and closed.\n" + message;
       // A repeated accept leaves the task open too, but does not report it.
       return emailTask ? "Accepted." : "Accepted and closed.";
     }
@@ -943,15 +945,21 @@ class BobLedgerToolsAgentCardMixin {
     }
   }
 
-  // Relabels Accept when the run's task is a Gmail Task. A task that cannot be
-  // read keeps the usual label. Resolves to whether the label changed.
+  // Share one task read for the email label and the optional Accept preview.
+  // A task that cannot be read keeps the usual label.
   async agentCardReadEmailTask(modal, file) {
     try {
       if (!modal.agentCardHasAction("accept")) return false;
-      const { path, text, line } = await this.agentCardBoundTask(file);
+      const card = modal.cardEl;
+      const { path, text, line, blockId } = await this.agentCardBoundTask(file);
+      if (!line || modal.closed || modal.cardEl !== card) return false;
       const lines = text.split(/\r\n?|\n/);
-      const wires = line ? this.gmailTaskWiresForRow(lines[line - 1], lines, line - 1, path) : [];
-      return wires.length > 0 && modal.setEmailTask();
+      const row = lines[line - 1];
+      if (this.gmailTaskWiresForRow(row, lines, line - 1, path).length) return modal.setEmailTask();
+      if (!agentChipLineClosed(row) && !modal.agentCardActionPending) {
+        modal.closeAfterRead = agentCardPreviewCloseAfter(modal, this.api?.closeAfter, { path, blockId });
+      }
+      return false;
     } catch (_error) {
       return false;
     }

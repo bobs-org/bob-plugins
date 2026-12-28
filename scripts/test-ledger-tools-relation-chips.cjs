@@ -217,6 +217,7 @@ test("LC5 LINKED FROM shows the derived inverse phrase", () => {
   );
   assert.equal(Buffer.compare(ledgerFragment, navFragment), 0);
   assert.deepEqual(RELATION_INVERSE_NAMED_PAIRS, {
+    "closed after": "closes",
     "duplicate of": "duplicated by",
     "follow-up of": "followed up by",
     "merged into": "merged from",
@@ -1125,6 +1126,21 @@ test("MN linkedFrom v2 feeds mention rows and relationIndex v1 remains a fallbac
   assert.equal(incomingCalls, 1);
   assert.equal(v1.chips[0].kind, "relation");
   assert.equal(v1.chips[0].inverse, "followed up by");
+});
+
+test("LINKED FROM reads closes before the open report and keeps the authored label", () => {
+  const { words } = require("../plugins/bob-ledger-tools/scripts/fixtures/close_after/vectors.json");
+  const source = task({ blockId: "r", id: "r", description: "Some report" });
+  const model = relationChipModelForRow({
+    direction: "from", lineText: "- 🪢 **LINKED FROM:** [[#^r]] (closed after)", sourcePath: "a.md",
+    live: [liveFrom(source, { label: words.label, task: source })],
+    lookup: lookupFor([source]), resolve: resolveFor(),
+  });
+  const [chip] = model.chips;
+  assert.equal(chip.label, words.label);
+  assert.equal(`${model.label}   ${chip.inverse} (${chip.symbol} ${chip.text})`, words.chip);
+  const html = serializeNode(buildRelationChipElement(new MiniDoc(), model, {}));
+  assert.match(html, /closes.*bob-relation-chip/s);
 });
 
 test("SA22 LINKED FROM renders the starts-after display inverse", () => {

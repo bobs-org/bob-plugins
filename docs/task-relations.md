@@ -16,8 +16,8 @@ Both rows render as live chips in Live Preview and Reading view from the
 relation index (`api.relationIndex`), never the stored mirror:
 
 - Labels show as muted small-caps pills on the arrow side: `‹label› → (chip)`
-  on LINKS, and the inverse phrase (`merged into` reads `merged from`,
-  `inspired by` reads `inspires`) on LINKED FROM, otherwise
+  on LINKS, and the inverse phrase (`closed after` reads `closes`,
+  `merged into` reads `merged from`, `inspired by` reads `inspires`) on LINKED FROM, otherwise
   `(chip) · ‹label› → this`.
 - Hovering a label pill shows which way the link is stored, then what the
   label means: `this task — duplicate of → “Plan the trip”`. The task that
@@ -52,6 +52,20 @@ With `closed after` in `relations.close_after_labels`, put
 `✓ Build it · also closed “Some report”`. The report counts as read in the
 reference library. Adding the link leaves the report open, even if Build it
 is already Done. A queued report that arrives later stays open too.
+
+In **Links to** or **Linked from**, press `Ctrl+Enter` to choose a label.
+Configured close-after labels carry the grey `✓ completes later` badge,
+even before their first use. Highlight one to see what it will do below
+the list. Bob can show any of these messages.
+
+- `✓ Completes “Some report” when “Build it” is done`
+- `✓ Completes “Some report” when “Build it v2” is done · it replaced “Build it”`
+- `“Build it” is already closed · “Some report” won't close by itself`
+
+If Bob cannot resolve the pair, the badge stays visible. Enter still saves
+the link the usual way. On **Build it**, the incoming link reads
+`🪢 linked from   closes (○ Some report)`. The report keeps `closed after`
+on its own LINKS line.
 
 Bob waits for **all** the task's close-after links. A merge or a label that
 moves dependents redirects the wait to the replacement. Cancellation without

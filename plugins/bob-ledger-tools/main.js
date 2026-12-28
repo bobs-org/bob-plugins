@@ -41243,6 +41243,23 @@ function paintAgentCardHistory(body, history, doc) {
   }
 }
 
+// The card and its actions are already usable. Only the dry run's closed
+// rows belong here, never held tasks or tasks waiting on another link.
+async function agentCardPreviewCloseAfter(modal, api, task) {
+  const card = modal.cardEl;
+  try {
+    if (!api?.mayClose([task])) return;
+    const result = await api.preview(task);
+    if (modal.closed || modal.cardEl !== card || modal.agentCardActionPending || !result.ok) return;
+    const message = result.report.accept_message;
+    if (typeof message === "string" && message) {
+      card.querySelector(".bob-agent-card-close-after").textContent = message;
+    }
+  } catch (_) {
+    // The accepted change has its own authoritative notice.
+  }
+}
+
 function agentCardFactsSection(doc, facts, className) {
   const section = agentCardEl(doc, "section", "bob-agent-card-facts-group " + className);
   section.setAttribute(AGENT_CARD_SOURCE_ATTR, facts.source);
@@ -41288,6 +41305,10 @@ function buildAgentCardElement(doc, model) {
     if (model.forBead) facts.appendChild(agentCardFactsSection(doc, model.forBead, "bob-agent-card-attested bob-agent-card-for-bead"));
     facts.appendChild(agentCardFactsSection(doc, model.host, "bob-agent-card-attested"));
     facts.appendChild(agentCardFactsSection(doc, model.agent, "bob-agent-card-claims"));
+    if (model.actions.some((action) => action.id === "accept" && action.enabled) && !model.emailTask) {
+      const preview = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-close-after"));
+      preview.setAttribute("aria-live", "polite");
+    }
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
     for (const action of model.actions) {
       const button = actions.appendChild(agentCardEl(doc, "button", "bob-agent-card-action" + (["accept", "open-note"].includes(action.id) ? " mod-cta" : "")));
@@ -50270,6 +50291,7 @@ function relationLabelSuggestionRows(edges, prefix) {
 // participle rule cannot produce; every other two-word `‹participle› by`
 // label derives a lowercase inverse. Never stored. Never throws.
 const RELATION_INVERSE_NAMED_PAIRS = Object.freeze({
+  "closed after": "closes",
   "duplicate of": "duplicated by",
   "follow-up of": "followed up by",
   "merged into": "merged from",
@@ -61201,9 +61223,43 @@ class BobLedgerToolsCloseAfterMixin {
         return this.closeAfterRelated(tasks, true).length > 0;
       },
       related: (tasks) => this.closeAfterRelated(tasks, false),
+      linkMessage: (sources, target, label) => this.closeAfterLinkMessage(sources, target, label),
       preview: (task) => this.closeAfterRun([task], true),
       apply: (tasks) => this.closeAfterRun(tasks, false),
     });
+  }
+
+  // Preview the link, not a finish. Only bob knows whether this is a new
+  // edge, which task replaced the target, or whether it is already Done.
+  async closeAfterLinkMessage(sources, target, label) {
+    if (sources.length === 1 && (!sources[0].blockId || !target?.blockId)) {
+      return this.closeAfterDraftMessage(sources[0], target, label);
+    }
+    const result = await this.apiTaskRelatePreview(sources, target, label);
+    if (!result.ok) return "";
+    const messages = result.report.relation_updates
+      .map((row) => row.close_after_message).filter((text) => typeof text === "string" && text);
+    if (messages.length < 2) return messages[0] || "";
+    return messages[0] + " · and " + (messages.length - 1) + " more";
+  }
+
+  // An open task without an ID can be the unwritten end of a completion
+  // draft. Use ~ or ~~ so bob still resolves the other end. No ID is minted.
+  async closeAfterDraftMessage(source, target, label) {
+    const reverse = !target?.blockId;
+    const other = reverse ? source : target;
+    const status = reverse ? agentChipLineStatus(target?.rawLine) : source.status;
+    const title = reverse ? agentCardTaskTitle(target?.rawLine) : source.text;
+    if (!other.blockId || !title || ![" ", "*", "/", "?"].includes(status)) return "";
+    const note = JSON.stringify(other.path.replace(/\.md$/u, ""));
+    const draft = `${title} ${reverse ? "~~" : "~"}${note}:${other.blockId}|"${label}`;
+    const cursor = String(new TextEncoder().encode(draft).length);
+    const result = await this.taskRelateSpawn(["capture-complete", "-c", cursor, "-f", "json", "--", draft], {
+      commandLabel: "bob capture-complete", decode: taskMergeDecodePlaces,
+    });
+    const message = result.ok && result.report.relation_close_after?.message;
+    // A title containing capture syntax may have been parsed as a directive.
+    return typeof message === "string" && message.includes(`“${title}”`) ? message : "";
   }
 
   // Never flush or rebuild the index here. Walk backwards over replacement
@@ -243486,6 +243542,8 @@ function agentCardActionNotice(action, result, emailTask) {
   if (result && result.ok) {
     if (action === "accept") {
       if (result.report && result.report.task_left_open) return "Accepted. The email task is still open.";
+      const message = result.report?.close_after?.message;
+      if (typeof message === "string" && message) return "Accepted and closed.\n" + message;
       // A repeated accept leaves the task open too, but does not report it.
       return emailTask ? "Accepted." : "Accepted and closed.";
     }
@@ -244341,15 +244399,21 @@ class BobLedgerToolsAgentCardMixin {
     }
   }
 
-  // Relabels Accept when the run's task is a Gmail Task. A task that cannot be
-  // read keeps the usual label. Resolves to whether the label changed.
+  // Share one task read for the email label and the optional Accept preview.
+  // A task that cannot be read keeps the usual label.
   async agentCardReadEmailTask(modal, file) {
     try {
       if (!modal.agentCardHasAction("accept")) return false;
-      const { path, text, line } = await this.agentCardBoundTask(file);
+      const card = modal.cardEl;
+      const { path, text, line, blockId } = await this.agentCardBoundTask(file);
+      if (!line || modal.closed || modal.cardEl !== card) return false;
       const lines = text.split(/\r\n?|\n/);
-      const wires = line ? this.gmailTaskWiresForRow(lines[line - 1], lines, line - 1, path) : [];
-      return wires.length > 0 && modal.setEmailTask();
+      const row = lines[line - 1];
+      if (this.gmailTaskWiresForRow(row, lines, line - 1, path).length) return modal.setEmailTask();
+      if (!agentChipLineClosed(row) && !modal.agentCardActionPending) {
+        modal.closeAfterRead = agentCardPreviewCloseAfter(modal, this.api?.closeAfter, { path, blockId });
+      }
+      return false;
     } catch (_error) {
       return false;
     }

@@ -2,6 +2,7 @@
 // on line two (`docs/task-relations.md` §16, RV11). Also what a relation
 // badge says on hover in the Links stages.
 const RELATION_LABEL_NO_DESCRIPTION = "No description yet";
+const RELATION_CLOSE_AFTER_BADGE = "✓ completes later";
 
 function relationLabelRowMeaning(row) {
   const description = typeof row.description === "string" ? row.description : "";
@@ -9,7 +10,7 @@ function relationLabelRowMeaning(row) {
   // missing sentence is noticed here.
   const unusedEffect = !row.count && Boolean(
     row.configuredCancel || row.configuredComplete || row.configuredSuccessor || row.configuredMerge ||
-      row.configuredAgentWait,
+      row.configuredAgentWait || row.configuredCloseAfter,
   );
   return {
     inverse: row.inverse || relationInverseForLabel(row.label || row.name) || null,
@@ -27,6 +28,7 @@ function relationLabelEffects(label, closeConfig) {
   return {
     configuredCancel: effect === "cancel",
     configuredComplete: effect === "complete",
+    configuredCloseAfter: effect === "closeAfter",
     configuredSuccessor: effect === "successor",
     configuredMerge: effect === "merge",
     configuredAgentWait: relationLabelHoldsAgents(label, closeConfig),
@@ -40,6 +42,7 @@ function renderRelationLabelBadges(el, item) {
   const moves = item.configuredMovesDependents === true;
   if (item.configuredCancel) badge("cancel", moves ? relationMoveLabelRowMeta("cancel") : "⊘ cancels");
   if (item.configuredComplete) badge("complete", moves ? relationMoveLabelRowMeta("complete") : "✓ completes");
+  if (item.configuredCloseAfter) badge("close-after", RELATION_CLOSE_AFTER_BADGE);
   if (item.configuredSuccessor) badge("successor", relationSuccessorSuggestionMeta());
   if (item.configuredMerge) badge("merge", relationMergeSuggestionMeta());
   if (item.configuredAgentWait) badge("agent-wait", AGENT_WAIT_COPY_HOLDS);

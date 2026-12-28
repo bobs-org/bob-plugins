@@ -477,36 +477,37 @@ From top to bottom:
    `host_artifacts`, immutable `report_artifact` (`report file:explicit:…` as
    plain text, never a link), and, on a dispatch note, `ended_at`.
    **Agent says**, the agent's `outcome` and evidence count, sits apart in a
-   dashed box. The two never mix.
-7. **Open note** (`o`) opens the agent note. **Close** (`Esc`, `q`, or
-   Ctrl+[) closes the card. Dispatch actions are off by default; set
-   `agent_card.actions: true` in `~/.config/bob/config.yml` to enable them.
-   **Accept & close** (`↵`) settles Review runs, and
-   [files a question's answer](question-tasks.md#closing) first; **Request changes** (`r`)
-   shows the project, visibility, and
-   [agents that already started from this work](agent-waits.md#redo) before sending
-   feedback; **Drop** (`d`)
-   drops eligible runs. Each appears only in its allowed state. Manual binds
-   stay view-only. Without a visibility key, the modal says **Checking
-   visibility** and keeps Send disabled.
-   Nothing an agent wrote is ever a link or an action.
+   dashed box. The two never mix. Nothing an agent wrote is ever a link
+   or an action.
+7. **Open note** (`o`) or **Close** (`Esc`, `q`, Ctrl+[). Enable eligible
+   dispatch actions with `agent_card.actions: true` in `~/.config/bob/config.yml`.
+   They default off. Each appears only in its allowed state. Manual binds
+   stay view-only.
 
-   On an [email task](https://bobs-org.github.io/agents/#accept-email) the button
-   reads **Accept**, because accepting settles the run and leaves the task open.
-   The notice says "Accepted. The email task is still open." Accepting an
-   ordinary task closes the tasks embedded under it too. If one of those is an
-   email task, nothing changes and the notice asks you to close that one first.
-8. **History** (`h`), collapsed: the managed region's timeline, oldest
-   first, up to the newest 30 events.
+   **Accept & close** (`↵`) settles Review runs,
+   [filing a question's answer](question-tasks.md#closing) first. It closes
+   embedded tasks too. An embedded email task blocks acceptance until you
+   close it. For an [email task](https://bobs-org.github.io/agents/#accept-email)
+   itself, **Accept** settles only the run. The notice reads
+   "Accepted. The email task is still open."
 
-The card reads the metadata cache plus one `vault.cachedRead` per open, for
-History. When it offers Accept, it also reads the task's note once, to tell
-whether the task is an email; if it cannot, the button keeps **Accept & close**.
-Actions call only the corresponding `bob agents` verb; the card
-repaints from the metadata cache, with no polling. A missing
-or damaged note opens a card that says so instead of guessing. Forced colors
-keep the pill outlined and Agent says dashed, reduced motion stays off, and
-actions stack on narrow screens.
+   A grey line above **Accept & close** previews [waiting tasks](task-relations.md#finishing-a-waiting-task).
+   `Accepting also closes “Some report”` names up to two and counts the rest.
+   The notice reports what closed and why a task stayed open.
+
+   **Request changes** (`r`) shows the project, visibility and
+   [agents building on this work](agent-waits.md#redo) before sending feedback.
+   Missing visibility keeps Send disabled with **Checking visibility**.
+   **Drop** (`d`) drops the run.
+8. Collapsed **History** (`h`) lists the latest 30 managed events, oldest first.
+
+The card opens immediately from cached metadata and flags missing or damaged
+notes. History uses one `vault.cachedRead`. Accept reads the task note once
+to detect email, defaulting to **Accept & close** if unreadable. Only a
+possible match or a loading index triggers `bob task close-after --dry-run`.
+Email tasks skip it. Actions call their `bob agents` verb and refresh from
+metadata without polling. Forced colors preserve outlines and dashes.
+The card respects reduced motion and stacks actions on narrow screens.
 
 ### Inline gateway gate answers {#agent-card-gateway}
 

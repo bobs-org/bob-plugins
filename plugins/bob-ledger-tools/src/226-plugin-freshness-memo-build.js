@@ -253,18 +253,17 @@ class BobLedgerToolsFreshnessMemoMixin {
   // The review groups that a row joins for what waits behind its links:
   // GMAIL, then REVIEW for the PENDING rows GMAIL left. Both read other notes,
   // which the per-note cache does not sign, so they are laid over evaluations
-  // here and never cached.
+  // here and never cached. REF gathers the reading tasks those two leave, so
+  // it comes last.
   freshnessRegroup(rows, evaluated, dateText) {
-    return freshnessApplyReviewOverlays(
+    const mailed = freshnessApplyGmailOverlays(
       rows,
-      freshnessApplyGmailOverlays(
-        rows,
-        evaluated,
-        (row) => this.gmailTasksWiresOf(row),
-        dateText,
-      ),
-      this.reviewLaneWaitingOf(),
+      evaluated,
+      (row) => this.gmailTasksWiresOf(row),
+      dateText,
     );
+    const returned = freshnessApplyReviewOverlays(rows, mailed, this.reviewLaneWaitingOf());
+    return freshnessApplyRefOverlays(rows, returned);
   }
 
   freshnessMemoAssemble(job) {

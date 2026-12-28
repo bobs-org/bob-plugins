@@ -774,8 +774,12 @@ group, labeled REVIEW, between `projects` and `pending`, and `counts()` has
 agent waits, so `pendingDue` no longer counts them and `baseTier` is `pending`.
 `agent` is `{ note, name, group, since }`, with `group` one of `needs_you`,
 `failed`, or `review`, and `linkCh` is that agent's column, as in `agentWalk`;
-both are `null` in other groups. `state` and `bucket` ignore both groups; `rank`
-follows the walk, so a query sorted by it lists email tasks and returned tasks
+both are `null` in other groups. From v17, `refTier`: `queue()` may hold the `ref`
+group between `in_review` and `pending`, and `counts()` has `refDue` and
+`byTier.ref`. Its entries are the due reading tasks that `gmail` and `in_review`
+leave, from `new`, `pending`, `next`, `tickler`, or `rotten`; `baseTier` says which,
+and those groups' counts no longer hold them. `state` and `bucket` ignore all three
+groups; `rank` follows the walk, so a query sorted by it lists their tasks
 earlier. Its methods include `config`,
 `stampLine`, `setRefreshLine`,
 `keepLine`, `markUnblockedLine`,

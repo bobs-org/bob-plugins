@@ -1,5 +1,5 @@
 class BobLedgerToolsFreshnessApiMixin {
-  // --- Task freshness (freshness namespace v16) --------------------------
+  // --- Task freshness (freshness namespace v17) --------------------------
   // Rows come from the Tasks cache (`planBlockTasks`); `fresh` /
   // `refresh`/`created` come from `originalMarkdown`; frontmatter comes
   // from `metadataCache.getCache(path)?.frontmatter?.task_refresh`.
@@ -793,6 +793,7 @@ class BobLedgerToolsFreshnessApiMixin {
         fresh: 0,
         returnedBy: { scheduled: 0, unblocked: 0 },
         inReviewDue: 0,
+        refDue: 0,
         pendingDue: 0,
         nextDue: 0,
         projectsDue: 0,

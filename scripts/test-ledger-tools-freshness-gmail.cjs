@@ -354,8 +354,9 @@ test("the public counts keep every group's count when the memo cannot be built",
   const counts = plugin.apiFreshnessCounts();
   assert.equal(counts.gmailDue, 0);
   assert.equal(counts.inReviewDue, 0);
+  assert.equal(counts.refDue, 0);
   assert.deepEqual(Object.keys(counts.byTier), [
-    "pre", "gmail", "new", "projects", "in_review", "pending", "next", "recurring", "tickler", "rotten", "post",
+    "pre", "gmail", "new", "projects", "in_review", "ref", "pending", "next", "recurring", "tickler", "rotten", "post",
   ]);
 });
 

@@ -1,6 +1,6 @@
 // A small in-memory vault with the Tasks plugin's cache on top, and the real
-// ledger plugin class over it. Shared by the Gmail pill and the GMAIL review
-// group tests. Load it after setting `TZ` and `XDG_CONFIG_HOME`.
+// ledger plugin class over it. Shared by the Gmail pill and the review group
+// tests. Load it after setting `TZ` and `XDG_CONFIG_HOME`.
 const assert = require("node:assert/strict");
 const Module = require("node:module");
 
@@ -193,6 +193,12 @@ class Vault {
           tags: match[2].match(/#[\w/-]+/g) || [],
           blockLink: (/ \^[A-Za-z0-9-]+$/.exec(text) || [""])[0],
           status: { symbol: match[1], type: types[match[1]] },
+          id: (/\[id:: ([\w-]+)\]/.exec(text) || ["", ""])[1],
+          dependsOn: (/\[dependsOn:: ([\w-]+)\]/.exec(text) || []).slice(1),
+          isBlocked(all) {
+            return all.some((other) =>
+              this.dependsOn.includes(other.id) && !["DONE", "CANCELLED"].includes(other.status.type));
+          },
         });
       });
     }

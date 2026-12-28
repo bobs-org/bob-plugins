@@ -832,7 +832,8 @@ li.task-list-item[data-task="/"][data-bob-review] > p > .task-list-item-checkbox
   --bob-review-ink-l: 0.8;
 }
 
-.bob-freshness [data-review-tier="pre"] {
+.bob-freshness [data-review-tier="pre"],
+.bob-freshness [data-review-tier="ref"] {
   --bob-review-hue: var(--color-cyan, #00bfbc);
 }
 .bob-freshness [data-review-tier="gmail"],
@@ -883,9 +884,9 @@ li.task-list-item[data-task="/"][data-bob-review] > p > .task-list-item-checkbox
   }
 }
 
-/* GMAIL shares NEW's red and REVIEW shares TICKLER's blue, so a glyph tells
-   them apart: the envelope pill's `mail` icon, and the eye from a REVIEW row's
-   checkbox. It comes before the label, in the group list and in the current
+/* GMAIL shares NEW's red, REVIEW shares TICKLER's blue and REF shares PRE's
+   cyan, so a glyph tells them apart: the envelope pill's `mail` icon, the eye
+   from a REVIEW row's checkbox, and the open book of a `#ref` tag. It comes before the label, in the group list and in the current
    group. It is in flow, so the narrow-bar fit counts its width, and it has no
    text, so screen readers hear only the label. */
 .bob-freshness [data-review-tier="gmail"] {
@@ -894,8 +895,11 @@ li.task-list-item[data-task="/"][data-bob-review] > p > .task-list-item-checkbox
 .bob-freshness [data-review-tier="in_review"] {
   --bob-review-glyph: var(--bob-review-eye);
 }
-.bob-freshness-group:is([data-review-tier="gmail"], [data-review-tier="in_review"])::before,
-.bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"])::after {
+.bob-freshness [data-review-tier="ref"] {
+  --bob-review-glyph: var(--bob-ref-task-glyph);
+}
+.bob-freshness-group:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"])::before,
+.bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"])::after {
   content: "";
   flex: none;
   width: 1.1em;
@@ -907,26 +911,26 @@ li.task-list-item[data-task="/"][data-bob-review] > p > .task-list-item-checkbox
 }
 /* Inline, so the group keeps the baseline of the ones beside it; the negative
    margins keep the glyph from making the line taller. */
-.bob-freshness-group:is([data-review-tier="gmail"], [data-review-tier="in_review"])::before {
+.bob-freshness-group:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"])::before {
   display: inline-block;
   margin-block: -0.1em;
   vertical-align: -0.085em;
 }
 /* The current group's `::before` is the separator dot, so its glyph is the
    `::after`, moved between the dot and the label. */
-.bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"]) {
+.bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"]) {
   display: inline-flex;
   align-items: center;
 }
-.bob-freshness > .bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"])::before {
+.bob-freshness > .bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"])::before {
   order: -2;
 }
-.bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"])::after {
+.bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"])::after {
   order: -1;
 }
 @media (forced-colors: active) {
-  .bob-freshness-group:is([data-review-tier="gmail"], [data-review-tier="in_review"])::before,
-  .bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"])::after {
+  .bob-freshness-group:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"])::before,
+  .bob-freshness-context:is([data-review-tier="gmail"], [data-review-tier="in_review"], [data-review-tier="ref"])::after {
     forced-color-adjust: none;
     background-color: CanvasText;
   }

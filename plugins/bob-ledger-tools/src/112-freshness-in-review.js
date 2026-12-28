@@ -73,13 +73,15 @@ function freshnessSameReviewAgent(left, right) {
 }
 
 // Whether an agent change moved, reordered or reworded a row of this memo. Only
-// PENDING and REVIEW rows can, so a return seen from any other task, or typing
-// in an unrelated note, rebuilds nothing.
+// PENDING and REVIEW rows can, and REF rows out of PENDING, so a return seen
+// from any other task, or typing in an unrelated note, rebuilds nothing. A
+// GMAIL row out of PENDING stays in GMAIL whatever its agent does.
 function freshnessReviewAgentsMoved(memo, waitingOf) {
   const evaluated = memo.evaluatedFullByIndex;
   return memo.rows.some((row, index) => {
-    const { tier, agent } = evaluated[index] || {};
-    if (tier !== "pending" && tier !== "in_review") return false;
+    const { tier, baseTier, agent } = evaluated[index] || {};
+    const canMove = tier === "pending" || tier === "in_review" || (tier === "ref" && baseTier === "pending");
+    if (!canMove) return false;
     return !freshnessSameReviewAgent(agent, waitingOf(row).agent);
   });
 }

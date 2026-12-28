@@ -4,6 +4,7 @@ const FRESHNESS_FOOTER_TIERS = [
   "new",
   "projects",
   "in_review",
+  "ref",
   "pending",
   "next",
   "recurring",
@@ -18,6 +19,7 @@ const FRESHNESS_FOOTER_COMMITMENT_TIERS = [
   "new",
   "projects",
   "in_review",
+  "ref",
   "pending",
   "next",
   "recurring",
@@ -204,6 +206,7 @@ function freshnessReviewMachineTier(entry) {
     tier === "new" ||
     tier === "projects" ||
     tier === "in_review" ||
+    tier === "ref" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -395,6 +398,9 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "in_review") {
       detail = freshnessReviewDetail(entry, options && options.now);
       compact = detail;
+    } else if (tier === "ref") {
+      detail = freshnessRefDetail(entry, options);
+      compact = detail;
     } else if (tier === "projects") {
       detail = freshnessReviewTrackerDetail(entry, "Empty project");
       compact = "Empty project";
@@ -469,6 +475,7 @@ function freshnessFooterReadTiers(counts) {
     new: freshnessFooterTierCount(safe, "new", safe.new),
     projects: freshnessFooterTierCount(safe, "projects", safe.projectsDue),
     in_review: freshnessFooterTierCount(safe, "in_review", safe.inReviewDue),
+    ref: freshnessFooterTierCount(safe, "ref", safe.refDue),
     pending: freshnessFooterTierCount(safe, "pending", safe.pendingDue),
     next: freshnessFooterTierCount(safe, "next", safe.nextDue),
     recurring: freshnessFooterTierCount(safe, "recurring", safe.recurringDue),

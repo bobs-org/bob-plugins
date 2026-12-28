@@ -1,4 +1,4 @@
-// Agent Walk and REVIEW lane test helpers (`073`, `073a`, `112`, `123b`, `180b`). Never throws.
+// Agent Walk and review group test helpers (`073`, `073a`, `112`, `113`, `123b`, `180b`). Never throws.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
@@ -11,6 +11,7 @@ try {
       agentWalkWaitingAgent,
       agentWalkerFooterView,
       dashboardLaneInfo,
+      freshnessApplyRefOverlays,
       freshnessApplyReviewOverlays,
       freshnessCompareReview,
       freshnessReviewDetail,

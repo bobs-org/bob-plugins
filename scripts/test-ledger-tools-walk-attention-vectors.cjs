@@ -96,7 +96,7 @@ const {
 
 const DAY = new Date(2026, 9, 28);
 const REVIEW_TIERS = [
-  "pre", "gmail", "new", "projects", "in_review", "pending", "next", "recurring", "tickler", "rotten", "post",
+  "pre", "gmail", "new", "projects", "in_review", "ref", "pending", "next", "recurring", "tickler", "rotten", "post",
 ];
 const [REVIEW_YEAR, REVIEW_MONTH, REVIEW_DAY_OF_MONTH] = FRESHNESS_DAY
   .split("-")
@@ -197,6 +197,12 @@ function freshnessTaskForTier(tier, index = 0) {
       return makeFreshnessTask({
         ...base,
         originalMarkdown: `- [ ] #task ${name} [fresh:: 2026-10-01]`,
+      });
+    case "ref":
+      return makeFreshnessTask({
+        ...base,
+        tags: ["#task", "#ref"],
+        originalMarkdown: `- [ ] #task #ref ${name} [fresh:: 2026-10-01]`,
       });
     case "new":
       return makeFreshnessTask({
@@ -389,6 +395,24 @@ test("S12: when Bob cannot tell who waits, the same rows enter through WIP", () 
   assert.equal(stripClickHint(value.label), "Review: 4 due · 3 commitments — WIP first");
 });
 
+test("S13: a stale reading task in REF is a commitment", () => {
+  const value = pushReview({ byTier: { ref: 1, post: 1 } });
+  assert.equal(value.tier, "ref");
+  assert.equal(stripClickHint(value.label), "Review: 2 due · 1 commitment — REF first");
+});
+
+test("S14: reading tasks enter s through REF, before WIP", () => {
+  const value = pushReview({ byTier: { ref: 2, pending: 1, rotten: 1 } });
+  assert.equal(value.tier, "ref");
+  assert.equal(stripClickHint(value.label), "Review: 4 due · 3 commitments — REF first");
+});
+
+test("S15: REVIEW enters s before REF", () => {
+  const value = pushReview({ byTier: { in_review: 1, ref: 2, pending: 1, rotten: 1 } });
+  assert.equal(value.tier, "in_review");
+  assert.equal(stripClickHint(value.label), "Review: 5 due · 4 commitments — REVIEW first");
+});
+
 test("review labels distinguish singular, plural, and completed commitments", () => {
   assert.equal(walkerFooterReviewAttentionLabel(3, 1, "NEXT"), "Review: 3 due · 1 commitment — NEXT first");
   assert.equal(walkerFooterReviewAttentionLabel(3, 3, "PRE"), "Review: 3 due · 3 commitments — PRE first");
@@ -407,6 +431,8 @@ test("s attention matches the review footer's non-clear walk across tier fixture
     { gmail: 1, post: 1 },
     { in_review: 1, pending: 1, next: 1, rotten: 1 },
     { in_review: 1, post: 1 },
+    { ref: 1 },
+    { ref: 2, pending: 1, rotten: 1 },
     {},
   ];
   for (const byTier of fixtures) {
@@ -423,6 +449,7 @@ test("production memo counts, tier order, attention, and labels match all review
     { name: "PRE alone", tiers: ["pre"], label: "Review: 1 due · 1 commitment — PRE first" },
     { name: "NEW alone", tiers: ["new"], label: "Review: 1 due · 1 commitment — NEW first" },
     { name: "PROJECTS alone", tiers: ["projects"], label: "Review: 1 due · 1 commitment — PROJECTS first" },
+    { name: "REF alone", tiers: ["ref"], label: "Review: 1 due · 1 commitment — REF first" },
     { name: "PENDING alone", tiers: ["pending"], label: "Review: 1 due · 1 commitment — WIP first" },
     { name: "NEXT alone", tiers: ["next"], label: "Review: 1 due · 1 commitment — NEXT first" },
     { name: "RECURRING alone", tiers: ["recurring"], label: "Review: 1 due · 1 commitment — RECUR first" },
@@ -436,6 +463,8 @@ test("production memo counts, tier order, attention, and labels match all review
     { name: "S5", tiers: ["tickler", "tickler"], label: "Review: 2 due · 2 commitments — TICKS first" },
     { name: "S6", tiers: ["rotten", "rotten", "post"], label: "Review: 3 due · commitments done — ROTTEN first" },
     { name: "S7", tiers: [], label: null },
+    { name: "S13", tiers: ["ref", "post"], label: "Review: 2 due · 1 commitment — REF first" },
+    { name: "S14", tiers: ["ref", "ref", "pending", "rotten"], label: "Review: 4 due · 3 commitments — REF first" },
   ];
 
   for (const fixture of fixtures) {

@@ -130,15 +130,15 @@
     const ledger = loadPlugin(ledgerSource);
     const nav = loadPlugin(navSource);
     const tierKeys = [
-      "pre", "gmail", "new", "projects", "in_review", "pending", "next", "recurring", "tickler", "rotten", "post",
+      "pre", "gmail", "new", "projects", "in_review", "ref", "pending", "next", "recurring", "tickler", "rotten", "post",
     ];
     const labels = {
-      pre: "PRE", gmail: "GMAIL", new: "NEW", projects: "PROJECTS", in_review: "REVIEW", pending: "PENDING",
+      pre: "PRE", gmail: "GMAIL", new: "NEW", projects: "PROJECTS", in_review: "REVIEW", ref: "REF", pending: "PENDING",
       next: "NEXT", recurring: "RECURRING", tickler: "TICKLER",
       rotten: "ROTTEN", post: "POST",
     };
     const morning = {
-      pre: 1, gmail: 3, new: 2, projects: 1, in_review: 2, pending: 1, next: 2,
+      pre: 1, gmail: 3, new: 2, projects: 1, in_review: 2, ref: 2, pending: 1, next: 2,
       recurring: 1, tickler: 1, rotten: 3, post: 1,
     };
     function memoFor(counts, queue) {
@@ -203,8 +203,18 @@
         current: row, navAvailable: true, todayText: "2026-12-24", now: inReviewNow, queue: row ? [row] : [],
       });
     }
+    // REF rows, beside PRE, which shares its cyan, and REVIEW and WIP around it.
+    const refMorning = { pre: 12, new: 1, in_review: 31, ref: 21, pending: 7, next: 18, rotten: 6, post: 4 };
+    function refRow(baseTier, overrides = {}) {
+      return reviewRow("ref", { baseTier, rank: 45, tierTotal: 21, ...overrides });
+    }
+    function refFixture(row) {
+      return ledger.walkerFooterReviewView(memoFor(refMorning, row ? [row] : undefined), {
+        current: row, navAvailable: true, todayText: "2026-12-28", now: new Date("2026-12-28T12:00:00-05:00"), queue: row ? [row] : [],
+      });
+    }
     const reviewFixtures = [
-      { id: "s-all", title: "s · off-row · all eleven groups", make: () => ledger.walkerFooterReviewView(memoFor({ pre: 1, gmail: 1, new: 1, projects: 1, in_review: 1, pending: 1, next: 1, recurring: 1, tickler: 1, rotten: 1, post: 1 }), { navAvailable: true, todayText: "2026-10-30" }) },
+      { id: "s-all", title: "s · off-row · all twelve groups", make: () => ledger.walkerFooterReviewView(memoFor({ pre: 1, gmail: 1, new: 1, projects: 1, in_review: 1, ref: 1, pending: 1, next: 1, recurring: 1, tickler: 1, rotten: 1, post: 1 }), { navAvailable: true, todayText: "2026-10-30" }) },
       { id: "s-morning", title: "s · typical morning", make: () => ledger.walkerFooterReviewView(memoFor(morning, [reviewRow("next")]), { current: reviewRow("next"), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("next")] }) },
       { id: "s-gmail-off", title: "s · GMAIL beside NEW · off a row", make: () => gmailFixture(null) },
       { id: "s-gmail-reply", title: "s · GMAIL · a reply", make: () => gmailFixture(gmailRow("rotten")) },
@@ -214,6 +224,11 @@
       { id: "s-review-failed", title: "s · REVIEW · a failed run", make: () => inReviewFixture(inReviewRow({})) },
       { id: "s-review-asks", title: "s · REVIEW · needs you, longest name", make: () => inReviewFixture(inReviewRow({ name: `${"research-".repeat(6)}lead…`, group: "needs_you", since: "2026-12-24T11:18:00-05:00" }, { rank: 4, tierRank: 2 })) },
       { id: "s-review-beside", title: "s · on a WIP row, REVIEW in the list", make: () => inReviewFixture(reviewRow("pending", { lane: "pending", fresh: "2026-12-21", dueOn: "2026-12-22", rank: 44, tierTotal: 8 })) },
+      { id: "s-ref-off", title: "s · REF beside PRE, REVIEW, and WIP · off a row", make: () => refFixture(null) },
+      { id: "s-ref-new", title: "s · REF · a new report", make: () => refFixture(refRow("new", { fresh: null })) },
+      { id: "s-ref-wip", title: "s · REF · a report in WIP", make: () => refFixture(refRow("pending", { lane: "pending", fresh: "2026-12-27", dueOn: "2026-12-28", interval: 1, rank: 61, tierRank: 17 })) },
+      { id: "s-ref-rotten", title: "s · REF · a stale report", make: () => refFixture(refRow("rotten", { fresh: "2026-12-19", dueOn: "2026-12-26", daysOverdue: 2, rank: 65, tierRank: 21 })) },
+      { id: "s-ref-beside", title: "s · on a REVIEW row, REF in the list", make: () => refFixture(inReviewRow({}, { rank: 14, tierTotal: 31 })) },
       { id: "s-rotten-first", title: "s · ROTTEN first · only ROTTEN due", make: () => ledger.walkerFooterReviewView(memoFor({ rotten: 1 }, [reviewRow("rotten", { rank: 1, tierTotal: 1 })]), { current: reviewRow("rotten", { rank: 1, tierTotal: 1 }), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("rotten", { rank: 1, tierTotal: 1 })] }) },
       { id: "s-post-first", title: "s · POST first · only POST due", make: () => ledger.walkerFooterReviewView(memoFor({ post: 1 }, [reviewRow("post", { rank: 1, tierTotal: 1 })]), { current: reviewRow("post", { rank: 1, tierTotal: 1 }), navAvailable: true, todayText: "2026-10-30", queue: [reviewRow("post", { rank: 1, tierTotal: 1 })] }) },
       { id: "s-clear", title: "s · empty queue · Review clear", make: () => ledger.walkerFooterReviewView(memoFor({}, []), { navAvailable: true, todayText: "2026-10-30", queue: [] }) },
@@ -709,7 +724,7 @@
         hostHeight: box.height,
       };
     }
-    const glyphTiers = ["gmail", "in_review"];
+    const glyphTiers = ["gmail", "in_review", "ref"];
     function measureFooter(footer, view, background) {
       if (document.getAnimations) {
         try { document.getAnimations().forEach((anim) => { try { anim.finish(); } catch (ignored) {} }); } catch (ignored) {}

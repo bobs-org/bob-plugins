@@ -5,16 +5,18 @@
 // tasks that need a look, and `baseTier` keeps the group that each row's
 // answers follow. No vault, no DOM.
 
-const FRESHNESS_GMAIL_BASE_TIERS = Object.freeze(["new", "pending", "next", "tickler", "rotten"]);
+// The groups that GMAIL and REF may take a row out of. The others resolve in
+// their own ways, so their rows stay put.
+const FRESHNESS_REGROUP_BASE_TIERS = Object.freeze(["new", "pending", "next", "tickler", "rotten"]);
 
-function freshnessYieldsToGmail(tier) {
-  return FRESHNESS_GMAIL_BASE_TIERS.includes(tier);
+function freshnessCanRegroup(tier) {
+  return FRESHNESS_REGROUP_BASE_TIERS.includes(tier);
 }
 
 // The evaluation of one row with GMAIL applied, given the mail notes it is
 // wired to. A row that stays put keeps its own evaluation object.
 function freshnessApplyGmailOverlay(row, evaluated, wires, today) {
-  if (!evaluated || !freshnessYieldsToGmail(evaluated.tier) || !gmailTasksRowEligible(row)) {
+  if (!evaluated || !freshnessCanRegroup(evaluated.tier) || !gmailTasksRowEligible(row)) {
     return evaluated;
   }
   const classified = gmailTasksClassify(row.rawLine, evaluated.state, wires, today);
@@ -41,7 +43,7 @@ function freshnessApplyGmailOverlays(rows, evaluated, wiresOf, today) {
     let moved = null;
     rows.forEach((row, index) => {
       const base = evaluated[index];
-      if (!row || !base || !freshnessYieldsToGmail(base.tier)) return;
+      if (!row || !base || !freshnessCanRegroup(base.tier)) return;
       const next = freshnessApplyGmailOverlay(row, base, wiresOf(row), today);
       if (next === base) return;
       moved = moved || evaluated.slice();

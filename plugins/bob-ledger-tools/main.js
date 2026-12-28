@@ -14782,23 +14782,24 @@ function freshnessRowKey(row) {
   return path + ":" + row.line;
 }
 
-// Walk tier order: PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING → NEXT →
-// RECURRING → TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
-// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers `gmail`
-// or `in_review`: those groups are overlays on the whole snapshot (`111`,
-// `112`).
+// Walk tier order: PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING →
+// NEXT → RECURRING → TICKLER → ROTTEN → POST. Mirrors the `Tier` ordering in
+// `src/native/freshness/state.rs`. `freshnessEvaluate` never answers `gmail`,
+// `in_review` or `ref`: those groups are overlays on the whole snapshot
+// (`111`, `112`, `113`).
 const FRESHNESS_TIER_ORDER = {
   pre: 0,
   gmail: 1,
   new: 2,
   projects: 3,
   in_review: 4,
-  pending: 5,
-  next: 6,
-  recurring: 7,
-  tickler: 8,
-  rotten: 9,
-  post: 10,
+  ref: 5,
+  pending: 6,
+  next: 7,
+  recurring: 8,
+  tickler: 9,
+  rotten: 10,
+  post: 11,
 };
 
 // A zero count for every tier, in walk order.
@@ -14836,6 +14837,9 @@ function freshnessTierLabel(tier) {
   }
   if (tier === "in_review") {
     return "REVIEW";
+  }
+  if (tier === "ref") {
+    return "REF";
   }
   if (tier === "pending") {
     return "PENDING";
@@ -14917,27 +14921,33 @@ function freshnessCompareWalkOrder(left, right) {
   const tierOrder =
     (FRESHNESS_TIER_ORDER[left.tier] ?? 99) -
     (FRESHNESS_TIER_ORDER[right.tier] ?? 99);
-  if (tierOrder !== 0) {
-    return tierOrder;
-  }
-  if (left.tier === "pre" || left.tier === "post") {
+  return tierOrder || freshnessCompareWithinTier(left.tier, left, right);
+}
+
+// Order of two rows, or of two notes' places, as members of `tier`. REF asks
+// it again for its rows' base group.
+function freshnessCompareWithinTier(tier, left, right) {
+  if (tier === "pre" || tier === "post") {
     const leftIndex = left.stageIndex === null ? Number.POSITIVE_INFINITY : left.stageIndex;
     const rightIndex = right.stageIndex === null ? Number.POSITIVE_INFINITY : right.stageIndex;
     return leftIndex - rightIndex || freshnessComparePathLine(left, right);
   }
-  if (left.tier === "gmail") {
+  if (tier === "gmail") {
     return freshnessCompareGmail(left, right);
   }
-  if (left.tier === "in_review") {
+  if (tier === "in_review") {
     return freshnessCompareReview(left, right);
   }
-  if (left.tier === "new") {
+  if (tier === "ref") {
+    return freshnessCompareRef(left, right);
+  }
+  if (tier === "new") {
     return freshnessComparePathLine(left, right);
   }
   if (
-    left.tier === "projects" ||
-    left.tier === "pending" ||
-    left.tier === "next"
+    tier === "projects" ||
+    tier === "pending" ||
+    tier === "next"
   ) {
     return (
       freshnessCompareDueOn(left.dueOn, right.dueOn) ||
@@ -14945,13 +14955,13 @@ function freshnessCompareWalkOrder(left, right) {
       freshnessComparePathLine(left, right)
     );
   }
-  if (left.tier === "recurring") {
+  if (tier === "recurring") {
     return (
       freshnessCompareDueOn(left.dueOn, right.dueOn) ||
       freshnessComparePathLine(left, right)
     );
   }
-  if (left.tier === "tickler") {
+  if (tier === "tickler") {
     return (
       freshnessCompareDueOn(left.dueOn, right.dueOn) ||
       freshnessComparePathLine(left, right)
@@ -15014,7 +15024,7 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
 }
 
 // The tiered review queue PRE → GMAIL → NEW → PROJECTS → REVIEW →
-// PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
+// REF → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
 // comparator from `docs/freshness.md` §4 and each note's rows kept
 // together. `notePlaces` optionally remembers where each note walks; see
 // `freshnessGroupQueueByNote`.
@@ -15022,7 +15032,7 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
 // carry `{ key, path, line, lineNumber, text, originalMarkdown,
 // blockId, state (null for lane rows), bucket, tier (machine),
 // tierLabel, baseTier (the group the row's answers follow; differs from
-// tier only in GMAIL and REVIEW), mail ({ note, who, turnSince, reply } on
+// tier only in GMAIL, REVIEW and REF), mail ({ note, who, turnSince, reply } on
 // GMAIL rows, else null), agent ({ note, name, group, since } on REVIEW
 // rows, else null), linkCh (that agent's UTF-16 column in
 // `originalMarkdown`, 0 for the line's first agent link, else null),
@@ -15268,6 +15278,7 @@ function freshnessProjectAnswered(memo, refs, options = {}) {
       gmailDue: byTier.gmail,
       postDue: byTier.post,
       inReviewDue: byTier.in_review,
+      refDue: byTier.ref,
       pendingDue: byTier.pending,
       nextDue: byTier.next,
       projectsDue: byTier.projects,
@@ -15289,7 +15300,7 @@ function freshnessIsExcludedCountPath(path) {
 }
 
 // Whole-vault counts: `{ due, new, resurfaced, rotten, fresh,
-// preDue, postDue, inReviewDue, pendingDue, nextDue, projectsDue,
+// preDue, postDue, inReviewDue, refDue, pendingDue, nextDue, projectsDue,
 // recurringDue, gmailDue, byTier, walk, decide,
 // refreshedToday, upkeepToday, budget, budgetMet }`. State totals
 // (`due = new + resurfaced + rotten`) count evaluated Ready states
@@ -15397,6 +15408,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     preDue: byTier.pre,
     postDue: byTier.post,
     inReviewDue: byTier.in_review,
+    refDue: byTier.ref,
     pendingDue: byTier.pending,
     nextDue: byTier.next,
     projectsDue: byTier.projects,
@@ -15490,6 +15502,7 @@ function freshnessStatusView(counts, options = {}) {
   const tierNew = tierCount("new", safe.new);
   const tierProjects = tierCount("projects", safe.projectsDue);
   const tierInReview = tierCount("in_review", safe.inReviewDue);
+  const tierRef = tierCount("ref", safe.refDue);
   const tierPending = tierCount("pending", safe.pendingDue);
   const tierNext = tierCount("next", safe.nextDue);
   const tierRecurring = tierCount("recurring", safe.recurringDue);
@@ -15505,6 +15518,7 @@ function freshnessStatusView(counts, options = {}) {
         tierNew +
         tierProjects +
         tierInReview +
+        tierRef +
         tierPending +
         tierNext +
         tierRecurring +
@@ -15532,6 +15546,8 @@ function freshnessStatusView(counts, options = {}) {
     " projects · " +
     tierInReview +
     " review · " +
+    tierRef +
+    " ref · " +
     tierPending +
     " pending · " +
     tierNext +
@@ -15561,6 +15577,8 @@ function freshnessStatusView(counts, options = {}) {
     tierProjects +
     " · REVIEW " +
     tierInReview +
+    " · REF " +
+    tierRef +
     " · PENDING " +
     tierPending +
     " · NEXT " +
@@ -15580,7 +15598,7 @@ function freshnessStatusView(counts, options = {}) {
     meter +
     " today";
   // Mode precedence: `new` (NEW > 0), then `due` while any
-  // commitment tier (PRE, GMAIL, NEW, PROJECTS, REVIEW, PENDING, NEXT,
+  // commitment tier (PRE, GMAIL, NEW, PROJECTS, REVIEW, REF, PENDING, NEXT,
   // RECURRING, TICKLER) remains, then `budget` (met), then `clear`
   // (walk empty), else `due`. The raw `budgetMet` formula is
   // unchanged; outstanding PROJECTS commitments take precedence in
@@ -15593,6 +15611,7 @@ function freshnessStatusView(counts, options = {}) {
     tierGmail > 0 ||
     tierProjects > 0 ||
     tierInReview > 0 ||
+    tierRef > 0 ||
     tierPending > 0 ||
     tierNext > 0 ||
     tierRecurring > 0 ||
@@ -15616,16 +15635,18 @@ function freshnessStatusView(counts, options = {}) {
 // tasks that need a look, and `baseTier` keeps the group that each row's
 // answers follow. No vault, no DOM.
 
-const FRESHNESS_GMAIL_BASE_TIERS = Object.freeze(["new", "pending", "next", "tickler", "rotten"]);
+// The groups that GMAIL and REF may take a row out of. The others resolve in
+// their own ways, so their rows stay put.
+const FRESHNESS_REGROUP_BASE_TIERS = Object.freeze(["new", "pending", "next", "tickler", "rotten"]);
 
-function freshnessYieldsToGmail(tier) {
-  return FRESHNESS_GMAIL_BASE_TIERS.includes(tier);
+function freshnessCanRegroup(tier) {
+  return FRESHNESS_REGROUP_BASE_TIERS.includes(tier);
 }
 
 // The evaluation of one row with GMAIL applied, given the mail notes it is
 // wired to. A row that stays put keeps its own evaluation object.
 function freshnessApplyGmailOverlay(row, evaluated, wires, today) {
-  if (!evaluated || !freshnessYieldsToGmail(evaluated.tier) || !gmailTasksRowEligible(row)) {
+  if (!evaluated || !freshnessCanRegroup(evaluated.tier) || !gmailTasksRowEligible(row)) {
     return evaluated;
   }
   const classified = gmailTasksClassify(row.rawLine, evaluated.state, wires, today);
@@ -15652,7 +15673,7 @@ function freshnessApplyGmailOverlays(rows, evaluated, wiresOf, today) {
     let moved = null;
     rows.forEach((row, index) => {
       const base = evaluated[index];
-      if (!row || !base || !freshnessYieldsToGmail(base.tier)) return;
+      if (!row || !base || !freshnessCanRegroup(base.tier)) return;
       const next = freshnessApplyGmailOverlay(row, base, wiresOf(row), today);
       if (next === base) return;
       moved = moved || evaluated.slice();
@@ -15776,15 +15797,77 @@ function freshnessSameReviewAgent(left, right) {
 }
 
 // Whether an agent change moved, reordered or reworded a row of this memo. Only
-// PENDING and REVIEW rows can, so a return seen from any other task, or typing
-// in an unrelated note, rebuilds nothing.
+// PENDING and REVIEW rows can, and REF rows out of PENDING, so a return seen
+// from any other task, or typing in an unrelated note, rebuilds nothing. A
+// GMAIL row out of PENDING stays in GMAIL whatever its agent does.
 function freshnessReviewAgentsMoved(memo, waitingOf) {
   const evaluated = memo.evaluatedFullByIndex;
   return memo.rows.some((row, index) => {
-    const { tier, agent } = evaluated[index] || {};
-    if (tier !== "pending" && tier !== "in_review") return false;
+    const { tier, baseTier, agent } = evaluated[index] || {};
+    const canMove = tier === "pending" || tier === "in_review" || (tier === "ref" && baseTier === "pending");
+    if (!canMove) return false;
     return !freshnessSameReviewAgent(agent, waitingOf(row).agent);
   });
+}
+// ---- src/113-freshness-ref.js ----
+// --- Task freshness: REF review group --------------------------------------
+// Owned by bob-cli `docs/freshness.md` §4; twin of `freshness/reading.rs`. Due
+// reading tasks that GMAIL and REVIEW left alone walk together between REVIEW
+// and PENDING. The group only regroups: `baseTier` keeps the group that each
+// row's answers follow. No vault, no DOM.
+
+const FRESHNESS_READING_TAG = "#ref";
+const FRESHNESS_READING_BLOCK_ID = "ref";
+// The Tasks plugin's own tag shape: after a space or at the start of the line,
+// up to the first character that no tag holds.
+const FRESHNESS_TAG_RE = /(?:^|\s)(#[^ !@#$%^&*(),.?":{}|<>]+)/g;
+
+function freshnessHasReadingTag(tags) {
+  return tags.some((tag) => typeof tag === "string" && tag.trim().toLowerCase() === FRESHNESS_READING_TAG);
+}
+
+// A reading task carries the whole tag `#ref`, in any case and outside inline
+// code, or its block ID is exactly `^ref`. Narrower than
+// `pomodoroThemeIsReadingTask`: a `^ref-…` ID alone names ordinary work too.
+function freshnessIsReading(row) {
+  if (row.blockId === FRESHNESS_READING_BLOCK_ID) return true;
+  if (!Array.isArray(row.tags) || !freshnessHasReadingTag(row.tags)) return false;
+  // Tasks reads tags inside inline code, so the code goes first.
+  const outsideCode = taskInstantsMaskInlineCode(row.rawLine).trim();
+  return freshnessHasReadingTag([...outsideCode.matchAll(FRESHNESS_TAG_RE)].map((match) => match[1]));
+}
+
+// The overlay over a whole snapshot, after GMAIL's and REVIEW's. Returns
+// `evaluated` itself when no row moves, and never writes to it: the per-note
+// cache owns those objects.
+function freshnessApplyRefOverlays(rows, evaluated) {
+  let moved = null;
+  rows.forEach((row, index) => {
+    const base = evaluated[index];
+    if (!row || !base || !freshnessCanRegroup(base.tier) || !freshnessIsReading(row)) return;
+    moved = moved || evaluated.slice();
+    moved[index] = { ...base, tier: "ref", baseTier: base.tier };
+  });
+  return moved || evaluated;
+}
+
+// Order inside REF: by base group in walk order, then by that group's own
+// order.
+function freshnessCompareRef(left, right) {
+  return (
+    FRESHNESS_TIER_ORDER[left.baseTier] - FRESHNESS_TIER_ORDER[right.baseTier] ||
+    freshnessCompareWithinTier(left.baseTier, left, right)
+  );
+}
+
+// Why a REF row is due: `new`, `in WIP · confirmed yesterday`, `rotten 2d ·
+// every 7d`. After the lead come the base group's own words; TICKLER's and
+// ROTTEN's already lead with the reason.
+function freshnessRefDetail(entry, options) {
+  const base = freshnessReviewAnswerTier(entry);
+  if (base === "ref") return "";
+  const lead = { new: "new", pending: "in WIP", next: "in NEXT" }[base];
+  return freshnessFooterJoin([lead, freshnessReviewEntryView({ ...entry, tier: base }, options).detail]);
 }
 // ---- src/120-freshness-footer.js ----
 const FRESHNESS_FOOTER_TIERS = [
@@ -15793,6 +15876,7 @@ const FRESHNESS_FOOTER_TIERS = [
   "new",
   "projects",
   "in_review",
+  "ref",
   "pending",
   "next",
   "recurring",
@@ -15807,6 +15891,7 @@ const FRESHNESS_FOOTER_COMMITMENT_TIERS = [
   "new",
   "projects",
   "in_review",
+  "ref",
   "pending",
   "next",
   "recurring",
@@ -15993,6 +16078,7 @@ function freshnessReviewMachineTier(entry) {
     tier === "new" ||
     tier === "projects" ||
     tier === "in_review" ||
+    tier === "ref" ||
     tier === "pending" ||
     tier === "next" ||
     tier === "recurring" ||
@@ -16184,6 +16270,9 @@ function freshnessReviewEntryView(entry, options = {}) {
     } else if (tier === "in_review") {
       detail = freshnessReviewDetail(entry, options && options.now);
       compact = detail;
+    } else if (tier === "ref") {
+      detail = freshnessRefDetail(entry, options);
+      compact = detail;
     } else if (tier === "projects") {
       detail = freshnessReviewTrackerDetail(entry, "Empty project");
       compact = "Empty project";
@@ -16258,6 +16347,7 @@ function freshnessFooterReadTiers(counts) {
     new: freshnessFooterTierCount(safe, "new", safe.new),
     projects: freshnessFooterTierCount(safe, "projects", safe.projectsDue),
     in_review: freshnessFooterTierCount(safe, "in_review", safe.inReviewDue),
+    ref: freshnessFooterTierCount(safe, "ref", safe.refDue),
     pending: freshnessFooterTierCount(safe, "pending", safe.pendingDue),
     next: freshnessFooterTierCount(safe, "next", safe.nextDue),
     recurring: freshnessFooterTierCount(safe, "recurring", safe.recurringDue),
@@ -57889,7 +57979,7 @@ class BobLedgerToolsPlugin extends Plugin {
       // tiers to the same read-time
       // queue without changing buckets or stamps; date-independent
       // decide/config, counting, and `keepLine` remain available from
-      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING →
+      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING →
       // NEXT → RECURRING → TICKLER → ROTTEN → POST with daily
       // lane review; `state`/`bucket`/`counts`/`config` keep the rotten
       // vocabulary; the removed `stale_daily_budget` key still parses
@@ -57908,10 +57998,13 @@ class BobLedgerToolsPlugin extends Plugin {
       // entry has `baseTier` (the group its answers follow) and `mail`
       // (null outside GMAIL). v16 adds REVIEW, machine name `in_review`: due
       // PENDING rows whose agent waits walk before the rest of PENDING, with
-      // `agent` and `linkCh` (null outside REVIEW). All members are
-      // synchronous and never throw; top-level api stays v3.
+      // `agent` and `linkCh` (null outside REVIEW). v17 adds REF: due
+      // reading tasks that GMAIL and REVIEW leave walk after REVIEW, each
+      // still answered by its `baseTier`. All members are synchronous and
+      // never throw; top-level api stays v3.
       freshness: Object.freeze({
-        version: 16,
+        version: 17,
+        refTier: true,
         inReviewTier: true,
         gmailTier: true,
         trackerReview: true,
@@ -71457,18 +71550,17 @@ class BobLedgerToolsFreshnessMemoMixin {
   // The review groups that a row joins for what waits behind its links:
   // GMAIL, then REVIEW for the PENDING rows GMAIL left. Both read other notes,
   // which the per-note cache does not sign, so they are laid over evaluations
-  // here and never cached.
+  // here and never cached. REF gathers the reading tasks those two leave, so
+  // it comes last.
   freshnessRegroup(rows, evaluated, dateText) {
-    return freshnessApplyReviewOverlays(
+    const mailed = freshnessApplyGmailOverlays(
       rows,
-      freshnessApplyGmailOverlays(
-        rows,
-        evaluated,
-        (row) => this.gmailTasksWiresOf(row),
-        dateText,
-      ),
-      this.reviewLaneWaitingOf(),
+      evaluated,
+      (row) => this.gmailTasksWiresOf(row),
+      dateText,
     );
+    const returned = freshnessApplyReviewOverlays(rows, mailed, this.reviewLaneWaitingOf());
+    return freshnessApplyRefOverlays(rows, returned);
   }
 
   freshnessMemoAssemble(job) {
@@ -72290,7 +72382,7 @@ class BobLedgerToolsFreshnessMemoSliceMixin {
 }
 // ---- src/230-plugin-freshness-api.js ----
 class BobLedgerToolsFreshnessApiMixin {
-  // --- Task freshness (freshness namespace v16) --------------------------
+  // --- Task freshness (freshness namespace v17) --------------------------
   // Rows come from the Tasks cache (`planBlockTasks`); `fresh` /
   // `refresh`/`created` come from `originalMarkdown`; frontmatter comes
   // from `metadataCache.getCache(path)?.frontmatter?.task_refresh`.
@@ -73084,6 +73176,7 @@ class BobLedgerToolsFreshnessApiMixin {
         fresh: 0,
         returnedBy: { scheduled: 0, unblocked: 0 },
         inReviewDue: 0,
+        refDue: 0,
         pendingDue: 0,
         nextDue: 0,
         projectsDue: 0,
@@ -322982,7 +323075,7 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/398a-agent-walk-exports.js ----
-// Agent Walk and REVIEW lane test helpers (`073`, `073a`, `112`, `123b`, `180b`). Never throws.
+// Agent Walk and review group test helpers (`073`, `073a`, `112`, `113`, `123b`, `180b`). Never throws.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
@@ -322995,6 +323088,7 @@ try {
       agentWalkWaitingAgent,
       agentWalkerFooterView,
       dashboardLaneInfo,
+      freshnessApplyRefOverlays,
       freshnessApplyReviewOverlays,
       freshnessCompareReview,
       freshnessReviewDetail,

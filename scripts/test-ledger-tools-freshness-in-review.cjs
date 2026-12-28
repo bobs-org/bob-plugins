@@ -12,7 +12,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { BOB_CLI_SKIP, bobCliFixturePath } = require("./bob-cli-checkout.cjs");
-const { LedgerToolsPlugin, Vault, flush, mail } = require("./gmail-tasks-harness.cjs");
+const { LedgerToolsPlugin, mail } = require("./gmail-tasks-harness.cjs");
+const { bump, byKey, regroupHarness, rowKey } = require("./freshness-regroup-harness.cjs");
 const h = LedgerToolsPlugin.helpers;
 
 const FIXTURE_PATH = path.join(
@@ -21,100 +22,7 @@ const FIXTURE_PATH = path.join(
 const { defaults, cases } = JSON.parse(fs.readFileSync(FIXTURE_PATH, "utf8"));
 const NOW = Date.parse(defaults.now);
 const TODAY = defaults.today;
-
-const rowKey = (row) => `${row.path}:${row.line}`;
-const byKey = (memo) => new Map(memo.queue.map((entry) => [rowKey(entry), entry]));
-const bump = (plugin, generation) => { plugin[generation] = (plugin[generation] || 0) + 1; };
-const words = (entry) =>
-  h.freshnessReviewEntryView(entry, { todayText: TODAY, now: new Date(NOW) }).detail;
-
-// The two shapes the vectors use: `key: scalar`, or `key:` over one level of
-// `name: scalar` lines.
-function parseConfig(text) {
-  const scalar = (value) => {
-    try {
-      return JSON.parse(value);
-    } catch (error) {
-      return value;
-    }
-  };
-  const [head, ...rest] = text.trim().split("\n").map((line) => /^\s*(\w+):\s*(.*)$/.exec(line));
-  return { [head[1]]: rest.length ? Object.fromEntries(rest.map((line) => [line[1], scalar(line[2])])) : scalar(head[2]) };
-}
-
-// A plugin with the review memo, the mail index and the agent walk. `planned`
-// rows are on Today.
-function reviewOn(t, notes, { planned = [], config = {} } = {}) {
-  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
-  const vault = new Vault(notes);
-  const plugin = new LedgerToolsPlugin(vault.app);
-  plugin.isTodayCacheReady = () => true;
-  plugin.isTodayTask = (task) => planned.includes(`${task.path}:${task.lineNumber + 1}`);
-  const ticks = new Map();
-  plugin.subscribeMinuteTick = (name, run) => ticks.set(name, run);
-  let reloads = 0;
-  vault.app.workspace.trigger = () => { reloads += 1; };
-  let evaluatedNotes = 0;
-  const evaluateNote = plugin.freshnessEvaluateNoteTasks;
-  plugin.freshnessEvaluateNoteTasks = function counted(...args) {
-    evaluatedNotes += 1;
-    return evaluateNote.apply(this, args);
-  };
-  plugin.resetAgentWalk();
-  const agents = h.agentWalkConfigFromParsed(config, "config.yml");
-  plugin.agentWalkConfig = Object.freeze({ ...agents, key: "test", machines: plugin.agentMachines() });
-  plugin.agentWalkRefreshConfig = () => plugin.agentWalkConfig;
-  if (config.freshness) {
-    plugin.freshnessConfigSnapshot = () => ({
-      config: h.coerceFreshnessConfig(config.freshness).config, invalid: false,
-    });
-  }
-  plugin.setupGmailTasksIndex();
-  plugin.setupAgentWalk();
-  vault.layoutReady();
-  const review = {
-    vault,
-    plugin,
-    ticks,
-    get memo() { return plugin.freshnessMemo; },
-    get reloads() { return reloads; },
-    get evaluatedNotes() { return evaluatedNotes; },
-    get agentGen() { return plugin.freshnessAgentGen || 0; },
-    // The memo as last published. Nothing here builds one.
-    tiers: () => plugin.freshnessMemo.queue.map((entry) => `${entry.tier} ${rowKey(entry)}`),
-    async settle() {
-      for (let round = 0; round < 8; round += 1) {
-        t.mock.timers.tick(200);
-        await flush();
-      }
-      return review;
-    },
-  };
-  return review;
-}
-
-async function walking(t, notes, options) {
-  const review = await reviewOn(t, notes, options).settle();
-  review.plugin.freshnessEnsureMemo();
-  return review.settle();
-}
-
-// A vector as a vault: its rows at their lines, blank lines between.
-async function vectorReview(t, vector) {
-  const files = new Map();
-  for (const row of vector.rows) {
-    const lines = files.get(row.path) || [];
-    assert.ok(lines.length < row.line, `${vector.id} ${rowKey(row)} overlaps`);
-    while (lines.length < row.line - 1) lines.push("");
-    lines.push(row.text, ...(row.children || []));
-    files.set(row.path, lines);
-  }
-  const text = Object.fromEntries([...files].map(([name, lines]) => [name, lines.join("\n")]));
-  return walking(t, { ...defaults.notes, ...vector.notes, ...text }, {
-    planned: vector.rows.filter((row) => row.today).map(rowKey),
-    config: vector.config ? parseConfig(vector.config) : {},
-  });
-}
+const { words, walking, vectorReview } = regroupHarness(defaults);
 
 // --- Vectors ------------------------------------------------------------------
 
@@ -372,8 +280,8 @@ test("counts from an older reader still show a REVIEW group", () => {
   assert.equal(view.dueText, "Review 3 due");
   assert.equal(view.groupsText, "REVIEW 2 · WIP 1");
   const status = h.freshnessStatusView({ inReviewDue: 2, pendingDue: 1 });
-  assert.match(status.text, / 0 projects · 2 review · 1 pending /);
-  assert.match(status.tooltip, /^Walk 3 .* · REVIEW 2 · PENDING 1 /);
+  assert.match(status.text, / 0 projects · 2 review · 0 ref · 1 pending /);
+  assert.match(status.tooltip, /^Walk 3 .* · REVIEW 2 · REF 0 · PENDING 1 /);
   assert.equal(status.mode, "due");
 });
 
@@ -404,7 +312,7 @@ test("the eye is the checkbox's, in flow, and blue like TICKS in both plugins", 
   const read = (plugin) => fs.readFileSync(path.join(__dirname, `../plugins/${plugin}/styles.css`), "utf8");
   const ledger = read("bob-ledger-tools");
   assert.match(ledger, /\.bob-freshness \[data-review-tier="in_review"\] \{\s*--bob-review-glyph: var\(--bob-review-eye\);/);
-  assert.match(ledger, /::before,\s*\.bob-freshness-context:is\([^{]*\[data-review-tier="in_review"\]\)::after \{\s*content: "";\s*flex: none;\s*width: 1\.1em;/);
+  assert.match(ledger, /::before,\s*\.bob-freshness-context:is\([^{]*\[data-review-tier="in_review"\][^)]*\)::after \{\s*content: "";\s*flex: none;\s*width: 1\.1em;/);
   assert.match(ledger, /\[data-review-tier="in_review"\],\s*\.bob-freshness \[data-review-tier="tickler"\] \{\s*--bob-review-hue: var\(--color-blue, #086ddd\)/);
   assert.match(read("bob-navigation-hotkeys"), /\[data-attention-tier="in_review"\] \{ --bob-review-attention: var\(--color-blue, #086ddd\)/);
 });

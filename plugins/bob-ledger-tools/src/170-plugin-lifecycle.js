@@ -393,7 +393,7 @@ class BobLedgerToolsPlugin extends Plugin {
       // tiers to the same read-time
       // queue without changing buckets or stamps; date-independent
       // decide/config, counting, and `keepLine` remain available from
-      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → REVIEW → PENDING →
+      // v5. Tiered walk PRE → GMAIL → NEW → PROJECTS → REVIEW → REF → PENDING →
       // NEXT → RECURRING → TICKLER → ROTTEN → POST with daily
       // lane review; `state`/`bucket`/`counts`/`config` keep the rotten
       // vocabulary; the removed `stale_daily_budget` key still parses
@@ -412,10 +412,13 @@ class BobLedgerToolsPlugin extends Plugin {
       // entry has `baseTier` (the group its answers follow) and `mail`
       // (null outside GMAIL). v16 adds REVIEW, machine name `in_review`: due
       // PENDING rows whose agent waits walk before the rest of PENDING, with
-      // `agent` and `linkCh` (null outside REVIEW). All members are
-      // synchronous and never throw; top-level api stays v3.
+      // `agent` and `linkCh` (null outside REVIEW). v17 adds REF: due
+      // reading tasks that GMAIL and REVIEW leave walk after REVIEW, each
+      // still answered by its `baseTier`. All members are synchronous and
+      // never throw; top-level api stays v3.
       freshness: Object.freeze({
-        version: 16,
+        version: 17,
+        refTier: true,
         inReviewTier: true,
         gmailTier: true,
         trackerReview: true,

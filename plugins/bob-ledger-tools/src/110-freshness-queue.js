@@ -5,27 +5,33 @@ function freshnessCompareWalkOrder(left, right) {
   const tierOrder =
     (FRESHNESS_TIER_ORDER[left.tier] ?? 99) -
     (FRESHNESS_TIER_ORDER[right.tier] ?? 99);
-  if (tierOrder !== 0) {
-    return tierOrder;
-  }
-  if (left.tier === "pre" || left.tier === "post") {
+  return tierOrder || freshnessCompareWithinTier(left.tier, left, right);
+}
+
+// Order of two rows, or of two notes' places, as members of `tier`. REF asks
+// it again for its rows' base group.
+function freshnessCompareWithinTier(tier, left, right) {
+  if (tier === "pre" || tier === "post") {
     const leftIndex = left.stageIndex === null ? Number.POSITIVE_INFINITY : left.stageIndex;
     const rightIndex = right.stageIndex === null ? Number.POSITIVE_INFINITY : right.stageIndex;
     return leftIndex - rightIndex || freshnessComparePathLine(left, right);
   }
-  if (left.tier === "gmail") {
+  if (tier === "gmail") {
     return freshnessCompareGmail(left, right);
   }
-  if (left.tier === "in_review") {
+  if (tier === "in_review") {
     return freshnessCompareReview(left, right);
   }
-  if (left.tier === "new") {
+  if (tier === "ref") {
+    return freshnessCompareRef(left, right);
+  }
+  if (tier === "new") {
     return freshnessComparePathLine(left, right);
   }
   if (
-    left.tier === "projects" ||
-    left.tier === "pending" ||
-    left.tier === "next"
+    tier === "projects" ||
+    tier === "pending" ||
+    tier === "next"
   ) {
     return (
       freshnessCompareDueOn(left.dueOn, right.dueOn) ||
@@ -33,13 +39,13 @@ function freshnessCompareWalkOrder(left, right) {
       freshnessComparePathLine(left, right)
     );
   }
-  if (left.tier === "recurring") {
+  if (tier === "recurring") {
     return (
       freshnessCompareDueOn(left.dueOn, right.dueOn) ||
       freshnessComparePathLine(left, right)
     );
   }
-  if (left.tier === "tickler") {
+  if (tier === "tickler") {
     return (
       freshnessCompareDueOn(left.dueOn, right.dueOn) ||
       freshnessComparePathLine(left, right)
@@ -102,7 +108,7 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
 }
 
 // The tiered review queue PRE → GMAIL → NEW → PROJECTS → REVIEW →
-// PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
+// REF → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST, with each tier's
 // comparator from `docs/freshness.md` §4 and each note's rows kept
 // together. `notePlaces` optionally remembers where each note walks; see
 // `freshnessGroupQueueByNote`.
@@ -110,7 +116,7 @@ function freshnessGroupQueueByNote(entries, notePlaces) {
 // carry `{ key, path, line, lineNumber, text, originalMarkdown,
 // blockId, state (null for lane rows), bucket, tier (machine),
 // tierLabel, baseTier (the group the row's answers follow; differs from
-// tier only in GMAIL and REVIEW), mail ({ note, who, turnSince, reply } on
+// tier only in GMAIL, REVIEW and REF), mail ({ note, who, turnSince, reply } on
 // GMAIL rows, else null), agent ({ note, name, group, since } on REVIEW
 // rows, else null), linkCh (that agent's UTF-16 column in
 // `originalMarkdown`, 0 for the line's first agent link, else null),
@@ -356,6 +362,7 @@ function freshnessProjectAnswered(memo, refs, options = {}) {
       gmailDue: byTier.gmail,
       postDue: byTier.post,
       inReviewDue: byTier.in_review,
+      refDue: byTier.ref,
       pendingDue: byTier.pending,
       nextDue: byTier.next,
       projectsDue: byTier.projects,
@@ -377,7 +384,7 @@ function freshnessIsExcludedCountPath(path) {
 }
 
 // Whole-vault counts: `{ due, new, resurfaced, rotten, fresh,
-// preDue, postDue, inReviewDue, pendingDue, nextDue, projectsDue,
+// preDue, postDue, inReviewDue, refDue, pendingDue, nextDue, projectsDue,
 // recurringDue, gmailDue, byTier, walk, decide,
 // refreshedToday, upkeepToday, budget, budgetMet }`. State totals
 // (`due = new + resurfaced + rotten`) count evaluated Ready states
@@ -485,6 +492,7 @@ function freshnessCounts(rows, todayText, config, evaluatedRows) {
     preDue: byTier.pre,
     postDue: byTier.post,
     inReviewDue: byTier.in_review,
+    refDue: byTier.ref,
     pendingDue: byTier.pending,
     nextDue: byTier.next,
     projectsDue: byTier.projects,
@@ -578,6 +586,7 @@ function freshnessStatusView(counts, options = {}) {
   const tierNew = tierCount("new", safe.new);
   const tierProjects = tierCount("projects", safe.projectsDue);
   const tierInReview = tierCount("in_review", safe.inReviewDue);
+  const tierRef = tierCount("ref", safe.refDue);
   const tierPending = tierCount("pending", safe.pendingDue);
   const tierNext = tierCount("next", safe.nextDue);
   const tierRecurring = tierCount("recurring", safe.recurringDue);
@@ -593,6 +602,7 @@ function freshnessStatusView(counts, options = {}) {
         tierNew +
         tierProjects +
         tierInReview +
+        tierRef +
         tierPending +
         tierNext +
         tierRecurring +
@@ -620,6 +630,8 @@ function freshnessStatusView(counts, options = {}) {
     " projects · " +
     tierInReview +
     " review · " +
+    tierRef +
+    " ref · " +
     tierPending +
     " pending · " +
     tierNext +
@@ -649,6 +661,8 @@ function freshnessStatusView(counts, options = {}) {
     tierProjects +
     " · REVIEW " +
     tierInReview +
+    " · REF " +
+    tierRef +
     " · PENDING " +
     tierPending +
     " · NEXT " +
@@ -668,7 +682,7 @@ function freshnessStatusView(counts, options = {}) {
     meter +
     " today";
   // Mode precedence: `new` (NEW > 0), then `due` while any
-  // commitment tier (PRE, GMAIL, NEW, PROJECTS, REVIEW, PENDING, NEXT,
+  // commitment tier (PRE, GMAIL, NEW, PROJECTS, REVIEW, REF, PENDING, NEXT,
   // RECURRING, TICKLER) remains, then `budget` (met), then `clear`
   // (walk empty), else `due`. The raw `budgetMet` formula is
   // unchanged; outstanding PROJECTS commitments take precedence in
@@ -681,6 +695,7 @@ function freshnessStatusView(counts, options = {}) {
     tierGmail > 0 ||
     tierProjects > 0 ||
     tierInReview > 0 ||
+    tierRef > 0 ||
     tierPending > 0 ||
     tierNext > 0 ||
     tierRecurring > 0 ||

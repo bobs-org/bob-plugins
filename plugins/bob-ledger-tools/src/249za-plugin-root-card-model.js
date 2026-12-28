@@ -1,7 +1,6 @@
 // Root Card model (bob-cli-t6.2 card-core). Pure: path, frontmatter, confirmed
 // source, an areas-report snapshot, period helpers, a clock, and an injected
 // exists-by-path function. Never throws, never writes, never spawns.
-const VAULT_ROOT_PATH = "root.md";
 // Marker searched by the areas re-root epic: bob-areas-vault-root-v1
 const VAULT_ROOT_CARD_KIND = "root";
 const VAULT_ROOT_TIME_WEEKDAYS = Object.freeze(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
@@ -9,25 +8,6 @@ const VAULT_ROOT_TIME_MONTHS = Object.freeze([
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ]);
-
-function vaultRootPathText(value) {
-  try {
-    const path = typeof value === "string"
-      ? value
-      : value && typeof value.path === "string" ? value.path : "";
-    return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-  } catch (_) {
-    return "";
-  }
-}
-
-function vaultRootIsPath(path) {
-  try {
-    return vaultRootPathText(path) === VAULT_ROOT_PATH;
-  } catch (_) {
-    return false;
-  }
-}
 
 function vaultRootCardStem(path) {
   const normalized = vaultRootPathText(path);
@@ -107,12 +87,13 @@ function vaultRootCardHasOwn(frontmatter, key) {
 }
 
 function vaultRootCardLint(frontmatter) {
+  const stem = vaultRootStem();
   const lint = [];
   if (vaultRootCardHasOwn(frontmatter, "type")) {
-    lint.push({ key: "type", label: "root has a type" });
+    lint.push({ key: "type", label: `${stem} has a type` });
   }
   if (vaultRootCardHasOwn(frontmatter, "parent")) {
-    lint.push({ key: "parent", label: "root has a parent" });
+    lint.push({ key: "parent", label: `${stem} has a parent` });
   }
   return lint;
 }
@@ -196,7 +177,7 @@ function vaultRootCardHueName(value) {
   return hue;
 }
 
-function vaultRootCardLifeFromReport(report) {
+function vaultRootCardAreasFromReport(report) {
   if (!report || typeof report !== "object") return null;
   const fromCatalog = [];
   try {
@@ -258,9 +239,9 @@ function vaultRootCardFreezeSpec(spec) {
       spec.lint.forEach((item) => Object.freeze(item));
       Object.freeze(spec.lint);
     }
-    if (Array.isArray(spec.life)) {
-      spec.life.forEach((item) => Object.freeze(item));
-      Object.freeze(spec.life);
+    if (Array.isArray(spec.areas)) {
+      spec.areas.forEach((item) => Object.freeze(item));
+      Object.freeze(spec.areas);
     }
     if (Array.isArray(spec.time)) {
       spec.time.forEach((item) => Object.freeze(item));
@@ -273,7 +254,7 @@ function vaultRootCardFreezeSpec(spec) {
   }
 }
 
-// Frozen spec { title, dek, lint, life, time, ring } or null. life and ring
+// Frozen spec { title, dek, lint, areas, time, ring } or null. areas and ring
 // are null when the areas report is cold or failed — never an empty row.
 function vaultRootCardModel(input = {}) {
   try {
@@ -283,14 +264,14 @@ function vaultRootCardModel(input = {}) {
       ? input.frontmatter : {};
     const stem = vaultRootCardStem(path);
     const title = vaultRootCardTitleModel(input.sourceText, frontmatter, stem);
-    if (!String(title.text || "").trim()) title.text = stem || "root";
+    if (!String(title.text || "").trim()) title.text = stem || vaultRootStem();
     const rawSummary = frontmatter.summary;
     const dek = typeof rawSummary === "string" ? rawSummary.trim() : "";
     const snapshot = input.areas && typeof input.areas === "object" ? input.areas : input.areasReport;
     const warm = vaultRootCardAreasWarm(snapshot);
-    const life = warm ? vaultRootCardLifeFromReport(snapshot && snapshot.report) : null;
-    const ring = life && life.length
-      ? life.map((chip) => chip.hue).filter((hue) => hue && hue !== "grey" && hue !== "gray")
+    const areas = warm ? vaultRootCardAreasFromReport(snapshot && snapshot.report) : null;
+    const ring = areas && areas.length
+      ? areas.map((chip) => chip.hue).filter((hue) => hue && hue !== "grey" && hue !== "gray")
       : null;
     const time = vaultRootCardTimeRow(vaultRootCardClockDate(input.clock), input.existsByPath);
     return vaultRootCardFreezeSpec({
@@ -301,7 +282,7 @@ function vaultRootCardModel(input = {}) {
       dek,
       dekMissing: !dek,
       lint: vaultRootCardLint(frontmatter),
-      life: life && life.length ? life : null,
+      areas: areas && areas.length ? areas : null,
       time,
       ring: ring && ring.length ? ring : null,
       where: {

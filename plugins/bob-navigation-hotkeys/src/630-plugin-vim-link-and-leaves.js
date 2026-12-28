@@ -893,8 +893,8 @@ class BobNavigationHotkeysLeafMixin {
 
   async openParentNote() {
     const file = this.app.workspace.getActiveFile();
-    if (file && file.path === "root.md") {
-      new Notice("Already at the vault root");
+    if (file && vaultRootIsPath(file.path)) {
+      new Notice(`Already at the vault root (${vaultRootPath()})`);
       return;
     }
 
@@ -906,9 +906,10 @@ class BobNavigationHotkeysLeafMixin {
   }
 
   async openVaultRoot() {
-    const file = this.app.vault.getAbstractFileByPath("root.md");
+    const rootPath = vaultRootPath();
+    const file = this.app.vault.getAbstractFileByPath(rootPath);
     if (!this.isMarkdownFile(file)) {
-      new Notice("No vault root yet — root.md is missing");
+      new Notice(`No vault root yet — ${rootPath} is missing`);
       return false;
     }
 

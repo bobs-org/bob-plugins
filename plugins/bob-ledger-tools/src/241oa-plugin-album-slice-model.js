@@ -42,7 +42,7 @@ function albumSliceRowModel(album, slice, today) {
       path: album.path,
       title,
       emoji: typeof album.emoji === "string" && album.emoji.trim() ? album.emoji.trim() : "",
-      badge: "🌳 ROOT",
+      badge: `🌳 ${vaultRootLabel().toUpperCase()}`,
       localCount: local,
       totalRecords: total,
       areaTitle,

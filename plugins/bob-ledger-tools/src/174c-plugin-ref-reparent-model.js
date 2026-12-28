@@ -27,7 +27,7 @@ const REF_REPARENT_APPLY_TIMEOUT_MS = 120000;
 const REF_REPARENT_CANDIDATE_KINDS = Object.freeze(["inbox", "area", "project"]);
 const REF_REPARENT_TERMINAL_STATUSES = Object.freeze(["done", "canceled", "cancelled"]);
 // The vault root note is a hub every parent chain ends at, never a residence.
-const REF_REPARENT_ROOT_HUB_ROUTES = Object.freeze(["root"]);
+const REF_REPARENT_ROOT_HUB_ROUTES = Object.freeze([vaultRootStem()]);
 const REF_REPARENT_CANDIDATE_TTL_MS = 5 * 60 * 1000;
 const REF_REPARENT_ROUTE_PATTERN = /^[a-z0-9_][a-z0-9_-]*$/;
 // Statuses whose result reports success to the caller.

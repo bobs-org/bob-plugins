@@ -2,6 +2,7 @@
   "005-done-archive-path.js",
   "010-load-and-constants.js",
   "011-shared-config-snapshot-twin.js",
+  "012-vault-root-file-twin.js",
   "014a-agent-links-twin.js",
   "015-editor-facts.js",
   "015a-editor-incremental.js",

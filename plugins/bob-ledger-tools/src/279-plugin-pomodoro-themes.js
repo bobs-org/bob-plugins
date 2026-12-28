@@ -321,7 +321,7 @@ class BobLedgerToolsPomodoroThemesMixin {
   }
 
   // Top-level area stems (a vault-root-directory area whose parent is
-  // `[[root]]` or, for the legacy train, `[[area]]`) to their resolved
+  // the configured vault root or, for the legacy train, `[[area]]`) to their resolved
   // hues: a frontmatter `color:` palette slot, null for a grey area (R8
   // mute), else the stem hash (an invalid value hashes too). This is the
   // JS half of the PT5 area rule; the Rust half owns the report hues on
@@ -366,7 +366,7 @@ class BobLedgerToolsPomodoroThemesMixin {
               continue;
             }
             const parent = pomodoroHomeParentTarget(frontmatter.parent);
-            if (parent !== "root" && parent !== "area") {
+            if (!vaultRootIsLinkTarget(parent) && parent !== "area") {
               continue;
             }
             const stem = pomodoroHomeStem(path);

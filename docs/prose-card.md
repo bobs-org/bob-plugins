@@ -154,7 +154,7 @@ note or under its folder. Toasts, Retry, and focus work as above, and Retry
 reprints with the options first asked for.
 
 bob refuses reference notes, daily and period notes, `bank.md` and bank
-months, `root.md`, and mail notes. On those, `gs` shows bob's one teaching
+months, the vault root (`root.md` / `vault.root_file`), and mail notes. On those, `gs` shows bob's one teaching
 sentence as a notice, such as `2026/20261215.md is a daily note. Daily and
 period notes are already dated records; vault Git keeps their history.`, and
 never opens the sheet. With an older bob the command stays prose-only, as

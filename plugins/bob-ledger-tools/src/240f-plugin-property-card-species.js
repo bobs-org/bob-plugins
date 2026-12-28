@@ -17,7 +17,7 @@ const PROPERTY_CARD_SPECIES = Object.freeze({
   quarter: Object.freeze({ kind: "quarter", word: "Quarter", tile: "leaf", icon: "calendar-range", band: "QTR", temporal: true }),
   year: Object.freeze({ kind: "year", word: "Year", tile: "leaf", icon: "calendar-range", band: "YEAR", temporal: true }),
   bank: Object.freeze({ kind: "bank", word: "Bank", tile: "plain", icon: "landmark", band: "", temporal: false }),
-  root: Object.freeze({ kind: "root", word: "Root", tile: "medallion", icon: "tree-deciduous", band: "", temporal: false }),
+  root: Object.freeze({ kind: "root", word: vaultRootLabel(), tile: "medallion", icon: "tree-deciduous", band: "", temporal: false }),
   area: Object.freeze({ kind: "area", word: "Area", tile: "field", icon: "layers", band: "", temporal: false, foldDefault: true }),
   project: Object.freeze({ kind: "project", word: "Project", tile: "pennant", icon: "target", band: "", temporal: false, foldDefault: true }),
   notebook: Object.freeze({ kind: "notebook", word: "Notebook", tile: "spine", icon: "notebook-tabs", band: "", temporal: false, foldDefault: true }),

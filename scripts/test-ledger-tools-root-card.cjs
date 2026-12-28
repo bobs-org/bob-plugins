@@ -148,8 +148,12 @@ function warmAreas() {
   };
 }
 
+const { loadPluginWithVaultRoot } = require("./vault-root-test-helper.cjs");
+
 test("vaultRootIsPath is the exact vault-relative root.md after slash and ./ normalize", () => {
-  assert.equal(H.VAULT_ROOT_PATH, "root.md");
+  assert.equal(H.vaultRootPath(), "root.md");
+  assert.equal(H.vaultRootStem(), "root");
+  assert.equal(H.vaultRootLabel(), "Root");
   assert.equal(H.vaultRootIsPath("root.md"), true);
   assert.equal(H.vaultRootIsPath("./root.md"), true);
   assert.equal(H.vaultRootIsPath("root.md/"), true);
@@ -250,12 +254,12 @@ test("root model lints stray type and parent keys", () => {
   assert.equal(H.vaultRootCardModel({ path: "root.md", frontmatter: {}, clock: "2026-12-02" }).lint.length, 0);
 });
 
-test("LIFE comes from root-catalog depth-0 else areas depth-1, and stays absent when cold", () => {
+test("AREAS comes from root-catalog depth-0 else areas depth-1, and stays absent when cold", () => {
   const warm = H.vaultRootCardModel({
     path: "root.md", frontmatter: {}, clock: "2026-12-02", areas: warmAreas(),
   });
-  assert.deepEqual(warm.life.map((chip) => chip.label), ["Love", "Work", "Grey"]);
-  assert.deepEqual(warm.life.map((chip) => chip.path), ["love.md", "work.md", "grey.md"]);
+  assert.deepEqual(warm.areas.map((chip) => chip.label), ["Love", "Work", "Grey"]);
+  assert.deepEqual(warm.areas.map((chip) => chip.path), ["love.md", "work.md", "grey.md"]);
   assert.deepEqual(warm.ring, ["magenta", "blue"]);
 
   const fromAreas = H.vaultRootCardModel({
@@ -264,12 +268,12 @@ test("LIFE comes from root-catalog depth-0 else areas depth-1, and stays absent 
     clock: "2026-12-02",
     areas: { unavailable: false, report: { areas: warmAreas().report.areas } },
   });
-  assert.deepEqual(fromAreas.life.map((chip) => chip.label), ["Love", "Work", "Grey"]);
+  assert.deepEqual(fromAreas.areas.map((chip) => chip.label), ["Love", "Work", "Grey"]);
 
   const cold = H.vaultRootCardModel({
     path: "root.md", frontmatter: {}, clock: "2026-12-02", areas: { unavailable: true },
   });
-  assert.equal(cold.life, null);
+  assert.equal(cold.areas, null);
   assert.equal(cold.ring, null);
 
   const empty = H.vaultRootCardModel({
@@ -278,11 +282,11 @@ test("LIFE comes from root-catalog depth-0 else areas depth-1, and stays absent 
     clock: "2026-12-02",
     areas: { unavailable: false, report: { areas: [], catalogs: [] } },
   });
-  assert.equal(empty.life, null);
+  assert.equal(empty.areas, null);
   assert.equal(empty.ring, null);
 });
 
-test("LIFE lists six named root-catalog areas in catalog order", () => {
+test("AREAS lists six named root-catalog areas in catalog order", () => {
   const six = [
     { path: "body.md", title: "Body", hue: "orange" },
     { path: "cash.md", title: "Cash", hue: "yellow" },
@@ -306,9 +310,9 @@ test("LIFE lists six named root-catalog areas in catalog order", () => {
       },
     },
   });
-  assert.deepEqual(model.life.map((chip) => chip.label), six.map((row) => row.title));
-  assert.deepEqual(model.life.map((chip) => chip.path), six.map((row) => row.path));
-  assert.equal(model.life.length, 6);
+  assert.deepEqual(model.areas.map((chip) => chip.label), six.map((row) => row.title));
+  assert.deepEqual(model.areas.map((chip) => chip.path), six.map((row) => row.path));
+  assert.equal(model.areas.length, 6);
 });
 
 test("TIME uses ISO week-year edges and dashes missing notes", () => {
@@ -343,7 +347,7 @@ test("TIME uses ISO week-year edges and dashes missing notes", () => {
   assert.equal(newYear.time.every((chip) => chip.exists === true), true, "missing existsByPath defaults to present");
 });
 
-test("root DOM builds a medallion, ring, kicker, LIFE, TIME, lint, and summary ghost", () => {
+test("root DOM builds a medallion, ring, kicker, AREAS, TIME, lint, and summary ghost", () => {
   const doc = makeDoc();
   const model = H.vaultRootCardModel({
     path: "root.md",
@@ -381,10 +385,10 @@ test("root DOM builds a medallion, ring, kicker, LIFE, TIME, lint, and summary g
   assert.equal(lint.textContent, "root has a type");
   lint.fire("click");
   assert.deepEqual(lints, ["type"]);
-  const life = card.querySelector(".bob-root-card-row-life");
-  assert.equal(life.querySelector(".bob-root-card-row-label").textContent, "LIFE");
-  assert.equal(life.querySelectorAll(".bob-root-card-life-chip").length, 3);
-  life.querySelector(".bob-root-card-life-chip").fire("click");
+  const areasRow = card.querySelector(".bob-root-card-row-areas");
+  assert.equal(areasRow.querySelector(".bob-root-card-row-label").textContent, "AREAS");
+  assert.equal(areasRow.querySelectorAll(".bob-root-card-areas-chip").length, 3);
+  areasRow.querySelector(".bob-root-card-areas-chip").fire("click");
   assert.deepEqual(links, ["love.md"]);
   const time = card.querySelector(".bob-root-card-row-time");
   assert.equal(time.querySelector(".bob-root-card-row-label").textContent, "TIME");
@@ -403,8 +407,8 @@ test("root DOM builds a medallion, ring, kicker, LIFE, TIME, lint, and summary g
   ghost.fire("click");
   assert.deepEqual(opened, [true]);
 
-  const cold = H.rootCardBuildEl(doc, { ...model, life: null, ring: null, lint: [] }, {});
-  assert.equal(cold.querySelector(".bob-root-card-row-life"), null);
+  const cold = H.rootCardBuildEl(doc, { ...model, areas: null, ring: null, lint: [] }, {});
+  assert.equal(cold.querySelector(".bob-root-card-row-areas"), null);
   assert.equal(cold.querySelector(".bob-root-card-ring").getAttribute("data-ring"), "neutral");
 });
 
@@ -437,4 +441,47 @@ test("root card host reading priority is 46 and paint is passive", () => {
   const end = source.indexOf("\n  }", start);
   const body = source.slice(start, end + 4);
   assert.doesNotMatch(body, /processFrontMatter\s*\(|(?:vault\s*\.\s*(?:modify|create|delete|process)|spawnBob|execFileSync?|spawnSync|spawn)\s*\(/);
+});
+
+test("configured vault.root_file=life relabels the Root Card and rejects decoys and namesakes", () => {
+  const { helpers: L } = loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  assert.equal(L.vaultRootPath(), "life.md");
+  assert.equal(L.vaultRootStem(), "life");
+  assert.equal(L.vaultRootLabel(), "Life");
+  assert.equal(L.vaultRootIsPath("life.md"), true);
+  assert.equal(L.vaultRootIsPath("./life.md"), true);
+  assert.equal(L.vaultRootIsPath("sub/life.md"), false);
+  assert.equal(L.vaultRootIsPath("root.md"), false);
+  assert.equal(L.vaultRootIsPath("_generated/tag_pages/topic/root.md"), false);
+  assert.equal(L.vaultRootIsPath("_generated/tag_pages/topic/life.md"), false);
+
+  assert.equal(L.rootCardParentIsRoot({ parent: "[[life]]" }), true);
+  assert.equal(L.rootCardParentIsRoot({ parent: "[[LIFE]]" }), true);
+  assert.equal(L.rootCardParentIsRoot({ parent: "[[life.md]]" }), true);
+  assert.equal(L.rootCardParentIsRoot({ parent: "[[sub/life]]" }), false);
+  assert.equal(L.rootCardParentIsRoot({ parent: "[[root]]" }), false);
+
+  const model = L.vaultRootCardModel({
+    path: "life.md",
+    frontmatter: { type: "[[area]]", parent: "[[area]]", summary: "Vault home" },
+    sourceText: "---\nsummary: Vault home\n---\n# Bugyi’s Obsidian\n",
+    clock: "2026-12-28",
+    areas: warmAreas(),
+  });
+  assert.ok(model);
+  assert.equal(model.path, "life.md");
+  assert.equal(model.title.text, "Bugyi’s Obsidian");
+  assert.deepEqual(model.lint.map((item) => item.label), ["life has a type", "life has a parent"]);
+  assert.equal(L.vaultRootCardModel({ path: "root.md", frontmatter: {} }), null);
+  assert.equal(L.vaultRootCardModel({ path: "sub/life.md", frontmatter: {} }), null);
+  assert.equal(L.vaultRootCardModel({ path: "_generated/tag_pages/topic/root.md", frontmatter: {} }), null);
+
+  const doc = makeDoc();
+  const card = L.rootCardBuildEl(doc, model, {});
+  assert.equal(card.getAttribute("data-card-kind"), "root");
+  assert.equal(card.getAttribute("data-root-source"), "life.md");
+  assert.equal(card.getAttribute("aria-label"), "Life: Bugyi’s Obsidian");
+  assert.equal(card.querySelector(".bob-property-card-kicker-species").textContent, "Life");
+  assert.equal(card.querySelector(".bob-root-card-row-areas").querySelector(".bob-root-card-row-label").textContent, "AREAS");
+  assert.equal(card.querySelector(".bob-root-card-row-life"), null);
 });

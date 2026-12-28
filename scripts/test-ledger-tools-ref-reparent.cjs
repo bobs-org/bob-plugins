@@ -723,3 +723,20 @@ test("wording follows bob's report: now lives under, move back, honest partials"
   assert.equal(unknown.refresh, true);
   assert.match(unknown.toast, /Refresh before trying again/);
 });
+
+test("ref reparent excludes configured vault.root_file=life and treats decoy root as an ordinary route", () => {
+  const { helpers: L } = require("./vault-root-test-helper.cjs").loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  assert.equal(L.refReparentArgs("ref/a.md", "life").code, "invalid_route");
+  assert.equal(L.refReparentArgs("ref/a.md", "root").ok, true);
+  assert.equal(L.refReparentTargetEligible({ route: "life", kind: "area", relative_path: "life.md" }), false);
+  assert.equal(L.refReparentTargetEligible({ route: "root", kind: "area", relative_path: "root.md" }), true);
+  assert.equal(L.refReparentTargetEligible({ route: "life", kind: "area", relative_path: "sub/life.md" }), false);
+  const report = targetsReport();
+  report.targets.push({
+    route: "life", name: "life", label: "life.md", kind: "area",
+    is_default: false, status: null, relative_path: "life.md", project_name_aliases: [],
+  });
+  const { targets } = L.refReparentCandidatesFromReport(report);
+  assert.equal(targets.some((row) => row.route === "life"), false);
+  assert.equal(targets.some((row) => row.route === "root"), true);
+});

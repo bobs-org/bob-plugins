@@ -4,10 +4,11 @@ description: "Live album counts, record-index folds, date chips, the album card 
 ---
 
 Bob Ledger Tools decorates the generated `[!albums]` catalog in area and project
-notes in Reading view and Live Preview. The card takes its accent from the owner's
-root area, like the notebook catalog. Project group rows remain headings; only
+notes in Reading view and Live Preview. The card inherits its owner's root-area
+accent, like notebooks. Project group rows remain headings; only
 resolved album links receive chips. Area Cards paint render-time **🌳 ROOT**
-slices for vault-root albums without writing the area note. Source mode keeps
+(or uppercased `vault.root_file`, e.g. **🌳 LIFE**) slices for vault-root
+albums without writing the note. Source mode keeps
 editable Markdown.
 
 Use the [Property Editor](property-editor.md) for loose note properties. Album

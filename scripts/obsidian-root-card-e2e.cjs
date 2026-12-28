@@ -23,7 +23,56 @@ const PLUGIN_IDS = [PLUGIN_ID, NAV_ID];
 const OVERALL_TIMEOUT_MS = 1_200_000;
 const ELECTRON_FALLBACK = "/snap/obsidian/current/app/obsidian";
 const repoRoot = path.resolve(__dirname, "..");
-const P = lib.PATHS;
+
+function writeStubBobShim(shimDir, rootStem, warmReport) {
+  fs.mkdirSync(shimDir, { recursive: true });
+  const file = path.join(shimDir, "bob");
+  const rootPath = `${rootStem}.md`;
+  fs.writeFileSync(file, `#!/usr/bin/env node
+"use strict";
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const logFile = process.env.BOB_RECORD_CARD_E2E_LOG;
+const entry = { event: "start", pid: process.pid, at: new Date().toISOString(), args };
+try { if (logFile) fs.appendFileSync(logFile, JSON.stringify(entry) + "\\n"); } catch (_) {}
+const rootPath = ${JSON.stringify(rootPath)};
+const warmReport = ${JSON.stringify(warmReport)};
+let out = "";
+if (args[0] === "--version") {
+  out = "bob 0.10.0-stub\\n";
+} else if (args[0] === "__catalog") {
+  out = JSON.stringify({
+    schema_version: 1, ok: true, protocol: 1, bob_version: "0.10.0-stub",
+    features: ["props_v1", "props_contract_v1", "props_ref_contract_v1", "props_ref_reparent_v1"],
+    sections: [], roots: [], aliases: [], entries: [], excluded: [],
+  }) + "\\n";
+} else if (args[0] === "props" && args[1] === "show") {
+  const notePath = String(args[2] || "").replace(/\\\\/g, "/").replace(/^\\.\\//, "");
+  const noteKind = notePath === rootPath ? "root" : notePath === "bank.md" ? "bank" : "area";
+  const caps = noteKind === "area" ? ["props_v1", "props_contract_v1"] : ["props_v1"];
+  out = JSON.stringify({
+    schema_version: 1, ok: true, path: notePath, note_kind: noteKind,
+    capabilities: caps, fingerprint: "sha256:stub-root-card",
+    frontmatter: { state: "closed", start_line: 1, end_line: 4 },
+    properties: [],
+  }) + "\\n";
+} else if (args[0] === "areas" && args[1] === "list") {
+  out = JSON.stringify(warmReport) + "\\n";
+} else if (args[0] === "albums" && args[1] === "list") {
+  out = JSON.stringify({ ok: true, schema_version: 1, albums: [], catalogs: [], counts: { albums: 0, records: 0, roots: 0 } }) + "\\n";
+} else if (args[0] === "projects" && args[1] === "list") {
+  out = JSON.stringify({ ok: true, schema_version: 1, projects: [], catalogs: [], counts: { open: 0, closed: 0, total: 0 } }) + "\\n";
+} else if (args[0] === "notebooks" && args[1] === "list") {
+  out = JSON.stringify({ ok: true, schema_version: 1, notebooks: [], catalogs: [], counts: { notebooks: 0 } }) + "\\n";
+} else {
+  out = JSON.stringify({ ok: true, schema_version: 1 }) + "\\n";
+}
+try { if (logFile) fs.appendFileSync(logFile, JSON.stringify({ event: "finish", pid: process.pid, args, exitCode: 0 }) + "\\n"); } catch (_) {}
+process.stdout.write(out);
+`);
+  fs.chmodSync(file, 0o755);
+  return file;
+}
 
 function fail(message, code = 1) {
   const error = new Error(String(message));
@@ -255,7 +304,13 @@ async function run(args) {
   const executable = findExecutable(args.executable);
   try { fs.accessSync(executable, fs.constants.X_OK); }
   catch { fail("Obsidian executable is not executable: " + executable, 2); }
-  const bob = shared.findBobProvenance();
+  const rootStem = String(args.rootFile || "root").trim() || "root";
+  const P = lib.pathsFor(rootStem);
+  const warmReport = lib.warmAreasReportFor(rootStem);
+  const useStub = args.stubBob || !process.env.BOB_BIN || !process.env.BOB_CLI_DIR;
+  const bob = useStub
+    ? { path: "stub-bob", version: "0.10.0-stub", sourceSha: "stub" }
+    : shared.findBobProvenance();
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bob-root-card-e2e-"));
   const vaultDir = path.join(scratch, "vault");
   const profileDir = path.join(scratch, "profile");
@@ -264,16 +319,25 @@ async function run(args) {
   fs.mkdirSync(vaultDir, { recursive: true });
   fs.mkdirSync(profileDir, { recursive: true });
   fs.mkdirSync(outDir, { recursive: true });
-  const notes = lib.fixtureNotes();
+  const notes = lib.fixtureNotes(rootStem);
   for (const [name, body] of Object.entries(notes)) shared.writeNote(vaultDir, name, body);
   installVault(vaultDir);
-  shared.writeBobShim(path.join(profileDir, "shim"));
+  if (useStub) writeStubBobShim(path.join(profileDir, "shim"), rootStem, warmReport);
+  else shared.writeBobShim(path.join(profileDir, "shim"));
+  let bobConfigFile = args.config ? path.resolve(args.config) : path.join(profileDir, "missing-test-config.yml");
+  if (!args.config && rootStem !== "root") {
+    bobConfigFile = path.join(profileDir, "bob-config.yml");
+    fs.writeFileSync(bobConfigFile, `vault:\n  root_file: ${rootStem}\n`, "utf8");
+  }
   shared.initScratchGit(vaultDir);
   const vaultReal = fs.realpathSync(vaultDir);
   shared.seedProfile(profileDir, vaultReal);
   const report = {
     startedAt: new Date().toISOString(),
     executable,
+    rootFile: rootStem,
+    configPath: bobConfigFile,
+    bobMode: useStub ? "stub" : "real",
     bobProvenance: { path: bob.path, version: bob.version, sourceSha: bob.sourceSha },
     pluginSource: pluginProvenance(),
     fixtureToday: lib.FIXTURE_TODAY,
@@ -297,7 +361,7 @@ async function run(args) {
       cwd: os.tmpdir(), stdio: ["ignore", "ignore", "pipe"],
       env: {
         ...process.env, HOME: profileDir, BOB_DIR: vaultReal, BOB_NOW: lib.FIXTURE_TODAY + " 12:00:00",
-        BOB_CONFIG_FILE: path.join(profileDir, "missing-test-config.yml"),
+        BOB_CONFIG_FILE: bobConfigFile,
         BOB_RECORD_CARD_E2E_LOG: path.join(profileDir, "bob-invocations.jsonl"),
         BOB_RECORD_CARD_E2E_REAL: bob.path,
         PATH: path.join(profileDir, "shim") + path.delimiter + (process.env.PATH || ""),
@@ -322,7 +386,7 @@ async function run(args) {
     await shared.setTheme(client, "light");
     await pinFixtureClock(client);
     try {
-      await driveMatrix(client, report, record, outDir, vaultReal, profileDir);
+      await driveMatrix(client, report, record, outDir, vaultReal, profileDir, { rootStem, P, warmReport });
     } catch (error) {
       record("runner-completed-matrix", false, String((error && error.stack) || error).slice(0, 2000));
     }
@@ -343,7 +407,7 @@ async function run(args) {
   }
 }
 
-async function driveMatrix(client, report, record, outDir, vaultReal, profileDir) {
+async function driveMatrix(client, report, record, outDir, vaultReal, profileDir, { rootStem, P, warmReport }) {
   const probe = () => client.evaluate(lib.PROBE_SOURCE, 15000);
   const openProbe = async (notePath, mode) => {
     const opened = await shared.openNote(client, notePath, mode);
@@ -360,12 +424,12 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
   };
   const bobLogFile = path.join(profileDir, "bob-invocations.jsonl");
   const hashesBefore = await shared.markdownFilesHash(vaultReal);
-  record("plugin-loaded", true, PLUGIN_IDS.join(" → ") + " installed in disposable vault");
+  record("plugin-loaded", true, PLUGIN_IDS.join(" → ") + ` installed in disposable vault (root_file=${rootStem})`);
 
   const checkTakeover = async (label, mode) => {
     const { opened, snapshot } = await openProbe(P.root, mode);
     const s = snapshot || {};
-    const failures = lib.takeoverFailures(s, mode);
+    const failures = lib.takeoverFailures(s, mode, rootStem);
     if (!opened?.ok) failures.push("open-failed:" + JSON.stringify(opened));
     record(label, failures.length === 0, JSON.stringify({ failures, snapshot: s }).slice(0, 4000));
   };
@@ -374,10 +438,15 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
   await checkTakeover("root-reading-takeover", "reading");
 
   {
-    const { snapshot } = await openProbe(P.namesake, "live");
-    const reading = (await openProbe(P.namesake, "reading")).snapshot;
-    const ok = (snapshot?.root || 0) === 0 && (reading?.root || 0) === 0;
-    record("namesake-never-mounts", ok, JSON.stringify({ live: snapshot, reading }));
+    const nonRoots = [P.namesake, P.decoyRoot, P.nestedRoot].filter(Boolean);
+    const results = [];
+    for (const candidate of nonRoots) {
+      const live = (await openProbe(candidate, "live")).snapshot;
+      const reading = (await openProbe(candidate, "reading")).snapshot;
+      results.push({ path: candidate, liveRoot: live?.root || 0, readingRoot: reading?.root || 0 });
+    }
+    const ok = results.every((row) => row.liveRoot === 0 && row.readingRoot === 0);
+    record("namesake-never-mounts", ok, JSON.stringify(results));
   }
 
   {
@@ -391,30 +460,31 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     await sleep(800);
     const live = await waitSnapshot("typed-root live", (s) => s?.path === P.root && s?.mode === "live", 15000);
     const reading = (await openProbe(P.root, "reading")).snapshot;
-    const ok = live?.cardKind === "root" && (live?.lint || []).length > 0
+    const expectedLint = `${rootStem} has a type`;
+    const ok = live?.cardKind === "root" && (live?.lint || []).includes(expectedLint)
       && reading?.cardKind === "root" && (live?.area || 0) === 0 && (reading?.area || 0) === 0;
     await client.evaluate(`(async () => {
       const file = app.vault.getAbstractFileByPath(${JSON.stringify(P.root)});
-      await app.vault.modify(file, ${JSON.stringify(lib.fixtureNotes()[P.root])});
+      await app.vault.modify(file, ${JSON.stringify(lib.fixtureNotes(rootStem)[P.root])});
       return true;
     })()`, 15000);
     await sleep(400);
-    record("typed-root-still-root", Boolean(mutated) && ok, JSON.stringify({ live, reading }).slice(0, 3000));
+    record("typed-root-still-root", Boolean(mutated) && ok, JSON.stringify({ expectedLint, live, reading }).slice(0, 3000));
   }
 
-  await injectAreas(client, lib.WARM_AREAS_REPORT);
+  await injectAreas(client, warmReport);
   await shared.openNote(client, P.root, "live");
-  const warm = await waitSnapshot("warm LIFE", (s) => s?.path === P.root && s?.lifeRow === true && (s?.life || []).length >= 6, 20000);
-  record("warm-life-and-ring", Boolean(warm?.lifeRow) && (warm?.life || []).length === 6 && warm?.ring === "hues",
-    JSON.stringify({ life: warm?.life, ring: warm?.ring, lifeRow: warm?.lifeRow }));
+  const warm = await waitSnapshot("warm AREAS", (s) => s?.path === P.root && s?.areasRow === true && (s?.areas || []).length >= 6, 20000);
+  record("warm-areas-and-ring", Boolean(warm?.areasRow) && warm?.areasRowLabel === "AREAS" && (warm?.areas || []).length === 6 && warm?.ring === "hues",
+    JSON.stringify({ areas: warm?.areas, ring: warm?.ring, areasRow: warm?.areasRow, areasRowLabel: warm?.areasRowLabel }));
 
   await injectAreas(client, null);
   await client.evaluate(`(() => { app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}]?.scheduleRootCardRefresh?.(); return true; })()`);
-  const cold = await waitSnapshot("cold LIFE", (s) => s?.path === P.root && s?.lifeRow === false, 20000);
-  record("cold-no-life-neutral-ring", cold?.lifeRow === false && (cold?.life || []).length === 0 && cold?.ring !== "hues",
-    JSON.stringify({ lifeRow: cold?.lifeRow, life: cold?.life, ring: cold?.ring }));
+  const cold = await waitSnapshot("cold AREAS", (s) => s?.path === P.root && s?.areasRow === false, 20000);
+  record("cold-no-areas-neutral-ring", cold?.areasRow === false && (cold?.areas || []).length === 0 && cold?.ring !== "hues",
+    JSON.stringify({ areasRow: cold?.areasRow, areas: cold?.areas, ring: cold?.ring }));
 
-  await injectAreas(client, lib.WARM_AREAS_REPORT);
+  await injectAreas(client, warmReport);
   // Period-notes ensure and link resolution can leave an in-memory TFile for
   // the current week even when the fixture omits 2026/2026-W49.md. Force that
   // path missing so TIME paints the dashed chip the unit model already covers.
@@ -455,7 +525,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     JSON.stringify({ time: rolled?.time, todayChip }));
   await pinFixtureClock(client);
 
-  await injectAreas(client, lib.WARM_AREAS_REPORT);
+  await injectAreas(client, warmReport);
   await shared.openNote(client, P.root, "live");
   const branches = await waitSnapshot("branches", (s) => s?.path === P.root && (s?.cabinetKinds || []).includes("branches"), 20000);
   const branchText = String(branches?.branchesText || "") + " " + String(branches?.branchesSummary || "");
@@ -540,28 +610,29 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     await client.evaluate(`(() => window.app.commands.executeCommandById("bob-navigation-hotkeys:open-parent-note"))()`, 10000);
     await sleep(400);
     const notice = await endNoticeCapture(client);
-    const ok = /Already at the vault root/i.test(notice.text + " " + (notice.all || []).join(" "));
-    record("at-root-notice", ok, JSON.stringify(notice));
+    const expectedNotice = `Already at the vault root (${P.root})`;
+    const ok = (notice.text + " " + (notice.all || []).join(" ")).includes(expectedNotice);
+    record("at-root-notice", ok, JSON.stringify({ expectedNotice, notice }));
   }
 
   {
-    await injectAreas(client, lib.WARM_AREAS_REPORT);
+    await injectAreas(client, warmReport);
     await shared.openNote(client, P.root, "live");
-    const ready = await waitSnapshot("LIFE chips", (s) => (s?.life || []).length >= 1, 15000);
+    const ready = await waitSnapshot("AREAS chips", (s) => (s?.areas || []).length >= 1, 15000);
     const clicked = await client.evaluate(`(() => {
-      const chip = document.querySelector(".bob-root-card-life-chip[data-href], a.bob-root-card-life-chip");
+      const chip = document.querySelector(".bob-root-card-areas-chip[data-href], a.bob-root-card-areas-chip");
       if (!chip) return { ok: false };
       chip.click();
       return { ok: true, href: chip.getAttribute("data-href") || chip.getAttribute("href") };
     })()`);
     await sleep(700);
     const after = await probe();
-    record("life-chip-opens", Boolean(clicked?.ok) && after?.path && after.path !== P.root,
-      JSON.stringify({ clicked, path: after?.path, readyLife: ready?.life }));
+    record("areas-chip-opens", Boolean(clicked?.ok) && after?.path && after.path !== P.root,
+      JSON.stringify({ clicked, path: after?.path, readyAreas: ready?.areas }));
   }
 
   {
-    await injectAreas(client, lib.WARM_AREAS_REPORT);
+    await injectAreas(client, warmReport);
     await shared.openNote(client, P.love, "live");
     await sleep(600);
     const walk = await client.evaluate(`(() => {
@@ -588,10 +659,11 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
         center: String(center?.textContent || "").replace(/\\s+/g, " ").trim(),
       };
     })()`, 15000);
-    const crumbHitsRoot = (walk?.crumbs || []).some((row) => /root/i.test(row.text + " " + row.href));
-    record("top-level-up-root", walk?.parentPath === P.root && walk?.landing === "root" && walk?.group === "Top level",
+    const stemRe = new RegExp(`\\b${rootStem}\\b`, "i");
+    const crumbHitsRoot = (walk?.crumbs || []).some((row) => stemRe.test(row.text + " " + row.href));
+    record("top-level-up-root", walk?.parentPath === P.root && walk?.landing === rootStem && walk?.group === "Top level",
       JSON.stringify(walk));
-    record("no-root-crumb", Boolean(walk?.path === P.love) && crumbHitsRoot === false && !/\broot\b/i.test(String(walk?.kicker || "")),
+    record("no-root-crumb", Boolean(walk?.path === P.love) && crumbHitsRoot === false && !stemRe.test(String(walk?.kicker || "")),
       JSON.stringify(walk));
   }
 
@@ -612,10 +684,10 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
 
   {
     await shared.openNote(client, P.root, "live");
-    await waitSnapshot("mod-click setup", (s) => s?.path === P.root && (s?.life || []).length >= 1, 15000);
+    await waitSnapshot("mod-click setup", (s) => s?.path === P.root && (s?.areas || []).length >= 1, 15000);
     const beforeLeaves = await client.evaluate(`(app.workspace.getLeavesOfType("markdown") || []).length`);
     await client.evaluate(`(() => {
-      const chip = document.querySelector("a.bob-root-card-life-chip, a.bob-root-card-time-chip");
+      const chip = document.querySelector("a.bob-root-card-areas-chip, a.bob-root-card-time-chip");
       if (!chip) return false;
       const event = new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true, ctrlKey: true });
       chip.dispatchEvent(event);
@@ -637,7 +709,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     await shared.openNote(client, P.hover, "reading");
     await sleep(500);
     const hover = await client.evaluate(`(() => {
-      const link = Array.from(document.querySelectorAll("a.internal-link")).find((el) => (el.getAttribute("href") || "").includes("root"));
+      const link = Array.from(document.querySelectorAll("a.internal-link")).find((el) => (el.getAttribute("href") || "").includes(${JSON.stringify(rootStem)}));
       if (!link) return { ok: false };
       const rect = link.getBoundingClientRect();
       const event = new MouseEvent("mouseover", { bubbles: true, cancelable: true, clientX: rect.x + 4, clientY: rect.y + 4 });
@@ -727,7 +799,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     await waitSnapshot("cache mismatch setup", (s) => s?.path === P.root && s?.owns === true, 15000);
     await client.evaluate(`(() => {
       const plugin = app.plugins.plugins[${JSON.stringify(PLUGIN_ID)}];
-      if (plugin?.rootCardSourceCache instanceof Map) plugin.rootCardSourceCache.set("root.md", "stale");
+      if (plugin?.rootCardSourceCache instanceof Map) plugin.rootCardSourceCache.set(${JSON.stringify(P.root)}, "stale");
       plugin.scheduleRootCardRefresh?.();
       return true;
     })()`);
@@ -783,7 +855,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       await client.evaluate(`(async () => { await app.plugins.enablePlugin(${JSON.stringify(PLUGIN_ID)}); return true; })()`, 20000);
       await waitFor(client, "Boolean(app.plugins.plugins['bob-ledger-tools'])", Boolean, "reenable", 30000);
       await pinFixtureClock(client);
-      await injectAreas(client, lib.WARM_AREAS_REPORT);
+      await injectAreas(client, warmReport);
       await sleep(600);
     } catch (error) { record("unload-restores", false, "re-enable error: " + String(error?.message || error)); }
     const restored = (await openProbe(P.root, "live")).snapshot || {};
@@ -858,7 +930,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
   const hashesAfter = await shared.markdownFilesHash(vaultReal);
   record("bytes-unchanged", hashesAfter === hashesBefore, JSON.stringify({ before: hashesBefore, after: hashesAfter }));
 
-  await injectAreas(client, lib.WARM_AREAS_REPORT);
+  await injectAreas(client, warmReport);
   await shared.openNote(client, P.root, "live");
   await waitSnapshot("paint spawn baseline", (s) => s?.path === P.root && s?.root === 1, 15000);
   await sleep(1500);
@@ -902,8 +974,8 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
     const failures = [];
     if (!shot?.bytes || shot.bytes < 800) failures.push("screenshot is empty");
     if (expect.root && snapshot?.root !== 1) failures.push("root card missing in capture");
-    if (expect.warm && !snapshot?.lifeRow) failures.push("warm LIFE row missing");
-    if (expect.cold && snapshot?.lifeRow) failures.push("cold LIFE row present");
+    if (expect.warm && !snapshot?.areasRow) failures.push("warm AREAS row missing");
+    if (expect.cold && snapshot?.areasRow) failures.push("cold AREAS row present");
     if (expect.area && snapshot?.area < 1 && snapshot?.cardKind !== "area") failures.push("area comparator missing");
     shot.visualVerdict = failures.length ? "fail: " + failures.join("; ") : "pass";
     shot.inspectFailures = failures;
@@ -923,7 +995,8 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       row.captureFailures = inspectShot(row, snapshot, expect);
       row.snapshot = {
         path: snapshot?.path, mode: snapshot?.mode, root: snapshot?.root, area: snapshot?.area,
-        lifeRow: snapshot?.lifeRow, ring: snapshot?.ring, kicker: snapshot?.kicker, title: snapshot?.title,
+        areasRow: snapshot?.areasRow, areasRowLabel: snapshot?.areasRowLabel,
+        ring: snapshot?.ring, kicker: snapshot?.kicker, ariaLabel: snapshot?.ariaLabel, title: snapshot?.title,
       };
       report.screenshots.push(row);
       process.stderr.write("[root-card] screenshot " + name + " sha256=" + row.sha256 + " bytes=" + row.bytes + " verdict=" + row.visualVerdict + "\n");
@@ -944,7 +1017,7 @@ async function driveMatrix(client, report, record, outDir, vaultReal, profileDir
       }
     }
   }
-  await injectAreas(client, lib.WARM_AREAS_REPORT);
+  await injectAreas(client, warmReport);
   for (const mode of ["live", "reading"]) {
     for (const theme of ["light", "dark"]) {
       for (const [widthName, width] of [["narrow", lib.NARROW_VIEWPORT], ["wide", lib.WIDE_VIEWPORT]]) {

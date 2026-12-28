@@ -230,9 +230,7 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const path = String(context.path || "");
     const species = String(context.species || "");
     const source = typeof context.source === "string" ? context.source : "";
-    const pathIsVaultRoot = typeof vaultRootIsPath === "function"
-      ? vaultRootIsPath(path)
-      : (typeof areasIsVaultRootPath === "function" ? areasIsVaultRootPath(path) : path.replace(/\\/g, "/") === "root.md");
+    const pathIsVaultRoot = vaultRootIsPath(path);
     // Identity is the exact vault-root path. Species "root" is usual, but a
     // missing data-card-kind stamp must not hide the Areas cabinet.
     const isRootAreasHost = kind === "areas" && pathIsVaultRoot;
@@ -244,7 +242,7 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const hidePlan = propertyCardCatalogRegionForHide(source, kind);
     const state = propertyCardCabinetHostReportState(plugin, kind);
     const catalog = propertyCardCabinetHostCatalog(state, kind, path);
-    if (isRootAreasHost && areasReportPath(catalog?.path) !== "root.md") return null;
+    if (isRootAreasHost && !vaultRootIsPath(catalog?.path)) return null;
     const rows = propertyCardCabinetHostReportRows(plugin, kind, state, path);
     const tally = propertyCardCabinetHostReportTally(kind, state, path, rows);
     const stored = propertyCardCabinetHostSourceCounts(region, kind);

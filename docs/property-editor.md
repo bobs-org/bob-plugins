@@ -60,7 +60,8 @@ typed rows require a current `props_contract_v1` report. `+` opens the generic
 Property Editor on any Markdown note. `bank.md` is the path-canonical, untyped
 hub and uses one Bank Card on `props_v1`; it has no typed settings group, even
 when an older Bob reports the former hybrid contract. Its `bank` property row
-hands off to Bank Setup with `=`. `root.md` is the path-canonical vault-root
+hands off to Bank Setup with `=`. The configured vault root (`root.md`, or
+`vault.root_file` such as `life.md`) is the path-canonical vault-root
 hub and uses one Root Card on `props_v1`; `=` opens focus-or-add on
 `summary`, and the generic editor covers unknown `note_kind` the same way it
 does on any other untyped note.

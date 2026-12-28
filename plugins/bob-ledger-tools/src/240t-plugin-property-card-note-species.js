@@ -135,7 +135,7 @@ function noteCardPathExcluded(path) {
   } catch (_) {}
   try {
     const text = String(noteCardPathText(path) || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-    if (!text || text === "area.md" || text === "project.md" || text === "bank.md" || text === "root.md") return true;
+    if (!text || text === "area.md" || text === "project.md" || text === "bank.md" || vaultRootIsPath(text)) return true;
     const segments = text.split("/");
     if (segments[0] === "done") return true;
     for (let index = 0; index < segments.length - 1; index += 1) {
@@ -208,7 +208,7 @@ function propertyCardNoteSpecies(input = {}) {
     const today = input && input.today !== undefined ? input.today : undefined;
     if (!path) return null;
     if (noteCardBankKind(path)) return "bank";
-    if (typeof vaultRootIsPath === "function" ? vaultRootIsPath(path) : false) return "root";
+    if (vaultRootIsPath(path)) return "root";
     if (noteCardPathExcluded(path)) return null;
     if (noteCardAlbumKind(frontmatter)) return "album";
     if (noteCardIsTrackKind(frontmatter)) return "track";

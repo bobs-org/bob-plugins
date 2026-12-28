@@ -99,7 +99,7 @@ On any other note, both commands open the same
 enabled, bob reports `snapshot_write_v1`, and the note is a kind bob keeps.
 **Snapshot note to Highlights (with closed tasks)** opens it with **Include
 closed tasks** (`-C`) already checked. On a kind bob refuses (a reference,
-daily or period note, a bank note, `root.md`, or a mail note), with an older
+daily or period note, a bank note, the vault root (`root.md` / `vault.root_file`), or a mail note), with an older
 bob, or without Bob Ledger Tools, the commands run `bob ref create` exactly as
 before.
 

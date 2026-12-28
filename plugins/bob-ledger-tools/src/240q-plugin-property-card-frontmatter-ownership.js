@@ -772,9 +772,7 @@ function propertyCardFrontmatterCoordinatorReconcile(plugin) {
         ];
         return paths.some((path) => {
           try {
-            return typeof vaultRootIsPath === "function"
-              ? vaultRootIsPath(path)
-              : String(path || "").replace(/\\/g, "/") === "root.md";
+            return vaultRootIsPath(path);
           } catch (_) { return false; }
         });
       });

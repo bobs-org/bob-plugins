@@ -36,7 +36,10 @@ const KEYS = Object.freeze([
 ]);
 
 function parseArgs(argv) {
-  const args = { executable: null, out: null, report: null, selfTest: false, help: false };
+  const args = {
+    executable: null, out: null, report: null, rootFile: "root",
+    config: null, selfTest: false, help: false,
+  };
   const list = Array.isArray(argv) ? argv.slice() : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -48,6 +51,8 @@ function parseArgs(argv) {
     if (token === "-e" || token === "--executable") args.executable = value();
     else if (token === "-o" || token === "--out") args.out = value();
     else if (token === "-r" || token === "--report") args.report = value();
+    else if (token === "--root-file") args.rootFile = value();
+    else if (token === "--config") args.config = value();
     else if (token === "-s" || token === "--self-test") args.selfTest = true;
     else if (token === "-h" || token === "--help") args.help = true;
     else throw new Error("Unknown argument: " + token);
@@ -68,17 +73,19 @@ function project(title, parent, closed = false) {
     "- [" + (closed ? "x" : " ") + "] #task #prj " + title + " ^prj\n\nProject fixture.\n");
 }
 
-function fixtureNotes() {
+function fixtureNotes(rootStem = "root") {
+  const stem = String(rootStem || "root").trim() || "root";
+  const rootPath = `${stem}.md`;
   const notes = {
     ".gitignore": ".obsidian/\n.trash/\n",
-    "root.md": [
-      "---", "summary:", "aliases:", "  - org", "---", "", "# Root", "",
+    [rootPath]: [
+      "---", "summary:", "aliases:", "  - org", "---", "", `# ${stem[0].toUpperCase() + stem.slice(1)}`, "",
       "## Areas", "", "> [!areas]", "> - [[areas/pig]]", "> - [[areas/zebra]]", "",
     ].join("\n"),
     "area.md": "# Area sentinel\n",
     "project.md": "# Project sentinel\n",
-    "areas/pig.md": note("area", "root", "Pig", "# Pig\n"),
-    "areas/zebra.md": note("area", "root", "Zebra", "# Zebra\n"),
+    "areas/pig.md": note("area", stem, "Pig", "# Pig\n"),
+    "areas/zebra.md": note("area", stem, "Zebra", "# Zebra\n"),
     "areas/legacy.md": note("area", "area", "Legacy", "# Legacy\n"),
     "areas/foo.md": note("area", "areas/pig", "Foo", "# Foo\n"),
     "areas/goo.md": note("area", "areas/pig", "Goo", "# Goo\n"),
@@ -133,32 +140,38 @@ function fixtureNotes() {
   };
   for (let index = 0; index < 64; index += 1) {
     const suffix = String(index).padStart(2, "0");
-    const stem = "walk64_" + suffix;
-    notes["projects/" + stem + ".md"] = project(stem, "projects/host64");
+    const stem64 = "walk64_" + suffix;
+    notes["projects/" + stem64 + ".md"] = project(stem64, "projects/host64");
+  }
+  if (stem !== "root") {
+    notes["root.md"] = "# Decoy root\n";
+    notes[`sub/${stem}.md`] = `# Nested ${stem}\n`;
   }
   Object.assign(notes, recordWalk.fixtureNotes());
   return notes;
 }
 
 function selfTest() {
-  const notes = fixtureNotes();
-  assert.equal(TREE_CASES.length, 4);
-  assert.equal(KEYS.length, 8);
-  assert.equal(Object.keys(notes).filter((name) => /^projects\/walk64_\d+\.md$/.test(name)).length, 64);
-  for (const spec of TREE_CASES) {
-    assert.ok(notes[spec.path], "fixture " + spec.path);
-    for (const key of KEYS) assert.ok(notes[spec[key.stop]], spec.kind + " " + key.key);
+  for (const stem of ["root", "life"]) {
+    const notes = fixtureNotes(stem);
+    assert.equal(TREE_CASES.length, 4);
+    assert.equal(KEYS.length, 8);
+    assert.equal(Object.keys(notes).filter((name) => /^projects\/walk64_\d+\.md$/.test(name)).length, 64);
+    for (const spec of TREE_CASES) {
+      assert.ok(notes[spec.path], "fixture " + spec.path);
+      for (const key of KEYS) assert.ok(notes[spec[key.stop]], spec.kind + " " + key.key);
+    }
+    assert.match(notes["prose/authored.md"], /Curated Next/);
+    assert.ok(notes["prose/inline_code.md"].includes(String.fromCharCode(96)));
+    assert.match(notes["prose/list_parent.md"], /parent:\n  -/);
+    assert.match(notes["projects/closed_a.md"], /^\-\s+\[x\]/m);
+    assert.match(notes[`${stem}.md`], /\[!areas\]/);
+    assert.match(notes["areas/pig.md"], new RegExp(`parent: "\\[\\[${stem}\\]\\]"`));
+    assert.match(notes["areas/legacy.md"], /parent: "\[\[area\]\]"/);
   }
-  assert.match(notes["prose/authored.md"], /Curated Next/);
-  assert.ok(notes["prose/inline_code.md"].includes(String.fromCharCode(96)));
-  assert.match(notes["prose/list_parent.md"], /parent:\n  -/);
-  assert.match(notes["projects/closed_a.md"], /^\-\s+\[x\]/m);
-  assert.match(notes["root.md"], /\[!areas\]/);
-  assert.match(notes["areas/pig.md"], /parent: "\[\[root\]\]"/);
-  assert.match(notes["areas/legacy.md"], /parent: "\[\[area\]\]"/);
   assert.equal(recordWalk.reportFixture().albums.length, 3);
-  assert.deepEqual(parseArgs(["-e", "/x/obsidian", "-o", "/tmp/shots", "-r", "/tmp/report.json", "-s"]), {
-    executable: "/x/obsidian", out: "/tmp/shots", report: "/tmp/report.json", selfTest: true, help: false,
+  assert.deepEqual(parseArgs(["-e", "/x/obsidian", "-o", "/tmp/shots", "-r", "/tmp/report.json", "--root-file", "life", "--config", "/tmp/c.yml", "-s"]), {
+    executable: "/x/obsidian", out: "/tmp/shots", report: "/tmp/report.json", rootFile: "life", config: "/tmp/c.yml", selfTest: true, help: false,
   });
   assert.throws(() => parseArgs(["--report"]), /requires/);
   assert.throws(() => parseArgs(["--unknown"]), /Unknown/);
@@ -233,6 +246,8 @@ async function runE2e(args) {
     return { status: "skipped", reason: "Run under xvfb-run -a with an independent display", executable };
   }
 
+  const rootStem = String(args.rootFile || "root").trim() || "root";
+  const rootPath = `${rootStem}.md`;
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bob-tree-walk-"));
   const vault = path.join(scratch, "vault");
   const profile = path.join(scratch, "profile");
@@ -249,23 +264,31 @@ async function runE2e(args) {
   fs.writeFileSync(path.join(vault, ".obsidian", "app.json"), JSON.stringify({
     livePreview: true, showInlineTitle: true, propertiesInDocument: "visible", alwaysUpdateLinks: false, vimMode: true,
   }, null, 2));
-  for (const [name, body] of Object.entries(fixtureNotes())) {
+  for (const [name, body] of Object.entries(fixtureNotes(rootStem))) {
     const filename = path.join(vault, name);
     fs.mkdirSync(path.dirname(filename), { recursive: true });
     fs.writeFileSync(filename, body);
   }
+  let bobConfigFile = args.config ? path.resolve(args.config) : path.join(scratch, "missing-config.yml");
+  if (!args.config && rootStem !== "root") {
+    bobConfigFile = path.join(scratch, "bob-config.yml");
+    fs.writeFileSync(bobConfigFile, `vault:\n  root_file: ${rootStem}\n`, "utf8");
+  }
   fs.writeFileSync(path.join(shim, "bob"), [
     "#!/usr/bin/env node",
     'const fs = require("node:fs");',
-    'try { fs.appendFileSync(process.env.BOB_TREE_WALK_SPAWNS, JSON.stringify(process.argv.slice(2)) + "\\n"); } catch (_) {}',
-    'process.stdout.write(JSON.stringify({ ok: true, schema_version: 1, counts: {}, areas: [], projects: [], notebooks: [], albums: [] }) + "\\n");',
+    "const args = process.argv.slice(2);",
+    'try { fs.appendFileSync(process.env.BOB_TREE_WALK_SPAWNS, JSON.stringify(args) + "\\n"); } catch (_) {}',
+    `const rootObj = ${JSON.stringify({ state: "found", path: rootPath, stem: rootStem })};`,
+    'process.stdout.write(JSON.stringify({ ok: true, schema_version: 1, root: rootObj, counts: {}, areas: [], projects: [], notebooks: [], albums: [], catalogs: [] }) + "\\n");',
     "",
   ].join("\n"), { mode: 0o755 });
   shared.seedProfile(profile, vault);
   const port = await harness.freePort();
   const env = {
-    ...process.env, BOB_DIR: vault, BOB_CONFIG_FILE: path.join(scratch, "missing-config.yml"),
-    BOB_TREE_WALK_SPAWNS: spawnLog, PATH: shim + path.delimiter + (process.env.PATH || ""), TMPDIR: "/tmp",
+    ...process.env, BOB_DIR: vault, BOB_CONFIG_FILE: bobConfigFile,
+    BOB_TREE_WALK_SPAWNS: spawnLog, PATH: shim + path.delimiter + (process.env.PATH || ""),
+    TMPDIR: process.env.BOB_OBSIDIAN_TMPDIR || "/tmp",
   };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(executable, [
@@ -273,7 +296,8 @@ async function runE2e(args) {
     "--remote-allow-origins=http://127.0.0.1/*", vault,
   ], { cwd: os.tmpdir(), env, detached: process.platform !== "win32", stdio: ["ignore", "ignore", "pipe"] });
   const result = {
-    status: "running", verdict: "pending visual review", executable, checks: [], screenshots: [], perf: {},
+    status: "running", verdict: "pending visual review", executable, rootFile: rootStem, configPath: bobConfigFile,
+    checks: [], screenshots: [], perf: {},
     fixture: { treeTypes: TREE_CASES.map((item) => item.kind), keys: KEYS.map((item) => item.key), projectChildren: 64 },
   };
   const cdpErrors = [];
@@ -310,8 +334,8 @@ async function runE2e(args) {
     const apis = await harness.waitFor(client, "(() => { const p = app.plugins.plugins; return { walkMode: p[" +
       JSON.stringify(NAV) + "]?.api?.walkMode?.version || 0, navGroups: p[" +
       JSON.stringify(LEDGER) + "]?.api?.navGroups?.version || 0, ledger: Boolean(p[" +
-      JSON.stringify(LEDGER) + "]) }; })()",
-    (value) => value && value.walkMode >= 7 && value.navGroups >= 1 && value.ledger, "walk APIs");
+      JSON.stringify(LEDGER) + "]), layoutReady: Boolean(app.workspace?.layoutReady) }; })()",
+    (value) => value && value.walkMode >= 7 && value.navGroups >= 1 && value.ledger && value.layoutReady, "walk APIs");
     result.apis = apis;
     await client.evaluate([
       "(() => {",
@@ -367,20 +391,22 @@ async function runE2e(args) {
 
     await open("areas/pig.md", "live");
     const pigAnswer = await harness.waitFor(client, activeTreeAnswer("areas/pig.md"),
-      (answer) => answer?.step?.parent?.path === "root.md" && answer?.group?.label === "Top level",
+      (answer) => answer?.step?.parent?.path === rootPath && answer?.group?.label === "Top level",
       "pig up-root answer");
     const pigProbe = await harness.waitFor(client, surfaceProbe(),
-      (value) => value?.rail?.parent && /root/i.test(String(value.rail.parent.target || value.rail.parent.text || "")),
+      (value) => value?.rail?.parent && new RegExp(rootStem, "i").test(String(value.rail.parent.target || value.rail.parent.text || "")),
       "pig up-root rail");
-    check("pig ↑ opens root.md under Top level",
-      pigAnswer?.step?.parent?.path === "root.md"
-      && pigAnswer?.step?.parent?.landingLabel === "root"
+    check(`pig ↑ opens ${rootPath} under Top level`,
+      pigAnswer?.step?.parent?.path === rootPath
+      && pigAnswer?.step?.parent?.landingLabel === rootStem
       && pigAnswer?.group?.label === "Top level"
-      && (pigProbe?.rail?.parent?.target === "root" || pigProbe?.rail?.parent?.target === "root.md"),
+      && (pigProbe?.rail?.parent?.target === rootStem || pigProbe?.rail?.parent?.target === rootPath),
       { answer: pigAnswer?.step?.parent, group: pigAnswer?.group?.label, rail: pigProbe?.rail?.parent, center: pigProbe?.center });
+    const stemPathRe = new RegExp(`(^|/)${rootStem}(\\.md)?$`, "i");
+    const stemWordRe = new RegExp(`\\b${rootStem}\\b`, "i");
     check("pig crumbs omit the vault root",
-      !(pigProbe?.crumbs || []).some((href) => /(^|\/)root(\.md)?$/i.test(href) || href === "root")
-      && !/\broot\b/i.test(String(pigProbe?.kicker || "")),
+      !(pigProbe?.crumbs || []).some((href) => stemPathRe.test(href) || href === rootStem)
+      && !stemWordRe.test(String(pigProbe?.kicker || "")),
       { crumbs: pigProbe?.crumbs, kicker: pigProbe?.kicker });
     const legacyAnswer = await client.evaluate(activeTreeAnswer("areas/legacy.md"));
     check("legacy [[area]] parent keeps the sentinel with no ↑ stop",

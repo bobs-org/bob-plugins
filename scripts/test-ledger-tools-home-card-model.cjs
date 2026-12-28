@@ -511,3 +511,17 @@ test("the top ancestor crumb pip uses the ancestor hue, not the leaf override", 
   assert.equal(card.crumbs[0].pip, "green");
   assert.equal(card.hue, "blue");
 });
+
+test("home card exclusions and breadcrumbs follow configured vault.root_file=life", () => {
+  const { helpers: L } = require("./vault-root-test-helper.cjs").loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  assert.equal(L.homeCardIsVaultRoot({ path: "life.md" }), true);
+  assert.equal(L.homeCardIsVaultRoot({ path: "sub/life.md" }), false);
+  assert.equal(L.homeCardIsVaultRoot({ path: "root.md" }), false);
+  assert.equal(L.homeCardIsVaultRoot({ path: "_generated/tag_pages/topic/root.md" }), false);
+  assert.equal(L.homeCardEligible("life.md", { type: "[[area]]" }), null);
+  assert.ok(L.homeCardEligible("root.md", { type: "[[area]]" }));
+  assert.ok(L.homeCardEligible("sub/life.md", { type: "[[area]]" }));
+  assert.equal(L.homeCardOmitsCrumb({ path: "life.md", stem: "life" }), true);
+  assert.equal(L.homeCardOmitsCrumb({ path: "root.md", stem: "root", kind: "area" }), false);
+  assert.equal(L.homeCardOmitsCrumb({ path: "sub/life.md", stem: "life", kind: "area" }), false);
+});

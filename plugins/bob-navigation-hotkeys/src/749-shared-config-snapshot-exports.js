@@ -14,5 +14,17 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     sharedConfigRawViaSnapshot,
     resetSharedConfigSnapshotCache,
     sharedConfigTestCounters,
+    VAULT_ROOT_FILE_DEFAULT,
+    VAULT_ROOT_FILE_RESERVED,
+    vaultRootPath,
+    vaultRootStem,
+    vaultRootLabel,
+    vaultRootLabelFor,
+    vaultRootPathText,
+    vaultRootIsPath,
+    vaultRootIsLinkTarget,
+    vaultRootValidateStem,
+    vaultRootExplicitConfigPath,
+    vaultRootResolveConfig,
   });
 }

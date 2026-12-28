@@ -1,5 +1,5 @@
 // Root Card DOM (bob-cli-t6.2 card-core). Medallion tile, ring, kicker, title,
-// dek or ghost, lint chip, and the LIFE and TIME rows. Chips are internal
+// dek or ghost, lint chip, and the AREAS and TIME rows. Chips are internal
 // links: openLinkText with newLeaf on Mod, and hover-link for page preview.
 const ROOT_CARD_SURFACE_CLASS = "bob-root-card";
 const ROOT_CARD_MOUNT_ATTR = "data-root-source";
@@ -109,7 +109,7 @@ function rootCardRow(doc, name, chips, options, join) {
       rootCardDomText(doc, sep, "›");
       track.appendChild(sep);
     }
-    const node = rootCardChip(doc, chip, options, join ? "bob-root-card-time-chip" : "bob-root-card-life-chip");
+    const node = rootCardChip(doc, chip, options, join ? "bob-root-card-time-chip" : "bob-root-card-areas-chip");
     if (node) track.appendChild(node);
   });
   row.appendChild(track);
@@ -202,8 +202,8 @@ function rootCardBuildEl(doc, model, options = {}) {
     card.appendChild(rootCardSummary(doc, model, options));
 
     const rows = rootCardDomEl(doc, "div", "bob-root-card-rows");
-    const life = rootCardRow(doc, "LIFE", model.life, options, false);
-    if (life) rows.appendChild(life);
+    const areas = rootCardRow(doc, "AREAS", model.areas, options, false);
+    if (areas) rows.appendChild(areas);
     const time = rootCardRow(doc, "TIME", model.time, options, true);
     if (time) rows.appendChild(time);
     if (rows.childNodes.length) card.appendChild(rows);

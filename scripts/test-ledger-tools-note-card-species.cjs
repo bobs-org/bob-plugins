@@ -234,3 +234,18 @@ test("a track note mounts the track species (bob-cli-tz track_card)", () => {
   // Neighbouring species are untouched.
   assert.equal(H.propertyCardNoteSpecies({ path: PLAIN, frontmatter: { type: "[[record]]" }, today: TODAY }), "record");
 });
+
+test("species precedence follows configured vault.root_file=life with decoys and namesakes", () => {
+  const { helpers: L } = require("./vault-root-test-helper.cjs").loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  assert.equal(L.propertyCardSpecies("root").word, "Life");
+  assert.equal(L.propertyCardAccessibleName("root", "Bugyi’s Obsidian"), "Life: Bugyi’s Obsidian");
+  assert.equal(L.noteCardPathExcluded("life.md"), true);
+  assert.equal(L.noteCardPathExcluded("sub/life.md"), false);
+  assert.equal(L.noteCardPathExcluded("root.md"), false);
+  assert.equal(L.propertyCardNoteSpecies({ path: "life.md", frontmatter: {}, today: TODAY }), "root");
+  assert.equal(L.propertyCardNoteSpecies({ path: "life.md", frontmatter: { type: "[[area]]" }, today: TODAY }), "root");
+  assert.equal(L.propertyCardNoteSpecies({ path: "./life.md", frontmatter: { type: "[[album]]" }, today: TODAY }), "root");
+  assert.equal(L.propertyCardNoteSpecies({ path: "sub/life.md", frontmatter: { type: "[[project]]" }, today: TODAY }), "project");
+  assert.equal(L.propertyCardNoteSpecies({ path: "root.md", frontmatter: { type: "[[area]]" }, today: TODAY }), "area");
+  assert.equal(L.propertyCardNoteSpecies({ path: "_generated/tag_pages/topic/root.md", frontmatter: {}, today: TODAY }), null);
+});

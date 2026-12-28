@@ -1,6 +1,7 @@
 // Offline fixtures, probes, and acceptance inventory for the real-Obsidian
-// Root Card proof (bob-cli-t6.6). Nothing here launches Obsidian; the runner
-// does. Fixtures are synthetic and never copied from the live vault.
+// Root Card proof (bob-cli-t6.6, parameterized for vault.root_file). Nothing
+// here launches Obsidian; the runner does. Fixtures are synthetic and never
+// copied from the live vault.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -13,40 +14,59 @@ const HELP_TEXT = [
   "Usage: node scripts/obsidian-root-card-e2e.cjs [OPTIONS]",
   "",
   "Prove the path-canonical Root Card in an isolated real Obsidian vault.",
-  "Needs BOB_BIN and BOB_CLI_DIR. Run the real matrix under xvfb-run -a on Linux.",
+  "Runs with stub reports by default, or real bob when BOB_BIN and BOB_CLI_DIR are set.",
+  "Run the real matrix under xvfb-run -a on Linux.",
   "--self-test never launches Obsidian and is not acceptance.",
   "",
   "  -e, --executable PATH   Obsidian Electron binary",
-  "  -o, --out DIRECTORY    Save PNG screenshots here",
-  "  -r, --report PATH      Write the structured JSON report here",
-  "  -s, --self-test        Validate fixtures and probes without launching apps",
-  "  -h, --help             Print this help",
+  "  -o, --out DIRECTORY     Save PNG screenshots here",
+  "  -r, --report PATH       Write the structured JSON report here",
+  "  --root-file STEM        Configured vault.root_file stem (default: root)",
+  "  --config PATH           Isolated Bob config.yml path (overrides generated config)",
+  "  --stub-bob              Use stub bob reports even if BOB_BIN/BOB_CLI_DIR are set",
+  "  -s, --self-test         Validate fixtures and probes without launching apps",
+  "  -h, --help              Print this help",
 ].join("\n");
 
-const PATHS = Object.freeze({
-  root: "root.md",
-  namesake: "_generated/tag_pages/topic/root.md",
-  legacyOrg: "legacy_org.md",
-  type: "type.md",
-  allTime: "all_time.md",
-  year: "2026.md",
-  quarter: "2026/2026-Q4.md",
-  today: "2026/20261202.md",
-  stray: "stray.md",
-  love: "love.md",
-  work: "work.md",
-  health: "health.md",
-  home: "home.md",
-  money: "money.md",
-  play: "play.md",
-  bank: "bank.md",
-  embed: "embed-host.md",
-  hover: "hover-host.md",
-  ordinary: "ordinary.md",
-  malformed: "malformed.md",
-  canvas: "board.canvas",
-  deep: "work/tools/deep.md",
-});
+function rootLabelFor(rootStem = "root") {
+  const stem = String(rootStem || "root").trim() || "root";
+  return stem[0].toUpperCase() + stem.slice(1);
+}
+
+function pathsFor(rootStem = "root") {
+  const stem = String(rootStem || "root").trim() || "root";
+  const paths = {
+    root: `${stem}.md`,
+    namesake: "_generated/tag_pages/topic/root.md",
+    legacyOrg: "legacy_org.md",
+    type: "type.md",
+    allTime: "all_time.md",
+    year: "2026.md",
+    quarter: "2026/2026-Q4.md",
+    today: "2026/20261202.md",
+    stray: "stray.md",
+    love: "love.md",
+    work: "work.md",
+    health: "health.md",
+    home: "home.md",
+    money: "money.md",
+    play: "play.md",
+    bank: "bank.md",
+    embed: "embed-host.md",
+    hover: "hover-host.md",
+    ordinary: "ordinary.md",
+    malformed: "malformed.md",
+    canvas: "board.canvas",
+    deep: "work/tools/deep.md",
+  };
+  if (stem !== "root") {
+    paths.decoyRoot = "root.md";
+    paths.nestedRoot = `sub/${stem}.md`;
+  }
+  return Object.freeze(paths);
+}
+
+const PATHS = pathsFor("root");
 
 const AREA_HUES = Object.freeze([
   { path: PATHS.love, title: "Love", hue: "magenta" },
@@ -57,30 +77,39 @@ const AREA_HUES = Object.freeze([
   { path: PATHS.play, title: "Play", hue: "orange" },
 ]);
 
-const WARM_AREAS_REPORT = Object.freeze({
-  schema_version: 1,
-  ok: true,
-  command: "list",
-  root: { state: "found", path: "root.md", stem: "root" },
-  areas: AREA_HUES.map((row) => ({
-    path: row.path, stem: row.path.replace(/\.md$/, ""), link: `[[${row.path.replace(/\.md$/, "")}]]`,
-    title: row.title, titled: true, summary: `${row.title} area.`, parent: "root.md",
-    parent_raw: "[[root]]", depth: 1, top: row.path.replace(/\.md$/, ""), hue: row.hue,
-    hue_source: "color", children: [], projects: { direct: 0, subtree: 0 },
-    today: { direct: 0, subtree: 0 }, issues: [],
-  })),
-  catalogs: [{
-    host: "root", path: "root.md", kind: "root", state: "current",
-    rows: AREA_HUES.map((row) => ({ path: row.path, link: row.path.replace(/\.md$/, ""), depth: 0 })),
-    issues: [],
-  }],
-  findings: [],
-  counts: { areas: 6, top_level: 6, hosts: 1, errors: 0, warnings: 0,
-    catalogs: { current: 1, missing: 0, stale: 0, damaged: 0 } },
-});
+function warmAreasReportFor(rootStem = "root") {
+  const stem = String(rootStem || "root").trim() || "root";
+  const rootPath = `${stem}.md`;
+  return Object.freeze({
+    schema_version: 1,
+    ok: true,
+    command: "list",
+    root: { state: "found", path: rootPath, stem },
+    areas: AREA_HUES.map((row) => ({
+      path: row.path, stem: row.path.replace(/\.md$/, ""), link: `[[${row.path.replace(/\.md$/, "")}]]`,
+      title: row.title, titled: true, summary: `${row.title} area.`, parent: rootPath,
+      parent_raw: `[[${stem}]]`, depth: 1, top: row.path.replace(/\.md$/, ""), hue: row.hue,
+      hue_source: "color", children: [], projects: { direct: 0, subtree: 0 },
+      today: { direct: 0, subtree: 0 }, issues: [],
+    })),
+    catalogs: [{
+      host: stem, path: rootPath, kind: "root", state: "current",
+      rows: AREA_HUES.map((row) => ({ path: row.path, link: row.path.replace(/\.md$/, ""), depth: 0 })),
+      issues: [],
+    }],
+    findings: [],
+    counts: { areas: 6, top_level: 6, hosts: 1, errors: 0, warnings: 0,
+      catalogs: { current: 1, missing: 0, stale: 0, damaged: 0 } },
+  });
+}
+
+const WARM_AREAS_REPORT = warmAreasReportFor("root");
 
 function parseArgs(argv) {
-  const args = { executable: null, out: null, report: null, selfTest: false, help: false };
+  const args = {
+    executable: null, out: null, report: null, rootFile: "root",
+    config: null, stubBob: false, selfTest: false, help: false,
+  };
   const input = Array.isArray(argv) ? argv.slice() : [];
   const value = (flag, name, index) => {
     const next = input[index];
@@ -93,6 +122,9 @@ function parseArgs(argv) {
       args.executable = value("--executable", "PATH", ++i);
     } else if (flag === "-o" || flag === "--out") args.out = value("--out", "DIRECTORY", ++i);
     else if (flag === "-r" || flag === "--report") args.report = value("--report", "PATH", ++i);
+    else if (flag === "--root-file") args.rootFile = value("--root-file", "STEM", ++i);
+    else if (flag === "--config") args.config = value("--config", "PATH", ++i);
+    else if (flag === "--stub-bob") args.stubBob = true;
     else if (flag === "-s" || flag === "--self-test") args.selfTest = true;
     else if (flag === "-h" || flag === "--help") args.help = true;
     else throw new Error("Unknown argument: " + flag);
@@ -111,16 +143,18 @@ function yaml(fields, body) {
   return `---\n${lines.join("\n")}\n---\n${body}`;
 }
 
-function areaNote(title, hue, body) {
+function areaNote(title, hue, body, rootStem = "root") {
   return yaml({
-    type: "[[area]]", parent: "[[root]]", aliases: [title],
+    type: "[[area]]", parent: `[[${rootStem}]]`, aliases: [title],
     summary: `${title} area.`, color: hue,
   }, `# ${title}\n\n${body}\n`);
 }
 
-function fixtureNotes() {
-  return {
-    [PATHS.root]: [
+function fixtureNotes(rootStem = "root") {
+  const stem = String(rootStem || "root").trim() || "root";
+  const P = pathsFor(stem);
+  const notes = {
+    [P.root]: [
       "---",
       "summary:",
       "  Every note's parent chain ends here — life in areas, time in periods, kinds in",
@@ -141,29 +175,29 @@ function fixtureNotes() {
       ...AREA_HUES.map((row) => `> - [[${row.path.replace(/\.md$/i, "")}]]`),
       "",
     ].join("\n"),
-    [PATHS.namesake]: yaml({ aliases: ["Tag root"] }, "# Tag page named root\n\nA namesake that must never mount the Root Card.\n"),
-    [PATHS.legacyOrg]: yaml({
-      parent: "[[root]]",
+    [P.namesake]: yaml({ aliases: ["Tag root"] }, "# Tag page named root\n\nA namesake that must never mount the Root Card.\n"),
+    [P.legacyOrg]: yaml({
+      parent: `[[${stem}]]`,
       summary: "Zorg-era hub notes from the old org.zo root, kept for history.",
     }, "# Legacy org\n\nThese hubs hung from the old org.md root.\n"),
-    [PATHS.type]: yaml({
-      parent: "[[root]]",
+    [P.type]: yaml({
+      parent: `[[${stem}]]`,
       summary: "The kinds of Bob notes; each child is a type: value other notes point at.",
     }, "# Type\n\nKinds of Bob notes.\n"),
-    [PATHS.allTime]: yaml({ parent: "[[root]]" }, "# All time\n\n[[root|↑ root]]\n"),
-    [PATHS.year]: yaml({ type: "[[year]]", parent: "[[all_time]]" }, "# 2026\n"),
-    [PATHS.quarter]: yaml({ type: "[[quarter]]", parent: "[[2026]]" }, "# 2026-Q4\n"),
-    [PATHS.today]: yaml({ type: "[[day]]", parent: "[[2026/2026-Q4]]" }, "# Wed 2 Dec\n"),
-    [PATHS.stray]: yaml({ parent: "[[root]]" }, "# Stray\n\nA direct child with no summary.\n"),
-    [PATHS.love]: areaNote("Love", "magenta", "Love area body."),
-    [PATHS.work]: areaNote("Work", "blue", "Work area body."),
-    [PATHS.health]: areaNote("Health", "green", "Health area body."),
-    [PATHS.home]: areaNote("Home", "yellow", "Home area body."),
-    [PATHS.money]: areaNote("Money", "cyan", "Money area body."),
-    [PATHS.play]: areaNote("Play", "orange", "Play area body."),
-    [PATHS.bank]: [
+    [P.allTime]: yaml({ parent: `[[${stem}]]` }, `# All time\n\n[[${stem}|↑ ${stem}]]\n`),
+    [P.year]: yaml({ type: "[[year]]", parent: "[[all_time]]" }, "# 2026\n"),
+    [P.quarter]: yaml({ type: "[[quarter]]", parent: "[[2026]]" }, "# 2026-Q4\n"),
+    [P.today]: yaml({ type: "[[day]]", parent: "[[2026/2026-Q4]]" }, "# Wed 2 Dec\n"),
+    [P.stray]: yaml({ parent: `[[${stem}]]` }, "# Stray\n\nA direct child with no summary.\n"),
+    [P.love]: areaNote("Love", "magenta", "Love area body.", stem),
+    [P.work]: areaNote("Work", "blue", "Work area body.", stem),
+    [P.health]: areaNote("Health", "green", "Health area body.", stem),
+    [P.home]: areaNote("Home", "yellow", "Home area body.", stem),
+    [P.money]: areaNote("Money", "cyan", "Money area body.", stem),
+    [P.play]: areaNote("Play", "orange", "Play area body.", stem),
+    [P.bank]: [
       "---",
-      'parent: "[[root]]"',
+      `parent: "[[${stem}]]"`,
       'summary: "Synthetic bank family comparator."',
       "created: 2026-11-11T11:31:42-05:00",
       "bank:",
@@ -186,16 +220,23 @@ function fixtureNotes() {
       "```",
       "",
     ].join("\n"),
-    [PATHS.embed]: ["---", 'type: "[[note]]"', 'parent: "[[work]]"', "---", "", "# Embed host", "", "![[root]]", ""].join("\n"),
-    [PATHS.hover]: ["---", 'type: "[[note]]"', 'parent: "[[work]]"', "---", "", "# Hover host", "", "See [[root|the vault root]].", ""].join("\n"),
-    [PATHS.ordinary]: ["---", 'type: "[[note]]"', 'parent: "[[work]]"', "---", "", "# Ordinary", "", "A plain note.", ""].join("\n"),
-    [PATHS.malformed]: ["---", "summary: broken", "", "# Broken YAML", ""].join("\n"),
-    [PATHS.canvas]: JSON.stringify({
-      nodes: [{ id: "card", type: "file", file: PATHS.root, x: 0, y: 0, width: 400, height: 300 }],
+    [P.embed]: ["---", 'type: "[[note]]"', 'parent: "[[work]]"', "---", "", "# Embed host", "", `![[${stem}]]`, ""].join("\n"),
+    [P.hover]: ["---", 'type: "[[note]]"', 'parent: "[[work]]"', "---", "", "# Hover host", "", `See [[${stem}|the vault root]].`, ""].join("\n"),
+    [P.ordinary]: ["---", 'type: "[[note]]"', 'parent: "[[work]]"', "---", "", "# Ordinary", "", "A plain note.", ""].join("\n"),
+    [P.malformed]: ["---", "summary: broken", "", "# Broken YAML", ""].join("\n"),
+    [P.canvas]: JSON.stringify({
+      nodes: [{ id: "card", type: "file", file: P.root, x: 0, y: 0, width: 400, height: 300 }],
       edges: [],
     }, null, 2),
-    [PATHS.deep]: yaml({ type: "[[area]]", parent: "[[work]]", aliases: ["Deep"] }, "# Deep\n\nA nested area for Open vault root.\n"),
+    [P.deep]: yaml({ type: "[[area]]", parent: "[[work]]", aliases: ["Deep"] }, "# Deep\n\nA nested area for Open vault root.\n"),
   };
+  if (P.decoyRoot) {
+    notes[P.decoyRoot] = yaml({ type: "[[area]]", parent: "[[work]]", aliases: ["Decoy Root"] }, "# Decoy Root\n\nOrdinary note once root_file moves.\n");
+  }
+  if (P.nestedRoot) {
+    notes[P.nestedRoot] = yaml({ type: "[[project]]", parent: "[[work]]", aliases: ["Nested"] }, "# Nested\n\n- [ ] #task #prj Nested ^prj\n");
+  }
+  return notes;
 }
 
 function screenshotNeeds() {
@@ -221,11 +262,11 @@ const REQUIRED_CHECKS = Object.freeze([
   "plugin-loaded",
   "root-live-takeover", "root-reading-takeover",
   "namesake-never-mounts", "typed-root-still-root",
-  "warm-life-and-ring", "cold-no-life-neutral-ring",
+  "warm-areas-and-ring", "cold-no-areas-neutral-ring",
   "missing-week-dashed", "midnight-today-chip",
   "branches-lists-children", "branches-keys",
   "open-vault-root-command", "open-vault-root-hotkey",
-  "at-root-notice", "life-chip-opens", "time-chip-opens",
+  "at-root-notice", "areas-chip-opens", "time-chip-opens",
   "mod-click-tab", "hover-preview",
   "source-native", "embed-native", "hover-native", "canvas-native",
   "print-native", "mobile-no-overflow", "malformed-native",
@@ -238,7 +279,7 @@ const REQUIRED_CHECKS = Object.freeze([
   "areas-cabinet-minus-2", "areas-ladder", "top-level-up-root", "no-root-crumb",
 ]);
 
-function takeoverFailures(probe, mode) {
+function takeoverFailures(probe, mode, rootStem = "root") {
   const failures = [];
   if (!probe) return ["missing probe"];
   if (mode && probe.mode !== mode) failures.push("mode " + probe.mode);
@@ -246,7 +287,10 @@ function takeoverFailures(probe, mode) {
   if (probe.area) failures.push("area card mounted");
   if (probe.nativeVisible) failures.push("native Properties still visible");
   if (probe.foot !== 1) failures.push("foot count " + probe.foot);
-  if (!/root/i.test(String(probe.kicker || ""))) failures.push("kicker " + JSON.stringify(probe.kicker));
+  const expectedWord = rootLabelFor(rootStem);
+  if (!new RegExp(`^${expectedWord}$`, "i").test(String(probe.kicker || "").trim())) {
+    failures.push("kicker " + JSON.stringify(probe.kicker) + " (expected " + expectedWord + ")");
+  }
   if (!String(probe.title || "").trim()) failures.push("title missing");
   if (mode === "reading" && (probe.h1 || 0) !== 0) failures.push("H1 still visible");
   if (!probe.owns) failures.push("does not own frontmatter");
@@ -278,7 +322,8 @@ const PROBE_SOURCE = `(() => {
   const card = roots[0] || null;
   const foot = card?.querySelector?.(".bob-property-card-foot") || null;
   const ring = card?.querySelector?.(".bob-root-card-ring");
-  const lifeChips = q(card, ".bob-root-card-life-chip");
+  const areasRowEl = card?.querySelector?.(".bob-root-card-row-areas") || null;
+  const areasChips = q(card, ".bob-root-card-areas-chip");
   const timeChips = q(card, ".bob-root-card-time-chip");
   const stack = card?.querySelector?.(".bob-property-card-cabinets") || viewScope.querySelector?.(".bob-property-card-cabinets");
   const branches = stack?.querySelector?.('[data-cabinet-kind="branches"]');
@@ -303,13 +348,14 @@ const PROBE_SOURCE = `(() => {
     h1: q(viewScope, "h1").filter(vis).length,
     foot: q(viewScope, ".bob-property-card-foot").filter(vis).length,
     kicker: text(card?.querySelector?.(".bob-property-card-kicker, .bob-property-card-identity")),
+    ariaLabel: card?.getAttribute?.("aria-label") || "",
     title: text(card?.querySelector?.("[role='heading'], .bob-property-card-title")),
     cardKind: card?.getAttribute?.("data-card-kind") || null,
     lint: q(card, ".bob-root-card-lint").map((el) => text(el)),
     addSummary: q(card, ".bob-root-card-add-summary").filter(vis).length,
     dek: text(card?.querySelector?.(".bob-root-card-dek")),
     ring: ring?.getAttribute?.("data-ring") || null,
-    life: lifeChips.map((el) => ({
+    areas: areasChips.map((el) => ({
       label: text(el), hue: el.getAttribute("data-root-hue") || "",
       href: el.getAttribute("data-href") || el.getAttribute("href") || "",
       missing: el.classList.contains("is-missing"),
@@ -318,7 +364,8 @@ const PROBE_SOURCE = `(() => {
       label: text(el), href: el.getAttribute("data-href") || el.getAttribute("href") || "",
       today: el.classList.contains("is-today"), missing: el.classList.contains("is-missing"),
     })),
-    lifeRow: Boolean(card?.querySelector?.(".bob-root-card-row-life") && vis(card.querySelector(".bob-root-card-row-life"))),
+    areasRow: Boolean(areasRowEl && vis(areasRowEl)),
+    areasRowLabel: text(areasRowEl?.querySelector?.(".bob-root-card-row-label")),
     timeRow: Boolean(card?.querySelector?.(".bob-root-card-row-time") && vis(card.querySelector(".bob-root-card-row-time"))),
     cabinetKinds: Array.from(stack?.querySelectorAll?.("[data-cabinet-kind]") || []).map((el) => el.getAttribute("data-cabinet-kind")),
     cabinetKeycaps: Array.from(stack?.querySelectorAll?.("[data-cabinet-kind]") || []).map((el) => ({
@@ -346,28 +393,44 @@ const PROBE_SOURCE = `(() => {
 })()`;
 
 function selfTest() {
-  const notes = fixtureNotes();
-  for (const name of Object.values(PATHS)) assert.ok(notes[name], "fixture missing " + name);
-  assert.match(notes[PATHS.root], /Every note's parent chain ends here/);
-  assert.match(notes[PATHS.root], /aliases:\n  - org/);
-  assert.match(notes[PATHS.root], /\[!areas\]/);
-  assert.match(notes[PATHS.root], /\[\[love\]\]/);
-  assert.doesNotMatch(notes[PATHS.root], /^type:/m);
-  assert.doesNotMatch(notes[PATHS.root], /^parent:/m);
-  assert.match(notes[PATHS.legacyOrg], /parent: "\[\[root\]\]"/);
-  assert.match(notes[PATHS.type], /parent: "\[\[root\]\]"/);
-  assert.match(notes[PATHS.allTime], /parent: "\[\[root\]\]"/);
-  assert.doesNotMatch(notes[PATHS.stray], /^summary:/m);
-  assert.doesNotMatch(notes[PATHS.namesake], /^type:/m);
-  for (const row of AREA_HUES) {
-    assert.match(notes[row.path], new RegExp('type: "\\[\\[area\\]\\]"'));
-    assert.match(notes[row.path], /parent: "\[\[root\]\]"/);
-    assert.match(notes[row.path], new RegExp('color: "' + row.hue + '"'));
+  for (const stem of ["root", "life"]) {
+    const P = pathsFor(stem);
+    const notes = fixtureNotes(stem);
+    const report = warmAreasReportFor(stem);
+    for (const name of Object.values(P)) assert.ok(notes[name], `${stem} fixture missing ${name}`);
+    assert.match(notes[P.root], /Every note's parent chain ends here/);
+    assert.match(notes[P.root], /aliases:\n  - org/);
+    assert.match(notes[P.root], /\[!areas\]/);
+    assert.match(notes[P.root], /\[\[love\]\]/);
+    assert.doesNotMatch(notes[P.root], /^type:/m);
+    assert.doesNotMatch(notes[P.root], /^parent:/m);
+    const parentRe = new RegExp(`parent: "\\[\\[${stem}\\]\\]"`);
+    assert.match(notes[P.legacyOrg], parentRe);
+    assert.match(notes[P.type], parentRe);
+    assert.match(notes[P.allTime], parentRe);
+    assert.match(notes[P.allTime], new RegExp(`\\[\\[${stem}\\|↑ ${stem}\\]\\]`));
+    assert.doesNotMatch(notes[P.stray], /^summary:/m);
+    assert.doesNotMatch(notes[P.namesake], /^type:/m);
+    for (const row of AREA_HUES) {
+      assert.match(notes[row.path], new RegExp('type: "\\[\\[area\\]\\]"'));
+      assert.match(notes[row.path], parentRe);
+      assert.match(notes[row.path], new RegExp('color: "' + row.hue + '"'));
+    }
+    assert.match(notes[P.embed], new RegExp(`!\\[\\[${stem}\\]\\]`));
+    assert.match(notes[P.hover], new RegExp(`\\[\\[${stem}\\|the vault root\\]\\]`));
+    assert.match(notes[P.canvas], new RegExp(`${stem}\\.md`));
+    assert.ok(!Object.prototype.hasOwnProperty.call(notes, "2026/2026-W49.md"), "week note must stay missing");
+    assert.equal(report.root.path, `${stem}.md`);
+    assert.equal(report.root.stem, stem);
+    assert.equal(report.catalogs[0].path, `${stem}.md`);
+    assert.equal(report.catalogs[0].host, stem);
+    assert.equal(report.catalogs[0].kind, "root");
+    assert.equal(report.areas.length, 6);
+    assert.deepEqual(takeoverFailures({
+      mode: "live", root: 1, area: 0, nativeVisible: false, foot: 1,
+      kicker: rootLabelFor(stem).toUpperCase(), title: "Bugyi’s Obsidian", h1: 0, owns: true,
+    }, "live", stem), []);
   }
-  assert.match(notes[PATHS.embed], /!\[\[root\]\]/);
-  assert.match(notes[PATHS.hover], /\[\[root\|the vault root\]\]/);
-  assert.match(notes[PATHS.canvas], /root\.md/);
-  assert.ok(!Object.prototype.hasOwnProperty.call(notes, "2026/2026-W49.md"), "week note must stay missing");
   const needed = screenshotNeeds();
   assert.equal(needed.length, 16 + 16);
   assert.ok(needed.includes("root-cold-live-light-wide"));
@@ -376,26 +439,21 @@ function selfTest() {
   assert.ok(needed.includes("bank-reading-dark-narrow"));
   assert.equal(new Set(needed).size, needed.length);
   assert.equal(new Set(REQUIRED_CHECKS).size, REQUIRED_CHECKS.length);
-  const parsed = parseArgs(["-s", "-o", "/tmp/out", "-r", "/tmp/report.json", "-e", "/opt/obsidian"]);
-  assert.ok(parsed.selfTest && parsed.out === "/tmp/out" && parsed.executable === "/opt/obsidian");
+  const parsed = parseArgs(["-s", "-o", "/tmp/out", "-r", "/tmp/report.json", "-e", "/opt/obsidian", "--root-file", "life", "--config", "/tmp/c.yml", "--stub-bob"]);
+  assert.ok(parsed.selfTest && parsed.out === "/tmp/out" && parsed.executable === "/opt/obsidian" && parsed.rootFile === "life" && parsed.config === "/tmp/c.yml" && parsed.stubBob);
   assert.throws(() => parseArgs(["--bogus"]), /Unknown/);
   assert.throws(() => parseArgs(["--out"]), /requires/);
   assert.doesNotThrow(() => new Function("return " + PROBE_SOURCE));
-  assert.deepEqual(takeoverFailures({
-    mode: "live", root: 1, area: 0, nativeVisible: false, foot: 1,
-    kicker: "ROOT", title: "Bugyi’s Obsidian", h1: 0, owns: true,
-  }, "live"), []);
   assert.ok(takeoverFailures({
     mode: "live", root: 0, area: 1, nativeVisible: true, foot: 0,
     kicker: "", title: "", h1: 1, owns: false,
   }, "live").length > 0);
-  assert.equal(WARM_AREAS_REPORT.areas.length, 6);
-  assert.equal(WARM_AREAS_REPORT.catalogs[0].kind, "root");
   return true;
 }
 
 module.exports = {
   HELP_TEXT, FIXTURE_TODAY, FIXTURE_CLOCK, NARROW_VIEWPORT, WIDE_VIEWPORT,
   PATHS, AREA_HUES, WARM_AREAS_REPORT, REQUIRED_CHECKS, PROBE_SOURCE,
+  rootLabelFor, pathsFor, warmAreasReportFor,
   parseArgs, fixtureNotes, screenshotNeeds, takeoverFailures, selfTest,
 };

@@ -98,6 +98,8 @@ test("current empty catalogs disappear and non-property card species do not acqu
   }), null);
 });
 
+const { loadPluginWithVaultRoot } = require("./vault-root-test-helper.cjs");
+
 test("Areas on the Root Card require the report's exact root.md catalog", () => {
   const source = "---\n---\n\n## Areas\n\n> [!areas]\n> - [[body]]\n";
   const reportState = (catalogs) => ({
@@ -196,6 +198,38 @@ test("re-rooted Root Card Areas cabinet mounts six depth-0 rows, Sync, and probl
   assert.equal(callout.classList.contains("bob-cabinet-absorbed"), true);
   release();
   assert.equal(heading.classList.contains("bob-cabinet-absorbed"), false);
+});
+
+test("Areas cabinet on configured life.md rejects decoy root.md, sub/life.md, and tag page", () => {
+  const { helpers: L } = loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  const source = "---\n---\n\n## Areas\n\n> [!areas]\n> - [[body]]\n";
+  const lifeCatalog = {
+    path: "life.md", host: "life", kind: "root", state: "current",
+    rows: [{ path: "body.md", link: "body", depth: 0 }], issues: [],
+  };
+  const decoyCatalog = {
+    path: "root.md", host: "root", kind: "root", state: "current",
+    rows: [{ path: "body.md", link: "body", depth: 0 }], issues: [],
+  };
+  const plugin = (catalogs) => ({
+    areasCatalogState: () => ({
+      report: { catalogsByHostPath: new Map(catalogs), areasByPath: new Map() },
+      stale: false, refreshing: false, syncBusy: false,
+    }),
+  });
+  const applied = L.propertyCardCabinetHostApply(plugin([["life.md", lifeCatalog]]), "areas", {
+    path: "life.md", species: "root", source,
+  });
+  assert.ok(applied);
+  assert.equal(applied.count, 1);
+  assert.equal(L.propertyCardCabinetHostApply(plugin([["life.md", decoyCatalog]]), "areas", {
+    path: "life.md", species: "root", source,
+  }), null, "catalog path must match configured life.md");
+  for (const wrong of ["root.md", "sub/life.md", "_generated/tag_pages/topic/root.md"]) {
+    assert.equal(L.propertyCardCabinetHostApply(plugin([[wrong, lifeCatalog]]), "areas", {
+      path: wrong, species: "root", source,
+    }), null, `${wrong} never hosts root Areas`);
+  }
 });
 
 test("provider installation registers each host catalog and digest follows report changes", () => {

@@ -128,6 +128,8 @@ function albumPlugin(report, extras = {}) {
   };
 }
 
+const { loadPluginWithVaultRoot } = require("./vault-root-test-helper.cjs");
+
 test("list decode keeps extra slices and indexes them by normalized area_path", () => {
   const album = rootAlbum({
     slices: [
@@ -452,4 +454,34 @@ test("slice-only cabinet bodies paint ROOT rows without a missing-catalog Sync",
   assert.equal(host.querySelectorAll(".bob-album-action").length, 0);
   assert.match(row.textContent, /Podcasts/);
   assert.match(row.textContent, /4 in GTD/);
+});
+
+test("configured vault.root_file=life paints 🌳 LIFE slice badges while keeping data-album-slice=root", () => {
+  const { helpers: L } = loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  const album = rootAlbum({ parent: "life", owner: "life", root: null });
+  const model = L.albumSliceRowModel(album, slice(), "2026-04-10");
+  assert.equal(model.badge, "🌳 LIFE");
+  const doc = makeDoc();
+  const container = el(doc, "div", {});
+  const report = L.albumIndexReport({
+    ok: true, schema_version: 1, albums: [album], catalogs: [],
+    counts: { albums: 1, records: 15, roots: 1 },
+  });
+  const state = { report, stale: false, refreshing: false, syncBusy: false, today: "2026-04-10" };
+  const plugin = {
+    albumReportState: () => state,
+    albumCatalogOptions: (p) => ({
+      sourcePath: p, state, hue: "aqua",
+      handlers: { sync() {}, retry() {}, openAlbum() {}, openSlice() {} },
+    }),
+  };
+  const host = L.propertyCardCabinetHostPaintAlbumSlices(plugin, "albums", {
+    doc, path: "dev.md", container, view: null,
+  }, { state, tally: { root: 1 } });
+  const row = host.querySelector(".bob-album-root-row");
+  assert.equal(row.querySelector(".bob-album-root-badge").textContent, "🌳 LIFE");
+  assert.equal(row.querySelector(".bob-album-chips").getAttribute("data-album-slice"), "root");
+  // Empty badge on the model falls back to the configured badge in DOM too.
+  const fallbackRow = L.albumBuildSliceRow(doc, { ...model, badge: "" }, {});
+  assert.equal(fallbackRow.querySelector(".bob-album-root-badge").textContent, "🌳 LIFE");
 });

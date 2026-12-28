@@ -293,9 +293,10 @@ The Area and Project hosts own one title and one shared Properties foot when
 `props_v1`, `props_contract_v1`, source/cache evidence, and editor routing are confirmed.
 They keep the Project's `^prj` line as its editable control. `bank.md` is
 excluded from those hosts by path because it is the taskless Bank hub, never
-an Area; its one Bank Card uses the `props_v1` gate. `root.md` is excluded
-the same way as the path-canonical vault-root card; its Root Card uses the
-`props_v1` gate, a medallion tile, and LIFE/TIME rows. The card keys stay `-0`
+an Area; its one Bank Card uses the `props_v1` gate. The configured vault root
+(`root.md`, or `vault.root_file` via the shared `012-vault-root-file-twin.js`
+twin) is excluded the same way as the path-canonical vault-root card; its Root
+Card uses the `props_v1` gate, a medallion tile, and AREAS/TIME rows. The card keys stay `-0`
 (Properties cabinet), `-` (arm the pick) / `--` (one ladder step), `=`
 (species editor), and `+` (generic Property Editor). See [Area and Project Cards](https://bobs-org.github.io/reference/plugins/area-and-project-cards/) and [Cabinets](https://bobs-org.github.io/reference/plugins/cabinets/).
 
@@ -317,7 +318,7 @@ Album, record, day/week/quarter/year, and bank adapters use
 `propertyCardFrontmatterOwnMounted` to acquire whole-container ownership
 only after their card and foot mount. Identity-only temporal cards qualify;
 bank ownership applies to `bank.md` by path and requires `props_v1`. Root
-ownership applies to `root.md` by path and requires `props_v1`. Area and
+ownership applies to the configured vault root by path and requires `props_v1`. Area and
 Project ownership uses `props_contract_v1` for the typed home-card contract.
 The coordinator checks the current path and mount generation,
 desktop Live Preview or Reading scope, a closed valid frontmatter mapping

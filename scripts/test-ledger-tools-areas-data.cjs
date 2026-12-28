@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { LedgerToolsPlugin, makeFreshnessApp } = require("./ledger-tools-harness.cjs");
+const { loadPluginWithVaultRoot } = require("./vault-root-test-helper.cjs");
 
 const {
   AREAS_REPORT_SCHEMA_VERSION,
@@ -151,6 +152,21 @@ test("cold Areas fallback uses root.md and still seeds the area stem", () => {
     assert.equal(plugin.areasKnownPaths.has("area.md"), true);
     assert.equal(plugin.areasKnownPaths.has("plain.md"), false);
   } finally { plugin.teardownAreasData(); }
+});
+
+test("Areas data uses configured vault.root_file=life and ignores decoy root.md, sub/life.md, and tag page", () => {
+  const { helpers: L } = loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  assert.equal(L.areasVaultRootPath(), "life.md");
+  assert.equal(L.areasIsVaultRootPath("life.md"), true);
+  assert.equal(L.areasIsVaultRootPath("./life.md"), true);
+  assert.equal(L.areasIsVaultRootPath("sub/life.md"), false);
+  assert.equal(L.areasIsVaultRootPath("root.md"), false);
+  assert.equal(L.areasIsVaultRootPath("_generated/tag_pages/topic/root.md"), false);
+  const opts = { rootPath: "life.md", dailyPath: "2026/20261228.md" };
+  assert.equal(L.areasRelevantPath("life.md", opts), true);
+  assert.equal(L.areasRelevantPath("sub/life.md", opts), false);
+  assert.equal(L.areasRelevantPath("root.md", opts), false);
+  assert.equal(L.areasRelevantPath("_generated/tag_pages/topic/root.md", opts), false);
 });
 
 test("report refreshes are debounced, stale rows survive a failed refresh, and sync is explicit", async () => {

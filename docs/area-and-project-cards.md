@@ -20,7 +20,8 @@ editable control.
 An Area card has a soft field tile with the `layers` icon and an `AREA` kicker. Its
 title uses the first eligible body H1, then the first alias, then the file name without
 changing its case or underscores. Parent links appear as clickable breadcrumbs; the
-root `area` sentinel, the exact vault root `root.md`, and the current note are
+root `area` sentinel, the exact vault root (`root.md`, or `vault.root_file`
+such as `life.md`), and the current note are
 omitted. The top-level ancestor has a
 small hue pip. Inbox notes also show an `INBOX` pill.
 
@@ -98,10 +99,11 @@ with an honest summary. Projects leads with the open count
 nested`; Albums add a ` · N root` tail when render-time vault-root slices
 are present (`3 albums · 2 root`, or `2 root albums` when the area owns
 none). The Albums cabinet mounts whenever owned albums plus those slices are
-greater than zero, so an area such as `gtd.md` can show **🌳 ROOT** rows
+greater than zero, so an area such as `gtd.md` can show **🌳 ROOT** (or
+**🌳 LIFE** when `vault.root_file: life`) rows
 without a stored `## Albums` section and without a Sync action that would
 write root albums into the note. Each slice row keeps the album emoji and
-title, a quiet outlined `🌳 ROOT` badge, an area-hued local count with the
+title, a quiet outlined `🌳 ROOT` (uppercased `vault.root_file`) badge, an area-hued local count with the
 album total (`11 in Dev / 15`), the slice's lead chip and age, and opens the
 album from the title or `slice.first_record_path` from the count or lead.
 Prose leads with `1 prose note` or `N prose notes`. Each Prose row
@@ -124,8 +126,8 @@ and absorption.
 When the note has a sibling ring or a parent tour, the card docks a
 [link-walk](bob-navigation-hotkeys.md#link-walk) rail as its floor: the last
 child, below the cabinet stack. `‹ prev · ↑ parent · next ›` steps the ring
-(the `↑` item is absent for a Top-level sentinel, and present as `↑ root` when
-the parent is the vault root). `⏮ parent · ticks · parent ⏭`
+(the `↑` item is absent for a Top-level sentinel, and present as `↑ <stem>` —
+for example `↑ root` or `↑ life` — when the parent is the vault root). `⏮ parent · ticks · parent ⏭`
 tours occupied parents in outline order; a wrapping arm shows `↺`. A singleton
 with no other parent has no rail — the kicker already names the parent. The
 rail is compass chrome, not a cabinet: it has no digit and never sits
@@ -161,7 +163,8 @@ note, hides them; the card keeps painting everything local.
 The cards use Bob's existing Area and Project type classifiers. Untyped notes do not
 become homes based on their filenames. `bank.md` is excluded by its canonical path
 because it is the taskless Bank hub, never an Area note; an accidental `area` type does
-not make it eligible. `root.md` is excluded the same way: it is the path-canonical
+not make it eligible. The configured vault root (`root.md`, or
+`vault.root_file`) is excluded the same way: it is the path-canonical
 vault-root card, never an Area. The untyped type notes, `_templates/`, `done/`, and
 `_conflicts/` are also excluded.
 

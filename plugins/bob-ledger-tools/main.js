@@ -836,6 +836,92 @@ try {
     });
   }
 } catch (_error) {}
+// ---- src/012-vault-root-file-twin.js ----
+// Shared vault-root file identity (byte-identical twin; marker: bob-vault-root-file-v1).
+const VAULT_ROOT_FILE_DEFAULT = "root";
+const _VRF_RE = /^[a-z0-9_][a-z0-9_-]*$/;
+const VAULT_ROOT_FILE_RESERVED = Object.freeze(
+  "area,project,type,bank,dash,all_time,inbox,mac_inbox,gmail_inbox,gkeep_inbox,meet_inbox".split(","),
+);
+const _VRF_RES = new Set(VAULT_ROOT_FILE_RESERVED);
+
+function vaultRootPathText(v) {
+  try {
+    const s = typeof v === "string" ? v : v && typeof v.path === "string" ? v.path : "";
+    return String(s || "").replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/$/, "");
+  } catch (_) { return ""; }
+}
+
+function vaultRootLabelFor(s) {
+  const t = typeof s === "string" && s ? s : VAULT_ROOT_FILE_DEFAULT;
+  return t[0].toUpperCase() + t.slice(1);
+}
+
+function vaultRootValidateStem(raw) {
+  if (typeof raw !== "string") return { ok: false, reason: "must be a string" };
+  const stem = raw.trim();
+  if (!stem) return { ok: false, reason: "must not be empty" };
+  if (!_VRF_RE.test(stem) || !/[a-z]/.test(stem)) return { ok: false, reason: "invalid stem" };
+  if (_VRF_RES.has(stem)) return { ok: false, reason: `reserved "${stem}"` };
+  return { ok: true, stem };
+}
+
+function vaultRootExplicitConfigPath(o = {}) {
+  try { if (typeof o.configPath === "string" && o.configPath.trim()) return o.configPath.trim(); } catch (_) {}
+  try {
+    const env = o.env || (typeof process !== "undefined" && process.env) || {};
+    const raw = typeof env.BOB_CONFIG_FILE === "string" ? env.BOB_CONFIG_FILE.trim() : "";
+    if (!raw || (raw !== "~" && !raw.startsWith("~/"))) return raw || undefined;
+    const osM = o.osModule === undefined ? sharedConfigRequireOptionalNodeModule("os") : o.osModule;
+    const h = String(sharedConfigHomeDir(osM, env) || "").replace(/\/+$/, "");
+    return raw === "~" ? h || "~" : `${h}/${raw.slice(2).replace(/^\/+/, "")}`;
+  } catch (_) { return undefined; }
+}
+
+function vaultRootResolveConfig(opts = {}) {
+  const D = VAULT_ROOT_FILE_DEFAULT;
+  const o = opts && typeof opts === "object" ? opts : {};
+  const mk = (stem, source = "default", configPath = null, warning = null) => Object.freeze({
+    stem, path: `${stem}.md`, label: vaultRootLabelFor(stem),
+    invalid: Boolean(warning), warning, configPath, source,
+  });
+  let plat = o.Platform;
+  if (plat === undefined) { try { plat = typeof Platform !== "undefined" ? Platform : globalThis.Platform; } catch (_) {} }
+  if (plat && plat.isDesktopApp === false) return mk(D, "mobile");
+  if (typeof sharedConfigSnapshot !== "function") return mk(D, "unavailable");
+  const so = {};
+  const exp = vaultRootExplicitConfigPath(o);
+  if (exp) so.configPath = exp;
+  for (const k of ["env", "osModule", "fsModule"]) if (o[k] !== undefined) so[k] = o[k];
+  if (Object.hasOwn(o, "parseYaml")) so.parseYaml = o.parseYaml;
+  const snap = sharedConfigSnapshot(so);
+  const cfg = (snap && snap.configPath) || exp || null;
+  if (!snap || snap.status !== "ok") return mk(D, (snap && snap.status) || "unavailable", cfg);
+  const p = snap.parsed;
+  if (!p || typeof p !== "object" || Array.isArray(p) || p.vault == null) return mk(D, "default", cfg);
+  const fail = (w) => {
+    try { (typeof o.warn === "function" ? o.warn : console.warn)(w); } catch (_) {}
+    return mk(D, "invalid", cfg, w);
+  };
+  if (typeof p.vault !== "object" || Array.isArray(p.vault)) return fail(`bob: invalid vault in ${cfg || "config.yml"}`);
+  const raw = p.vault.root_file;
+  if (raw == null) return mk(D, "default", cfg);
+  const v = vaultRootValidateStem(raw);
+  return v.ok ? mk(v.stem, "config", cfg)
+    : fail(`bob: invalid vault.root_file (${JSON.stringify(raw)}) in ${cfg || "config.yml"}: ${v.reason}`);
+}
+
+const VAULT_ROOT_CONFIG = vaultRootResolveConfig();
+function vaultRootStem() { return VAULT_ROOT_CONFIG.stem; }
+function vaultRootPath() { return VAULT_ROOT_CONFIG.path; }
+function vaultRootLabel() { return VAULT_ROOT_CONFIG.label; }
+function vaultRootIsPath(p) { try { return vaultRootPathText(p) === VAULT_ROOT_CONFIG.path; } catch (_) { return false; } }
+function vaultRootIsLinkTarget(t) {
+  try {
+    const s = vaultRootPathText(t);
+    return Boolean(s) && !s.includes("/") && s.replace(/\.md$/i, "").toLowerCase() === VAULT_ROOT_CONFIG.stem;
+  } catch (_) { return false; }
+}
 // ---- src/014a-agent-links-twin.js ----
 // Shared agent-link stripper (bob-agent-links-twin-v1). Byte-identical copies
 // live in block-id-prompt, bob-navigation-hotkeys, bob-ledger-tools, and
@@ -61498,7 +61584,7 @@ const REF_REPARENT_APPLY_TIMEOUT_MS = 120000;
 const REF_REPARENT_CANDIDATE_KINDS = Object.freeze(["inbox", "area", "project"]);
 const REF_REPARENT_TERMINAL_STATUSES = Object.freeze(["done", "canceled", "cancelled"]);
 // The vault root note is a hub every parent chain ends at, never a residence.
-const REF_REPARENT_ROOT_HUB_ROUTES = Object.freeze(["root"]);
+const REF_REPARENT_ROOT_HUB_ROUTES = Object.freeze([vaultRootStem()]);
 const REF_REPARENT_CANDIDATE_TTL_MS = 5 * 60 * 1000;
 const REF_REPARENT_ROUTE_PATTERN = /^[a-z0-9_][a-z0-9_-]*$/;
 // Statuses whose result reports success to the caller.
@@ -102848,17 +102934,11 @@ function areasReportPath(value) {
 }
 
 function areasVaultRootPath() {
-  try {
-    if (typeof VAULT_ROOT_PATH === "string" && VAULT_ROOT_PATH) return VAULT_ROOT_PATH;
-  } catch (_error) { /* fragment order before concat-time hoist */ }
-  return "root.md";
+  return vaultRootPath();
 }
 
 function areasIsVaultRootPath(path) {
-  try {
-    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
-  } catch (_error) { /* vaultRootIsPath lives in a later fragment */ }
-  return areasReportPath(path) === "root.md";
+  return vaultRootIsPath(path);
 }
 
 function areasIndexReport(report) {
@@ -105579,9 +105659,7 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const path = String(context.path || "");
     const species = String(context.species || "");
     const source = typeof context.source === "string" ? context.source : "";
-    const pathIsVaultRoot = typeof vaultRootIsPath === "function"
-      ? vaultRootIsPath(path)
-      : (typeof areasIsVaultRootPath === "function" ? areasIsVaultRootPath(path) : path.replace(/\\/g, "/") === "root.md");
+    const pathIsVaultRoot = vaultRootIsPath(path);
     // Identity is the exact vault-root path. Species "root" is usual, but a
     // missing data-card-kind stamp must not hide the Areas cabinet.
     const isRootAreasHost = kind === "areas" && pathIsVaultRoot;
@@ -105593,7 +105671,7 @@ function propertyCardCabinetHostApply(plugin, kind, context = {}) {
     const hidePlan = propertyCardCatalogRegionForHide(source, kind);
     const state = propertyCardCabinetHostReportState(plugin, kind);
     const catalog = propertyCardCabinetHostCatalog(state, kind, path);
-    if (isRootAreasHost && areasReportPath(catalog?.path) !== "root.md") return null;
+    if (isRootAreasHost && !vaultRootIsPath(catalog?.path)) return null;
     const rows = propertyCardCabinetHostReportRows(plugin, kind, state, path);
     const tally = propertyCardCabinetHostReportTally(kind, state, path, rows);
     const stored = propertyCardCabinetHostSourceCounts(region, kind);
@@ -128453,7 +128531,7 @@ const PROPERTY_CARD_SPECIES = Object.freeze({
   quarter: Object.freeze({ kind: "quarter", word: "Quarter", tile: "leaf", icon: "calendar-range", band: "QTR", temporal: true }),
   year: Object.freeze({ kind: "year", word: "Year", tile: "leaf", icon: "calendar-range", band: "YEAR", temporal: true }),
   bank: Object.freeze({ kind: "bank", word: "Bank", tile: "plain", icon: "landmark", band: "", temporal: false }),
-  root: Object.freeze({ kind: "root", word: "Root", tile: "medallion", icon: "tree-deciduous", band: "", temporal: false }),
+  root: Object.freeze({ kind: "root", word: vaultRootLabel(), tile: "medallion", icon: "tree-deciduous", band: "", temporal: false }),
   area: Object.freeze({ kind: "area", word: "Area", tile: "field", icon: "layers", band: "", temporal: false, foldDefault: true }),
   project: Object.freeze({ kind: "project", word: "Project", tile: "pennant", icon: "target", band: "", temporal: false, foldDefault: true }),
   notebook: Object.freeze({ kind: "notebook", word: "Notebook", tile: "spine", icon: "notebook-tabs", band: "", temporal: false, foldDefault: true }),
@@ -132718,9 +132796,7 @@ function propertyCardFrontmatterCoordinatorReconcile(plugin) {
         ];
         return paths.some((path) => {
           try {
-            return typeof vaultRootIsPath === "function"
-              ? vaultRootIsPath(path)
-              : String(path || "").replace(/\\/g, "/") === "root.md";
+            return vaultRootIsPath(path);
           } catch (_) { return false; }
         });
       });
@@ -133894,7 +133970,7 @@ function noteCardPathExcluded(path) {
   } catch (_) {}
   try {
     const text = String(noteCardPathText(path) || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-    if (!text || text === "area.md" || text === "project.md" || text === "bank.md" || text === "root.md") return true;
+    if (!text || text === "area.md" || text === "project.md" || text === "bank.md" || vaultRootIsPath(text)) return true;
     const segments = text.split("/");
     if (segments[0] === "done") return true;
     for (let index = 0; index < segments.length - 1; index += 1) {
@@ -133967,7 +134043,7 @@ function propertyCardNoteSpecies(input = {}) {
     const today = input && input.today !== undefined ? input.today : undefined;
     if (!path) return null;
     if (noteCardBankKind(path)) return "bank";
-    if (typeof vaultRootIsPath === "function" ? vaultRootIsPath(path) : false) return "root";
+    if (vaultRootIsPath(path)) return "root";
     if (noteCardPathExcluded(path)) return null;
     if (noteCardAlbumKind(frontmatter)) return "album";
     if (noteCardIsTrackKind(frontmatter)) return "track";
@@ -150456,9 +150532,9 @@ class BobLedgerToolsBankWalkMixin {
 
 const HOME_CARD_MAX_CRUMBS = 4;
 const HOME_CARD_MAX_HOPS = 8;
-// bank.md is a dedicated setup hub, not an Area home. root.md is the
+// bank.md is a dedicated setup hub, not an Area home. The vault root is the
 // path-canonical vault-root card, never an Area home.
-const HOME_CARD_TYPE_NOTES = Object.freeze(["area.md", "project.md", "bank.md", "root.md"]);
+const HOME_CARD_TYPE_NOTES = Object.freeze(["area.md", "project.md", "bank.md", vaultRootPath()]);
 const HOME_CARD_MONTHS = Object.freeze([
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -150536,11 +150612,7 @@ function homeCardIsAreaSentinel(entry) {
 
 function homeCardIsVaultRoot(entry) {
   if (!entry) return false;
-  const path = homeCardPath(entry.path);
-  try {
-    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
-  } catch (_) { /* vaultRootIsPath lives in a later fragment */ }
-  return path === "root.md";
+  return vaultRootIsPath(homeCardPath(entry.path));
 }
 
 function homeCardOmitsCrumb(entry) {
@@ -165045,7 +165117,6 @@ class BobLedgerToolsGapNotePromptsMixin {
 // Root Card model (bob-cli-t6.2 card-core). Pure: path, frontmatter, confirmed
 // source, an areas-report snapshot, period helpers, a clock, and an injected
 // exists-by-path function. Never throws, never writes, never spawns.
-const VAULT_ROOT_PATH = "root.md";
 // Marker searched by the areas re-root epic: bob-areas-vault-root-v1
 const VAULT_ROOT_CARD_KIND = "root";
 const VAULT_ROOT_TIME_WEEKDAYS = Object.freeze(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]);
@@ -165053,25 +165124,6 @@ const VAULT_ROOT_TIME_MONTHS = Object.freeze([
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ]);
-
-function vaultRootPathText(value) {
-  try {
-    const path = typeof value === "string"
-      ? value
-      : value && typeof value.path === "string" ? value.path : "";
-    return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
-  } catch (_) {
-    return "";
-  }
-}
-
-function vaultRootIsPath(path) {
-  try {
-    return vaultRootPathText(path) === VAULT_ROOT_PATH;
-  } catch (_) {
-    return false;
-  }
-}
 
 function vaultRootCardStem(path) {
   const normalized = vaultRootPathText(path);
@@ -165151,12 +165203,13 @@ function vaultRootCardHasOwn(frontmatter, key) {
 }
 
 function vaultRootCardLint(frontmatter) {
+  const stem = vaultRootStem();
   const lint = [];
   if (vaultRootCardHasOwn(frontmatter, "type")) {
-    lint.push({ key: "type", label: "root has a type" });
+    lint.push({ key: "type", label: `${stem} has a type` });
   }
   if (vaultRootCardHasOwn(frontmatter, "parent")) {
-    lint.push({ key: "parent", label: "root has a parent" });
+    lint.push({ key: "parent", label: `${stem} has a parent` });
   }
   return lint;
 }
@@ -165240,7 +165293,7 @@ function vaultRootCardHueName(value) {
   return hue;
 }
 
-function vaultRootCardLifeFromReport(report) {
+function vaultRootCardAreasFromReport(report) {
   if (!report || typeof report !== "object") return null;
   const fromCatalog = [];
   try {
@@ -165302,9 +165355,9 @@ function vaultRootCardFreezeSpec(spec) {
       spec.lint.forEach((item) => Object.freeze(item));
       Object.freeze(spec.lint);
     }
-    if (Array.isArray(spec.life)) {
-      spec.life.forEach((item) => Object.freeze(item));
-      Object.freeze(spec.life);
+    if (Array.isArray(spec.areas)) {
+      spec.areas.forEach((item) => Object.freeze(item));
+      Object.freeze(spec.areas);
     }
     if (Array.isArray(spec.time)) {
       spec.time.forEach((item) => Object.freeze(item));
@@ -165317,7 +165370,7 @@ function vaultRootCardFreezeSpec(spec) {
   }
 }
 
-// Frozen spec { title, dek, lint, life, time, ring } or null. life and ring
+// Frozen spec { title, dek, lint, areas, time, ring } or null. areas and ring
 // are null when the areas report is cold or failed — never an empty row.
 function vaultRootCardModel(input = {}) {
   try {
@@ -165327,14 +165380,14 @@ function vaultRootCardModel(input = {}) {
       ? input.frontmatter : {};
     const stem = vaultRootCardStem(path);
     const title = vaultRootCardTitleModel(input.sourceText, frontmatter, stem);
-    if (!String(title.text || "").trim()) title.text = stem || "root";
+    if (!String(title.text || "").trim()) title.text = stem || vaultRootStem();
     const rawSummary = frontmatter.summary;
     const dek = typeof rawSummary === "string" ? rawSummary.trim() : "";
     const snapshot = input.areas && typeof input.areas === "object" ? input.areas : input.areasReport;
     const warm = vaultRootCardAreasWarm(snapshot);
-    const life = warm ? vaultRootCardLifeFromReport(snapshot && snapshot.report) : null;
-    const ring = life && life.length
-      ? life.map((chip) => chip.hue).filter((hue) => hue && hue !== "grey" && hue !== "gray")
+    const areas = warm ? vaultRootCardAreasFromReport(snapshot && snapshot.report) : null;
+    const ring = areas && areas.length
+      ? areas.map((chip) => chip.hue).filter((hue) => hue && hue !== "grey" && hue !== "gray")
       : null;
     const time = vaultRootCardTimeRow(vaultRootCardClockDate(input.clock), input.existsByPath);
     return vaultRootCardFreezeSpec({
@@ -165345,7 +165398,7 @@ function vaultRootCardModel(input = {}) {
       dek,
       dekMissing: !dek,
       lint: vaultRootCardLint(frontmatter),
-      life: life && life.length ? life : null,
+      areas: areas && areas.length ? areas : null,
       time,
       ring: ring && ring.length ? ring : null,
       where: {
@@ -165360,7 +165413,7 @@ function vaultRootCardModel(input = {}) {
 }
 // ---- src/249zb-plugin-root-card-dom.js ----
 // Root Card DOM (bob-cli-t6.2 card-core). Medallion tile, ring, kicker, title,
-// dek or ghost, lint chip, and the LIFE and TIME rows. Chips are internal
+// dek or ghost, lint chip, and the AREAS and TIME rows. Chips are internal
 // links: openLinkText with newLeaf on Mod, and hover-link for page preview.
 const ROOT_CARD_SURFACE_CLASS = "bob-root-card";
 const ROOT_CARD_MOUNT_ATTR = "data-root-source";
@@ -165470,7 +165523,7 @@ function rootCardRow(doc, name, chips, options, join) {
       rootCardDomText(doc, sep, "›");
       track.appendChild(sep);
     }
-    const node = rootCardChip(doc, chip, options, join ? "bob-root-card-time-chip" : "bob-root-card-life-chip");
+    const node = rootCardChip(doc, chip, options, join ? "bob-root-card-time-chip" : "bob-root-card-areas-chip");
     if (node) track.appendChild(node);
   });
   row.appendChild(track);
@@ -165563,8 +165616,8 @@ function rootCardBuildEl(doc, model, options = {}) {
     card.appendChild(rootCardSummary(doc, model, options));
 
     const rows = rootCardDomEl(doc, "div", "bob-root-card-rows");
-    const life = rootCardRow(doc, "LIFE", model.life, options, false);
-    if (life) rows.appendChild(life);
+    const areas = rootCardRow(doc, "AREAS", model.areas, options, false);
+    if (areas) rows.appendChild(areas);
     const time = rootCardRow(doc, "TIME", model.time, options, true);
     if (time) rows.appendChild(time);
     if (rows.childNodes.length) card.appendChild(rows);
@@ -165588,15 +165641,15 @@ const rootCardNodeSignatures = new WeakMap();
 function rootCardParentIsRoot(frontmatter) {
   try {
     const parent = frontmatter && typeof frontmatter === "object" ? frontmatter.parent : "";
-    let stem = "";
-    if (typeof trackCardLinkStem === "function") stem = trackCardLinkStem(parent);
+    let target = "";
+    if (typeof trackCardLinkStem === "function") target = trackCardLinkStem(parent);
     else {
       let text = typeof parent === "string" ? parent.trim() : "";
       const wikilink = /^\[\[([^\]]+)\]\]$/.exec(text);
       if (wikilink) text = wikilink[1].split("|")[0].split("#")[0].trim();
-      stem = text.replace(/\.md$/i, "").trim();
+      target = text.replace(/\.md$/i, "").trim();
     }
-    return stem === "root";
+    return vaultRootIsLinkTarget(target);
   } catch (_) {
     return false;
   }
@@ -165807,13 +165860,13 @@ class BobLedgerToolsRootCardMixin {
   }
 
   rootCardOpenSummary(path) {
-    const filePath = vaultRootPathText(path) || VAULT_ROOT_PATH;
+    const filePath = vaultRootPathText(path) || vaultRootPath();
     if (typeof this.openPropertyEditor !== "function") return false;
     try { return this.openPropertyEditor({ filePath, key: "summary" }); } catch (_) { return false; }
   }
 
   rootCardOpenLint(path, key) {
-    const filePath = vaultRootPathText(path) || VAULT_ROOT_PATH;
+    const filePath = vaultRootPathText(path) || vaultRootPath();
     if (typeof this.openPropertyEditor !== "function") return false;
     try { return this.openPropertyEditor({ filePath, key }); } catch (_) { return false; }
   }
@@ -165831,7 +165884,7 @@ class BobLedgerToolsRootCardMixin {
           pane = Keymap.isModEvent(event);
         }
       } catch (_) {}
-      void workspace.openLinkText(path, sourcePath || VAULT_ROOT_PATH, pane);
+      void workspace.openLinkText(path, sourcePath || vaultRootPath(), pane);
       return true;
     } catch (_) {
       return false;
@@ -165846,7 +165899,7 @@ class BobLedgerToolsRootCardMixin {
         hoverParent: node,
         targetEl: node,
         linktext: String(target || "").replace(/\.md$/i, ""),
-        sourcePath: sourcePath || VAULT_ROOT_PATH,
+        sourcePath: sourcePath || vaultRootPath(),
       });
     } catch (_) {}
   }
@@ -173652,7 +173705,7 @@ function albumSliceRowModel(album, slice, today) {
       path: album.path,
       title,
       emoji: typeof album.emoji === "string" && album.emoji.trim() ? album.emoji.trim() : "",
-      badge: "🌳 ROOT",
+      badge: `🌳 ${vaultRootLabel().toUpperCase()}`,
       localCount: local,
       totalRecords: total,
       areaTitle,
@@ -173884,7 +173937,7 @@ function albumBuildSliceRow(doc, model, handlers) {
   if (badge) {
     badge.setAttribute("data-pill-tone", "outline");
     badge.setAttribute("aria-hidden", "true");
-    notebookSetText(badge, model.badge || "🌳 ROOT");
+    notebookSetText(badge, model.badge || `🌳 ${vaultRootLabel().toUpperCase()}`);
     li.appendChild(badge);
   }
   const chips = notebookCreateEl(doc, "span", ALBUM_CHIPS);
@@ -175905,11 +175958,11 @@ function cabinetTreeRebuildSchedule(plugin, options = {}) {
 }
 // ---- src/241td-plugin-cabinet-branches.js ----
 // Derived Branches cabinet on the path-canonical Root Card. It indexes every
-// direct child through nav-groups' warm tree snapshot, then leaves LIFE and
+// direct child through nav-groups' warm tree snapshot, then leaves AREAS and
 // TIME their own rows. Painting is local and passive: no scan, write, or bob
 // spawn.
 const CABINET_BRANCHES_KIND = "branches";
-const CABINET_BRANCHES_PATH = "root.md";
+const CABINET_BRANCHES_PATH = vaultRootPath();
 const CABINET_BRANCHES_WARM_LIMIT = 64;
 const cabinetBranchesLastDigests = new Map();
 const cabinetBranchesWarmChildren = new Map();
@@ -175959,7 +176012,7 @@ function cabinetBranchesCompare(left, right) {
 }
 
 // A cold index reuses the last warm snapshot; a host never seen warm has no
-// cabinet. The index carries kind so local area notes can stay in LIFE.
+// cabinet. The index carries kind so local area notes can stay in AREAS.
 function cabinetBranchesReadChildren(plugin, path) {
   try {
     const hostPath = cabinetBranchesPath(path);
@@ -257687,7 +257740,7 @@ class BobLedgerToolsPomodoroThemesMixin {
   }
 
   // Top-level area stems (a vault-root-directory area whose parent is
-  // `[[root]]` or, for the legacy train, `[[area]]`) to their resolved
+  // the configured vault root or, for the legacy train, `[[area]]`) to their resolved
   // hues: a frontmatter `color:` palette slot, null for a grey area (R8
   // mute), else the stem hash (an invalid value hashes too). This is the
   // JS half of the PT5 area rule; the Rust half owns the report hues on
@@ -257732,7 +257785,7 @@ class BobLedgerToolsPomodoroThemesMixin {
               continue;
             }
             const parent = pomodoroHomeParentTarget(frontmatter.parent);
-            if (parent !== "root" && parent !== "area") {
+            if (!vaultRootIsLinkTarget(parent) && parent !== "area") {
               continue;
             }
             const stem = pomodoroHomeStem(path);
@@ -291368,7 +291421,7 @@ function navGroupsTreeExcludedFastNormalized(normalized) {
   try {
     const raw = String(normalized == null ? "" : normalized);
     if (!raw) return true;
-    if (raw === "area.md" || raw === "project.md" || raw === "dash.md" || raw === "root.md") return true;
+    if (raw === "area.md" || raw === "project.md" || raw === "dash.md" || raw === vaultRootPath()) return true;
     const head = raw.slice(0, 7).toLowerCase();
     if (head === "bank.md") return true;
     const segments = raw.split("/");
@@ -291405,7 +291458,7 @@ function navGroupsTreeScanPath(path) {
     if (!text) return { normalized: "", stem: "", excluded: true };
     if (text.slice(-3).toLowerCase() !== ".md") text = text + ".md";
     const normalized = text;
-    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md" || normalized === "root.md") {
+    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md" || normalized === vaultRootPath()) {
       return { normalized, stem: normalized.slice(0, -3), excluded: true };
     }
     if (normalized.length === 7 && normalized.toLowerCase() === "bank.md") {
@@ -291732,8 +291785,7 @@ function navGroupsTreeIsSentinelPath(path) {
 
 function navGroupsTreeIsVaultRootPath(path) {
   try {
-    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
-    return navGroupsNormalizePath(path) === "root.md";
+    return vaultRootIsPath(path);
   } catch (_) {
     return false;
   }
@@ -291800,7 +291852,7 @@ function navGroupsTreeProblemReason(status) {
 
 // Resolve every node's parent link against the vault. Identity is the
 // resolved vault path; area.md and project.md are sentinel group parents
-// (no ↑ stop). Exact root.md is a ring parent with an ↑ stop, never a
+// (no ↑ stop). The exact vault root is a ring parent with an ↑ stop, never a
 // member.
 function navGroupsTreeResolveParents(nodes, resolveLink, classifyMemo) {
   try {
@@ -321254,10 +321306,20 @@ try {
 try {
   if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
     module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
-      VAULT_ROOT_PATH,
+      VAULT_ROOT_FILE_DEFAULT,
+      VAULT_ROOT_FILE_RESERVED,
+      vaultRootPath,
+      vaultRootStem,
+      vaultRootLabel,
+      vaultRootLabelFor,
+      vaultRootValidateStem,
+      vaultRootExplicitConfigPath,
+      vaultRootResolveConfig,
       VAULT_ROOT_CARD_KIND,
       vaultRootPathText,
       vaultRootIsPath,
+      vaultRootIsLinkTarget,
+      rootCardParentIsRoot,
       rootCardPathIsDatedOrAllTime,
       rootCardPathCanChangeMembership,
       rootCardPathIsRelevant,
@@ -321268,7 +321330,7 @@ try {
       vaultRootCardTimeRow,
       vaultRootCardQuarter,
       vaultRootCardDayNotePath,
-      vaultRootCardLifeFromReport,
+      vaultRootCardAreasFromReport,
       vaultRootCardModel,
       ROOT_CARD_SURFACE_CLASS,
       ROOT_CARD_MOUNT_ATTR,

@@ -835,3 +835,45 @@ test("the provider never throws on a broken app and never writes", () => {
   assert.equal(harnessed.plugin.navGroupsResolve({ path: "bar.md" }).route, "tree");
   assert.deepEqual(harnessed.writes, []);
 });
+
+test("tree walk follows configured vault.root_file=life with decoy root.md, sub/life.md, and tag page", () => {
+  const { PluginClass: LifePlugin } = require("./vault-root-test-helper.cjs").loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  const files = {
+    "life.md": { frontmatter: {} },
+    "area.md": { frontmatter: {} },
+    "root.md": { frontmatter: { type: "[[area]]", parent: "[[life]]" } },
+    "sub/life.md": { frontmatter: { type: "[[area]]", parent: "[[pig]]" } },
+    "_generated/tag_pages/topic/root.md": { frontmatter: { type: "[[area]]", parent: "[[life]]" } },
+    "pig.md": areaNote("[[life]]"),
+    "zebra.md": areaNote("[[life]]"),
+  };
+  const entries = Object.keys(files).map((p) => ({ path: p, extension: "md" }));
+  const app = {
+    vault: {
+      getMarkdownFiles: () => entries,
+      getAbstractFileByPath: (p) => entries.find((f) => f.path === p) || null,
+      on: () => ({}),
+    },
+    metadataCache: {
+      getFileCache: (f) => files[f?.path || f] || null,
+      getFirstLinkpathDest: (target) => {
+        const clean = String(target || "").replace(/\.md$/i, "");
+        return entries.find((f) => f.path === `${clean}.md`) || null;
+      },
+      on: () => ({}),
+    },
+    workspace: { on: () => ({}), getLeavesOfType: () => [], activeLeaf: null },
+  };
+  const plugin = new LifePlugin(app);
+  plugin.navGroupsTodayOverride = TODAY;
+  plugin.setupNavGroups();
+  const pig = plugin.navGroupsResolve({ path: "pig.md" });
+  assert.equal(pig.route, "tree");
+  assert.equal(pig.group.label, "Top level");
+  assert.equal(pig.step.parent.path, "life.md");
+  assert.equal(pig.step.parent.landingLabel, "life");
+  assert.equal(plugin.navGroupsResolve({ path: "life.md" }).route, null, "configured vault root never walks");
+  assert.equal(plugin.navGroupsResolve({ path: "_generated/tag_pages/topic/root.md" }).route, null, "tag page stays excluded");
+  assert.equal(plugin.navGroupsResolve({ path: "root.md" }).route, "tree", "decoy root.md is an ordinary area under life");
+  assert.equal(plugin.navGroupsResolve({ path: "sub/life.md" }).route, "tree", "nested sub/life.md walks normally");
+});

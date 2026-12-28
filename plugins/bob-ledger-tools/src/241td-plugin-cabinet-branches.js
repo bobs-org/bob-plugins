@@ -1,9 +1,9 @@
 // Derived Branches cabinet on the path-canonical Root Card. It indexes every
-// direct child through nav-groups' warm tree snapshot, then leaves LIFE and
+// direct child through nav-groups' warm tree snapshot, then leaves AREAS and
 // TIME their own rows. Painting is local and passive: no scan, write, or bob
 // spawn.
 const CABINET_BRANCHES_KIND = "branches";
-const CABINET_BRANCHES_PATH = "root.md";
+const CABINET_BRANCHES_PATH = vaultRootPath();
 const CABINET_BRANCHES_WARM_LIMIT = 64;
 const cabinetBranchesLastDigests = new Map();
 const cabinetBranchesWarmChildren = new Map();
@@ -53,7 +53,7 @@ function cabinetBranchesCompare(left, right) {
 }
 
 // A cold index reuses the last warm snapshot; a host never seen warm has no
-// cabinet. The index carries kind so local area notes can stay in LIFE.
+// cabinet. The index carries kind so local area notes can stay in AREAS.
 function cabinetBranchesReadChildren(plugin, path) {
   try {
     const hostPath = cabinetBranchesPath(path);

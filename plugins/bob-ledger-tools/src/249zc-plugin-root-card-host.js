@@ -10,15 +10,15 @@ const rootCardNodeSignatures = new WeakMap();
 function rootCardParentIsRoot(frontmatter) {
   try {
     const parent = frontmatter && typeof frontmatter === "object" ? frontmatter.parent : "";
-    let stem = "";
-    if (typeof trackCardLinkStem === "function") stem = trackCardLinkStem(parent);
+    let target = "";
+    if (typeof trackCardLinkStem === "function") target = trackCardLinkStem(parent);
     else {
       let text = typeof parent === "string" ? parent.trim() : "";
       const wikilink = /^\[\[([^\]]+)\]\]$/.exec(text);
       if (wikilink) text = wikilink[1].split("|")[0].split("#")[0].trim();
-      stem = text.replace(/\.md$/i, "").trim();
+      target = text.replace(/\.md$/i, "").trim();
     }
-    return stem === "root";
+    return vaultRootIsLinkTarget(target);
   } catch (_) {
     return false;
   }
@@ -229,13 +229,13 @@ class BobLedgerToolsRootCardMixin {
   }
 
   rootCardOpenSummary(path) {
-    const filePath = vaultRootPathText(path) || VAULT_ROOT_PATH;
+    const filePath = vaultRootPathText(path) || vaultRootPath();
     if (typeof this.openPropertyEditor !== "function") return false;
     try { return this.openPropertyEditor({ filePath, key: "summary" }); } catch (_) { return false; }
   }
 
   rootCardOpenLint(path, key) {
-    const filePath = vaultRootPathText(path) || VAULT_ROOT_PATH;
+    const filePath = vaultRootPathText(path) || vaultRootPath();
     if (typeof this.openPropertyEditor !== "function") return false;
     try { return this.openPropertyEditor({ filePath, key }); } catch (_) { return false; }
   }
@@ -253,7 +253,7 @@ class BobLedgerToolsRootCardMixin {
           pane = Keymap.isModEvent(event);
         }
       } catch (_) {}
-      void workspace.openLinkText(path, sourcePath || VAULT_ROOT_PATH, pane);
+      void workspace.openLinkText(path, sourcePath || vaultRootPath(), pane);
       return true;
     } catch (_) {
       return false;
@@ -268,7 +268,7 @@ class BobLedgerToolsRootCardMixin {
         hoverParent: node,
         targetEl: node,
         linktext: String(target || "").replace(/\.md$/i, ""),
-        sourcePath: sourcePath || VAULT_ROOT_PATH,
+        sourcePath: sourcePath || vaultRootPath(),
       });
     } catch (_) {}
   }

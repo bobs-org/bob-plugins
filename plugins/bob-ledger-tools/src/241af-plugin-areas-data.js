@@ -77,17 +77,11 @@ function areasReportPath(value) {
 }
 
 function areasVaultRootPath() {
-  try {
-    if (typeof VAULT_ROOT_PATH === "string" && VAULT_ROOT_PATH) return VAULT_ROOT_PATH;
-  } catch (_error) { /* fragment order before concat-time hoist */ }
-  return "root.md";
+  return vaultRootPath();
 }
 
 function areasIsVaultRootPath(path) {
-  try {
-    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
-  } catch (_error) { /* vaultRootIsPath lives in a later fragment */ }
-  return areasReportPath(path) === "root.md";
+  return vaultRootIsPath(path);
 }
 
 function areasIndexReport(report) {

@@ -478,6 +478,31 @@ test("a type named after a grey area mutes in pills, the area map, and the Stats
     pomodoroThemeResolveHue("gtd", { exempt: ["plan"], areas: plugin.pomodoroThemesAreasMap() }),
     { hue: null, hue_source: "area" },
   );
+
+  // Configured vault.root_file=life recognizes [[life]] / [[LIFE]] / [[life.md]]
+  // and legacy [[area]], while ignoring decoy [[root]], sub/life.md, and tag pages.
+  const { PluginClass: LifePlugin, helpers: L } = require("./vault-root-test-helper.cjs").loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  const lifeFm = {
+    "gtd.md": { type: [["area"]], parent: [["life"]], color: "Grey" },
+    "dev.md": { type: [["area"]], parent: [["LIFE"]], color: "blue" },
+    "body.md": { type: [["area"]], parent: [["life.md"]], color: "orange" },
+    "legacy.md": { type: [["area"]], parent: [["area"]], color: "green" },
+    "decoy.md": { type: [["area"]], parent: [["root"]], color: "red" },
+    "nested_ref.md": { type: [["area"]], parent: [["sub/life"]], color: "yellow" },
+    "sub/life.md": { type: [["area"]], parent: [["life"]], color: "magenta" },
+    "_generated/tag_pages/topic/root.md": { type: [["area"]], parent: [["life"]], color: "violet" },
+  };
+  const lifePlugin = new LifePlugin({
+    vault: { getMarkdownFiles: () => Object.keys(lifeFm).map((p) => ({ path: p })) },
+    metadataCache: { getCache: (p) => ({ frontmatter: lifeFm[p] }) },
+  });
+  assert.deepEqual(lifePlugin.pomodoroThemesAreasMap(), {
+    gtd: null,
+    dev: "blue",
+    body: "orange",
+    legacy: "green",
+  });
+  assert.equal(L.vaultRootStem(), "life");
 });
 
 test("theme pill models mark unconfigured components muted and outlined", () => {

@@ -106,7 +106,7 @@ paint.
 | Tracks | On a Track Card, the current field's tracks, nested subtracks included |
 | Prose | Direct child prose notes |
 | Snapshots | Rows in the card's history; on a Track or Record card, the album versions that printed it |
-| Branches | Direct root children left after LIFE and TIME |
+| Branches | Direct root children left after AREAS and TIME |
 | Links | Displayed neighbours (one row each) |
 | Beats | Beats in the draft: to write plus placed |
 | Chapters | Total chapter tasks in bob's book report |

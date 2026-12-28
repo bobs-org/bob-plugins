@@ -18218,7 +18218,7 @@ button.bob-ref-card-printed-from-changes:focus-visible { outline: 2px solid var(
 /* Notebook Card (bob-cli-qm notebook-card): end. */
 
 /* Root Card (bob-cli-t6.2 card-core): start. Path-canonical vault-root
-   medallion, LIFE and TIME rows, lint chips, and summary ghost. */
+   medallion, AREAS and TIME rows, lint chips, and summary ghost. */
 .bob-property-card[data-card-kind="root"] { --bob-property-card-tint: 3%; }
 .bob-root-card {
   display: block;

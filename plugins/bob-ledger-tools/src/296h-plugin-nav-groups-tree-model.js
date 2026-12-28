@@ -147,7 +147,7 @@ function navGroupsTreeExcludedFastNormalized(normalized) {
   try {
     const raw = String(normalized == null ? "" : normalized);
     if (!raw) return true;
-    if (raw === "area.md" || raw === "project.md" || raw === "dash.md" || raw === "root.md") return true;
+    if (raw === "area.md" || raw === "project.md" || raw === "dash.md" || raw === vaultRootPath()) return true;
     const head = raw.slice(0, 7).toLowerCase();
     if (head === "bank.md") return true;
     const segments = raw.split("/");
@@ -184,7 +184,7 @@ function navGroupsTreeScanPath(path) {
     if (!text) return { normalized: "", stem: "", excluded: true };
     if (text.slice(-3).toLowerCase() !== ".md") text = text + ".md";
     const normalized = text;
-    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md" || normalized === "root.md") {
+    if (normalized === "area.md" || normalized === "project.md" || normalized === "dash.md" || normalized === vaultRootPath()) {
       return { normalized, stem: normalized.slice(0, -3), excluded: true };
     }
     if (normalized.length === 7 && normalized.toLowerCase() === "bank.md") {
@@ -511,8 +511,7 @@ function navGroupsTreeIsSentinelPath(path) {
 
 function navGroupsTreeIsVaultRootPath(path) {
   try {
-    if (typeof vaultRootIsPath === "function") return vaultRootIsPath(path);
-    return navGroupsNormalizePath(path) === "root.md";
+    return vaultRootIsPath(path);
   } catch (_) {
     return false;
   }
@@ -579,7 +578,7 @@ function navGroupsTreeProblemReason(status) {
 
 // Resolve every node's parent link against the vault. Identity is the
 // resolved vault path; area.md and project.md are sentinel group parents
-// (no ↑ stop). Exact root.md is a ring parent with an ↑ stop, never a
+// (no ↑ stop). The exact vault root is a ring parent with an ↑ stop, never a
 // member.
 function navGroupsTreeResolveParents(nodes, resolveLink, classifyMemo) {
   try {

@@ -871,7 +871,7 @@ function resetBranches() {
   H.cabinetBranchesResetForTests();
 }
 
-test("Root Branches is exactly-once with LIFE and TIME, including a cold index window", () => {
+test("Root Branches is exactly-once with AREAS and TIME, including a cold index window", () => {
   resetBranches();
   const h = makeHarness({
     "root.md": { frontmatter: {} },
@@ -996,7 +996,7 @@ test("Root Branches lists a type-album child of root.md with zero records and ne
   assert.equal(applies.count, 1);
   const children = H.cabinetBranchesReadChildren(h.plugin, "root.md");
   assert.deepEqual(children.map((row) => row.path), ["podcasts.md"]);
-  assert.notEqual(children[0].kind, "area", "albums stay out of LIFE; Branches still lists them");
+  assert.notEqual(children[0].kind, "area", "albums stay out of AREAS; Branches still lists them");
   const doc = {
     createElement: (tag) => new FakeNode(tag, doc),
     createTextNode: (text) => ({ nodeType: 3, textContent: String(text), parentNode: null }),
@@ -1010,4 +1010,51 @@ test("Root Branches lists a type-album child of root.md with zero records and ne
   assert.equal(writes, 0);
   assert.equal(spawns, 0);
   resetBranches();
+});
+
+test("Root Branches follows configured vault.root_file=life and rejects decoy root.md, sub/life.md, and tag pages", () => {
+  const { PluginClass: LifePlugin, helpers: L } = require("./vault-root-test-helper.cjs").loadPluginWithVaultRoot("bob-ledger-tools", { rootFile: "life" });
+  L.cabinetBranchesResetForTests();
+  const files = {
+    "life.md": { frontmatter: {} },
+    "root.md": { frontmatter: { parent: "[[life]]", title: "Decoy root" } },
+    "sub/life.md": { frontmatter: { parent: "[[life]]", title: "Nested life" } },
+    "_generated/tag_pages/topic/root.md": { frontmatter: { parent: "[[life]]", title: "Tag page" } },
+    "body.md": { frontmatter: { type: "[[area]]", parent: "[[life]]" } },
+    "all_time.md": { frontmatter: { parent: "[[life]]" } },
+    "type.md": { frontmatter: { parent: "[[life]]", title: "Kinds", summary: "Note kinds." } },
+  };
+  const entries = Object.keys(files).map((p) => ({ path: p, extension: "md" }));
+  const app = {
+    vault: {
+      getMarkdownFiles: () => entries,
+      getAbstractFileByPath: (p) => entries.find((f) => f.path === p) || null,
+      on: () => ({}),
+    },
+    metadataCache: {
+      getFileCache: (f) => files[f?.path || f] || null,
+      getFirstLinkpathDest: (target) => {
+        const clean = String(target || "").replace(/\.md$/i, "");
+        return entries.find((f) => f.path === `${clean}.md`) || null;
+      },
+      on: () => ({}),
+    },
+    workspace: { on: () => ({}), getLeavesOfType: () => [], activeLeaf: null },
+  };
+  const plugin = new LifePlugin(app);
+  plugin.navGroupsTodayOverride = "2026-12-28";
+  plugin.setupNavGroups();
+  plugin.navGroupsTreeEnsureBuilt();
+  const applies = L.cabinetBranchesAppliesFor(plugin, { path: "life.md", species: "root" });
+  assert.ok(applies);
+  const paths = L.cabinetBranchesReadChildren(plugin, "life.md").map((row) => row.path);
+  assert.deepEqual(paths, ["root.md", "type.md", "sub/life.md"].sort((a, b) => {
+    const labels = { "root.md": "Decoy root", "type.md": "Kinds", "sub/life.md": "Nested life" };
+    return labels[a].toLowerCase().localeCompare(labels[b].toLowerCase());
+  }));
+  assert.ok(!paths.some((p) => p.includes("_generated")));
+  assert.equal(L.cabinetBranchesAppliesFor(plugin, { path: "root.md", species: "root" }), null);
+  assert.equal(L.cabinetBranchesAppliesFor(plugin, { path: "sub/life.md", species: "root" }), null);
+  assert.equal(L.cabinetBranchesAppliesFor(plugin, { path: "_generated/tag_pages/topic/root.md", species: "root" }), null);
+  L.cabinetBranchesResetForTests();
 });

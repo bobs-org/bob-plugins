@@ -196,7 +196,7 @@ function albumBuildSliceRow(doc, model, handlers) {
   if (badge) {
     badge.setAttribute("data-pill-tone", "outline");
     badge.setAttribute("aria-hidden", "true");
-    notebookSetText(badge, model.badge || "🌳 ROOT");
+    notebookSetText(badge, model.badge || `🌳 ${vaultRootLabel().toUpperCase()}`);
     li.appendChild(badge);
   }
   const chips = notebookCreateEl(doc, "span", ALBUM_CHIPS);

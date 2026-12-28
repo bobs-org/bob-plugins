@@ -20,7 +20,7 @@ test("obsidian-root-card-e2e --self-test", () => {
   assert.match(String(result.stdout || ""), /no Obsidian launched/);
 });
 
-test("root-card fixtures cover the vault-root write, namesake, branches children, and period chain", () => {
+test("root-card fixtures cover default and life vault-root writes, namesakes, branches, and period chain", () => {
   lib.selfTest();
   const notes = lib.fixtureNotes();
   assert.match(notes[lib.PATHS.root], /Bugyi/);
@@ -30,6 +30,19 @@ test("root-card fixtures cover the vault-root write, namesake, branches children
   assert.ok(notes[lib.PATHS.namesake]);
   assert.ok(!Object.prototype.hasOwnProperty.call(notes, "2026/2026-W49.md"));
   assert.equal(lib.AREA_HUES.length, 6);
+
+  const lifePaths = lib.pathsFor("life");
+  const lifeNotes = lib.fixtureNotes("life");
+  assert.equal(lifePaths.root, "life.md");
+  assert.equal(lifePaths.decoyRoot, "root.md");
+  assert.equal(lifePaths.nestedRoot, "sub/life.md");
+  assert.match(lifeNotes[lifePaths.root], /Bugyi/);
+  assert.match(lifeNotes[lifePaths.legacyOrg], /parent: "\[\[life\]\]"/);
+  assert.match(lifeNotes[lifePaths.allTime], /\[\[life\|↑ life\]\]/);
+  const lifeReport = lib.warmAreasReportFor("life");
+  assert.equal(lifeReport.root.path, "life.md");
+  assert.equal(lifeReport.catalogs[0].path, "life.md");
+  assert.equal(lifeReport.catalogs[0].host, "life");
 });
 
 test("screenshot inventory covers cold/warm Root Card plus Area and Bank comparators", () => {
@@ -44,7 +57,7 @@ test("screenshot inventory covers cold/warm Root Card plus Area and Bank compara
 test("required checks cover takeover, identity, data, cabinets, navigation, native, capability, passive", () => {
   for (const name of [
     "root-live-takeover", "namesake-never-mounts", "typed-root-still-root",
-    "warm-life-and-ring", "cold-no-life-neutral-ring", "missing-week-dashed",
+    "warm-areas-and-ring", "cold-no-areas-neutral-ring", "missing-week-dashed",
     "midnight-today-chip", "branches-lists-children", "open-vault-root-command",
     "at-root-notice", "source-native", "pending-capability-native", "bytes-unchanged",
   ]) assert.ok(lib.REQUIRED_CHECKS.includes(name), name);

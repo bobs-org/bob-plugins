@@ -18,8 +18,6 @@
   path: agent-chips.md
 - title: Agent Log
   path: agent-log.md
-- title: Machine capacity
-  path: machine-capacity.md
 - title: Agent plan reader
   path: agent-plan-reader.md
 - title: Task agents on the Task Card

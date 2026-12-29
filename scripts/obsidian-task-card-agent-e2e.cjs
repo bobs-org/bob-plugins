@@ -3,8 +3,9 @@
 // `sase` is a stand-in on PATH that answers `sase bob preview` from the saved
 // note, so the stage still saves, starts a process and reads its reply.
 // So is `bob agents today`, unless BOB_AGENT_TODAY_BOB=PATH names a real one, which
-// then runs with the scratch vault, config and state.
-// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|speed]
+// then runs with the scratch vault, config and state. `bob agents capacity` is
+// always a stand-in, so no machine is asked.
+// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|capacity|speed]
 // BOB_TODO_CARD_SHOTS=DIR also saves the TODO card in light, dark and forced colors.
 "use strict";
 
@@ -13,6 +14,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const base = require("./obsidian-task-reqs-e2e.cjs");
+const { captureShot } = require("./obsidian-task-anatomy-look-e2e.cjs");
+const { BLOCKED, capacityReport, machine } = require("./machine-capacity-fixture.cjs");
 const { CONFIG, MACHINES, agentNote, fence, previewReport, refuse, row } = require("./task-card-agent-harness.cjs");
 const { key, waitFor, readEditor } = base;
 const task = "- [ ] #task Compare parsers ^parser";
@@ -195,12 +198,28 @@ say("linked", name, "🍅 linked under " + name);
   return process.env.BOB_AGENT_TODAY_BOB || file;
 }
 
+// The stand-in for `bob agents capacity`. It writes down each call and prints
+// the answer beside it. Without one it is a bob that is too old to know.
+function installCapacityBob(dir) {
+  const file = path.join(dir, "bob-capacity");
+  fs.writeFileSync(file, `#!/bin/sh
+[ "$1 $2" = "agents capacity" ] || exec bob "$@"
+echo "$@" >> "${dir}/capacity-calls"
+[ -f "${dir}/capacity.json" ] && exec cat "${dir}/capacity.json"
+echo "error: unrecognized subcommand 'capacity'" >&2
+exit 2
+`, { mode: 0o755 });
+  return file;
+}
+
 // Bob Ledger Tools looks for bob in the home folder first, so name the one to
 // run. A real bob gets state and a lock of its own.
 const useBob = (client) => client.evaluate(`(() => {
   const { execFile } = require("child_process");
   const env = ${JSON.stringify({ XDG_STATE_HOME: path.join(saseDir, "state"), BOB_VAULT_SYNC_LOCK_FILE: path.join(saseDir, "lock") })};
-  window.app.plugins.plugins["bob-ledger-tools"].agentTodayExecFile = (_file, args, options, done) =>
+  const plugin = window.app.plugins.plugins["bob-ledger-tools"];
+  plugin.apiStatsBobPath = () => ({ path: ${JSON.stringify(installCapacityBob(saseDir))}, source: "test" });
+  plugin.agentTodayExecFile = (_file, args, options, done) =>
     execFile(${JSON.stringify(installBob(saseDir))}, args, { ...options, env: { ...options.env, ...env } }, done);
   return true;
 })()`);
@@ -623,6 +642,65 @@ async function runLinked(client, entry) {
   }
 }
 
+// The free room beside the machine. Obsidian asks for it only while a stage that
+// shows it is open, and nothing in the status bar does.
+const capacityCases = [{ name: "The stage asks for free agent room while it is open, and nothing else does" }];
+
+const answerCapacity = (machines) =>
+  fs.writeFileSync(path.join(saseDir, "capacity.json"), JSON.stringify(capacityReport(Date.now(), machines)));
+
+function capacityCalls() {
+  const file = path.join(saseDir, "capacity-calls");
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n") : [];
+}
+
+// A minute passes for everything on the shared minute tick. Then wait long
+// enough for a call to show up.
+async function passMinute(client) {
+  await client.evaluate('window.app.plugins.plugins["bob-ledger-tools"].minuteTickerTick(new Date(), "test")');
+  await new Promise((resolve) => setTimeout(resolve, 500));
+}
+
+const showsCapacity = (client, text) => waitFor(client, `({
+  machine: document.querySelector(".bob-task-card-agent-machine")?.textContent,
+  room: document.querySelector(".bob-task-card-agent-capacity")?.textContent,
+  row: document.querySelector(".bob-task-card-agent-list .is-selected")?.textContent,
+  focused: Boolean(document.querySelector(".bob-task-card-agent")?.contains(document.activeElement)),
+})`, (seen) => `${seen?.machine} ${seen?.room}` === text && seen.focused && seen.row?.includes("Plan"), text);
+
+async function runCapacity(client, _entry, { args }) {
+  answerCapacity();
+  await start(client, { input: task + req });
+  fs.rmSync(path.join(saseDir, "capacity-calls"), { force: true });
+  await passMinute(client);
+  assert.equal(await client.evaluate('document.querySelectorAll("[class*=bob-capacity]").length'), 0, "no item in the status bar");
+  await client.evaluate('window.app.commands.executeCommandById("bob-navigation-hotkeys:set-bullet-property")');
+  await waitFor(client, 'document.querySelector(".bob-task-card-title")?.textContent', (title) => title?.includes("Compare "), "Task Card");
+  await passMinute(client);
+  assert.deepEqual(capacityCalls(), [], "bob is not asked before the stage opens");
+
+  await key(client, "a");
+  await showsCapacity(client, "@athena ·1 free");
+  assert.deepEqual(capacityCalls(), ["agents capacity -f json"]);
+  await captureShot(client, args, "task-card-capacity");
+  // The next minute's answer changes the words where they stand.
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  const now = Date.now();
+  answerCapacity([machine("athena", "live", now, BLOCKED), machine("apollo", "live", now)]);
+  await passMinute(client);
+  await showsCapacity(client, "@athena ·blocked");
+  assert.equal(capacityCalls().length, 2);
+  await key(client, at);
+  await key(client, at);
+  await showsCapacity(client, "@apollo ·0 free");
+
+  await base.closeStrayModals(client);
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  await passMinute(client);
+  assert.equal(capacityCalls().length, 2, "a closed card asks nothing");
+  assert.equal((await readEditor(client)).doc, task + req, "Nothing was written");
+}
+
 // As large as the biggest task notes in use: about 1,650 tasks, 4,000 lines
 // and 350 kB. The task is in the middle.
 function largeNote() {
@@ -632,7 +710,7 @@ function largeNote() {
   lines.splice(825, 0, task);
   return lines.join("\n");
 }
-const speedCases = [{ name: "`a` paints in under 50 ms on a large note, before any check starts", opens: 32 }];
+const speedCases = [{ name: "`a` paints in under 50 ms on a large note, before any process starts", opens: 32 }];
 
 // From the key event to the end of the frame that shows the stage.
 async function runSpeed(client, entry) {
@@ -642,6 +720,13 @@ async function runSpeed(client, entry) {
   await client.evaluate(`window.app.workspace.activeLeaf.view.editor.setCursor({ line: ${input.split("\n").indexOf(task)}, ch: 12 })`);
   await client.evaluate(`(() => {
     window.agentPaints = [];
+    window.capacityAsks = [];
+    const plugin = window.app.plugins.plugins["bob-ledger-tools"];
+    const read = plugin.machineCapacityRead;
+    plugin.machineCapacityRead = function () {
+      window.capacityAsks.push(performance.timeOrigin + performance.now());
+      return read.call(this);
+    };
     window.addEventListener("keydown", (event) => {
       if (event.key !== "a") return;
       requestAnimationFrame(() => {
@@ -667,25 +752,30 @@ async function runSpeed(client, entry) {
   assert.equal(paints.length, entry.opens);
   assert.ok(paints.every(({ shown }) => shown.includes("Plan")), "The first frame shows the composer");
   const lead = Math.min(...paints.map(({ at }, i) => checks[i] - at));
+  // Each request for free agent room belongs to the last key before it.
+  const asks = await client.evaluate("window.capacityAsks");
+  assert.ok(asks.length > 1, "The stage asks for free agent room");
+  const room = Math.min(...asks.map((ask) => ask - paints.findLast(({ at, ms }) => at - ms <= ask).at));
   const times = paints.map(({ ms }) => ms).sort((a, b) => a - b);
   const rank = (share) => times[Math.ceil(share * times.length) - 1].toFixed(1);
   const detail = `${entry.opens} opens, ${input.split("\n").length} lines, ${Math.round(input.length / 1000)} kB: median ${rank(0.5)} ms, ` +
-    `p95 ${rank(0.95)} ms, max ${rank(1)} ms. The check starts ${Math.round(lead)} ms after the paint or later`;
+    `p95 ${rank(0.95)} ms, max ${rank(1)} ms. The check starts ${Math.round(lead)} ms ` +
+    `after the paint or later, and ${asks.length} requests for free agent room ${room.toFixed(1)} ms after it or later`;
   console.log(detail);
-  assert.ok(Number(rank(0.5)) < 50 && lead > 0, detail);
+  assert.ok(Number(rank(0.5)) < 50 && lead > 0 && room >= 0, detail);
   return detail;
 }
 
 async function main() {
   const args = base.parseArgs(process.argv.slice(2));
-  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|speed]");
+  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|capacity|speed]");
   if (args.selfTest) return base.selfTest();
   saseDir = installSase();
   try {
     await base.runE2e(args, {
-      defaultGroups: ["agent", "today", "todos", "runs", "linked", "speed"],
+      defaultGroups: ["agent", "today", "todos", "runs", "linked", "capacity", "speed"],
       groups: { agent: { cases, run }, today: { cases: todayCases, run: runToday }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns },
-        linked: { cases: linkedCases, run: runLinked }, speed: { cases: speedCases, run: runSpeed } },
+        linked: { cases: linkedCases, run: runLinked }, capacity: { cases: capacityCases, run: runCapacity }, speed: { cases: speedCases, run: runSpeed } },
       // JSON is YAML too, and one line each keeps the fixture's list form.
       configLines: [`agent_card: ${JSON.stringify(CONFIG)}`, `agents: ${JSON.stringify(MACHINES.agents)}`],
     });

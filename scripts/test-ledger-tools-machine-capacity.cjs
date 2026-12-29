@@ -1,54 +1,30 @@
-// Machine capacity in the footer: bob's rows, their stale form, the painted
-// item, the refresh rules and `api.machineCapacity` v1.
+// Machine capacity: bob's rows, their stale form, and `api.machineCapacity` v1,
+// which asks bob only while somebody listens.
 process.env.TZ = "UTC";
 process.env.XDG_CONFIG_HOME = "/definitely/missing/machine-capacity-test";
 
 const assert = require("node:assert/strict");
-const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { El: BaseEl, LedgerToolsPlugin, Vault, flush } = require("./gmail-tasks-harness.cjs");
+const { LedgerToolsPlugin, Platform, Vault, flush } = require("./gmail-tasks-harness.cjs");
 const { capacityReport, machine } = require("./machine-capacity-fixture.cjs");
 const h = LedgerToolsPlugin.helpers;
 
 const NOW = Date.parse("2026-12-28T20:40:06Z");
+const MINUTE = 60e3;
 const decode = (report) => h.machineCapacityDecode(JSON.stringify(report), "", null).report;
 const rowsAt = (report, now) => h.machineCapacityRows(decode(report), now);
+const glances = (rows) => rows.map((row) => row.glance).join("");
 const THREE = capacityReport(NOW);
-
-// Setting an element's text drops its children, as in a browser.
-class El extends BaseEl {
-  constructor(tag) {
-    super(tag);
-    let own = "";
-    Object.defineProperty(this, "textContent", {
-      get: () => [own, ...this.children.map((child) => child.textContent)].filter(Boolean).join(" "),
-      set: (value) => { own = String(value); this.children.length = 0; },
-    });
-  }
-  createEl(tag, { cls = "" } = {}) {
-    const child = new El(tag);
-    child.className = cls;
-    this.children.push(child);
-    return child;
-  }
-}
 
 // --- Model -------------------------------------------------------------------
 
-test("the footer names every machine in config order, and only numbers are free", () => {
-  const view = h.machineCapacityView(rowsAt(THREE, NOW));
-  assert.deepEqual(view.segments.map(({ name, glance, tone, hue }) => [name, glance, tone, hue]), [
-    ["athena", "1", "room", "blue"], ["apollo", "0", "none", "orange"], ["mac", "2", "room", "green"],
+test("the rows keep config order, bob's words and the machine's hue", () => {
+  assert.deepEqual(rowsAt(THREE, NOW).map(({ name, hue, tone, headline }) => [name, hue, tone, headline]), [
+    ["athena", "blue", "room", "1 free"], ["apollo", "orange", "none", "0 free"], ["mac", "green", "room", "2 free"],
   ]);
-  assert.equal(view.suffix, "free");
-  assert.equal(view.label, "Machine capacity: athena 1 free, apollo 0 free, mac 2 free");
-  assert.equal(h.machineCapacityView([]).visible, false);
-  const silent = h.machineCapacityView(rowsAt(THREE, NOW + 3600e3));
-  assert.deepEqual(silent.segments.map(({ glance }) => glance), ["–", "–", "–"]);
-  assert.equal(silent.suffix, "");
 });
 
 test("a row wears its stale form from stale_at on, without its numbers or its note", () => {
@@ -66,23 +42,6 @@ test("a row that bob calls stale keeps the note that says what to do, and never 
   const report = capacityReport(NOW, [machine("athena", "stale", NOW - 720e3, { note: "Update SASE on athena" })]);
   assert.equal(rowsAt(report, NOW)[0].note, "Update SASE on athena");
   assert.equal(h.machineCapacityNextExpiry(decode(report), NOW), null);
-  assert.equal(h.machineCapacityTooltip(rowsAt(report, NOW), NOW),
-    "athena · no answer · Last seen 6.25 of 8 in use, 12 minutes ago\n  Update SASE on athena");
-});
-
-test("the hover text says what the Mac menu says, with the age of the oldest number", () => {
-  const report = capacityReport(NOW, [
-    machine("athena", "live", NOW - 90e3), machine("apollo", "live", NOW - 6e3), machine("mac", "unavailable", null),
-  ]);
-  assert.equal(h.machineCapacityTooltip(rowsAt(report, NOW), NOW), [
-    "athena · 1 free · 6.25 of 8 in use · 2 queued",
-    "apollo · 0 free · 4.25 of 5 in use",
-    "  0.75 unit free, so a default agent would queue",
-    "mac · no answer",
-    "Updated 1 minute ago",
-  ].join("\n"));
-  assert.deepEqual([0, 4999, 5000, 59999, 60e3, 3600e3, 86400e3 * 2].map(h.machineCapacityAge),
-    ["just now", "just now", "5 seconds ago", "59 seconds ago", "1 minute ago", "1 hour ago", "2 days ago"]);
 });
 
 test("a missing or unknown field never reads as room", () => {
@@ -107,149 +66,219 @@ test("failures are told apart", () => {
   assert.equal(code("Killed"), "bad-json");
 });
 
-// --- Painter -------------------------------------------------------------------
+// --- Asking only while somebody listens ----------------------------------------
 
-test("the painter shows tone and hue, hides an empty list, and skips an equal view", () => {
-  const el = new El("div");
-  const parts = h.machineCapacityCreateDom(el);
-  const paint = (rows) => h.machineCapacityPaint(el, parts, h.machineCapacityView(rows));
-  assert.equal(paint(rowsAt(THREE, NOW)), true);
-  assert.equal(parts.face.textContent, "athena 1 · apollo 0 · mac 2 free");
-  const machines = parts.face.children.filter((child) => child.className === "bob-capacity-machine");
-  assert.deepEqual(machines.map((node) => [node.attrs["data-tone"], node.attrs.style]), [
-    ["room", "--bob-agent-machine-color: var(--color-blue)"],
-    ["none", "--bob-agent-machine-color: var(--color-orange)"],
-    ["room", "--bob-agent-machine-color: var(--color-green)"],
-  ]);
-  assert.equal(paint(rowsAt(THREE, NOW + 1000)), false, "only the age moved");
-  paint([]);
-  assert.equal(el.classList.contains("bob-capacity-hidden"), true);
-  assert.equal(el.attrs["aria-hidden"], "true");
-});
-
-// --- Refresh rules ---------------------------------------------------------------
-
-function footerOn(t, { hidden = false, real = false } = {}) {
-  if (!real) t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: NOW });
+// The reader over the plugin's real minute ticker, with a window to hide and a
+// bob that answers when told to.
+function readerOn(t) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: NOW });
   const plugin = new LedgerToolsPlugin(new Vault({}).app);
-  const foot = { plugin, hidden, calls: [], ticks: new Map(), layout: null };
-  plugin.app.workspace.onLayoutReady = (run) => { foot.layout = run; };
-  plugin.addStatusBarItem = () => (foot.el = new El("div"));
-  plugin.subscribeMinuteTick = (name, run) => foot.ticks.set(name, run);
-  plugin.unsubscribeMinuteTick = (name) => foot.ticks.delete(name);
-  plugin.minuteTickerIsHidden = () => foot.hidden;
-  if (!real) plugin.machineCapacityRead = (force) => new Promise((resolve) => foot.calls.push({ force, resolve }));
-  plugin.setupMachineCapacity();
-  t.after(() => plugin.teardownMachineCapacity());
-  foot.api = plugin.machineCapacityApi();
-  foot.text = () => (foot.el.classList.contains("bob-capacity-hidden") ? ""
-    : plugin.machineCapacityParts.face.textContent);
-  foot.tick = () => foot.ticks.get("machine-capacity")();
-  foot.answer = async (result) => { foot.calls.at(-1).resolve(result); await flush(); };
-  foot.report = (report = capacityReport(Date.now())) => foot.answer({ ok: true, report: decode(report) });
-  return foot;
+  const doc = {
+    visibilityState: "visible", handlers: [],
+    addEventListener(_name, run) { this.handlers.push(run); }, removeEventListener() {},
+  };
+  plugin.minuteTickerDocOverride = doc;
+  plugin.minuteTickerTimers = {
+    setInterval: (...args) => setInterval(...args), clearInterval: (handle) => clearInterval(handle),
+  };
+  plugin.setupMinuteTicker();
+  const calls = [];
+  plugin.machineCapacityRead = () => new Promise((resolve) => calls.push(resolve));
+  const api = plugin.machineCapacityApi();
+  t.after(() => { plugin.teardownMachineCapacity(); plugin.teardownMinuteTicker(); });
+  const answer = async (result) => { calls.at(-1)(result); await flush(); };
+  return {
+    plugin, api, calls, answer,
+    pass: (ms) => t.mock.timers.tick(ms),
+    // Listen as the Task Card does, and write down every telling.
+    listen: (told = []) => ({ told, off: api.onChange((rows) => told.push(glances(rows))) }),
+    report: (report = capacityReport(Date.now())) => answer({ ok: true, report: decode(report) }),
+    fail: (code = "timeout") => answer({ ok: false, code, message: code }),
+    show: (visible) => {
+      doc.visibilityState = visible ? "visible" : "hidden";
+      for (const run of doc.handlers) run();
+    },
+    idle: () => !plugin.minuteTickerSubs.has("machine-capacity")
+      && plugin.machineCapacityReader.cancelFirst === null && plugin.machineCapacityReader.expiryTimer === null,
+  };
 }
 
-test("it asks at layout, then once a minute, and never for a hidden window", async (t) => {
-  const foot = footerOn(t);
-  assert.equal(foot.text(), "", "hidden before the first answer");
-  foot.layout();
-  assert.equal(foot.calls.length, 1);
-  foot.tick();
-  assert.equal(foot.calls.length, 1, "one request at a time");
-  await foot.report();
-  assert.equal(foot.text(), "athena 1 · apollo 0 · mac 2 free");
-  foot.tick();
-  assert.equal(foot.calls.length, 1, "visibility, focus and the caught-up tick are one");
-  t.mock.timers.tick(60e3);
-  foot.hidden = true;
-  foot.tick();
-  assert.equal(foot.calls.length, 1);
-  foot.hidden = false;
-  foot.tick();
-  assert.deepEqual(foot.calls.map((call) => call.force), [false, false]);
+test("with no listener bob is never asked", (t) => {
+  const { api, calls, pass, idle } = readerOn(t);
+  for (let minute = 0; minute < 5; minute += 1) pass(MINUTE);
+  assert.deepEqual(api.rows(), []);
+  assert.equal(api.onChange(null)(), undefined, "not a listener");
+  pass(MINUTE);
+  assert.equal(calls.length, 0);
+  assert.ok(idle());
 });
 
-test("a failure keeps the last answer until stale_at, then every number goes", async (t) => {
-  const foot = footerOn(t);
-  const told = [];
-  const off = foot.api.onChange((rows) => told.push(rows.map((row) => row.glance).join("")));
-  foot.layout();
-  await foot.report();
+test("the first listener asks once, a second adds nothing, and the last one out stops it all", async (t) => {
+  const { api, calls, pass, listen, report, idle } = readerOn(t);
+  const card = listen();
+  assert.equal(calls.length, 0, "the caller paints first");
+  pass(0);
+  assert.equal(calls.length, 1);
+  const broken = api.onChange(() => { throw new Error("broken listener"); });
+  const other = listen();
+  pass(0);
+  assert.equal(calls.length, 1);
+  await report();
+  assert.deepEqual([card.told, other.told], [["102"], ["102"]], "a broken listener blocks nobody");
+  pass(MINUTE);
+  assert.equal(calls.length, 2, "one request a minute for all of them");
+  pass(MINUTE);
+  assert.equal(calls.length, 2, "and one at a time");
+  await report();
+  assert.deepEqual(card.told, ["102"], "the same numbers are no change");
+  broken();
+  card.off();
+  card.off();
+  pass(MINUTE);
+  assert.equal(calls.length, 3, "one listener is left");
+  await report(capacityReport(Date.now(), [machine("mac", "live", Date.now())]));
+  assert.deepEqual([card.told, other.told], [["102"], ["102", "2"]]);
+  other.off();
+  assert.ok(idle());
+  pass(10 * MINUTE);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(other.told, ["102", "2"]);
+});
+
+test("the first request waits for the frame that shows the caller", (t) => {
+  const frames = new Map();
+  globalThis.requestAnimationFrame = (run) => { frames.set(frames.size + 1, run); return frames.size; };
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+  const { calls, pass, listen } = readerOn(t);
+  t.after(() => { delete globalThis.requestAnimationFrame; delete globalThis.cancelAnimationFrame; });
+  const first = listen();
+  pass(50);
+  assert.equal(calls.length, 0, "no frame yet");
+  first.off();
+  assert.equal(frames.size, 0, "leaving gives the frame back");
+  listen();
+  frames.get(1)();
+  assert.equal(calls.length, 0, "a frame's callbacks run before it is painted");
+  pass(0);
+  assert.equal(calls.length, 1);
+});
+
+test("a listener that leaves before the first request asks nothing", (t) => {
+  const { calls, pass, listen, idle } = readerOn(t);
+  listen().off();
+  pass(MINUTE);
+  assert.equal(calls.length, 0);
+  assert.ok(idle());
+});
+
+test("an answer that comes after the last listener left is kept, without a timer", async (t) => {
+  const { api, calls, pass, listen, report, idle } = readerOn(t);
+  const first = listen();
+  pass(0);
+  first.off();
+  await report();
+  assert.equal(glances(api.rows()), "102");
+  assert.deepEqual(first.told, []);
+  assert.ok(idle());
+  pass(1000);
+  const second = listen();
+  pass(0);
+  assert.equal(calls.length, 1, "reopening within two seconds is one request");
+  pass(173e3 - 1);
+  assert.deepEqual(second.told, []);
+  pass(1);
+  assert.deepEqual(second.told, ["–––"], "but the kept numbers still run out");
+});
+
+test("a hidden window asks nothing, then drops old numbers and asks at once when it shows", async (t) => {
+  const { calls, pass, listen, report, show } = readerOn(t);
+  const { told } = listen();
+  pass(0);
+  await report();
+  show(false);
+  for (let minute = 0; minute < 10; minute += 1) pass(MINUTE);
+  assert.equal(calls.length, 1);
   assert.deepEqual(told, ["102"]);
-  t.mock.timers.tick(60e3);
-  foot.tick();
-  await foot.answer({ ok: false, code: "timeout", message: "slow" });
-  assert.equal(foot.text(), "athena 1 · apollo 0 · mac 2 free");
-  t.mock.timers.tick(113e3);
-  assert.equal(foot.text(), "athena 1 · apollo 0 · mac 2 free");
-  t.mock.timers.tick(1e3);
-  assert.equal(foot.text(), "athena – · apollo – · mac –", "with no answer from bob at all");
-  assert.deepEqual(told, ["102", "–––"]);
-  assert.equal(foot.api.rows()[0].tone, "unknown");
-  off();
-  foot.tick();
-  await foot.report();
-  assert.equal(foot.text(), "athena 1 · apollo 0 · mac 2 free");
-  assert.equal(told.length, 2);
+  show(true);
+  assert.deepEqual(told, ["102", "–––"], "before bob has answered");
+  assert.equal(calls.length, 2);
+  await report();
+  assert.deepEqual(told, ["102", "–––", "102"]);
 });
 
-test("a number that ran out behind a hidden window is gone when the window shows", async (t) => {
-  const foot = footerOn(t);
-  foot.layout();
-  await foot.report();
-  foot.hidden = true;
-  t.mock.timers.tick(600e3);
-  assert.equal(foot.api.rows()[0].glance, "–", "readers never get the old number");
-  foot.hidden = false;
-  foot.plugin.machineCapacityUpdateView();
-  assert.equal(foot.text(), "athena – · apollo – · mac –");
-});
-
-test("a forced request follows the one under way, once", async (t) => {
-  const foot = footerOn(t);
-  foot.layout();
-  const ask = () => foot.plugin.machineCapacityRequest({ force: true });
-  ask();
-  ask();
-  assert.deepEqual(foot.calls.map((call) => call.force), [false]);
-  await foot.report();
-  assert.deepEqual(foot.calls.map((call) => call.force), [false, true]);
-  ask();
-  await foot.report();
-  assert.equal(foot.calls.length, 2, "a forced request answers every asker");
-});
-
-test("an old bob, a broken list and an empty list hide the item", async (t) => {
-  const foot = footerOn(t);
-  foot.layout();
-  await foot.report();
-  for (const code of ["config_invalid", "unsupported"]) {
-    t.mock.timers.tick(60e3);
-    foot.tick();
-    await foot.answer({ ok: false, code, message: code });
-    assert.equal(foot.text(), "", code);
+test("a failure keeps the numbers until stale_at, then tells the listener once", async (t) => {
+  const { api, calls, pass, listen, report, fail } = readerOn(t);
+  const { told } = listen();
+  pass(0);
+  await report();
+  for (const wait of [MINUTE, MINUTE]) {
+    pass(wait);
+    await fail();
   }
-  const asked = foot.calls.length;
-  t.mock.timers.tick(60e3);
-  foot.tick();
-  assert.equal(foot.calls.length, asked, "nothing to show: no process every minute");
-  t.mock.timers.tick(540e3);
-  foot.tick();
-  assert.equal(foot.calls.length, asked + 1);
-  await foot.report(capacityReport(NOW, []));
-  assert.equal(foot.text(), "");
+  pass(54e3 - 1);
+  assert.equal(glances(api.rows()), "102");
+  assert.deepEqual(told, ["102"]);
+  pass(1);
+  assert.deepEqual(told, ["102", "–––"], "with no answer from bob at all");
+  assert.equal(api.rows()[0].tone, "unknown");
+  pass(MINUTE);
+  await fail();
+  assert.deepEqual(told, ["102", "–––"]);
+  assert.equal(calls.length, 4);
 });
 
-test("teardown stops the timers and ignores a late answer", async (t) => {
-  const foot = footerOn(t);
-  foot.layout();
-  foot.plugin.teardownMachineCapacity();
-  await foot.report();
-  assert.equal(foot.ticks.size, 0);
-  assert.deepEqual(foot.api.rows(), []);
-  await foot.plugin.machineCapacityRequest({ force: true });
-  assert.equal(foot.calls.length, 1);
+test("numbers that ran out unheard and come back the same are told again", async (t) => {
+  const { api, pass, listen, report } = readerOn(t);
+  const first = listen();
+  pass(0);
+  await report();
+  first.off();
+  pass(10 * MINUTE);
+  assert.equal(glances(api.rows()), "–––", "readers never get the old number");
+  const second = listen();
+  pass(0);
+  assert.deepEqual(second.told, [], "nothing changed since it began to listen");
+  await report();
+  assert.deepEqual(second.told, ["102"]);
+});
+
+test("an old bob, a broken list and an empty list leave no rows, and the next minute asks again", async (t) => {
+  const { api, calls, pass, listen, report, fail } = readerOn(t);
+  const { told } = listen();
+  pass(0);
+  for (const none of [() => fail("config_invalid"), () => fail("unsupported"), () => report(capacityReport(NOW, []))]) {
+    await report();
+    assert.equal(glances(api.rows()), "102");
+    pass(MINUTE);
+    await none();
+    assert.deepEqual(api.rows(), []);
+    pass(MINUTE);
+  }
+  assert.equal(calls.length, 7);
+  assert.deepEqual(told, ["102", "", "102", "", "102", ""]);
+});
+
+test("teardown stops it, ignores a late answer, and its old API stays silent", async (t) => {
+  const { plugin, api, calls, pass, listen, report } = readerOn(t);
+  const { told, off } = listen();
+  pass(0);
+  plugin.teardownMachineCapacity();
+  await report();
+  api.onChange(() => told.push("late"));
+  off();
+  pass(MINUTE);
+  assert.deepEqual([api.rows(), told, calls.length], [[], [], 1]);
+  assert.equal(plugin.minuteTickerSubs.has("machine-capacity"), false);
+});
+
+test("mobile never asks", (t) => {
+  const { api, calls, pass } = readerOn(t);
+  Platform.isDesktopApp = false;
+  t.after(() => { Platform.isDesktopApp = true; });
+  api.onChange(() => {})();
+  api.onChange(() => {});
+  pass(MINUTE);
+  assert.equal(calls.length, 0);
 });
 
 test("bob is asked with the documented arguments", async (t) => {
@@ -258,17 +287,11 @@ test("bob is asked with the documented arguments", async (t) => {
   const bob = path.join(dir, "bob");
   fs.writeFileSync(path.join(dir, "answer.json"), JSON.stringify(capacityReport(Date.now())));
   fs.writeFileSync(bob, `#!/bin/sh\necho "$@" >> "${dir}/calls"\ncat "${dir}/answer.json"\n`, { mode: 0o755 });
-  const foot = footerOn(t, { real: true });
-  foot.plugin.apiStatsBobPath = () => ({ path: bob, source: "test" });
-  await foot.plugin.machineCapacityRequest();
-  await foot.plugin.machineCapacityRequest({ force: true });
-  assert.equal(fs.readFileSync(path.join(dir, "calls"), "utf8"), "agents capacity -f json\nagents capacity -f json -r\n");
-  assert.equal(foot.text(), "athena 1 · apollo 0 · mac 2 free");
-});
-
-test("the machine capacity Obsidian e2e has an offline scenario contract", () => {
-  const script = path.join(__dirname, "obsidian-machine-capacity-e2e.cjs");
-  const result = spawnSync(process.execPath, [script, "--self-test"], { encoding: "utf8", timeout: 20_000 });
-  assert.equal(result.status, 0, (result.stdout || "") + (result.stderr || ""));
-  assert.match(result.stdout, /offline self-test complete/);
+  const plugin = new LedgerToolsPlugin(new Vault({}).app);
+  plugin.apiStatsBobPath = () => ({ path: bob, source: "test" });
+  const api = plugin.machineCapacityApi();
+  t.after(() => plugin.teardownMachineCapacity());
+  const rows = await new Promise((resolve) => api.onChange(resolve));
+  assert.equal(glances(rows), "102");
+  assert.equal(fs.readFileSync(path.join(dir, "calls"), "utf8"), "agents capacity -f json\n");
 });

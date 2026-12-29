@@ -895,7 +895,7 @@ test("docs/task-card.md describes the Agent stage", () => {
   for (const phrase of [
     "agent_card.delegate: true", "agent_card.recipes", "sase bob preview", "Take back", "As written",
     "Launches when the check passes", "#agent_plan", "#agent_research", "#research_swarm", "Edit in note",
-    "machine-capacity.md", "never blocks",
+    "agents/#capacity", "never blocks",
   ]) assert.ok(doc.includes(phrase), `docs/task-card.md mentions ${phrase}`);
   assert.equal(typeof helpers.taskCardDelegateBanner, "undefined");
 });

@@ -19,10 +19,10 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.234.0 |
+| Version | 1.235.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
-| Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, a status-bar count of Gmail tasks that need a look, and free agent room. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
+| Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
 <!-- END GENERATED: facts -->
 
 <!-- BEGIN GENERATED: commands -->
@@ -64,7 +64,6 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | Pair SASE gateway | `pair-sase-gateway` | — |
 | Pick card cabinet | `toggle-card-details` | — |
 | Reflect on yesterday | `reflect-on-yesterday` | — |
-| Show machine capacity | `show-machine-capacity` | — |
 | Snapshot this note | `open-prose-snapshot` | — |
 | Step card cabinets | `step-card-cabinets` | — |
 | Toggle Day ribbon | `toggle-day-ribbon` | — |
@@ -611,10 +610,6 @@ restart.
 replied email tasks, an opened one those due again. Click to step through them.
 Rules and actions: "Gmail task indicator" in the [mail link marks
 contract](../../mail-link-marks.md).
-
-## Machine capacity
-
-Free agent room, far right: [Machine capacity](machine-capacity.md).
 
 ## Session toggles
 

@@ -58911,7 +58911,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     try {
       this.teardownMachineCapacity();
     } catch (error) {
-      // The capacity item never blocks the rest of the teardown.
+      // The capacity reader never blocks the rest of the teardown.
     }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
@@ -313203,11 +313203,6 @@ class BobLedgerToolsKeepInboxMixin {
     } catch (error) {
       // The Agents status bar never breaks other status-bar items.
     }
-    try {
-      if (typeof this.setupMachineCapacity === "function") this.setupMachineCapacity();
-    } catch (error) {
-      // The capacity item never breaks the items before it.
-    }
   }
 
   setupKeepInboxIndicator() {
@@ -315313,309 +315308,101 @@ function machineCapacityNextExpiry(machines, nowMs) {
 function machineCapacityKey(rows) {
   return JSON.stringify(rows, (key, value) => (key === "asOf" || key === "staleAt" ? undefined : value));
 }
-
-function machineCapacityAge(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 5) return "just now";
-  const [count, unit] = seconds < 60 ? [seconds, "second"]
-    : seconds < 3600 ? [Math.floor(seconds / 60), "minute"]
-      : seconds < 86400 ? [Math.floor(seconds / 3600), "hour"]
-        : [Math.floor(seconds / 86400), "day"];
-  return `${count} ${unit}${count === 1 ? "" : "s"} ago`;
-}
-
-// bob's detail. A machine that stopped answering also says how long ago.
-function machineCapacityDetail(row, nowMs) {
-  if (row.tone !== "unknown" || row.asOf === null || nowMs < row.asOf) return row.detail || "";
-  const age = machineCapacityAge(nowMs - row.asOf);
-  return row.detail ? `${row.detail}, ${age}` : `Last seen ${age}`;
-}
-
-// "Updated 20 seconds ago", for the oldest number shown, so it never claims
-// more than every row can keep. Empty while no machine has a number.
-function machineCapacityUpdated(rows, nowMs) {
-  const times = rows.filter((row) => row.tone !== "unknown" && row.asOf !== null).map((row) => row.asOf);
-  return times.length ? `Updated ${machineCapacityAge(nowMs - Math.min(...times))}` : "";
-}
-
-// The hover text: one line per machine, its note below it, then the age.
-function machineCapacityTooltip(rows, nowMs) {
-  return [
-    ...rows.flatMap((row) => [
-      [row.name, row.headline, machineCapacityDetail(row, nowMs)].filter(Boolean).join(" · "),
-      ...(row.note ? [`  ${row.note}`] : []),
-    ]),
-    machineCapacityUpdated(rows, nowMs),
-  ].filter(Boolean).join("\n");
-}
-
-// The footer item: `athena 1 · apollo 0 · mac 2 free`. "free" only follows a
-// number, never the dash or `!` of the last machine.
-function machineCapacityView(rows) {
-  const segments = rows.map(({ name, hue, tone, glance }) => ({ name, hue, tone, glance }));
-  return {
-    visible: segments.length > 0,
-    segments,
-    suffix: ["room", "none"].includes(segments.at(-1)?.tone) ? "free" : "",
-    label: `Machine capacity: ${rows.map((row) => `${row.name} ${row.headline}`).join(", ")}`,
-  };
-}
-// ---- src/295g-machine-capacity-render.js ----
-// --- Machine capacity: footer item DOM and popover -----------------------------
-// Paints the `bob-capacity` status-bar item and the small panel a click opens.
-// Machine hues come from the shared machine helper (`142p`). The tiny node
-// helpers are the Keep item's (`293-keep-inbox-render.js`).
-
-const MACHINE_CAPACITY_NAME_ID = "bob-capacity-label";
-const MACHINE_CAPACITY_AGE_MS = 1000;
-let MachineCapacitySetTooltip = null;
-try {
-  MachineCapacitySetTooltip = require("obsidian").setTooltip || null;
-} catch (error) {
-  MachineCapacitySetTooltip = null;
-}
-
-function machineCapacityCreateDom(el) {
-  const button = keepInboxCreateChild(el, "button", "bob-capacity-button");
-  if (!button) return null;
-  keepInboxSetAttr(button, "type", "button");
-  keepInboxSetAttr(button, "aria-haspopup", "dialog");
-  const face = keepInboxCreateChild(button, "span", "bob-capacity-face");
-  keepInboxSetAttr(face, "aria-hidden", "true");
-  // Obsidian shows `aria-label` as the hover text, so the short name a screen
-  // reader should say lives in a hidden label that outranks it.
-  const label = keepInboxCreateChild(button, "span", "bob-capacity-label");
-  keepInboxSetAttr(label, "id", MACHINE_CAPACITY_NAME_ID);
-  keepInboxSetAttr(label, "hidden", "hidden");
-  keepInboxSetAttr(button, "aria-labelledby", MACHINE_CAPACITY_NAME_ID);
-  return { button, face, label, paintKey: null, tooltip: null };
-}
-
-function machineCapacityHue(node, hue) {
-  const style = agentMachineStyle({ color: hue });
-  if (style) keepInboxSetAttr(node, "style", style);
-}
-
-// Returns true when the DOM changed; an unchanged view costs nothing.
-function machineCapacityPaint(el, parts, view) {
-  const paintKey = JSON.stringify(view);
-  if (!el || !parts || parts.paintKey === paintKey) return false;
-  parts.paintKey = paintKey;
-  keepInboxToggleClass(el, "bob-capacity-hidden", !view.visible);
-  keepInboxSetAttr(el, "aria-hidden", view.visible ? "false" : "true");
-  keepInboxSetText(parts.label, view.label);
-  keepInboxSetText(parts.face, "");
-  view.segments.forEach((segment, index) => {
-    if (index) keepInboxSetText(keepInboxCreateChild(parts.face, "span", "bob-capacity-separator"), "·");
-    const node = keepInboxCreateChild(parts.face, "span", "bob-capacity-machine");
-    keepInboxSetAttr(node, "data-tone", segment.tone);
-    machineCapacityHue(node, segment.hue);
-    // A narrow window shows the dot in place of the name.
-    keepInboxCreateChild(node, "span", "bob-capacity-dot");
-    keepInboxSetText(keepInboxCreateChild(node, "span", "bob-capacity-name"), segment.name);
-    keepInboxSetText(keepInboxCreateChild(node, "span", "bob-capacity-glance"), segment.glance);
-  });
-  if (view.suffix) keepInboxSetText(keepInboxCreateChild(parts.face, "span", "bob-capacity-suffix"), view.suffix);
-  return true;
-}
-
-function machineCapacityPaintTooltip(parts, text) {
-  if (!parts || !text || parts.tooltip === text) return;
-  parts.tooltip = text;
-  if (MachineCapacitySetTooltip) {
-    MachineCapacitySetTooltip(parts.button, text, { placement: "top", classes: ["bob-capacity-tooltip"] });
-  } else {
-    keepInboxSetAttr(parts.button, "title", text);
-  }
-}
-
-// The machines as the Mac app's menu lists them: name, room, gauge, detail,
-// and what to do about a machine that needs something.
-function machineCapacityPaintRows(list, rows, nowMs) {
-  const doc = list.ownerDocument;
-  list.replaceChildren(...rows.map((row) => {
-    const item = agentCardEl(doc, "div", "bob-capacity-row");
-    item.setAttribute("role", "listitem");
-    item.setAttribute("data-tone", row.tone);
-    machineCapacityHue(item, row.hue);
-    const dot = item.appendChild(agentCardEl(doc, "span", "bob-capacity-dot"));
-    dot.setAttribute("aria-hidden", "true");
-    const name = item.appendChild(agentCardEl(doc, "span", "bob-capacity-name", row.name));
-    if (row.label) name.setAttribute("title", row.label);
-    item.appendChild(agentCardEl(doc, "span", "bob-capacity-headline", row.headline));
-    const gauge = item.appendChild(agentCardEl(doc, "span", "bob-capacity-gauge"));
-    gauge.setAttribute("aria-hidden", "true");
-    if (row.fill !== null) {
-      const fill = gauge.appendChild(agentCardEl(doc, "span", "bob-capacity-gauge-fill"));
-      fill.setAttribute("style", `inline-size: ${Math.round(row.fill * 100)}%`);
-    } else {
-      gauge.setAttribute("data-empty", "true");
-    }
-    item.appendChild(agentCardEl(doc, "span", "bob-capacity-detail", machineCapacityDetail(row, nowMs)));
-    if (row.note) item.appendChild(agentCardEl(doc, "span", "bob-capacity-note", row.note));
-    return item;
-  }));
-}
-
-// The popover is a modal, so it closes on Escape, `q` and an outside click, and
-// hands focus back. It holds no control of its own and never starts a request.
-class MachineCapacityPopover extends AgentCardModalBase {
-  // `read` returns `{ rows, checking, message, now }`.
-  constructor(app, { read, onClosed }) {
-    super(app);
-    this.capacityRead = read;
-    this.capacityOnClosed = onClosed;
-    this.capacityList = null;
-    this.capacityFoot = null;
-    this.capacityTimer = null;
-    this.capacityKey = null;
-  }
-
-  onOpen() {
-    const { containerEl, modalEl, contentEl } = this;
-    containerEl?.classList?.add("bob-capacity-popover-host");
-    modalEl.classList?.add("bob-capacity-popover");
-    modalEl.setAttribute("role", "dialog");
-    modalEl.setAttribute("aria-label", "Machine capacity");
-    bobCardWireCloseKeys(this, { backOut: () => this.close() });
-    const doc = contentEl.ownerDocument;
-    this.capacityList = agentCardEl(doc, "div", "bob-capacity-rows");
-    this.capacityList.setAttribute("role", "list");
-    this.capacityFoot = agentCardEl(doc, "div", "bob-capacity-foot");
-    contentEl.replaceChildren(this.capacityList, this.capacityFoot);
-    contentEl.setAttribute("tabindex", "-1");
-    this.capacityPaint();
-    contentEl.focus?.({ preventScroll: true });
-    // Only the ages move between two answers.
-    this.capacityTimer = setInterval(() => this.capacityPaint(), MACHINE_CAPACITY_AGE_MS);
-  }
-
-  capacityPaint() {
-    if (!this.capacityList) return;
-    const { rows, checking, message, now } = this.capacityRead();
-    const foot = [message, machineCapacityUpdated(rows, now), checking ? "Checking…" : ""].filter(Boolean).join(" · ");
-    const key = JSON.stringify([rows, rows.map((row) => machineCapacityDetail(row, now)), foot]);
-    if (key === this.capacityKey) return;
-    this.capacityKey = key;
-    machineCapacityPaintRows(this.capacityList, rows, now);
-    this.capacityFoot.textContent = foot;
-  }
-
-  onClose() {
-    clearInterval(this.capacityTimer);
-    this.capacityTimer = this.capacityList = this.capacityFoot = null;
-    bobCardUnwireCloseKeys(this);
-    this.contentEl.replaceChildren();
-    this.capacityOnClosed();
-  }
-}
-// ---- src/295h-machine-capacity-indicator.js ----
-// --- Machine capacity: footer item, refresh rules and `api.machineCapacity` ----
-// The `bob-capacity` item at the far right of the status bar. It reads
-// `bob agents capacity` on the shared minute tick while the window is visible,
-// and at once when the window shows or gets focus. bob's own cache answers a
-// repeat within 20 seconds, so only a click or the command asks with `-r`. One
-// request runs at a time, and a failed one leaves the last answer up until each
-// row's `stale_at`. Desktop only; never writes.
+// ---- src/295g-machine-capacity-reader.js ----
+// --- Machine capacity: reader and `api.machineCapacity` v1 ---------------------
+// Reads `bob agents capacity` for the surfaces that show it, and only while one
+// of them listens. Today that is the Task Card's Agent stage, so Obsidian runs
+// no capacity process until it opens. The first listener asks once, then the
+// shared minute tick asks again while the window is visible. One request runs at
+// a time, and a failed one leaves the last answer up until each row's
+// `stale_at`. Desktop only; never writes.
 
 const MACHINE_CAPACITY_TICK = "machine-capacity";
 const MACHINE_CAPACITY_TIMEOUT_MS = 15 * 1000;
-// Showing a window fires visibility, focus and a caught-up tick together.
+// A stage that closes and opens again, or a caught-up tick, is one request.
 const MACHINE_CAPACITY_COALESCE_MS = 2 * 1000;
-// With no machine to show, look again this often for a new bob or a new config.
-const MACHINE_CAPACITY_IDLE_MS = 10 * 60 * 1000;
+
+// Call `run` once the next frame is on screen, and return its cancel. A bare
+// zero-delay timer can come before that frame, and starting a process holds it up.
+function machineCapacityAfterPaint(run) {
+  let timer = null;
+  const soon = () => { timer = setTimeout(run, 0); };
+  const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(soon) : soon();
+  return () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(timer);
+  };
+}
 
 class BobLedgerToolsMachineCapacityMixin {
-  setupMachineCapacity() {
-    if (!keepInboxIsDesktop() || typeof this.addStatusBarItem !== "function" || this.machineCapacityEl) return;
-    const el = this.addStatusBarItem();
-    if (!el) return;
-    keepInboxToggleClass(el, "bob-capacity", true);
-    this.machineCapacityEl = el;
-    this.machineCapacityParts = machineCapacityCreateDom(el);
-    this.machineCapacityMachines = [];
-    this.machineCapacityFailure = null;
-    this.machineCapacityRunning = null;
-    this.machineCapacityForceQueued = false;
-    this.machineCapacityReadAt = -Infinity;
-    this.machineCapacityTimer = null;
-    this.machineCapacityPopover = null;
-    const button = this.machineCapacityParts?.button;
-    button?.addEventListener("click", () => this.openMachineCapacity());
-    // Keep the caret where it is: the popover hands focus back to it.
-    button?.addEventListener("mousedown", (event) => event.preventDefault());
-    button?.addEventListener("mouseenter", () => this.machineCapacityUpdateTooltip());
-    this.addCommand({
-      id: "show-machine-capacity",
-      name: "Show machine capacity",
-      callback: () => this.openMachineCapacity(),
+  // `rows()` is what holds right now, and never asks. `onChange` keeps the rows
+  // fresh until its unsubscribe runs, and tells the listener when they differ,
+  // by a new answer or because a number ran out.
+  machineCapacityApi() {
+    const reader = {
+      machines: [],
+      listeners: new Set(),
+      told: null,
+      running: false,
+      readAt: -Infinity,
+      cancelFirst: null,
+      expiryTimer: null,
+    };
+    this.machineCapacityReader = reader;
+    return Object.freeze({
+      version: 1,
+      rows: () => machineCapacityRows(reader.machines, Date.now()),
+      onChange: (listener) => {
+        if (typeof listener !== "function" || !keepInboxIsDesktop() || this.machineCapacityReader !== reader) return () => {};
+        // A wrapper of its own, so one function can subscribe twice.
+        const entry = (rows) => listener(rows);
+        reader.listeners.add(entry);
+        if (reader.listeners.size === 1) this.machineCapacityStart(reader);
+        return () => {
+          if (reader.listeners.delete(entry) && !reader.listeners.size) this.machineCapacityStop(reader);
+        };
+      },
     });
-    this.machineCapacityUpdateView();
-    this.app?.workspace?.onLayoutReady?.(() => void this.machineCapacityRequest());
-    this.subscribeMinuteTick?.(MACHINE_CAPACITY_TICK, () => void this.machineCapacityRequest());
-    if (typeof this.registerDomEvent === "function" && typeof window !== "undefined" && typeof document !== "undefined") {
-      const wake = () => {
-        if (this.minuteTickerIsHidden()) return;
-        // An old number may have run out while nobody could see it.
-        this.machineCapacityUpdateView();
-        void this.machineCapacityRequest();
-      };
-      this.registerDomEvent(window, "focus", wake);
-      this.registerDomEvent(document, "visibilitychange", wake);
-    }
-    // The walk footer gets the width that is left, so it refits whenever this
-    // item grows, shrinks, or trades its names for dots.
-    if (typeof ResizeObserver === "function") {
-      this.machineCapacityObserver = new ResizeObserver(() => this.machineCapacityRefitFooter());
-      this.machineCapacityObserver.observe(el);
-    }
   }
 
-  machineCapacityNow() {
-    return Date.now();
+  machineCapacityStart(reader) {
+    // With nobody listening, no timer saw a number run out. The new listener
+    // knows the rows as they hold now, so a change is one from here on.
+    reader.told = machineCapacityKey(machineCapacityRows(reader.machines, Date.now()));
+    this.machineCapacitySettle(reader);
+    this.subscribeMinuteTick(MACHINE_CAPACITY_TICK, () => {
+      // A number may have run out while the window was hidden.
+      this.machineCapacitySettle(reader);
+      this.machineCapacityRequest(reader);
+    });
+    reader.cancelFirst = machineCapacityAfterPaint(() => this.machineCapacityRequest(reader));
   }
 
-  machineCapacityCurrentRows() {
-    return machineCapacityRows(this.machineCapacityMachines, this.machineCapacityNow());
+  // An answer still on its way is kept for the next listener.
+  machineCapacityStop(reader) {
+    this.unsubscribeMinuteTick(MACHINE_CAPACITY_TICK);
+    reader.cancelFirst?.();
+    clearTimeout(reader.expiryTimer);
+    reader.cancelFirst = reader.expiryTimer = null;
   }
 
-  // Resolves when the answer is in. `force` asks the machines themselves; if a
-  // request is already under way, one forced request follows it.
-  machineCapacityRequest({ force = false } = {}) {
-    if (!this.machineCapacityEl) return Promise.resolve();
-    if (this.machineCapacityRunning) {
-      if (force && !this.machineCapacityRunning.force) this.machineCapacityForceQueued = true;
-      return this.machineCapacityRunning.done;
-    }
-    if (!force) {
-      const since = Math.abs(this.machineCapacityNow() - this.machineCapacityReadAt);
-      const idle = this.machineCapacityReadAt !== -Infinity && !this.machineCapacityMachines.length
-        && (!this.machineCapacityFailure || this.machineCapacityFailure.code === "unsupported");
-      if (this.minuteTickerIsHidden() || since < (idle ? MACHINE_CAPACITY_IDLE_MS : MACHINE_CAPACITY_COALESCE_MS)) {
-        return Promise.resolve();
-      }
-    }
-    const run = { force, done: null };
-    this.machineCapacityRunning = run;
-    run.done = this.machineCapacityRead(force).then((result) => {
-      if (this.machineCapacityRunning !== run) return undefined;
-      this.machineCapacityRunning = null;
-      this.machineCapacityReadAt = this.machineCapacityNow();
-      this.machineCapacityFailure = result.ok ? null : result;
-      if (result.ok) this.machineCapacityMachines = result.report;
+  machineCapacityRequest(reader) {
+    if (reader.running || this.minuteTickerIsHidden()) return;
+    if (Math.abs(Date.now() - reader.readAt) < MACHINE_CAPACITY_COALESCE_MS) return;
+    reader.running = true;
+    void this.machineCapacityRead().then((result) => {
+      reader.running = false;
+      if (this.machineCapacityReader !== reader) return;
+      reader.readAt = Date.now();
+      if (result.ok) reader.machines = result.report;
       // These two say that there is nothing to show, not that bob is slow.
-      else if (result.code === "unsupported" || result.code === "config_invalid") this.machineCapacityMachines = [];
-      const again = this.machineCapacityForceQueued;
-      this.machineCapacityForceQueued = false;
-      const next = again ? this.machineCapacityRequest({ force: true }) : undefined;
-      this.machineCapacityUpdateView();
-      return next;
+      else if (result.code === "unsupported" || result.code === "config_invalid") reader.machines = [];
+      this.machineCapacitySettle(reader);
     });
-    return run.done;
   }
 
-  machineCapacityRead(force) {
-    return bobSpawnJson(["agents", "capacity", "-f", "json", ...(force ? ["-r"] : [])], machineCapacityDecode, {
+  machineCapacityRead() {
+    return bobSpawnJson(["agents", "capacity", "-f", "json"], machineCapacityDecode, {
       commandLabel: "bob agents capacity",
       resolveBobPath: () => this.apiStatsBobPath(),
       getVaultPath: () => this.statsVaultBasePath(),
@@ -315623,27 +315410,25 @@ class BobLedgerToolsMachineCapacityMixin {
     }).catch(() => ({ ok: false, code: "failed", message: "bob agents capacity failed." }));
   }
 
-  // Paint what holds now, tell the other plugins if it differs, and come back
-  // when the next row runs out.
-  machineCapacityUpdateView() {
-    if (!this.machineCapacityEl) return;
-    const rows = this.machineCapacityCurrentRows();
-    machineCapacityPaint(this.machineCapacityEl, this.machineCapacityParts, machineCapacityView(rows));
-    this.machineCapacityUpdateTooltip();
-    this.machineCapacityPopover?.capacityPaint();
-    clearTimeout(this.machineCapacityTimer);
-    this.machineCapacityTimer = null;
-    const wait = machineCapacityNextExpiry(this.machineCapacityMachines, this.machineCapacityNow());
+  // Tell the listeners if what holds now differs from what they know, and come
+  // back when the next row runs out.
+  machineCapacitySettle(reader) {
+    clearTimeout(reader.expiryTimer);
+    reader.expiryTimer = null;
+    if (!reader.listeners.size) return;
+    const now = Date.now();
+    const wait = machineCapacityNextExpiry(reader.machines, now);
     if (wait !== null) {
-      this.machineCapacityTimer = setTimeout(() => {
-        // A hidden window repaints when it shows again.
-        if (!this.minuteTickerIsHidden()) this.machineCapacityUpdateView();
+      reader.expiryTimer = setTimeout(() => {
+        // A hidden window hears of it from the tick that catches up.
+        if (!this.minuteTickerIsHidden()) this.machineCapacitySettle(reader);
       }, Math.max(1, wait));
     }
+    const rows = machineCapacityRows(reader.machines, now);
     const key = machineCapacityKey(rows);
-    if (key === (this.machineCapacityToldKey || "[]")) return;
-    this.machineCapacityToldKey = key;
-    for (const listener of [...(this.machineCapacityListeners || [])]) {
+    if (key === reader.told) return;
+    reader.told = key;
+    for (const listener of [...reader.listeners]) {
       try {
         listener(rows);
       } catch (error) {
@@ -315652,80 +315437,13 @@ class BobLedgerToolsMachineCapacityMixin {
     }
   }
 
-  machineCapacityUpdateTooltip() {
-    machineCapacityPaintTooltip(
-      this.machineCapacityParts,
-      machineCapacityTooltip(this.machineCapacityCurrentRows(), this.machineCapacityNow()),
-    );
-  }
-
-  machineCapacityRefitFooter() {
-    try {
-      const el = this.freshnessStatusEl;
-      if (!el) return;
-      if (el.classList?.contains("bob-walker-footer-overlay-active")) {
-        const overlay = el.querySelector(".bob-walker-footer-overlay");
-        if (overlay) walkerFooterOverlayFit(overlay, el);
-        return;
-      }
-      const view = this.freshnessFooterLastView;
-      const parts = this.freshnessFooterParts || el._bobFreshnessParts;
-      if (view && view.visible && parts) freshnessFooterFit(el, parts, view);
-    } catch (error) {
-      // Width fitting is best-effort.
-    }
-  }
-
-  openMachineCapacity() {
-    if (!this.machineCapacityEl || this.machineCapacityPopover) return;
-    void this.machineCapacityRequest({ force: true });
-    const popover = new MachineCapacityPopover(this.app, {
-      read: () => {
-        const rows = this.machineCapacityCurrentRows();
-        const checking = Boolean(this.machineCapacityRunning);
-        const failure = this.machineCapacityFailure;
-        const message = checking ? "" : failure ? failure.message
-          : rows.length ? "" : "No machines in agents.machines.";
-        return { rows, checking, message, now: this.machineCapacityNow() };
-      },
-      onClosed: () => { this.machineCapacityPopover = null; },
-    });
-    this.machineCapacityPopover = popover;
-    popover.open();
-  }
-
-  // --- api.machineCapacity v1 --------------------------------------------------
-
-  // `rows()` is what the footer shows now; `onChange` runs after it changed, by
-  // a new answer or because a number ran out, and returns its unsubscribe.
-  machineCapacityApi() {
-    return Object.freeze({
-      version: 1,
-      rows: () => this.machineCapacityCurrentRows(),
-      onChange: (listener) => {
-        if (typeof listener !== "function") return () => {};
-        const listeners = (this.machineCapacityListeners ||= new Set());
-        // A wrapper of its own, so one function can subscribe twice.
-        const entry = (rows) => listener(rows);
-        listeners.add(entry);
-        return () => { listeners.delete(entry); };
-      },
-    });
-  }
-
   teardownMachineCapacity() {
-    this.machineCapacityObserver?.disconnect();
-    this.machineCapacityObserver = null;
-    this.unsubscribeMinuteTick?.(MACHINE_CAPACITY_TICK);
-    clearTimeout(this.machineCapacityTimer);
-    this.machineCapacityTimer = null;
-    this.machineCapacityPopover?.close();
-    this.machineCapacityListeners?.clear();
-    this.machineCapacityRunning = null;
-    this.machineCapacityForceQueued = false;
-    this.machineCapacityMachines = [];
-    this.machineCapacityEl = null;
-    this.machineCapacityParts = null;
+    const reader = this.machineCapacityReader;
+    if (!reader) return;
+    this.machineCapacityReader = null;
+    reader.listeners.clear();
+    reader.machines = [];
+    this.machineCapacityStop(reader);
   }
 }
 // ---- src/300-plugin-vim-and-snippets.js ----
@@ -324703,19 +324421,13 @@ try {
   // Test exports are best-effort.
 }
 // ---- src/399a-machine-capacity-exports.js ----
-// Machine capacity test helpers (`295f`, `295g`). Never throws.
+// Machine capacity test helpers (`295f`). Never throws.
 try {
   if (module.exports && module.exports.helpers) {
     Object.assign(module.exports.helpers, {
-      machineCapacityAge,
-      machineCapacityCreateDom,
       machineCapacityDecode,
       machineCapacityNextExpiry,
-      machineCapacityPaint,
       machineCapacityRows,
-      machineCapacityTooltip,
-      machineCapacityUpdated,
-      machineCapacityView,
     });
   }
 } catch (error) {

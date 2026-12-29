@@ -18,7 +18,7 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     try {
       this.teardownMachineCapacity();
     } catch (error) {
-      // The capacity item never blocks the rest of the teardown.
+      // The capacity reader never blocks the rest of the teardown.
     }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();

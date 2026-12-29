@@ -2461,19 +2461,19 @@ test("unload and reload mount one item and one doorbell subscription", () => {
       return el;
     };
     plugin.onload();
-    // First cycle mounts four items: the walker footer, the Gmail task item,
-    // the Keep inbox item, and machine capacity. The Keep item survives unload
-    // (its element is never nulled), so the second cycle mounts the other three.
-    assert.equal(items, 4);
+    // First cycle mounts three items: the walker footer, the Gmail task item,
+    // and the Keep inbox item. The Keep item survives unload (its element is
+    // never nulled), so the second cycle mounts only the first two again.
+    assert.equal(items, 3);
     assert.equal(workspace.count("bob-navigation-hotkeys:walk-mode"), 1);
     const firstFooterEl = plugin.freshnessStatusEl;
     plugin.onunload();
     plugin.onload();
     try {
-      assert.equal(items, 7);
+      assert.equal(items, 5);
       assert.equal(workspace.count("bob-navigation-hotkeys:walk-mode"), 2);
       assert.notEqual(plugin.freshnessStatusEl, firstFooterEl);
-      assert.equal(plugin.freshnessStatusEl, els[4]);
+      assert.equal(plugin.freshnessStatusEl, els[3]);
       assert.equal(plugin.freshnessStatusEl.classList.has("bob-walker-footer"), true);
     } finally {
       plugin.onunload();

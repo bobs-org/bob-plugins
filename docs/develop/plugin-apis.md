@@ -534,14 +534,19 @@ Markdown.
 
 ### `machineCapacity` v1
 
-`machineCapacity` hands out the rows behind the [footer
-item](https://bobs-org.github.io/reference/plugins/machine-capacity/). Bob writes
-every word and number in them. Reading never starts a request.
+`machineCapacity` hands out the rows of [`bob agents
+capacity`](https://bobs-org.github.io/agents/#capacity), which writes every word and
+number in them. The Task Card's Agent stage shows them beside the chosen machine.
+
+Nothing asks bob until somebody listens. `rows()` never starts a request. The first
+`onChange` listener starts one, after the next frame is painted, and the rows stay
+fresh for as long as anyone listens: once a minute while the window is visible, and
+when it shows again. After the last unsubscribe no request or timer is left.
 
 | Member | Result |
 | --- | --- |
-| `rows()` | One frozen row per machine, in `agents.machines` order, as it holds right now. Synchronous. `[]` before the first answer, on mobile, with no machines, and with a bob that is too old |
-| `onChange(listener)` | Call `listener(rows)` after anything but `asOf` and `staleAt` changed, by a new answer or because a number got too old. Returns its unsubscribe |
+| `rows()` | One frozen row per machine, in `agents.machines` order, as it holds right now. Synchronous. `[]` until a first listener has had an answer, on mobile, with no machines, and with a bob that is too old |
+| `onChange(listener)` | Keep the rows fresh, and call `listener(rows)` after anything but `asOf` and `staleAt` changed, by a new answer or because a number got too old. Returns its unsubscribe. Call that as soon as the rows are off screen |
 
 | Field | Meaning |
 | --- | --- |

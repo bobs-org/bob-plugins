@@ -492,18 +492,16 @@ a debug `bob`, never the installed one:
 BOB_AGENT_LOG_BOB=<bob-cli-checkout>/target/debug/bob npm run test:e2e:agent-run-log
 ```
 
-## Machine capacity e2e
+## Review footer width e2e
 
-`scripts/obsidian-machine-capacity-e2e.cjs` checks the [machine capacity
-item](https://bobs-org.github.io/reference/plugins/machine-capacity/) in a
-real scratch Obsidian with a stub `bob`: its place, words and contrast in light, dark and
-forced colors, wide and narrow; its hover text; its popover by mouse, key and command; an
-old bob; and a cramped walk footer. `-r` also saves screenshots next to the report, and
-`--only capacity-flows` leaves the looks out.
-`scripts/test-ledger-tools-machine-capacity.cjs` runs its offline self-test.
+`scripts/obsidian-review-footer-width-e2e.cjs` narrows a real scratch Obsidian from 1400
+to 480 pixels and checks that the review footer sheds words, is never clipped, and never
+runs off the window's left edge. A last case takes the status bar's width cap away and
+expects the footer to run off. `-r` also saves a screenshot of each width next to the
+report.
 
 ```bash
-npm run test:e2e:machine-capacity -- -r /tmp/machine-capacity/report.json
+npm run test:e2e:review-footer-width -- -r /tmp/review-footer-width/report.json
 ```
 
 ## Agent edit sync e2e

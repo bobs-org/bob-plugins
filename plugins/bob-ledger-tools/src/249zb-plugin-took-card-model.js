@@ -47,11 +47,12 @@ function tookCardNormalizeProvisional(input) {
       clock: String(task.clock || provisional.clock || "on"),
       hue: task.hue || provisional.hue || null,
       asOf: String(provisional.asOf || provisional.as_of || ""),
+      slotLabel: typeof provisional.slotLabel === "string" ? provisional.slotLabel.trim() : "",
       ribbon: safeRibbon,
       offer: null,
     };
   } catch (_error) {
-    return { title: "Completed task", name: "", clock: "on", hue: null, asOf: "", ribbon: null, offer: null };
+    return { title: "Completed task", name: "", clock: "on", hue: null, asOf: "", slotLabel: "", ribbon: null, offer: null };
   }
 }
 
@@ -100,6 +101,7 @@ function tookCardNormalizeOffer(raw) {
     const defaultN = Number.isInteger(defaultChoice.n) && defaultChoice.n >= 1 && defaultChoice.n <= 9
       ? defaultChoice.n
       : 1;
+    const zero = source.zero && typeof source.zero === "object" ? source.zero : {};
     const hue = source.hue && typeof source.hue === "object" ? source.hue : null;
     const ribbon = source.ribbon && typeof source.ribbon === "object" ? {
       before: tookCardBead(source.ribbon.before),
@@ -116,6 +118,7 @@ function tookCardNormalizeOffer(raw) {
         n: defaultN,
         answer: typeof defaultChoice.answer === "string" ? defaultChoice.answer : String(defaultN),
       },
+      zeroLabel: typeof zero.label === "string" ? zero.label.trim() : "",
       slots,
       ribbon,
     };
@@ -135,6 +138,18 @@ function tookCardOption(offer, slotIndex, n) {
 
 function tookCardOptionIsDirty(option, slot) {
   return Boolean(option && option.verdict !== "ok") || Boolean(slot && slot.gap && slot.gap.note);
+}
+
+// The caller names the slot itself until Bob's offer arrives, because a
+// running Pomodoro can move the first one.
+function tookCardPendingSlotLabel(provisional) {
+  return provisional && provisional.slotLabel || "ending now";
+}
+
+// Bob says what `0` will do. Older offers have no label.
+function tookCardFooterText(offer) {
+  const zero = offer && offer.zeroLabel || "no session";
+  return `Tab / ~ slot · h / l or arrows highlight · Enter / digits accept · dirty choice confirms · 0 ${zero} · = edit · Esc cancel`;
 }
 
 function tookCardSlotDescription(slot) {

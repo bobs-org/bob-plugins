@@ -7499,6 +7499,18 @@ function tookScanLedgerEntries(contents) {
   return { lines, section, fenced, entries };
 }
 
+function tookIsOpenTimedEntry(entry) {
+  return Boolean(entry && entry.open && !entry.parsed.placeholder);
+}
+
+// Whether any of these copies of the day has an open Pomodoro with a time
+// range, including a future one or one with no children.
+function tookDayHasOpenTimer(...texts) {
+  return texts.some((text) =>
+    typeof text === "string" && tookScanLedgerEntries(text).entries.some(tookIsOpenTimedEntry),
+  );
+}
+
 function tookChildRange(lines, section, entryLine, fenced) {
   const endLine = section ? Math.min(section.endLine, lines.length - 1) : lines.length - 1;
   const range = [];
@@ -7794,16 +7806,12 @@ function checkTookEligibility(input) {
   }
 
   const scan = tookScanLedgerEntries(snapshot.text);
-  if (scan.entries.some((entry) => entry.open && !entry.parsed.placeholder)) {
-    return { ok: false, reason: "running_session" };
-  }
-
   const resolver = request.resolver && typeof request.resolver === "object"
     ? request.resolver
     : {};
   const matches = [];
   for (const entry of scan.entries) {
-    if (!entry.open || !entry.parsed.placeholder) {
+    if (!entry.open) {
       continue;
     }
     const links = tookSessionLinks(scan, entry.lineIndex, false);
@@ -7823,6 +7831,11 @@ function checkTookEligibility(input) {
         matches.push({ entry, link });
       }
     }
+  }
+  // A link already under an open timed Pomodoro stays with that session, even
+  // when a placeholder also holds one.
+  if (matches.some((match) => tookIsOpenTimedEntry(match.entry))) {
+    return { ok: false, reason: "running_session" };
   }
   if (matches.length === 0) {
     return { ok: false, reason: "no_placeholder_link" };
@@ -36410,6 +36423,7 @@ class TaskStatusCyclerSnoozedCompletionMixin {
 // Took card. This fragment only asks and validates; task settlement owns writes.
 const CYCLER_TOOK_CAPTURE_TIMEOUT_MS = 12000;
 const CYCLER_TOOK_CAPTURE_MAX_BUFFER = 2 * 1024 * 1024;
+const CYCLER_TOOK_TIMER_SLOT_LABEL = "checking today's times";
 
 function cyclerTookCaptureOptionalNodeModule(name) {
   try {
@@ -36489,11 +36503,23 @@ function cyclerTookCaptureReportMatches(row, identity) {
   return Boolean(wanted && got && wanted.path === got.path && wanted.blockId === got.blockId);
 }
 
-function cyclerTookCaptureArgs(identity, answer) {
+// Bob's proof of where a `0` would put the link. Older Bobs send none.
+function cyclerTookCaptureZeroGuard(past) {
+  const guard = past && past.zero && typeof past.zero === "object" ? past.zero.guard : null;
+  return typeof guard === "string" ? guard.trim() : "";
+}
+
+function cyclerTookCaptureZeroGuardArgs(answer, zeroGuard) {
+  return String(answer) === "0" && zeroGuard ? ["--expect-took-zero", String(zeroGuard)] : [];
+}
+
+function cyclerTookCaptureArgs(identity, answer, zeroGuard) {
   const token = cyclerTookCaptureToken(identity);
   if (!token) return null;
   const args = ["capture", "--dry-run"];
-  if (answer !== undefined && answer !== null) args.push("-T", String(answer));
+  if (answer !== undefined && answer !== null) {
+    args.push("-T", String(answer), ...cyclerTookCaptureZeroGuardArgs(answer, zeroGuard));
+  }
   args.push("-f", "json", "--", token);
   return args;
 }
@@ -36669,8 +36695,17 @@ class TaskStatusCyclerTookCaptureMixin {
     }
   }
 
-  async runTookCaptureProcess(executable, identity, answer, vaultPath, injected = {}) {
-    const args = cyclerTookCaptureArgs(identity, answer);
+  // Remember what this executable has shown it can do. `timers` means it
+  // returned an offer with `zero`, so it also knows the running-timer rule.
+  rememberTookCaptureOffer(executable, offer) {
+    const known = this._tookCaptureCapability;
+    const timers = Boolean(known && known.identity === executable.identity && known.timers) ||
+      Boolean(offer && offer.zero && typeof offer.zero === "object");
+    this._tookCaptureCapability = { identity: executable.identity, supported: true, timers };
+  }
+
+  async runTookCaptureProcess(executable, identity, answer, vaultPath, injected = {}, zeroGuard = "") {
+    const args = cyclerTookCaptureArgs(identity, answer, zeroGuard);
     if (!args) return { ok: false, code: "bad-identity", message: "The selected task identity is invalid." };
     let execFile = typeof injected.bobExecFile === "function" ? injected.bobExecFile : null;
     if (!execFile) {
@@ -36878,21 +36913,28 @@ class TaskStatusCyclerTookCaptureMixin {
       : null;
     if (capability === false) return bypass("unsupported-bob");
 
+    // An older Bob refuses every close while a timer is open, so the card may
+    // open ahead of the offer only once this Bob has shown the newer rule.
+    const timerOpen = tookDayHasOpenTimer(dayText, dayDisk, snapshot.text);
+    const openEarly = capability === true && (!timerOpen || this._tookCaptureCapability.timers === true);
     const getProbe = () => this.runTookCaptureProcess(executable.path, identity, null, vaultPath, injected);
     let probePromise;
-    if (capability === true) {
+    if (openEarly) {
       probePromise = getProbe();
     } else {
       const first = await getProbe();
       const found = first.body ? cyclerTookCapturePastRecord(first.body) : null;
       if (found && found.past.supported === true) {
-        this._tookCaptureCapability = { identity: executable.identity, supported: found.past.supported };
+        this.rememberTookCaptureOffer(executable, null);
       } else if (found && found.past.supported === false && first.ok && !first.processError) {
         this._tookCaptureCapability = { identity: executable.identity, supported: false };
       }
       if (!found || found.past.supported !== true || found.past.eligible !== true || !cyclerTookCaptureRecordMatches(found.past, identity) || !first.ok) {
+        // The wait for Bob is new on a timer day. Close only what is still selected.
+        if (timerOpen && !(await stillCurrent())) return cancelled("stale_before_open");
         return bypass(found && found.past.eligible === false ? "bob_ineligible" : "unsupported_or_inconclusive");
       }
+      this.rememberTookCaptureOffer(executable, found.past);
       probePromise = Promise.resolve(first);
     }
 
@@ -36913,19 +36955,22 @@ class TaskStatusCyclerTookCaptureMixin {
         throw new Error("Bob did not return an eligible Took offer.");
       }
       offerLoaded = true;
+      this.rememberTookCaptureOffer(executable, found.past);
       return result.body;
     });
     const validateRaw = async (answer) => {
       const offer = await awaitEligibleOffer();
       if (!offer.ok) return { ok: false, message: "Bob could not confirm an eligible Took offer." };
       if (!(await stillCurrent())) return { ok: false, message: "The task or day changed; reopen the Took card." };
-      const checked = await this.runTookCaptureProcess(executable.path, identity, answer, vaultPath, injected);
+      const zeroGuard = String(answer) === "0" ? cyclerTookCaptureZeroGuard(offer.found.past) : "";
+      const checked = await this.runTookCaptureProcess(executable.path, identity, answer, vaultPath, injected, zeroGuard);
       const row = checked.body && cyclerTookCaptureFindRows(checked.body).find((item) => item.took || item.task_complete);
       const took = row && row.took;
       const matching = row && cyclerTookCaptureReportMatches(row, identity);
       if (!checked.ok || !took || !matching || String(took.answer) !== String(answer) || (String(answer) !== "0" && !(took.row && typeof took.row.window === "string" && took.row.window))) {
         return {
           ok: false,
+          code: cyclerTookCaptureErrorDetails(checked).code,
           message: cyclerTookCaptureErrorMessage(checked.body, checked.stderr, "Bob could not record that Took answer."),
         };
       }
@@ -36934,6 +36979,7 @@ class TaskStatusCyclerTookCaptureMixin {
         answer: String(answer),
         window: String(answer) === "0" ? null : took.row.window,
         optionWindow: option && typeof option.window === "string" ? option.window : null,
+        zeroGuard,
         manual: option && typeof option.manual === "string" ? option.manual : null,
         report: checked.body,
       };
@@ -36942,7 +36988,7 @@ class TaskStatusCyclerTookCaptureMixin {
     };
 
     const taskLine = tookLogicalLines(taskText)[eligibility.source_line - 1];
-    const provisional = input.provisional || {
+    const base = input.provisional || {
       task: {
         title: String(input.title || eligibility.title ||
           cleanDescription(successorBodyAfterStatusBox(taskLine), "#task", identity.blockId) || "Completed task"),
@@ -36953,6 +36999,7 @@ class TaskStatusCyclerTookCaptureMixin {
       day: snapshot.day,
       asOf: String(input.asOf || ""),
     };
+    const provisional = timerOpen ? { ...base, slotLabel: CYCLER_TOOK_TIMER_SLOT_LABEL } : base;
     let cardPromise;
     try {
       cardPromise = Promise.resolve(api.open({ provisional, offer: offerForCard, validateRaw }));
@@ -36971,14 +37018,19 @@ class TaskStatusCyclerTookCaptureMixin {
     const offer = await awaitEligibleOffer();
     if (!offer.ok) return cancelled("offer_ineligible");
     if (!(await stillCurrent())) return cancelled("stale_after_open");
-    // A digit typed while the provisional card is waiting is accepted without
-    // another press only when Bob says it is clean. Dirty, missing, or refused
-    // choices reopen against the loaded offer so the card can enforce its
-    // confirmation guard.
-    const earlyAnswer = chosenBeforeOffer && /^[1-9]$/.test(String(chosen.answer));
+    // A digit typed while the provisional card is waiting names a duration in
+    // Bob's default slot, whose answer may be a clock form such as `1~1025+`.
+    // It is accepted without another press only when Bob says it is clean.
+    // Dirty, missing, or refused choices reopen against the loaded offer so the
+    // card can enforce its confirmation guard. A `=` edit already went to Bob
+    // word for word, so it keeps its own answer.
+    const typed = String(chosen.answer);
+    const earlyAnswer = chosenBeforeOffer && /^[1-9]$/.test(typed) && !validateResults.has(typed);
     if (earlyAnswer) {
-      const choice = cyclerTookCaptureFindOptionDetails(offer.found.past, String(chosen.answer));
-      if (!choice || choice.option.verdict !== "ok" || !choice.option.answer || (choice.slot.gap && choice.slot.gap.note)) {
+      const choice = cyclerTookCaptureFindDefaultOption(offer.found.past, Number(typed));
+      if (choice && choice.option.verdict === "ok" && choice.option.answer && !(choice.slot.gap && choice.slot.gap.note)) {
+        chosen = { ...chosen, answer: String(choice.option.answer) };
+      } else {
         try {
           chosen = await api.open({ provisional, offer: offer.result.body, validateRaw });
         } catch (_error) {
@@ -36993,7 +37045,13 @@ class TaskStatusCyclerTookCaptureMixin {
     let validation = validateResults.get(answer) || null;
     if (!validation) {
       const checked = await validateRaw(answer);
-      if (!checked || checked.ok !== true) return cancelled("answer_refused");
+      if (!checked || checked.ok !== true) {
+        // The timer changed after the footer said what `0` would do.
+        if (checked && checked.code === "took_zero_changed" && checked.message) {
+          try { new Notice(checked.message); } catch (_error) {}
+        }
+        return cancelled("answer_refused");
+      }
       validation = checked;
     }
     if (!(await stillCurrent())) return cancelled("stale_before_handoff");
@@ -37003,6 +37061,7 @@ class TaskStatusCyclerTookCaptureMixin {
       window: validation.window,
       optionWindow: validation.optionWindow,
       manual: validation.manual,
+      zeroGuard: validation.zeroGuard,
       offer: offer.found.past,
       identity: eligibility.identity || eligibilityIdentity,
       resolver: input.resolver,
@@ -37017,6 +37076,15 @@ class TaskStatusCyclerTookCaptureMixin {
       report: validation.report,
     };
   }
+}
+
+// The choice `n` in the slot Bob selects first.
+function cyclerTookCaptureFindDefaultOption(past, n) {
+  const slots = past && Array.isArray(past.slots) ? past.slots : [];
+  const slot = slots[Number(past && past.default && past.default.slot) || 0];
+  const options = slot && Array.isArray(slot.options) ? slot.options : [];
+  const option = options.find((candidate) => candidate && Number(candidate.n) === n);
+  return option ? { option, slot } : null;
 }
 
 function cyclerTookCaptureFindOption(past, answer) {
@@ -37040,7 +37108,7 @@ function cyclerTookCaptureFindOptionDetails(past, answer) {
 const CYCLER_TOOK_COMMIT_TIMEOUT_MS = 12000;
 const CYCLER_TOOK_COMMIT_MAX_BUFFER = 2 * 1024 * 1024;
 
-function cyclerTookCaptureCommitArgs(identity, answer, optionWindow) {
+function cyclerTookCaptureCommitArgs(identity, answer, optionWindow, zeroGuard) {
   const token = cyclerTookCaptureToken(identity);
   if (!token) return null;
   const args = ["capture", "-T", String(answer)];
@@ -37049,6 +37117,7 @@ function cyclerTookCaptureCommitArgs(identity, answer, optionWindow) {
     if (!/^\d{4}-\d{4}$/.test(expected)) return null;
     args.push("--expect-past-windows", expected);
   }
+  args.push(...cyclerTookCaptureZeroGuardArgs(answer, zeroGuard));
   args.push("-f", "json", "--", token);
   return args;
 }
@@ -37064,7 +37133,10 @@ function cyclerTookCaptureCommitReceipt(body, identity, answer, optionWindow) {
   const took = row.took;
   if (String(took.answer) !== String(answer)) return null;
   if (String(answer) === "0") {
-    if (took.outcome !== "skipped" || took.disposition !== "consumed" || took.row) return null;
+    if (took.outcome !== "skipped" || took.row) return null;
+    if (took.disposition === "joined") {
+      if (!took.joined || !cyclerTookCaptureGuardWindow(took.joined.window)) return null;
+    } else if (took.disposition !== "consumed") return null;
   } else {
     if (took.outcome !== "recorded" || took.disposition !== "moved" || !took.row || typeof took.row.window !== "string") return null;
     if (took.row.window !== String(optionWindow || "")) return null;
@@ -37085,7 +37157,7 @@ function cyclerTookCaptureErrorDetails(result) {
 
 function cyclerTookCaptureIsDayChangedAbort(result, dayPath) {
   const detail = cyclerTookCaptureErrorDetails(result);
-  if (detail.code === "pomodoro_past_windows_changed" || /timed? out/i.test(detail.message)) return false;
+  if (["pomodoro_past_windows_changed", "took_zero_changed"].includes(detail.code) || /timed? out/i.test(detail.message)) return false;
   const message = String(detail.message || "");
   if (!message.includes("note changed on disk after planning")) return false;
   const wanted = String(dayPath || "").replace(/\\/g, "/").replace(/^\//, "");
@@ -37109,6 +37181,25 @@ function cyclerTookCaptureGuardWindow(window) {
   if (/^\d{4}-\d{4}$/.test(raw)) return raw;
   const match = raw.match(/^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/);
   return match ? `${match[1]}${match[2]}-${match[3]}${match[4]}` : "";
+}
+
+// Where a `0` moved the link: the running Pomodoro's name, or its time range
+// when it has none.
+function cyclerTookCaptureJoinedName(joined) {
+  const name = String(joined && joined.name || "").trim();
+  return name || cyclerTookCaptureDisplayWindow(joined && joined.window);
+}
+
+function cyclerTookCaptureTakenBackMessage(receipt) {
+  if (receipt.disposition === "joined") return `The task link moved back out of ${cyclerTookCaptureJoinedName(receipt.destination)}.`;
+  if (receipt.answer === "0") return "The consumed task link was restored.";
+  return `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`;
+}
+
+function cyclerTookCaptureKeptMessage(receipt) {
+  if (receipt.disposition === "joined") return `The task link stays in ${cyclerTookCaptureJoinedName(receipt.destination)} (edited since).`;
+  if (receipt.answer === "0") return "The consumed task link stays consumed (edited since).";
+  return `${receipt.name || "Pomodoro"} ${receipt.window} stays recorded (edited since).`;
 }
 
 function cyclerTookCaptureFindTaskLine(text, blockId) {
@@ -37140,8 +37231,8 @@ function cyclerTookCaptureRestoreAfterSameNoteReopen(receipt, currentText) {
 }
 
 class TaskStatusCyclerTookCaptureSettleMixin {
-  async runTookCaptureCommit(executable, identity, answer, optionWindow, vaultPath, injected = {}) {
-    const args = cyclerTookCaptureCommitArgs(identity, answer, optionWindow);
+  async runTookCaptureCommit(executable, identity, answer, optionWindow, vaultPath, injected = {}, zeroGuard = "") {
+    const args = cyclerTookCaptureCommitArgs(identity, answer, optionWindow, zeroGuard);
     if (!args) return { ok: false, code: "bad-commit-args", message: "Bob did not receive a valid Took answer and window." };
     let execFile = typeof injected.bobExecFile === "function" ? injected.bobExecFile : null;
     if (!execFile) {
@@ -37352,6 +37443,8 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     this._tookCaptureReceipts = this._tookCaptureReceipts instanceof Map ? this._tookCaptureReceipts : new Map();
     if (this._tookCaptureReceipts.has(key)) return fail("This task already has a pending Took take-back receipt.", "duplicate-receipt");
 
+    // A retry keeps the guard from the offer the user answered.
+    const zeroGuard = answer === "0" ? String(input.zeroGuard || "") : "";
     let prepared = null;
     let result = null;
     let receipt = null;
@@ -37383,7 +37476,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
         result = { ok: false, code: "stale-day", message: "Today changed before Took could be recorded." };
         break;
       }
-      result = await this.runTookCaptureCommit(executable.path, identity, answer, guardWindow, vaultPath, injected);
+      result = await this.runTookCaptureCommit(executable.path, identity, answer, guardWindow, vaultPath, injected, zeroGuard);
       receipt = result.ok ? cyclerTookCaptureCommitReceipt(result.body, identity, answer, guardWindow) : null;
       if (receipt) break;
       if (attempt === 0 && cyclerTookCaptureIsDayChangedAbort(result, dayPath)) continue;
@@ -37404,6 +37497,9 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     if (!latest || latest.day !== day || latest.path !== dayPath) {
       return fail("Today changed while Bob was recording the selected window.", "stale-day");
     }
+    const joined = receipt.took.disposition === "joined"
+      ? { name: String(receipt.took.joined.name || ""), window: String(receipt.took.joined.window) }
+      : null;
     const newReceipt = {
       key,
       vaultPath,
@@ -37417,15 +37513,18 @@ class TaskStatusCyclerTookCaptureSettleMixin {
       window: cyclerTookCaptureDisplayWindow(input.window || input.optionWindow || ""),
       name: receipt.took.row && receipt.took.row.name || "",
       optionWindow: guardWindow,
+      disposition: receipt.took.disposition,
+      destination: joined,
       settings: input.settings || {},
     };
     this._tookCaptureReceipts.set(key, newReceipt);
     await this.refreshUnchangedTookViews(dayFile && dayFile.entries, prepared.dayText, after);
     const gapOffer = result.body && result.body.gap_note && result.body.gap_note.offer;
     return {
-      status: answer === "0" ? "consumed" : "recorded",
+      status: joined ? "joined" : answer === "0" ? "consumed" : "recorded",
       answer,
       window: answer === "0" ? null : newReceipt.window,
+      ...(joined ? { joined } : {}),
       receipt: { day, dayPath, identity: newReceipt.identity },
       ...(gapOffer ? { gap_note: { offer: gapOffer } } : {}),
     };
@@ -37453,9 +37552,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     const stays = (reason) => ({
       status: "kept-recorded",
       reason,
-      message: receipt.answer === "0"
-        ? "The consumed task link stays consumed (edited since)."
-        : `${receipt.name || "Pomodoro"} ${receipt.window} stays recorded (edited since).`,
+      message: cyclerTookCaptureKeptMessage(receipt),
     });
     if (!api || !snapshot || snapshot.day !== receipt.day || snapshot.path !== receipt.dayPath || receipt.vaultPath !== vaultPath) return stays("day-changed");
 
@@ -37500,7 +37597,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
         status: "restored",
         answer: receipt.answer,
         window: receipt.answer === "0" ? null : receipt.window,
-        message: receipt.answer === "0" ? "The consumed task link was restored." : `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`,
+        message: cyclerTookCaptureTakenBackMessage(receipt),
       };
     }
     let restored = null;
@@ -37520,7 +37617,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
       status: "restored",
       answer: receipt.answer,
       window: receipt.answer === "0" ? null : receipt.window,
-      message: receipt.answer === "0" ? "The consumed task link was restored." : `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`,
+      message: cyclerTookCaptureTakenBackMessage(receipt),
     };
   }
 }
@@ -37559,6 +37656,15 @@ function cyclerTookTaskSettings(app) {
   } catch (_error) {
     return {};
   }
+}
+
+// What a successful Took answer did, for its notice and the walk's.
+function cyclerTookResultNotice(result) {
+  if (!result) return "";
+  if (result.status === "recorded") return `Took ${result.window} recorded`;
+  if (result.status === "joined") return `Done · joined ${cyclerTookCaptureJoinedName(result.joined)} · no new session`;
+  if (result.status === "consumed") return "Took link consumed · no session recorded";
+  return "";
 }
 
 class TaskStatusCyclerTookLifecycleMixin {
@@ -37795,11 +37901,8 @@ class TaskStatusCyclerTookLifecycleMixin {
     if (reviewOrigin && walk) {
       const noticeParts = [];
       if (successorNoticeBox.text) noticeParts.push(String(successorNoticeBox.text));
-      if (tookResult && tookResult.status === "recorded") {
-        noticeParts.push(`Took ${tookResult.window} recorded`);
-      } else if (tookResult && tookResult.status === "consumed") {
-        noticeParts.push("Took link consumed · no session recorded");
-      }
+      const tookNotice = cyclerTookResultNotice(tookResult);
+      if (tookNotice) noticeParts.push(tookNotice);
       const outcome = completed
         ? {
           kind: "complete",
@@ -37854,10 +37957,9 @@ class TaskStatusCyclerTookLifecycleMixin {
       return;
     }
     if (quietSuccess) return;
-    if (result.status === "recorded") {
-      try { new Notice(`Took ${result.window} recorded`); } catch (_error) {}
-    } else if (result.status === "consumed") {
-      try { new Notice("Took link consumed · no session recorded"); } catch (_error) {}
+    const notice = cyclerTookResultNotice(result);
+    if (notice) {
+      try { new Notice(notice); } catch (_error) {}
     }
   }
 

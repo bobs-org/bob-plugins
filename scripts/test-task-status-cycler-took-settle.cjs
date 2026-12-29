@@ -375,3 +375,71 @@ test("a failed ledger commit never reverses a concurrent reopen", async () => {
   assert.match(fixture.disk[vector.task_path], /\[ \] #task Work item/);
   assert.match(fixture.disk[vector.task_path], /\[ \] #task Sibling \^sibling/);
 });
+
+const ZERO = { answer: "0", window: null, optionWindow: null, manual: null, zeroGuard: "abc123" };
+
+function joinedReport(joined = { name: "PLAN", window: "1025-1050" }) {
+  const body = report("0");
+  body.took.disposition = "joined";
+  body.took.joined = joined;
+  return body;
+}
+
+function joinSetup(joined) {
+  return setup({ request: ZERO, execFile: (_exe, _args, _opts, callback, disk) => {
+    disk[vector.day_path] += "joined\n";
+    callback(null, JSON.stringify(joinedReport(joined)), "");
+  } });
+}
+
+test("zero can join the running Pomodoro and a same-day reopen moves the link back", async () => {
+  const identity = { identity: vector.identity, vaultPath: "/vault" };
+  for (const [joined, name] of [[undefined, "PLAN"], [{ window: "1025-1050" }, "10:25–10:50"]]) {
+    for (const edited of [false, true]) {
+      const fixture = joinSetup(joined);
+      const before = fixture.disk[vector.day_path];
+      const result = await fixture.plugin.settleTookCaptureAfterClose(fixture.request, fixture.injected);
+      assert.equal(result.status, "joined");
+      assert.equal(result.window, null);
+      assert.equal(result.joined.window, "1025-1050");
+      assert.deepEqual(fixture.calls[0].args,
+        ["capture", "-T", "0", "--expect-took-zero", "abc123", "-f", "json", "--", "!tasks:target"]);
+      const [receipt] = fixture.plugin._tookCaptureReceipts.values();
+      assert.equal(receipt.disposition, "joined");
+      assert.equal(receipt.destination.window, "1025-1050");
+      if (edited) fixture.disk[vector.day_path] += "User edit\n";
+      const reopen = await fixture.plugin.takeBackTookCaptureOnReopen(identity, fixture.injected);
+      assert.equal(reopen.status, edited ? "kept-recorded" : "restored");
+      assert.equal(reopen.message, edited
+        ? `The task link stays in ${name} (edited since).`
+        : `The task link moved back out of ${name}.`);
+      if (!edited) assert.equal(fixture.disk[vector.day_path], before);
+    }
+  }
+});
+
+test("a joined receipt without its Pomodoro is refused", async () => {
+  const fixture = joinSetup({ name: "PLAN" });
+  assert.equal((await fixture.plugin.settleTookCaptureAfterClose(fixture.request, fixture.injected)).status, "failed");
+});
+
+test("a retried zero keeps the guard the user answered, and a changed destination never retries", async () => {
+  const daily = { code: "capture_io", message: `refusing to overwrite ${vector.day_path}: note changed on disk after planning` };
+  for (const [error, status, commits] of [
+    [daily, "joined", 2],
+    [{ code: "took_zero_changed", message: daily.message }, "failed", 1],
+  ]) {
+    const fixture = setup({ request: ZERO, execFile: (_exe, _args, _opts, callback, disk) => {
+      if (fixture.calls.length === 1) {
+        callback(Object.assign(new Error("exit 1"), { code: 1 }), JSON.stringify({ ok: false, error }), "");
+        return;
+      }
+      disk[vector.day_path] += "joined\n";
+      callback(null, JSON.stringify(joinedReport()), "");
+    } });
+    const result = await fixture.plugin.settleTookCaptureAfterClose(fixture.request, fixture.injected);
+    assert.equal(result.status, status);
+    assert.equal(fixture.calls.length, commits);
+    for (const { args } of fixture.calls) assert.equal(args[args.indexOf("--expect-took-zero") + 1], "abc123");
+  }
+});

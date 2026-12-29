@@ -580,3 +580,24 @@ test("raw edit leaves Bob's teaching errors inline and resolves the accepted tok
   modal.handleKey(keyEvent("Enter", modal.rawInput));
   assert.deepEqual(await result, { answer: "7x" });
 });
+
+test("a timer day names no window until Bob answers, then the footer says what 0 will do", () => {
+  const modal = openCard({ provisional: provisional({ slotLabel: "checking today's times" }) });
+  for (const element of [modal.slotsEl, modal.messageEl, modal.announcementEl]) {
+    assert.match(textOf(element), /checking today's times/);
+    assert.doesNotMatch(textOf(element), /ending now/);
+  }
+  assert.match(textOf(modal.footerEl), /· 0 no session ·/);
+  modal.acceptOffer(sampleOffer({ zero: { disposition: "joined", label: "no new session · joins PLAN", guard: "abc123" } }));
+  assert.match(textOf(modal.footerEl), /· 0 no new session · joins PLAN ·/);
+  assert.match(textOf(modal.slotsEl), /ending now/);
+  modal.close();
+});
+
+test("an idle day still starts on ending now, and an older offer keeps the plain footer", () => {
+  const modal = openCard({ provisional: provisional() });
+  assert.match(textOf(modal.slotsEl), /ending now/);
+  modal.acceptOffer(sampleOffer());
+  assert.match(textOf(modal.footerEl), /· 0 no session ·/);
+  modal.close();
+});

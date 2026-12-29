@@ -312,6 +312,18 @@ function tookScanLedgerEntries(contents) {
   return { lines, section, fenced, entries };
 }
 
+function tookIsOpenTimedEntry(entry) {
+  return Boolean(entry && entry.open && !entry.parsed.placeholder);
+}
+
+// Whether any of these copies of the day has an open Pomodoro with a time
+// range, including a future one or one with no children.
+function tookDayHasOpenTimer(...texts) {
+  return texts.some((text) =>
+    typeof text === "string" && tookScanLedgerEntries(text).entries.some(tookIsOpenTimedEntry),
+  );
+}
+
 function tookChildRange(lines, section, entryLine, fenced) {
   const endLine = section ? Math.min(section.endLine, lines.length - 1) : lines.length - 1;
   const range = [];
@@ -607,16 +619,12 @@ function checkTookEligibility(input) {
   }
 
   const scan = tookScanLedgerEntries(snapshot.text);
-  if (scan.entries.some((entry) => entry.open && !entry.parsed.placeholder)) {
-    return { ok: false, reason: "running_session" };
-  }
-
   const resolver = request.resolver && typeof request.resolver === "object"
     ? request.resolver
     : {};
   const matches = [];
   for (const entry of scan.entries) {
-    if (!entry.open || !entry.parsed.placeholder) {
+    if (!entry.open) {
       continue;
     }
     const links = tookSessionLinks(scan, entry.lineIndex, false);
@@ -636,6 +644,11 @@ function checkTookEligibility(input) {
         matches.push({ entry, link });
       }
     }
+  }
+  // A link already under an open timed Pomodoro stays with that session, even
+  // when a placeholder also holds one.
+  if (matches.some((match) => tookIsOpenTimedEntry(match.entry))) {
+    return { ok: false, reason: "running_session" };
   }
   if (matches.length === 0) {
     return { ok: false, reason: "no_placeholder_link" };

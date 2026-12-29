@@ -1,8 +1,8 @@
 # Took eligibility vectors
 
-`eligibility.json` was copied byte-for-byte from bob-cli commit
-`81fe1996cb816d1a580e5b855f3a8408fdfccf4b`, at
-`tests/fixtures/took/eligibility.json`. bob-cli is the source of truth; the
+`eligibility.json` was copied byte-for-byte from bob-cli's
+`tests/fixtures/took/eligibility.json`, as changed for bead `bob-cli-1a4`
+(the Took card with a running timer). bob-cli is the source of truth; the
 Obsidian mirror consumes every case that is not marked `rust_only`.
 
 Pin: `ambiguous-basename-is-unresolved` stays `rust_only` because only the

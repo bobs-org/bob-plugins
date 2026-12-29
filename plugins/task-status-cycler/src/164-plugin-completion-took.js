@@ -2,6 +2,7 @@
 // Took card. This fragment only asks and validates; task settlement owns writes.
 const CYCLER_TOOK_CAPTURE_TIMEOUT_MS = 12000;
 const CYCLER_TOOK_CAPTURE_MAX_BUFFER = 2 * 1024 * 1024;
+const CYCLER_TOOK_TIMER_SLOT_LABEL = "checking today's times";
 
 function cyclerTookCaptureOptionalNodeModule(name) {
   try {
@@ -81,11 +82,23 @@ function cyclerTookCaptureReportMatches(row, identity) {
   return Boolean(wanted && got && wanted.path === got.path && wanted.blockId === got.blockId);
 }
 
-function cyclerTookCaptureArgs(identity, answer) {
+// Bob's proof of where a `0` would put the link. Older Bobs send none.
+function cyclerTookCaptureZeroGuard(past) {
+  const guard = past && past.zero && typeof past.zero === "object" ? past.zero.guard : null;
+  return typeof guard === "string" ? guard.trim() : "";
+}
+
+function cyclerTookCaptureZeroGuardArgs(answer, zeroGuard) {
+  return String(answer) === "0" && zeroGuard ? ["--expect-took-zero", String(zeroGuard)] : [];
+}
+
+function cyclerTookCaptureArgs(identity, answer, zeroGuard) {
   const token = cyclerTookCaptureToken(identity);
   if (!token) return null;
   const args = ["capture", "--dry-run"];
-  if (answer !== undefined && answer !== null) args.push("-T", String(answer));
+  if (answer !== undefined && answer !== null) {
+    args.push("-T", String(answer), ...cyclerTookCaptureZeroGuardArgs(answer, zeroGuard));
+  }
   args.push("-f", "json", "--", token);
   return args;
 }
@@ -261,8 +274,17 @@ class TaskStatusCyclerTookCaptureMixin {
     }
   }
 
-  async runTookCaptureProcess(executable, identity, answer, vaultPath, injected = {}) {
-    const args = cyclerTookCaptureArgs(identity, answer);
+  // Remember what this executable has shown it can do. `timers` means it
+  // returned an offer with `zero`, so it also knows the running-timer rule.
+  rememberTookCaptureOffer(executable, offer) {
+    const known = this._tookCaptureCapability;
+    const timers = Boolean(known && known.identity === executable.identity && known.timers) ||
+      Boolean(offer && offer.zero && typeof offer.zero === "object");
+    this._tookCaptureCapability = { identity: executable.identity, supported: true, timers };
+  }
+
+  async runTookCaptureProcess(executable, identity, answer, vaultPath, injected = {}, zeroGuard = "") {
+    const args = cyclerTookCaptureArgs(identity, answer, zeroGuard);
     if (!args) return { ok: false, code: "bad-identity", message: "The selected task identity is invalid." };
     let execFile = typeof injected.bobExecFile === "function" ? injected.bobExecFile : null;
     if (!execFile) {
@@ -470,21 +492,28 @@ class TaskStatusCyclerTookCaptureMixin {
       : null;
     if (capability === false) return bypass("unsupported-bob");
 
+    // An older Bob refuses every close while a timer is open, so the card may
+    // open ahead of the offer only once this Bob has shown the newer rule.
+    const timerOpen = tookDayHasOpenTimer(dayText, dayDisk, snapshot.text);
+    const openEarly = capability === true && (!timerOpen || this._tookCaptureCapability.timers === true);
     const getProbe = () => this.runTookCaptureProcess(executable.path, identity, null, vaultPath, injected);
     let probePromise;
-    if (capability === true) {
+    if (openEarly) {
       probePromise = getProbe();
     } else {
       const first = await getProbe();
       const found = first.body ? cyclerTookCapturePastRecord(first.body) : null;
       if (found && found.past.supported === true) {
-        this._tookCaptureCapability = { identity: executable.identity, supported: found.past.supported };
+        this.rememberTookCaptureOffer(executable, null);
       } else if (found && found.past.supported === false && first.ok && !first.processError) {
         this._tookCaptureCapability = { identity: executable.identity, supported: false };
       }
       if (!found || found.past.supported !== true || found.past.eligible !== true || !cyclerTookCaptureRecordMatches(found.past, identity) || !first.ok) {
+        // The wait for Bob is new on a timer day. Close only what is still selected.
+        if (timerOpen && !(await stillCurrent())) return cancelled("stale_before_open");
         return bypass(found && found.past.eligible === false ? "bob_ineligible" : "unsupported_or_inconclusive");
       }
+      this.rememberTookCaptureOffer(executable, found.past);
       probePromise = Promise.resolve(first);
     }
 
@@ -505,19 +534,22 @@ class TaskStatusCyclerTookCaptureMixin {
         throw new Error("Bob did not return an eligible Took offer.");
       }
       offerLoaded = true;
+      this.rememberTookCaptureOffer(executable, found.past);
       return result.body;
     });
     const validateRaw = async (answer) => {
       const offer = await awaitEligibleOffer();
       if (!offer.ok) return { ok: false, message: "Bob could not confirm an eligible Took offer." };
       if (!(await stillCurrent())) return { ok: false, message: "The task or day changed; reopen the Took card." };
-      const checked = await this.runTookCaptureProcess(executable.path, identity, answer, vaultPath, injected);
+      const zeroGuard = String(answer) === "0" ? cyclerTookCaptureZeroGuard(offer.found.past) : "";
+      const checked = await this.runTookCaptureProcess(executable.path, identity, answer, vaultPath, injected, zeroGuard);
       const row = checked.body && cyclerTookCaptureFindRows(checked.body).find((item) => item.took || item.task_complete);
       const took = row && row.took;
       const matching = row && cyclerTookCaptureReportMatches(row, identity);
       if (!checked.ok || !took || !matching || String(took.answer) !== String(answer) || (String(answer) !== "0" && !(took.row && typeof took.row.window === "string" && took.row.window))) {
         return {
           ok: false,
+          code: cyclerTookCaptureErrorDetails(checked).code,
           message: cyclerTookCaptureErrorMessage(checked.body, checked.stderr, "Bob could not record that Took answer."),
         };
       }
@@ -526,6 +558,7 @@ class TaskStatusCyclerTookCaptureMixin {
         answer: String(answer),
         window: String(answer) === "0" ? null : took.row.window,
         optionWindow: option && typeof option.window === "string" ? option.window : null,
+        zeroGuard,
         manual: option && typeof option.manual === "string" ? option.manual : null,
         report: checked.body,
       };
@@ -534,7 +567,7 @@ class TaskStatusCyclerTookCaptureMixin {
     };
 
     const taskLine = tookLogicalLines(taskText)[eligibility.source_line - 1];
-    const provisional = input.provisional || {
+    const base = input.provisional || {
       task: {
         title: String(input.title || eligibility.title ||
           cleanDescription(successorBodyAfterStatusBox(taskLine), "#task", identity.blockId) || "Completed task"),
@@ -545,6 +578,7 @@ class TaskStatusCyclerTookCaptureMixin {
       day: snapshot.day,
       asOf: String(input.asOf || ""),
     };
+    const provisional = timerOpen ? { ...base, slotLabel: CYCLER_TOOK_TIMER_SLOT_LABEL } : base;
     let cardPromise;
     try {
       cardPromise = Promise.resolve(api.open({ provisional, offer: offerForCard, validateRaw }));
@@ -563,14 +597,19 @@ class TaskStatusCyclerTookCaptureMixin {
     const offer = await awaitEligibleOffer();
     if (!offer.ok) return cancelled("offer_ineligible");
     if (!(await stillCurrent())) return cancelled("stale_after_open");
-    // A digit typed while the provisional card is waiting is accepted without
-    // another press only when Bob says it is clean. Dirty, missing, or refused
-    // choices reopen against the loaded offer so the card can enforce its
-    // confirmation guard.
-    const earlyAnswer = chosenBeforeOffer && /^[1-9]$/.test(String(chosen.answer));
+    // A digit typed while the provisional card is waiting names a duration in
+    // Bob's default slot, whose answer may be a clock form such as `1~1025+`.
+    // It is accepted without another press only when Bob says it is clean.
+    // Dirty, missing, or refused choices reopen against the loaded offer so the
+    // card can enforce its confirmation guard. A `=` edit already went to Bob
+    // word for word, so it keeps its own answer.
+    const typed = String(chosen.answer);
+    const earlyAnswer = chosenBeforeOffer && /^[1-9]$/.test(typed) && !validateResults.has(typed);
     if (earlyAnswer) {
-      const choice = cyclerTookCaptureFindOptionDetails(offer.found.past, String(chosen.answer));
-      if (!choice || choice.option.verdict !== "ok" || !choice.option.answer || (choice.slot.gap && choice.slot.gap.note)) {
+      const choice = cyclerTookCaptureFindDefaultOption(offer.found.past, Number(typed));
+      if (choice && choice.option.verdict === "ok" && choice.option.answer && !(choice.slot.gap && choice.slot.gap.note)) {
+        chosen = { ...chosen, answer: String(choice.option.answer) };
+      } else {
         try {
           chosen = await api.open({ provisional, offer: offer.result.body, validateRaw });
         } catch (_error) {
@@ -585,7 +624,13 @@ class TaskStatusCyclerTookCaptureMixin {
     let validation = validateResults.get(answer) || null;
     if (!validation) {
       const checked = await validateRaw(answer);
-      if (!checked || checked.ok !== true) return cancelled("answer_refused");
+      if (!checked || checked.ok !== true) {
+        // The timer changed after the footer said what `0` would do.
+        if (checked && checked.code === "took_zero_changed" && checked.message) {
+          try { new Notice(checked.message); } catch (_error) {}
+        }
+        return cancelled("answer_refused");
+      }
       validation = checked;
     }
     if (!(await stillCurrent())) return cancelled("stale_before_handoff");
@@ -595,6 +640,7 @@ class TaskStatusCyclerTookCaptureMixin {
       window: validation.window,
       optionWindow: validation.optionWindow,
       manual: validation.manual,
+      zeroGuard: validation.zeroGuard,
       offer: offer.found.past,
       identity: eligibility.identity || eligibilityIdentity,
       resolver: input.resolver,
@@ -609,6 +655,15 @@ class TaskStatusCyclerTookCaptureMixin {
       report: validation.report,
     };
   }
+}
+
+// The choice `n` in the slot Bob selects first.
+function cyclerTookCaptureFindDefaultOption(past, n) {
+  const slots = past && Array.isArray(past.slots) ? past.slots : [];
+  const slot = slots[Number(past && past.default && past.default.slot) || 0];
+  const options = slot && Array.isArray(slot.options) ? slot.options : [];
+  const option = options.find((candidate) => candidate && Number(candidate.n) === n);
+  return option ? { option, slot } : null;
 }
 
 function cyclerTookCaptureFindOption(past, answer) {

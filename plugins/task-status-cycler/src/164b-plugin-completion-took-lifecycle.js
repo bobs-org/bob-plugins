@@ -34,6 +34,15 @@ function cyclerTookTaskSettings(app) {
   }
 }
 
+// What a successful Took answer did, for its notice and the walk's.
+function cyclerTookResultNotice(result) {
+  if (!result) return "";
+  if (result.status === "recorded") return `Took ${result.window} recorded`;
+  if (result.status === "joined") return `Done · joined ${cyclerTookCaptureJoinedName(result.joined)} · no new session`;
+  if (result.status === "consumed") return "Took link consumed · no session recorded";
+  return "";
+}
+
 class TaskStatusCyclerTookLifecycleMixin {
   startCtrlEnterTaskGestureFromCommand(editor, view, activeFile, taskStatus) {
     if (this.ctrlEnterGestureBusy || this.ctrlEnterGesturePendingKeyup) return true;
@@ -268,11 +277,8 @@ class TaskStatusCyclerTookLifecycleMixin {
     if (reviewOrigin && walk) {
       const noticeParts = [];
       if (successorNoticeBox.text) noticeParts.push(String(successorNoticeBox.text));
-      if (tookResult && tookResult.status === "recorded") {
-        noticeParts.push(`Took ${tookResult.window} recorded`);
-      } else if (tookResult && tookResult.status === "consumed") {
-        noticeParts.push("Took link consumed · no session recorded");
-      }
+      const tookNotice = cyclerTookResultNotice(tookResult);
+      if (tookNotice) noticeParts.push(tookNotice);
       const outcome = completed
         ? {
           kind: "complete",
@@ -327,10 +333,9 @@ class TaskStatusCyclerTookLifecycleMixin {
       return;
     }
     if (quietSuccess) return;
-    if (result.status === "recorded") {
-      try { new Notice(`Took ${result.window} recorded`); } catch (_error) {}
-    } else if (result.status === "consumed") {
-      try { new Notice("Took link consumed · no session recorded"); } catch (_error) {}
+    const notice = cyclerTookResultNotice(result);
+    if (notice) {
+      try { new Notice(notice); } catch (_error) {}
     }
   }
 

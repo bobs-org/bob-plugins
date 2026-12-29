@@ -4,7 +4,7 @@
 const CYCLER_TOOK_COMMIT_TIMEOUT_MS = 12000;
 const CYCLER_TOOK_COMMIT_MAX_BUFFER = 2 * 1024 * 1024;
 
-function cyclerTookCaptureCommitArgs(identity, answer, optionWindow) {
+function cyclerTookCaptureCommitArgs(identity, answer, optionWindow, zeroGuard) {
   const token = cyclerTookCaptureToken(identity);
   if (!token) return null;
   const args = ["capture", "-T", String(answer)];
@@ -13,6 +13,7 @@ function cyclerTookCaptureCommitArgs(identity, answer, optionWindow) {
     if (!/^\d{4}-\d{4}$/.test(expected)) return null;
     args.push("--expect-past-windows", expected);
   }
+  args.push(...cyclerTookCaptureZeroGuardArgs(answer, zeroGuard));
   args.push("-f", "json", "--", token);
   return args;
 }
@@ -28,7 +29,10 @@ function cyclerTookCaptureCommitReceipt(body, identity, answer, optionWindow) {
   const took = row.took;
   if (String(took.answer) !== String(answer)) return null;
   if (String(answer) === "0") {
-    if (took.outcome !== "skipped" || took.disposition !== "consumed" || took.row) return null;
+    if (took.outcome !== "skipped" || took.row) return null;
+    if (took.disposition === "joined") {
+      if (!took.joined || !cyclerTookCaptureGuardWindow(took.joined.window)) return null;
+    } else if (took.disposition !== "consumed") return null;
   } else {
     if (took.outcome !== "recorded" || took.disposition !== "moved" || !took.row || typeof took.row.window !== "string") return null;
     if (took.row.window !== String(optionWindow || "")) return null;
@@ -49,7 +53,7 @@ function cyclerTookCaptureErrorDetails(result) {
 
 function cyclerTookCaptureIsDayChangedAbort(result, dayPath) {
   const detail = cyclerTookCaptureErrorDetails(result);
-  if (detail.code === "pomodoro_past_windows_changed" || /timed? out/i.test(detail.message)) return false;
+  if (["pomodoro_past_windows_changed", "took_zero_changed"].includes(detail.code) || /timed? out/i.test(detail.message)) return false;
   const message = String(detail.message || "");
   if (!message.includes("note changed on disk after planning")) return false;
   const wanted = String(dayPath || "").replace(/\\/g, "/").replace(/^\//, "");
@@ -73,6 +77,25 @@ function cyclerTookCaptureGuardWindow(window) {
   if (/^\d{4}-\d{4}$/.test(raw)) return raw;
   const match = raw.match(/^(\d{2}):(\d{2})-(\d{2}):(\d{2})$/);
   return match ? `${match[1]}${match[2]}-${match[3]}${match[4]}` : "";
+}
+
+// Where a `0` moved the link: the running Pomodoro's name, or its time range
+// when it has none.
+function cyclerTookCaptureJoinedName(joined) {
+  const name = String(joined && joined.name || "").trim();
+  return name || cyclerTookCaptureDisplayWindow(joined && joined.window);
+}
+
+function cyclerTookCaptureTakenBackMessage(receipt) {
+  if (receipt.disposition === "joined") return `The task link moved back out of ${cyclerTookCaptureJoinedName(receipt.destination)}.`;
+  if (receipt.answer === "0") return "The consumed task link was restored.";
+  return `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`;
+}
+
+function cyclerTookCaptureKeptMessage(receipt) {
+  if (receipt.disposition === "joined") return `The task link stays in ${cyclerTookCaptureJoinedName(receipt.destination)} (edited since).`;
+  if (receipt.answer === "0") return "The consumed task link stays consumed (edited since).";
+  return `${receipt.name || "Pomodoro"} ${receipt.window} stays recorded (edited since).`;
 }
 
 function cyclerTookCaptureFindTaskLine(text, blockId) {
@@ -104,8 +127,8 @@ function cyclerTookCaptureRestoreAfterSameNoteReopen(receipt, currentText) {
 }
 
 class TaskStatusCyclerTookCaptureSettleMixin {
-  async runTookCaptureCommit(executable, identity, answer, optionWindow, vaultPath, injected = {}) {
-    const args = cyclerTookCaptureCommitArgs(identity, answer, optionWindow);
+  async runTookCaptureCommit(executable, identity, answer, optionWindow, vaultPath, injected = {}, zeroGuard = "") {
+    const args = cyclerTookCaptureCommitArgs(identity, answer, optionWindow, zeroGuard);
     if (!args) return { ok: false, code: "bad-commit-args", message: "Bob did not receive a valid Took answer and window." };
     let execFile = typeof injected.bobExecFile === "function" ? injected.bobExecFile : null;
     if (!execFile) {
@@ -316,6 +339,8 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     this._tookCaptureReceipts = this._tookCaptureReceipts instanceof Map ? this._tookCaptureReceipts : new Map();
     if (this._tookCaptureReceipts.has(key)) return fail("This task already has a pending Took take-back receipt.", "duplicate-receipt");
 
+    // A retry keeps the guard from the offer the user answered.
+    const zeroGuard = answer === "0" ? String(input.zeroGuard || "") : "";
     let prepared = null;
     let result = null;
     let receipt = null;
@@ -347,7 +372,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
         result = { ok: false, code: "stale-day", message: "Today changed before Took could be recorded." };
         break;
       }
-      result = await this.runTookCaptureCommit(executable.path, identity, answer, guardWindow, vaultPath, injected);
+      result = await this.runTookCaptureCommit(executable.path, identity, answer, guardWindow, vaultPath, injected, zeroGuard);
       receipt = result.ok ? cyclerTookCaptureCommitReceipt(result.body, identity, answer, guardWindow) : null;
       if (receipt) break;
       if (attempt === 0 && cyclerTookCaptureIsDayChangedAbort(result, dayPath)) continue;
@@ -368,6 +393,9 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     if (!latest || latest.day !== day || latest.path !== dayPath) {
       return fail("Today changed while Bob was recording the selected window.", "stale-day");
     }
+    const joined = receipt.took.disposition === "joined"
+      ? { name: String(receipt.took.joined.name || ""), window: String(receipt.took.joined.window) }
+      : null;
     const newReceipt = {
       key,
       vaultPath,
@@ -381,15 +409,18 @@ class TaskStatusCyclerTookCaptureSettleMixin {
       window: cyclerTookCaptureDisplayWindow(input.window || input.optionWindow || ""),
       name: receipt.took.row && receipt.took.row.name || "",
       optionWindow: guardWindow,
+      disposition: receipt.took.disposition,
+      destination: joined,
       settings: input.settings || {},
     };
     this._tookCaptureReceipts.set(key, newReceipt);
     await this.refreshUnchangedTookViews(dayFile && dayFile.entries, prepared.dayText, after);
     const gapOffer = result.body && result.body.gap_note && result.body.gap_note.offer;
     return {
-      status: answer === "0" ? "consumed" : "recorded",
+      status: joined ? "joined" : answer === "0" ? "consumed" : "recorded",
       answer,
       window: answer === "0" ? null : newReceipt.window,
+      ...(joined ? { joined } : {}),
       receipt: { day, dayPath, identity: newReceipt.identity },
       ...(gapOffer ? { gap_note: { offer: gapOffer } } : {}),
     };
@@ -417,9 +448,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
     const stays = (reason) => ({
       status: "kept-recorded",
       reason,
-      message: receipt.answer === "0"
-        ? "The consumed task link stays consumed (edited since)."
-        : `${receipt.name || "Pomodoro"} ${receipt.window} stays recorded (edited since).`,
+      message: cyclerTookCaptureKeptMessage(receipt),
     });
     if (!api || !snapshot || snapshot.day !== receipt.day || snapshot.path !== receipt.dayPath || receipt.vaultPath !== vaultPath) return stays("day-changed");
 
@@ -464,7 +493,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
         status: "restored",
         answer: receipt.answer,
         window: receipt.answer === "0" ? null : receipt.window,
-        message: receipt.answer === "0" ? "The consumed task link was restored." : `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`,
+        message: cyclerTookCaptureTakenBackMessage(receipt),
       };
     }
     let restored = null;
@@ -484,7 +513,7 @@ class TaskStatusCyclerTookCaptureSettleMixin {
       status: "restored",
       answer: receipt.answer,
       window: receipt.answer === "0" ? null : receipt.window,
-      message: receipt.answer === "0" ? "The consumed task link was restored." : `Removed ${receipt.name || "Pomodoro"} ${receipt.window} from today's ledger.`,
+      message: cyclerTookCaptureTakenBackMessage(receipt),
     };
   }
 }

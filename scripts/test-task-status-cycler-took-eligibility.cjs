@@ -3,7 +3,7 @@
 // shared vectors. bob-cli owns `tests/fixtures/took/eligibility.json`;
 // the copy under `plugins/task-status-cycler/scripts/fixtures/took/` is
 // byte-for-byte identical and is never hand-edited. Every case not marked
-// `rust_only` applies here (44 of 45 today).
+// `rust_only` applies here (52 of 53 today).
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -99,7 +99,7 @@ function runVector(vector) {
 test("Took eligibility mirrors every shared vector except rust_only", () => {
   assert.ok(Array.isArray(vectors.cases) && vectors.cases.length > 0);
   const applicable = vectors.cases.filter((vector) => !vector.rust_only);
-  assert.equal(applicable.length, 44);
+  assert.equal(applicable.length, 52);
   assert.equal(
     vectors.cases.filter((vector) => vector.rust_only).map((vector) => vector.name).join(),
     "ambiguous-basename-is-unresolved",

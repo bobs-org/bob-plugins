@@ -163218,11 +163218,12 @@ function tookCardNormalizeProvisional(input) {
       clock: String(task.clock || provisional.clock || "on"),
       hue: task.hue || provisional.hue || null,
       asOf: String(provisional.asOf || provisional.as_of || ""),
+      slotLabel: typeof provisional.slotLabel === "string" ? provisional.slotLabel.trim() : "",
       ribbon: safeRibbon,
       offer: null,
     };
   } catch (_error) {
-    return { title: "Completed task", name: "", clock: "on", hue: null, asOf: "", ribbon: null, offer: null };
+    return { title: "Completed task", name: "", clock: "on", hue: null, asOf: "", slotLabel: "", ribbon: null, offer: null };
   }
 }
 
@@ -163271,6 +163272,7 @@ function tookCardNormalizeOffer(raw) {
     const defaultN = Number.isInteger(defaultChoice.n) && defaultChoice.n >= 1 && defaultChoice.n <= 9
       ? defaultChoice.n
       : 1;
+    const zero = source.zero && typeof source.zero === "object" ? source.zero : {};
     const hue = source.hue && typeof source.hue === "object" ? source.hue : null;
     const ribbon = source.ribbon && typeof source.ribbon === "object" ? {
       before: tookCardBead(source.ribbon.before),
@@ -163287,6 +163289,7 @@ function tookCardNormalizeOffer(raw) {
         n: defaultN,
         answer: typeof defaultChoice.answer === "string" ? defaultChoice.answer : String(defaultN),
       },
+      zeroLabel: typeof zero.label === "string" ? zero.label.trim() : "",
       slots,
       ribbon,
     };
@@ -163306,6 +163309,18 @@ function tookCardOption(offer, slotIndex, n) {
 
 function tookCardOptionIsDirty(option, slot) {
   return Boolean(option && option.verdict !== "ok") || Boolean(slot && slot.gap && slot.gap.note);
+}
+
+// The caller names the slot itself until Bob's offer arrives, because a
+// running Pomodoro can move the first one.
+function tookCardPendingSlotLabel(provisional) {
+  return provisional && provisional.slotLabel || "ending now";
+}
+
+// Bob says what `0` will do. Older offers have no label.
+function tookCardFooterText(offer) {
+  const zero = offer && offer.zeroLabel || "no session";
+  return `Tab / ~ slot · h / l or arrows highlight · Enter / digits accept · dirty choice confirms · 0 ${zero} · = edit · Esc cancel`;
 }
 
 function tookCardSlotDescription(slot) {
@@ -163359,6 +163374,7 @@ class TookCardModal extends tookCardModalBase() {
     this.messageEl = null;
     this.announcementEl = null;
     this.tokenEl = null;
+    this.footerEl = null;
   }
 
   onOpen() {
@@ -163387,7 +163403,7 @@ class TookCardModal extends tookCardModalBase() {
     this.rawHost = contentEl.createDiv({ cls: "bob-took-raw-host" });
     this.messageEl = contentEl.createDiv({ cls: "bob-took-message", attr: { role: "status", "aria-live": "polite" } });
     this.announcementEl = contentEl.createDiv({ cls: "bob-took-sr-only", attr: { role: "status", "aria-live": "polite", "aria-atomic": "true" } });
-    contentEl.createDiv({ cls: "bob-took-footer", text: "Tab / ~ slot · h / l or arrows highlight · Enter / digits accept · dirty choice confirms · 0 no session · = edit · Esc cancel" });
+    this.footerEl = contentEl.createDiv({ cls: "bob-took-footer", text: tookCardFooterText(null) });
     this.installKeyHandling();
     this.updateSelection("How long did it take? Waiting for Bob's time-window offer.");
   }
@@ -163428,6 +163444,10 @@ class TookCardModal extends tookCardModalBase() {
       : defaultDuration;
     this.armedDigit = null;
     this.armedEnter = null;
+    if (this.footerEl) {
+      const footer = tookCardFooterText(offer);
+      this.footerEl.setText ? this.footerEl.setText(footer) : (this.footerEl.textContent = footer);
+    }
     this.updateSelection("Bob's time-window offer is ready.");
     return true;
   }
@@ -163435,7 +163455,7 @@ class TookCardModal extends tookCardModalBase() {
   renderSlots() {
     if (!this.slotsEl) return;
     const slots = this.offer && Array.isArray(this.offer.slots) ? this.offer.slots : [];
-    const labels = slots.length ? slots : [{ label: "ending now" }];
+    const labels = slots.length ? slots : [{ label: tookCardPendingSlotLabel(this.provisional) }];
     let buttons = Array.from(this.slotsEl.children || []);
     if (buttons.length !== labels.length) {
       if (typeof this.slotsEl.empty === "function") this.slotsEl.empty();
@@ -163604,7 +163624,7 @@ class TookCardModal extends tookCardModalBase() {
     const option = this.currentOption();
     const parts = [];
     if (prefix && (!option || prefix !== option.message)) parts.push(prefix);
-    parts.push(tookCardSlotDescription(slot));
+    parts.push(slot ? tookCardSlotDescription(slot) : tookCardPendingSlotLabel(this.provisional));
     if (option) {
       parts.push(`${option.minutes} minutes`);
       if (option.window) parts.push(`${option.window.start}–${option.window.end}`);

@@ -174,9 +174,12 @@ write twin-guarded, and call `api.logs.noteUsed("gap", text)`.
 synchronous `snapshot(now?)`. The caller opens it with
 `provisional: { task: { title, name, clock, hue } }`; it paints the shared
 `dayRibbonBuild` model from Ledger Tools' cached Stats report. A caller may
-supply `ribbon` or `todayReport` with `day` to seed that first frame. `offer`
+supply `ribbon` or `todayReport` with `day` to seed that first frame.
+`provisional.slotLabel` replaces `ending now` until the offer arrives; the cycler
+passes `checking today's times` when a timer is open. `offer`
 may be the pending dry-run promise or the resolved `past_record`; its arrival
-fills Bob's slots and per-digit verdicts. The returned promise resolves
+fills Bob's slots and per-digit verdicts, and puts `zero.label` after `0` in the
+footer (`no session` when the offer has none). The returned promise resolves
 `{ answer }` or `{ cancel: true }`. Before the offer arrives, digit keys still
 return their raw digit to Bob for validation. `validateRaw(answer, { showError })`
 may return `{ ok: false, message }` to keep a `=` edit open and show Bob's
@@ -192,15 +195,24 @@ deduplicate repeated links and omit timers with no children.
 The cycler calls this API for a single eligible desktop `Ctrl+Enter` close
 after Mail confirmation. It resolves the task by vault path and block ID,
 including from a selected link, and checks for a unique direct live link under
-an untimed placeholder today and no open timer. It requires both v1 methods
+an untimed placeholder today. A live link under an open timed Pomodoro refuses
+`running_session`, even beside a placeholder match. It requires both v1 methods
 and a matching dry-run `past_record` with `supported` and `eligible` set.
+Once a `bob` executable has returned a supported offer, the card opens while the
+next one loads. When today has an open timed Pomodoro, that also takes an earlier
+eligible offer with `zero`, because an older `bob` refuses every close during a
+timer. Until then the cycler waits for Bob, and closes normally on a refusal.
+A digit or `Enter` pressed before the offer arrives means that number in Bob's
+default slot, and is accepted only when the choice is clean.
 An unavailable API or unsupported executable leaves ordinary closing intact.
 A cancelled or busy resolved link returns `{ resolved: true, changed: false }`
 to its caller so the parent Pomodoro stays open.
 
 After the close and successor picker, the cycler saves agreed buffers and
 submits the answer with Bob's window guard to `bob capture -T`. Answer `0`
-omits the guard. Only an `already_done` receipt for that identity can arm
+omits that guard and passes the offer's `zero.guard` as `--expect-took-zero`, also on
+a retry, so a changed destination refuses with `took_zero_changed`. Its receipt is
+`consumed`, or `joined` with the running Pomodoro's name and window. Only an `already_done` receipt for that identity can arm
 same-day take-back. The cycler checks the daily postimage before restoring
 the preimage, ahead of ordinary reference and successor restoration.
 A failed recording keeps the close and offers Bob's `manual` draft if present.

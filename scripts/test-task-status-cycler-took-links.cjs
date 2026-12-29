@@ -18,6 +18,7 @@ const PLACEHOLDER = "- [ ] () — READ\n";
 const SELECTED = "  - [[dev#^read]]\n    - Keep this note\n";
 const SIBLING = "  - [[job#^other]]\n";
 const LEDGER = FIX + PLACEHOLDER + SELECTED + SIBLING;
+const TIMED = "- [ ] (**1450-1515**) — READ\n";
 const TASK = "- [ ] #task Read report ^read\n";
 const RECORDED = "- [x] (**1450-1455** [t:: 5m]) — READ\n  - 🍅 ~~[[dev#^read]]~~\n    - Keep this note\n";
 
@@ -69,8 +70,9 @@ function fixture({ day = LEDGER, task = TASK, extra = {}, active = DAILY, line =
   return { plugin, notes, editor, view, file, vault, api, action, press, read: harness.getSource };
 }
 
-function diskFixture(t, options, answer) {
+function diskFixture(t, options, answer, now = "14:53") {
   const f = fixture(options);
+  f.plugin.getWitnessClock = () => ({ date: DAY, minute: DAY + "T" + now });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "took-link-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const vaultDir = path.join(root, "vault");
@@ -96,7 +98,7 @@ function diskFixture(t, options, answer) {
     process: async (file, transform) => write(file.path, transform(f.read(file.path))),
   });
   const env = {
-    BOB_NOW: DAY + " 14:53:00", BOB_DAY_FILE: path.join(vaultDir, DAILY),
+    BOB_NOW: DAY + " " + now + ":00", BOB_DAY_FILE: path.join(vaultDir, DAILY),
     BOB_CONFIG_FILE: path.join(root, "missing-config"), BOB_MAX_THREADS: "2",
     BOB_REF_JOBS_KICK: "off", BOB_GMAIL_KICK: "off",
     XDG_STATE_HOME: path.join(root, "state"), XDG_CACHE_HOME: path.join(root, "cache"),
@@ -123,7 +125,8 @@ function diskFixture(t, options, answer) {
     open: async ({ offer }) => {
       const body = await offer;
       assert.equal(body.past_record.task.block_id, "read");
-      return answer === "cancel" ? { cancel: true } : { answer };
+      f.offer = body.past_record;
+      return answer === "cancel" ? { cancel: true } : { answer: typeof answer === "function" ? answer(f.offer) : answer };
     },
   };
   return f;
@@ -216,6 +219,51 @@ if (process.env.BOB_TOOK_TEST_BIN) {
     assert.equal(f.read(DAILY), LEDGER);
     assert.equal(f.read("dev.md"), TASK);
   });
+
+  // The close that started this: PLAN was running, and the closed task was
+  // planned under a later placeholder.
+  const early = FIX.replace("1345-1355", "0955-1005");
+  const plan = "- [ ] (**1025-1050** [t:: 25m]) — PLAN\n  - [[job#^other]]\n";
+  const reported = early + plan + PLACEHOLDER + SELECTED;
+  const pomodoros = (f) => f.read(DAILY).split("\n## Gaps\n")[0];
+  const digit = (offer) => {
+    assert.equal(offer.slots[0].label, "before PLAN 1025");
+    return offer.slots[0].options[0].answer;
+  };
+  for (const [name, answer, after, notice] of [
+    ["records before the timer", digit,
+      early + RECORDED.replace("1450-1455", "1020-1025") + plan, "Took 10:20–10:25 recorded"],
+    ["moves the link into the timer on 0", "0",
+      early + plan + "  - ~~[[dev#^read]]~~\n    - Keep this note\n", "Done · joined PLAN · no new session"],
+  ]) {
+    for (const active of [DAILY, "dev.md"]) {
+      test(`local bob ${name} from ${active} and takes it back on reopen`, async (t) => {
+        const f = diskFixture(t, { day: reported, active, line: active === DAILY ? 7 : 0 }, answer, "10:30");
+        const gesture = () => active === DAILY ? f.press() : pressTask(f);
+        notices.length = 0;
+        await gesture();
+        assert.equal(pomodoros(f), after, JSON.stringify(f.calls));
+        assert.match(f.read("dev.md") === TASK ? f.editor.getValue() : f.read("dev.md"), /^- \[x\]/);
+        assert.ok(notices.includes(notice), notices.join(" | "));
+        if (active === DAILY) f.editor.setCursor(f.editor.getValue().split("\n").findIndex((line) => line.includes("dev#^read")), 8);
+        await gesture();
+        assert.equal(f.read(DAILY), reported);
+        assert.equal(f.plugin._tookCaptureReceipts.size, 0);
+      });
+    }
+  }
+}
+
+// Ctrl+Enter on the task line itself.
+async function pressTask(f) {
+  // No Tasks command, so the cycler writes the dated close itself.
+  f.plugin.app.commands = { commands: {}, executeCommandById: () => false };
+  const result = await f.plugin.runCtrlEnterTaskRowGesture({
+    editor: f.editor, activeFile: f.file, view: f.view, taskStatus: f.plugin.getActiveTaskStatus(f.editor),
+  });
+  await flushAsyncActions();
+  await f.view.save();
+  return result;
 }
 
 function accepted(input) {
@@ -375,7 +423,7 @@ test("linked reopen takes back recorded time before ordinary reference, selectio
   assert.deepEqual(order, ["take-back-read", "restore", "unstrike", "successors"]);
 });
 
-function bridge(f, { open, legacy } = {}) {
+function bridge(f, { open, legacy, offer } = {}) {
   f.vault.adapter = { basePath: "/test-only" };
   const calls = [];
   const injected = {
@@ -385,7 +433,7 @@ function bridge(f, { open, legacy } = {}) {
       if (!args.includes("--dry-run")) {
         done(new Error("refused"), JSON.stringify({ ok: false, code: "took_not_applicable", message: "Cannot record" }), "");
       } else if (!args.includes("-T")) {
-        done(null, JSON.stringify(legacy ? { ok: true } : {
+        done(null, JSON.stringify(offer ? offer() : legacy ? { ok: true } : {
           ok: true,
           past_record: {
             supported: true, eligible: true, task: { path: "dev.md", block_id: "read" },
@@ -411,11 +459,11 @@ function bridge(f, { open, legacy } = {}) {
   return calls;
 }
 
-test("an older executable and an open timer use ordinary linked completion; another day's ledger never prompts", async () => {
+test("an older executable and a link under the timer use ordinary linked completion; another day's ledger never prompts", async () => {
   for (const reason of ["legacy", "timer", "yesterday"]) {
     const yesterday = "2026/20261215.md";
     const f = fixture({
-      day: reason === "timer" ? LEDGER.replace("[x]", "[ ]") : LEDGER,
+      day: reason === "timer" ? LEDGER.replace(PLACEHOLDER, TIMED) : LEDGER,
       active: reason === "yesterday" ? yesterday : DAILY,
       extra: { [yesterday]: LEDGER },
     });
@@ -424,7 +472,70 @@ test("an older executable and an open timer use ordinary linked completion; anot
     assert.equal(calls.length, reason === "legacy" ? 1 : 0);
     assert.match(f.read("dev.md"), /^- \[x\]/);
     assert.equal(f.editor.getLine(5), "  - ~~[[dev#^read]]~~");
-    assert.equal(f.editor.getLine(4), "- [ ] () — READ");
+    assert.equal(f.editor.getLine(4) + "\n", reason === "timer" ? TIMED : PLACEHOLDER);
+  }
+});
+
+test("an older bob closes once without a card while another timer runs", async () => {
+  const offered = { supported: true, eligible: true, task: { path: "dev.md", block_id: "read" },
+    slots: [{ options: [{ n: 1, minutes: 5, verdict: "ok", answer: "1", window: "1450-1455" }] }] };
+  const refused = { supported: true, eligible: false, reason: "running_session" };
+  for (const active of [DAILY, "dev.md"]) {
+    for (const before of ["cold", "idle offer", "timer refusal"]) {
+      const f = fixture({ active, line: active === DAILY ? 5 : 0 });
+      const press = () => active === DAILY ? f.press() : pressTask(f);
+      const setDay = async (text) => {
+        await f.vault.modify({ path: DAILY }, text);
+        if (active === DAILY) f.editor.setValue(text);
+      };
+      let past = offered;
+      let cards = 0;
+      const calls = bridge(f, { offer: () => ({ ok: true, past_record: past }), open: async ({ offer }) => {
+        cards += 1;
+        await offer;
+        return { cancel: true };
+      } });
+      if (before === "idle offer") {
+        await press();
+        assert.equal(cards, 1);
+      }
+      past = refused;
+      await setDay(LEDGER + TIMED);
+      if (active === DAILY) f.editor.setCursor(5, 8);
+      if (before === "timer refusal") {
+        await f.plugin.openTookCaptureBeforeClose({
+          identity: { path: "dev.md", block_id: "read" }, taskPath: "dev.md", originPath: active,
+          resolver: { resolve: (_from, link) => link + ".md" },
+        });
+        assert.equal(calls.length, 1);
+      }
+      cards = 0;
+      calls.length = 0;
+      await press();
+      const label = `${active} ${before}`;
+      assert.equal(cards, 0, label);
+      assert.equal(calls.length, 1, label);
+      assert.equal(calls[0].includes("-T"), false, label);
+      assert.match(f.read("dev.md"), /^- \[x\]/, label);
+    }
+  }
+});
+
+test("zero reports the Pomodoro it joined, in the walk's notice when one is running", async () => {
+  for (const walking of [false, true]) {
+    const f = fixture();
+    let notice;
+    if (walking) {
+      f.plugin.getReviewWalkApi = () => ({
+        capture: () => ({ seq: 1 }), continue: async (_from, outcome) => { notice = outcome.notice; },
+      });
+    }
+    f.plugin.openTookCaptureBeforeClose = async (input) => ({ ...accepted(input), answer: "0" });
+    f.plugin.settleTookCaptureAfterClose = async () => ({ status: "joined", joined: { name: "PLAN", window: "1025-1050" } });
+    notices.length = 0;
+    await f.press();
+    assert.equal(walking ? notice : notices[0], "Done · joined PLAN · no new session");
+    assert.equal(notices.length, walking ? 0 : 1);
   }
 });
 

@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { helpers, TaskStatusCyclerPlugin } = require("./task-status-cycler-harness.cjs");
+const { helpers, notices, TaskStatusCyclerPlugin } = require("./task-status-cycler-harness.cjs");
 
 const vectorFile = path.join(__dirname, "../plugins/task-status-cycler/scripts/fixtures/took/eligibility.json");
 const vectors = JSON.parse(fs.readFileSync(vectorFile, "utf8"));
@@ -38,7 +38,8 @@ function tookReport(answer = "1") {
 }
 
 function setup(options = {}) {
-  const disk = { ...vector.notes };
+  const dayText = options.dayText || vector.notes[vector.day_path];
+  const disk = { ...vector.notes, [vector.day_path]: dayText };
   const files = new Map(Object.keys(disk).map((filePath) => [filePath, { path: filePath }]));
   const app = {
     isMobile: false,
@@ -55,7 +56,7 @@ function setup(options = {}) {
   };
   const took = {
     version: 1,
-    snapshot: () => ({ path: vector.day_path, day: vector.today, text: vector.notes[vector.day_path] }),
+    snapshot: () => ({ path: vector.day_path, day: vector.today, text: dayText }),
     open: options.open || (async ({ offer }) => {
       await offer;
       return { answer: "1" };
@@ -80,7 +81,7 @@ function setup(options = {}) {
   const request = {
     identity: vector.identity,
     taskPath: vector.task_path,
-    snapshot: { path: vector.day_path, day: vector.today, text: vector.notes[vector.day_path] },
+    snapshot: { path: vector.day_path, day: vector.today, text: dayText },
     settings: vector.settings || {},
     resolver: helpers.createTookNotesResolver(vector.notes, { catalog: vector.catalog || [], plan: vector.plan || {} }),
     vaultPath: "/vault",
@@ -418,4 +419,177 @@ test("ineligible local task, missing plugin, and mobile host all use ordinary cl
   const mobile = setup();
   mobile.injected.mobile = true;
   assert.equal((await ask(mobile)).status, "bypass");
+});
+
+// A Pomodoro is running from 10:25, so Bob's first slot ends there.
+const TIMER_DAY = vector.notes[vector.day_path].replace("## Pomodoros\n", "## Pomodoros\n\n- [ ] (**1025-1050** [t:: 25m]) — PLAN\n  - [[plan#^now]]\n");
+const REFUSED = { ok: true, past_record: { supported: true, eligible: false, reason: "running_session" } };
+
+function timerOffer(option = {}, gap) {
+  const offer = structuredClone(OFFER);
+  Object.assign(offer.past_record, {
+    default: { slot: 0, n: 1, answer: "1~1025+" },
+    zero: { disposition: "joined", label: "no new session · joins PLAN", guard: "abc123" },
+    slots: [{
+      key: "before_running", kind: "before_running", label: "before PLAN 1025", edge: "1025", rounded: 0,
+      ...(gap ? { gap } : {}),
+      options: [{ n: 1, minutes: 5, verdict: "ok", answer: "1~1025+", window: "1020-1025", manual: "x=1~1025+", ...option }],
+    }],
+  });
+  return offer;
+}
+
+function timerSetup(options = {}) {
+  assert.notEqual(TIMER_DAY, vector.notes[vector.day_path]);
+  return setup({ dayText: TIMER_DAY, offerBody: timerOffer(), ...options });
+}
+
+function heldExec(offers, held) {
+  return (_file, args, _options, callback) => {
+    if (args.includes("-T")) callback(null, JSON.stringify(tookReport(args[args.indexOf("-T") + 1])), "");
+    else held.push(() => callback(null, JSON.stringify(offers.shift()), ""));
+  };
+}
+
+const settleTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+test("with a timer open the card waits for Bob until this executable has offered `zero`", async () => {
+  let executable = { path: "/bin/bob", identity: "bob-1" };
+  const held = [];
+  const opened = [];
+  const fixture = timerSetup({
+    resolveBobExecutable: () => executable,
+    execFile: heldExec([timerOffer(), timerOffer(), timerOffer()], held),
+    open: async ({ offer, provisional }) => { opened.push(provisional.slotLabel); await offer; return { cancel: true }; },
+  });
+  // An idle offer from an older Bob proves nothing about timers.
+  fixture.plugin._tookCaptureCapability = { identity: "bob-1", supported: true };
+  const attempt = async (early) => {
+    opened.length = 0;
+    const pending = ask(fixture);
+    await settleTurn();
+    assert.equal(opened.length, early ? 1 : 0);
+    held.shift()();
+    assert.equal((await pending).status, "cancelled");
+    assert.deepEqual(opened, ["checking today's times"]);
+  };
+  await attempt(false);
+  await attempt(true);
+  executable = { path: "/bin/bob", identity: "bob-replaced" };
+  await attempt(false);
+});
+
+test("future, childless and saved-only timers wait for Bob, while an idle day still opens early", async () => {
+  const idle = vector.notes[vector.day_path];
+  const row = (text) => idle.replace("## Pomodoros\n", `## Pomodoros\n\n${text}\n`);
+  const cases = [
+    ["idle", idle, idle, true],
+    ["future", row("- [ ] (**2300-2325**) — PLAN\n  - [[plan#^now]]"), null, false],
+    ["childless", row("- [ ] (**1025-1050**) — PLAN"), null, false],
+    ["saved only", idle, TIMER_DAY, false],
+  ];
+  for (const [name, live, saved, early] of cases) {
+    const held = [];
+    let opened = 0;
+    const fixture = setup({
+      dayText: saved || live,
+      execFile: heldExec([OFFER], held),
+      open: async ({ provisional }) => {
+        opened += 1;
+        assert.equal("slotLabel" in provisional, !early, name);
+        return { cancel: true };
+      },
+    });
+    if (saved && saved !== live) {
+      fixture.request.view = { file: { path: vector.day_path }, editor: { getValue: () => live }, save: async () => {} };
+      fixture.request.snapshot = { ...fixture.request.snapshot, text: live };
+    }
+    fixture.plugin._tookCaptureCapability = { identity: "bob-1", supported: true };
+    const pending = ask(fixture);
+    await settleTurn();
+    assert.equal(opened, early ? 1 : 0, name);
+    held.shift()();
+    assert.equal((await pending).status, "cancelled", name);
+    assert.equal(opened, 1, name);
+  }
+});
+
+test("a timer refusal closes normally only while the task is still selected", async () => {
+  for (const current of [true, false]) {
+    const held = [];
+    let selected = true;
+    const fixture = timerSetup({
+      execFile: heldExec([REFUSED], held),
+      isCurrent: () => selected,
+      open: async () => assert.fail("no card"),
+    });
+    const pending = ask(fixture);
+    await settleTurn();
+    selected = current;
+    held.shift()();
+    assert.equal((await pending).status, current ? "bypass" : "cancelled");
+    assert.equal(fixture.calls.length, 1);
+  }
+});
+
+test("an early key takes the same number in Bob's first slot, but only when that choice is clean", async () => {
+  const gap = { start: "10:05", end: "10:25", minutes: 20, note: "Late swings" };
+  for (const [name, offer, reopens] of [
+    ["clean", timerOffer(), false],
+    ["trim", timerOffer({ verdict: "trim", answer: "1~1+!" }), true],
+    ["noted gap", timerOffer({}, gap), true],
+    ["refusal", timerOffer({ verdict: "refuse", answer: undefined, window: undefined }), true],
+    ["missing", timerOffer({ n: 2 }), true],
+  ]) {
+    const held = [];
+    let opens = 0;
+    const fixture = timerSetup({
+      execFile: heldExec([offer], held),
+      open: async () => { opens += 1; return opens === 1 ? { answer: "1" } : { answer: "2~1025+" }; },
+    });
+    fixture.plugin._tookCaptureCapability = { identity: "bob-1", supported: true, timers: true };
+    const pending = ask(fixture);
+    await settleTurn();
+    held.shift()();
+    const result = await pending;
+    assert.equal(result.status, "accepted", name);
+    assert.equal(opens, reopens ? 2 : 1, name);
+    assert.equal(result.answer, reopens ? "2~1025+" : "1~1025+", name);
+    assert.deepEqual(fixture.calls.slice(1).map(({ args }) => args[3]), [result.answer], name);
+  }
+});
+
+test("a `=` edit typed before the offer keeps its own words", async () => {
+  const held = [];
+  const fixture = timerSetup({
+    execFile: heldExec([timerOffer()], held),
+    open: async ({ validateRaw }) => {
+      assert.equal((await validateRaw("1")).ok, true);
+      return { answer: "1" };
+    },
+  });
+  fixture.plugin._tookCaptureCapability = { identity: "bob-1", supported: true, timers: true };
+  const pending = ask(fixture);
+  await settleTurn();
+  held.shift()();
+  assert.equal((await pending).answer, "1");
+});
+
+test("`0` checks the destination Bob offered and says so when it changed", async () => {
+  const open = async ({ offer }) => { await offer; return { answer: "0" }; };
+  const fixture = timerSetup({ open });
+  const result = await ask(fixture);
+  assert.equal(result.status, "accepted");
+  assert.equal(result.zeroGuard, "abc123");
+  assert.deepEqual(fixture.calls[1].args,
+    ["capture", "--dry-run", "-T", "0", "--expect-took-zero", "abc123", "-f", "json", "--", "!tasks:target"]);
+
+  notices.length = 0;
+  const message = "the timer changed; 0 now means no session";
+  const changed = timerSetup({ open, execFile: (_file, args, _options, callback) => {
+    if (!args.includes("-T")) callback(null, JSON.stringify(timerOffer()), "");
+    else callback(Object.assign(new Error("exit 1"), { code: 1 }), JSON.stringify({ ok: false, error: { code: "took_zero_changed", message } }), "");
+  } });
+  assert.equal((await ask(changed)).status, "cancelled");
+  assert.deepEqual(notices, [message]);
 });

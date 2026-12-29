@@ -12,15 +12,16 @@ function taskCardAgentDigestMatches(text, digest) {
 }
 
 // Whether the preview read the recipe and machine this stage was opened on.
-// They are compared with the saved block, never with the draft.
-function taskCardAgentPreviewIsCurrent(preview, saved) {
+// They are compared with the saved block, never with the draft. Bob answers
+// with the machine's configured name, where the block may hold an old one.
+function taskCardAgentPreviewIsCurrent(preview, saved, machines) {
   const { block, machine } = preview;
   if (!block) return false;
   const recipe = block.present
     ? Boolean(saved.payload) && taskCardAgentDigestMatches(saved.payload, block.digest)
     : !saved.payload.trim();
   const named = machine && machine.named ? machine.name : null;
-  return recipe && named === saved.machine;
+  return recipe && taskCardAgentSameMachine(named, saved.machine, machines);
 }
 
 // One `modes` row as `{ ok, code, message }`.

@@ -1321,6 +1321,50 @@ test("GW-machine-12: fetch and answer both go to the note's machine with that ga
   }
 });
 
+test("GW-machine-12b: a machine's old name reaches its gateway with its own token, and no other machine's changes", async () => {
+  const HYPNOS_URL = "https://hypnos.tail297af1.ts.net";
+  const hypnos = { name: "hypnos", hosts: ["mac", "Kellys-MacBook-Pro.local"], label: "laptop", color: "green", gateway_url: HYPNOS_URL };
+  const rows = [...MACHINE_ROWS, hypnos];
+  const config = configFor({ writer: "athena", machines: rows });
+  const targets = h.agentGatewayTargets(config);
+  assert.deepEqual(targets.map(({ name }) => name), ["athena", "apollo", "hypnos"], "one target per row");
+  for (const dispatchHost of ["mac", "Mac", "kellys-macbook-pro.local", "hypnos"]) {
+    assert.equal(h.agentGatewayTargetFor(dispatchHost, targets), targets[2], dispatchHost);
+  }
+  assert.equal(h.agentGatewayTargetFor("", targets), targets[0], "only a missing stamp takes the default");
+
+  const gateways = [credentialAt(ATHENA_URL, "token-athena"), credentialAt(APOLLO_URL, "token-apollo"), credentialAt(HYPNOS_URL, "token-hypnos")];
+  const { app, plugin, requests } = machinePlugin(config, { gateways });
+  const modal = openGateModal(app, plugin, gateNote({ dispatch_host: "mac", host: "mac" }));
+  await tick();
+  const [button] = gatewayActionButtons(modal, "option");
+  assert.ok(button, sectionText(modal));
+  modal.contentEl.dispatch("click", { target: button });
+  await tick();
+  assert.deepEqual(requests.map(({ method, auth }) => [method, auth]), [["GET", "Bearer token-hypnos"], ["POST", "Bearer token-hypnos"]]);
+  for (const { url } of requests) assert.ok(url.startsWith(HYPNOS_URL + "/api/v1/"), url);
+  modal.close();
+  assert.deepEqual(plugin.agentGatewayPairRows().map(({ target, status }) => [target.name, status]),
+    [["athena", "paired"], ["apollo", "paired"], ["hypnos", "paired"]]);
+  for (const [name, token] of [["athena", "token-athena"], ["apollo", "token-apollo"]]) {
+    assert.equal(plugin.agentGatewayCredential(h.agentGatewayTargetFor(name, targets)).token, token);
+  }
+
+  // An unknown name, or any name under a bad list, has no URL and no token.
+  const collision = [MACHINE_ROWS[0], MACHINE_ROWS[1], { ...hypnos, hosts: ["mac", "apollo"] }];
+  for (const [machines, dispatchHost] of [[rows, "macs"], [collision, "mac"], [collision, "apollo"], [[...MACHINE_ROWS, { ...hypnos, hosts: "mac" }], "mac"]]) {
+    const { plugin: other } = machinePlugin(configFor({ writer: "athena", machines }), { gateways });
+    const target = h.agentGatewayTargetFor(dispatchHost, other.agentGatewayTargets());
+    assert.deepEqual([target.name, target.url, target.known], [dispatchHost, "", false]);
+    assert.equal(other.agentGatewayCredential(target), null);
+  }
+  // A writer that is only an old name is no row, so the default stays unnamed
+  // and the machine keeps its own gateway.
+  const stray = h.agentGatewayTargets(configFor({ writer: "mac", machines: rows }));
+  assert.equal(h.agentGatewayTargetFor("mac", stray).url, HYPNOS_URL);
+  assert.deepEqual([h.agentGatewayTargetFor("", stray).name, h.agentGatewayTargetFor("", stray).url], ["", ATHENA_URL]);
+});
+
 test("GW-machine-13: a machine without its own pairing or URL sends nothing and says what to fix", async () => {
   const gateways = [credentialAt(ATHENA_URL, "token-athena")];
   const cases = [

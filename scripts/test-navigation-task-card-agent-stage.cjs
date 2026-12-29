@@ -673,6 +673,43 @@ test("machineCapacity helper picks known headlines and ignores missing or unknow
   assert.deepEqual(helpers.taskCardAgentMachineCapacityRows({ plugins: { plugins: { "bob-ledger-tools": { api: { machineCapacity: { version: 1, rows: () => { throw new Error("boom"); } } } } } } }), []);
 });
 
+test("a recipe that says a machine's old name launches as it is, under the new name", async () => {
+  const shared = {
+    agents: {
+      writer: "athena",
+      machines: [...MACHINES.agents.machines, { name: "hypnos", hosts: ["mac"], label: "laptop", color: "green" }],
+    },
+  };
+  // Bob answers with the row's name, and one from before `hosts` with the fence's.
+  for (const name of ["hypnos", "mac"]) {
+    const preview = { machine: { name, source: "block", known: true, owner: "hypnos", owned: true } };
+    const contents = PLAIN + fence("#plan", "mac");
+    const stage = await openAgent({ contents, shared, preview });
+    assert.equal(screen(stage).options.at(-1), "@ Machine @hypnos");
+    assert.equal(screen(stage).state, "✓ Ready", name);
+    // All the way around the machines is no change.
+    await press(stage, "@", "@", "@", "@");
+    assert.equal(screen(stage).options.at(-1), "@ Machine @hypnos");
+    await press(stage, "Enter");
+    assert.deepEqual(stage.writes, [ARMED + fence("#plan", "mac")], "the opener keeps its own words");
+    assert.match(notices.at(-1), /^Armed for @hypnos · Plan/);
+  }
+  const waiting = await openAgent({
+    contents: ARMED + fence("#plan", "mac"), shared,
+    preview: { machine: { name: "hypnos", source: "block", known: true, owner: "hypnos", owned: true } },
+  });
+  assert.match(screen(waiting).status, /^◌ Waiting for @hypnos/);
+  await press(waiting, "Enter");
+  assert.match(screen(waiting).message, /Nothing to update/);
+  assert.deepEqual(waiting.writes, []);
+  // A preview of some other machine is still an older copy of the note.
+  const other = await openAgent({
+    contents: PLAIN + fence("#plan", "mac"), shared,
+    preview: { machine: { name: "apollo", source: "block", known: true, owner: "apollo", owned: true } },
+  });
+  assert.match(screen(other).message, /older copy of this note/);
+});
+
 test("the chosen machine shows its capacity headline and updates as @ cycles", async () => {
   const now = Date.parse("2026-12-28T20:40:06Z");
   const report = capacityReport(now, [

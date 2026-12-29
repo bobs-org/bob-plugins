@@ -89707,9 +89707,18 @@ function taskCardAgentRefusalRow(contents, line) {
     : { reason: text.slice(0, at).trim(), fix: text.slice(at + TASK_WARNING_REASON_FIX_SEPARATOR.length).trim() });
 }
 
-// The machine a task runs on when its fence names none, or "".
+// The configured name of the machine a task runs on, or "". A fence may use a
+// machine's old name. The default machine runs a task whose fence names none.
 function taskCardAgentMachineName(machine, machines) {
-  return machine || (machines && machines.defaultName) || "";
+  const row = taskSaseMachineRow(machine, machines);
+  return (row && row.name) || machine || (machines && machines.defaultName) || "";
+}
+
+// Whether two written names, or two nulls, mean the same machine.
+function taskCardAgentSameMachine(one, other, machines) {
+  if (one === other) return true;
+  const row = taskSaseMachineRow(one, machines);
+  return Boolean(row) && row === taskSaseMachineRow(other, machines);
 }
 
 // The note cut down to one unindented task and what is under it. The card
@@ -89743,7 +89752,7 @@ function taskCardAgentRowDetail(note, opened, machines, runs = null, readWaits =
   if (!saved.ok) return saved.code === "sase_invalid" ? "⚠ The sase block needs fixing" : fresh;
   const [first, ...rest] = saved.payload.trim().split(/\r?\n/);
   if (first) return `Recipe ready · ${first.length > 60 || rest.length ? `${first.slice(0, 59).trimEnd()}…` : first}`;
-  return saved.machine ? `Recipe ready · @${saved.machine}` : fresh;
+  return saved.machine ? `Recipe ready · @${taskCardAgentMachineName(saved.machine, machines)}` : fresh;
 }
 
 // Find the task again after its note changed. A block ID that names one line
@@ -89856,6 +89865,38 @@ function taskSaseOwnerArmed(ownerText) {
   }
 }
 
+// bob-cli `writer_pin::host_slug`: how host names compare. "" for a non-string.
+function taskSaseMachineHostSlug(value) {
+  try {
+    if (typeof value !== "string") return "";
+    return value.replace(/[^A-Za-z0-9_-]/gu, "-").toLowerCase().replace(/^-+|-+$/g, "");
+  } catch (_error) {
+    return "";
+  }
+}
+
+// A row's `hosts` as slugs: the names its machine goes by besides `name`, a
+// retired one included. Null when it is not a list of nonempty host names.
+function taskSaseMachineHosts(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const hosts = value.map((host) => taskSaseMachineHostSlug(host));
+  return hosts.every(Boolean) ? hosts : null;
+}
+
+// The row a written name means, by its `name` or one of its `hosts`, or null.
+// Letter case aside the match is exact, so a misspelled name stays unknown.
+function taskSaseMachineRow(name, config) {
+  try {
+    const written = String(name || "").toLowerCase();
+    if (!written || !config || !Array.isArray(config.machines)) return null;
+    return config.machines.find((row) =>
+      row.name === written || (Array.isArray(row.hosts) && row.hosts.includes(written))) || null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 // Normalize one parsed `agents:` mapping to the display model, mirroring
 // bob-cli `config::agents` but forgiving nothing structural: a malformed
 // machines list invalidates every row, so dispatch refuses and every named
@@ -89877,6 +89918,8 @@ function taskSaseMachinesNormalize(agents) {
       if (!/^[a-z][a-z0-9_-]*$/.test(name) || names.has(name)) {
         return { machines: [], defaultName: null, invalid: true };
       }
+      const hosts = taskSaseMachineHosts(row.hosts);
+      if (!hosts) return { machines: [], defaultName: null, invalid: true };
       const label = typeof row.label === "string" ? row.label.trim() : "";
       const color = typeof row.color === "string" ? row.color.trim().toLowerCase() : "";
       if (!label || !Object.prototype.hasOwnProperty.call(TASK_SASE_MACHINE_HUE_COLORS, color)) {
@@ -89896,7 +89939,12 @@ function taskSaseMachinesNormalize(agents) {
         : null;
       names.add(name);
       if (key) keys.add(key);
-      machines.push({ name, label, color, key, gateway_url: gatewayUrl });
+      machines.push({ name, hosts, label, color, key, gateway_url: gatewayUrl });
+    }
+    // A host has to say which machine it is, so no two rows may claim it.
+    if (machines.some((row) => row.hosts.some((host) => machines.some((other) =>
+      other !== row && (other.name === host || other.hosts.includes(host)))))) {
+      return { machines: [], defaultName: null, invalid: true };
     }
     const writer = typeof agents.writer === "string" ? agents.writer.trim().toLowerCase() : "";
     const defaultName = writer && names.has(writer) ? writer : null;
@@ -89908,15 +89956,14 @@ function taskSaseMachinesNormalize(agents) {
 
 // Decide the pill for a fence machine (a lowercase slug or null) on a task
 // that is armed or not, against a normalized config. Returns null when no
-// pill applies.
+// pill applies. A machine's old name shows the name it has now.
 function taskSaseMachinePillFor(machine, armed, config) {
   try {
     if (!config || !Array.isArray(config.machines)) return null;
     if (machine) {
-      const name = String(machine).toLowerCase();
-      const known = config.machines.find((entry) => entry.name === name);
-      if (known) return { kind: "named", name, color: known.color };
-      return { kind: "unknown", name, color: null };
+      const known = taskSaseMachineRow(machine, config);
+      if (known) return { kind: "named", name: known.name, color: known.color };
+      return { kind: "unknown", name: String(machine).toLowerCase(), color: null };
     }
     if (armed && config.defaultName) {
       const fallback = config.machines.find((entry) => entry.name === config.defaultName);
@@ -90919,15 +90966,16 @@ function taskCardAgentDigestMatches(text, digest) {
 }
 
 // Whether the preview read the recipe and machine this stage was opened on.
-// They are compared with the saved block, never with the draft.
-function taskCardAgentPreviewIsCurrent(preview, saved) {
+// They are compared with the saved block, never with the draft. Bob answers
+// with the machine's configured name, where the block may hold an old one.
+function taskCardAgentPreviewIsCurrent(preview, saved, machines) {
   const { block, machine } = preview;
   if (!block) return false;
   const recipe = block.present
     ? Boolean(saved.payload) && taskCardAgentDigestMatches(saved.payload, block.digest)
     : !saved.payload.trim();
   const named = machine && machine.named ? machine.name : null;
-  return recipe && named === saved.machine;
+  return recipe && taskCardAgentSameMachine(named, saved.machine, machines);
 }
 
 // One `modes` row as `{ ok, code, message }`.
@@ -91070,7 +91118,7 @@ function taskCardAgentRecipeOf(session, choices = session.choices) {
 // Without a machines list in the config, only the preview knows the names.
 function taskCardAgentMachineKnown({ choices, machines }) {
   const { machine } = choices;
-  return !machine || !machines || machines.machines.some(({ name }) => name === machine);
+  return !machine || !machines || Boolean(taskSaseMachineRow(machine, machines));
 }
 
 // The draft as it would be saved. `changed` is about the recipe and machine;
@@ -91117,9 +91165,11 @@ function taskCardAgentModels(session) {
 }
 
 // Default, then each machine. An unknown saved name is not in the list, so the
-// first press repairs it to the default.
-function taskCardAgentMachines(session) {
-  return [null, ...((session.machines && session.machines.machines) || []).map(({ name }) => name)];
+// first press repairs it to the default. A machine saved under its old name
+// keeps that spelling, so coming back around to it changes nothing.
+function taskCardAgentMachines({ machines, saved }) {
+  const row = taskSaseMachineRow(saved.machine, machines);
+  return [null, ...((machines && machines.machines) || []).map((each) => (each === row ? saved.machine : each.name))];
 }
 
 function taskCardAgentCanCycleMachine(session) {
@@ -97829,7 +97879,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
           preview.code === "desktop_required" ? reason : `${reason}. Press r to try again`);
         return;
       }
-      if (taskCardAgentPreviewIsCurrent(preview, session.saved)) {
+      if (taskCardAgentPreviewIsCurrent(preview, session.saved, session.machines)) {
         check.phase = "ready";
         check.preview = preview;
         this.settleTaskCardAgentCheck();

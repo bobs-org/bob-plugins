@@ -99,6 +99,11 @@ test("the row's detail says what the task already has", () => {
     [`${ARMED}\n\t\`\`\`text${warning("\t")}\n\t\`\`\``, "◌ Waiting · @athena"],
     [`${PLAIN}\n\t\`\`\`sase\n\t#plan`, "⚠ The sase block needs fixing"],
   ]) assert.equal(detail(contents), expected, contents);
+  const renamed = { ...machines, machines: [...machines.machines, { name: "hypnos", hosts: ["mac"], label: "laptop", color: "green" }] };
+  for (const [contents, expected] of [
+    [`${PLAIN}\n\t\`\`\`sase @mac\n\t\`\`\``, "Recipe ready · @hypnos"],
+    [ARMED + fence("#plan", "mac"), "◌ Waiting · @hypnos"],
+  ]) assert.equal(taskCardAgentRowDetail(contents, { line: 0, rawLine: contents.split("\n")[0] }, renamed), expected);
   assert.deepEqual(taskCardAgentRefusalRow(`${ARMED}\n\t- ⚠️ AGENT: bad \\[x\\] · fix \\*it\\*`, 0),
     { reason: "bad [x]", fix: "fix *it*" });
 });

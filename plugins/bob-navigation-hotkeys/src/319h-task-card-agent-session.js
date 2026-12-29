@@ -72,7 +72,7 @@ function taskCardAgentRecipeOf(session, choices = session.choices) {
 // Without a machines list in the config, only the preview knows the names.
 function taskCardAgentMachineKnown({ choices, machines }) {
   const { machine } = choices;
-  return !machine || !machines || machines.machines.some(({ name }) => name === machine);
+  return !machine || !machines || Boolean(taskSaseMachineRow(machine, machines));
 }
 
 // The draft as it would be saved. `changed` is about the recipe and machine;
@@ -119,9 +119,11 @@ function taskCardAgentModels(session) {
 }
 
 // Default, then each machine. An unknown saved name is not in the list, so the
-// first press repairs it to the default.
-function taskCardAgentMachines(session) {
-  return [null, ...((session.machines && session.machines.machines) || []).map(({ name }) => name)];
+// first press repairs it to the default. A machine saved under its old name
+// keeps that spelling, so coming back around to it changes nothing.
+function taskCardAgentMachines({ machines, saved }) {
+  const row = taskSaseMachineRow(saved.machine, machines);
+  return [null, ...((machines && machines.machines) || []).map((each) => (each === row ? saved.machine : each.name))];
 }
 
 function taskCardAgentCanCycleMachine(session) {

@@ -744,6 +744,12 @@ test("AC-card-10a: the header pill names the assigned machine and the context ke
   assert.equal(card.contextText, "Bob CLI · apollo · 14m");
   assert.equal(card.dispatchHost, "apollo");
   assert.equal(on({ ...DISPATCH, dispatch_host: "apollo", host: "athena" }).contextText, "Bob CLI · seen on athena · 14m");
+  // A renamed machine is one machine, whichever of its names a note holds.
+  machines.machines.push({ name: "hypnos", hosts: ["mac"], label: "laptop", color: "green" });
+  const old = on({ ...DISPATCH, dispatch_host: "mac", host: "mac" });
+  assert.equal(old.pill.text, "✓ Review · hypnos · 3");
+  assert.equal(old.contextText, "Bob CLI · hypnos · 14m");
+  assert.equal(on({ ...DISPATCH, dispatch_host: "apollo", host: "mac" }).contextText, "Bob CLI · seen on hypnos · 14m");
 
   const doc = makeDom();
   const pill = h.buildAgentCardElement(doc, card).querySelector(".bob-agent-card-pill");

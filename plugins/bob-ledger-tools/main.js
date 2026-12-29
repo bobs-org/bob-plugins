@@ -41255,8 +41255,9 @@ function agentCardModel(facts, context) {
       if (facts.host) {
         // The pill names the assigned machine, so a different observed host
         // says what it is.
-        const host = agentChipTrim(facts.host, 40);
-        strip.push(facts.machine && agentMachineSlug(facts.host) !== facts.machine.name ? "seen on " + host : host);
+        const seenOn = facts.seenOn || facts.host;
+        const host = agentChipTrim(seenOn, 40);
+        strip.push(facts.machine && agentMachineSlug(seenOn) !== facts.machine.name ? "seen on " + host : host);
       }
       const duration = agentCardDuration(facts, now);
       if (duration) strip.push(duration);
@@ -41781,8 +41782,8 @@ function agentGatewayUrlKey(value) {
 }
 
 // The gateways this config knows, in config order. Exactly one is the default
-// machine's; only that one may use `agent_card.gateway_url`. `host` matches a
-// note's machine, and `name` is what messages say: empty without a usable
+// machine's; only that one may use `agent_card.gateway_url`. `host` and `hosts`
+// match a note's machine, and `name` is what messages say: empty without a usable
 // machines list, so a single-gateway setup reads as it always has.
 function agentGatewayTargets(config) {
   const cfg = config && typeof config === "object" ? config : {};
@@ -41793,6 +41794,7 @@ function agentGatewayTargets(config) {
     return {
       name: machine.name,
       host: machine.name,
+      hosts: machine.hosts,
       label: machine.label,
       color: machine.color,
       isDefault,
@@ -41802,18 +41804,21 @@ function agentGatewayTargets(config) {
   });
   if (!targets.some((target) => target.isDefault)) {
     const host = typeof cfg.writer === "string" ? cfg.writer : "";
-    targets.unshift({ name: "", host, label: "", color: null, isDefault: true, known: true, url: defaultUrl });
+    targets.unshift({ name: "", host, hosts: [], label: "", color: null, isDefault: true, known: true, url: defaultUrl });
   }
   return Object.freeze(targets.map((target) => Object.freeze(target)));
 }
 
-// The gateway that owns one note's gates, from its `dispatch_host`. A note
-// without one belongs to the default machine. A machine the config does not
+// The gateway that owns one note's gates, from its `dispatch_host`, which may
+// be a machine's old name. A note without one belongs to the default machine. A
+// configured row wins over the unnamed default. A machine the config does not
 // know gets a target with no URL, never the default's.
 function agentGatewayTargetFor(dispatchHost, targets) {
   const host = agentMachineSlug(dispatchHost);
-  const hit = targets.find((target) => (host ? target.host === host : target.isDefault));
-  return hit || Object.freeze({ name: host, host, label: "", color: null, isDefault: false, known: false, url: "" });
+  const hit = host
+    ? taskSaseMachineRow(host, { machines: targets }) || targets.find((target) => target.host === host)
+    : targets.find((target) => target.isDefault);
+  return hit || Object.freeze({ name: host, host, hosts: [], label: "", color: null, isDefault: false, known: false, url: "" });
 }
 
 function agentGatewayForeignKeys(targets) {
@@ -42744,12 +42749,7 @@ const AGENT_MACHINE_NAME_MAX = 24;
 
 // bob-cli `writer_pin::host_slug`: how host names compare.
 function agentMachineSlug(value) {
-  try {
-    if (typeof value !== "string") return "";
-    return value.replace(/[^A-Za-z0-9_-]/gu, "-").toLowerCase().replace(/^-+|-+$/g, "");
-  } catch (_error) {
-    return "";
-  }
+  return taskSaseMachineHostSlug(value);
 }
 
 // The normalized machine list, or null when addressing is off, unreadable, or
@@ -42765,16 +42765,17 @@ function agentMachinesLive(options) {
 
 // `{ name, kind, color }` for one note's `dispatch_host`, or null when no
 // machine can be named. `kind` is `named`, `default` (no stamp), or `unknown`
-// (stamped by a machine that is no longer configured).
+// (stamped by a machine that is no longer configured). A renamed machine keeps
+// its old notes: a stamp in a row's `hosts` takes that row's name.
 function agentMachineFor(dispatchHost, config) {
   try {
     if (!config || config.invalid || !Array.isArray(config.machines)) return null;
     const slug = agentMachineSlug(dispatchHost);
     const name = slug || config.defaultName || "";
     if (!name) return null;
-    const known = config.machines.find((entry) => entry.name === name);
+    const known = taskSaseMachineRow(name, config);
     return Object.freeze({
-      name: known ? name : agentChipTrim(name, AGENT_MACHINE_NAME_MAX),
+      name: known ? known.name : agentChipTrim(name, AGENT_MACHINE_NAME_MAX),
       kind: !known ? "unknown" : slug ? "named" : "default",
       color: known ? known.color : null,
     });
@@ -42791,14 +42792,17 @@ function agentBindMachineFor(host, config) {
 }
 
 // Facts with their `machine`: the one a readable dispatch note is assigned to,
-// or the configured one a manual bind was seen on.
+// or the configured one a manual bind was seen on. `seenOn` is the configured
+// name of `host`, when it has one.
 function agentFactsWithMachine(facts, config) {
   try {
     if (!facts || facts.damaged || facts.unindexed) return facts;
     const machine = facts.origin === "dispatch"
       ? agentMachineFor(facts.dispatchHost, config)
       : facts.origin === "bind" ? agentBindMachineFor(facts.host, config) : null;
-    return machine ? Object.freeze({ ...facts, machine }) : facts;
+    if (!machine) return facts;
+    const seen = agentBindMachineFor(facts.host, config);
+    return Object.freeze({ ...facts, machine, ...(seen ? { seenOn: seen.name } : {}) });
   } catch (_error) {
     return facts;
   }
@@ -230701,6 +230705,38 @@ function taskSaseOwnerArmed(ownerText) {
   }
 }
 
+// bob-cli `writer_pin::host_slug`: how host names compare. "" for a non-string.
+function taskSaseMachineHostSlug(value) {
+  try {
+    if (typeof value !== "string") return "";
+    return value.replace(/[^A-Za-z0-9_-]/gu, "-").toLowerCase().replace(/^-+|-+$/g, "");
+  } catch (_error) {
+    return "";
+  }
+}
+
+// A row's `hosts` as slugs: the names its machine goes by besides `name`, a
+// retired one included. Null when it is not a list of nonempty host names.
+function taskSaseMachineHosts(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return null;
+  const hosts = value.map((host) => taskSaseMachineHostSlug(host));
+  return hosts.every(Boolean) ? hosts : null;
+}
+
+// The row a written name means, by its `name` or one of its `hosts`, or null.
+// Letter case aside the match is exact, so a misspelled name stays unknown.
+function taskSaseMachineRow(name, config) {
+  try {
+    const written = String(name || "").toLowerCase();
+    if (!written || !config || !Array.isArray(config.machines)) return null;
+    return config.machines.find((row) =>
+      row.name === written || (Array.isArray(row.hosts) && row.hosts.includes(written))) || null;
+  } catch (_error) {
+    return null;
+  }
+}
+
 // Normalize one parsed `agents:` mapping to the display model, mirroring
 // bob-cli `config::agents` but forgiving nothing structural: a malformed
 // machines list invalidates every row, so dispatch refuses and every named
@@ -230722,6 +230758,8 @@ function taskSaseMachinesNormalize(agents) {
       if (!/^[a-z][a-z0-9_-]*$/.test(name) || names.has(name)) {
         return { machines: [], defaultName: null, invalid: true };
       }
+      const hosts = taskSaseMachineHosts(row.hosts);
+      if (!hosts) return { machines: [], defaultName: null, invalid: true };
       const label = typeof row.label === "string" ? row.label.trim() : "";
       const color = typeof row.color === "string" ? row.color.trim().toLowerCase() : "";
       if (!label || !Object.prototype.hasOwnProperty.call(TASK_SASE_MACHINE_HUE_COLORS, color)) {
@@ -230741,7 +230779,12 @@ function taskSaseMachinesNormalize(agents) {
         : null;
       names.add(name);
       if (key) keys.add(key);
-      machines.push({ name, label, color, key, gateway_url: gatewayUrl });
+      machines.push({ name, hosts, label, color, key, gateway_url: gatewayUrl });
+    }
+    // A host has to say which machine it is, so no two rows may claim it.
+    if (machines.some((row) => row.hosts.some((host) => machines.some((other) =>
+      other !== row && (other.name === host || other.hosts.includes(host)))))) {
+      return { machines: [], defaultName: null, invalid: true };
     }
     const writer = typeof agents.writer === "string" ? agents.writer.trim().toLowerCase() : "";
     const defaultName = writer && names.has(writer) ? writer : null;
@@ -230753,15 +230796,14 @@ function taskSaseMachinesNormalize(agents) {
 
 // Decide the pill for a fence machine (a lowercase slug or null) on a task
 // that is armed or not, against a normalized config. Returns null when no
-// pill applies.
+// pill applies. A machine's old name shows the name it has now.
 function taskSaseMachinePillFor(machine, armed, config) {
   try {
     if (!config || !Array.isArray(config.machines)) return null;
     if (machine) {
-      const name = String(machine).toLowerCase();
-      const known = config.machines.find((entry) => entry.name === name);
-      if (known) return { kind: "named", name, color: known.color };
-      return { kind: "unknown", name, color: null };
+      const known = taskSaseMachineRow(machine, config);
+      if (known) return { kind: "named", name: known.name, color: known.color };
+      return { kind: "unknown", name: String(machine).toLowerCase(), color: null };
     }
     if (armed && config.defaultName) {
       const fallback = config.machines.find((entry) => entry.name === config.defaultName);

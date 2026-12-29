@@ -12,7 +12,7 @@ Bob SASE connects task-owned SASE blocks to the local language server in Obsidia
 | --- | --- |
 | Name | Bob SASE |
 | ID | `bob-sase` |
-| Version | 0.5.0 |
+| Version | 0.6.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Connect task-owned SASE blocks to the local SASE language server. |
@@ -87,8 +87,11 @@ card. Source mode always shows the original Markdown.
 | Orange or red dot | The language server reported a warning or an error. Edit the block to see the underlines. |
 
 Machine names come from `agents.machines` in `~/.config/bob/config.yml`, so they
-appear even while the language server is off or unavailable. Without a valid list,
-or on mobile, the card names no machine.
+appear even while the language server is off or unavailable. A fence may also use a
+name from a machine's `hosts`, such as the one it had before it was renamed. The card
+then shows the current name and leaves the fence as it is. A host may be in only one
+row: a repeated one, or a malformed `hosts`, makes the whole list invalid. Without a
+valid list, or on mobile, the card names no machine.
 
 With Bob Ledger Tools enabled, an unfinished `TODO:` in the recipe gets the same
 [highlight](task-todo-marks.md) as elsewhere in the task, on the card and while

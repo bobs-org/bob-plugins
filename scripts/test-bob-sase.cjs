@@ -810,6 +810,37 @@ test("card machine pills name the fence machine, ghost the default, and warn on 
   assert.equal(taskSaseMachinesRead({ fsModule: null }), null);
 });
 
+test("a fence that says a machine's old name wears the pill of the renamed machine", () => {
+  const athena = { name: "athena", label: "home", color: "blue" };
+  const hypnos = { name: "hypnos", label: "laptop", color: "green", hosts: ["mac", "Kellys-MacBook-Pro.local"] };
+  const armed = "- [ ] #task Fix me #agent";
+  const normalize = (...machines) => taskSaseMachinesNormalize({ writer: "athena", machines });
+  const pill = (name, config = normalize(athena, hypnos)) => taskSaseMachinePillFor(name, true, config);
+  assert.deepEqual(normalize(athena, hypnos).machines.map(({ hosts }) => hosts), [[], ["mac", "kellys-macbook-pro-local"]]);
+  const named = { kind: "named", name: "hypnos", color: "green" };
+  for (const name of ["hypnos", "mac", "Mac", "kellys-macbook-pro-local"]) assert.deepEqual(pill(name), named, name);
+  assert.equal(taskSaseMachineTitle(pill("mac")), "Runs on hypnos");
+  // Only the exact name counts, and a missing one is still the default.
+  for (const name of ["macs", "ma", "mac.", "-mac", "kellys.macbook.pro.local"]) {
+    assert.deepEqual(pill(name), { kind: "unknown", name, color: null }, name);
+  }
+  assert.deepEqual(pill(null), { kind: "default", name: "athena", color: "blue" });
+  assert.deepEqual(taskSaseMachinePill("mac", armed, { parsed: { agents: { writer: "athena", machines: [athena, hypnos] } } }), named);
+
+  // As in bob-cli, a bad `hosts` spoils the list. A repeat within a row does not.
+  const invalid = { machines: [], defaultName: null, invalid: true };
+  for (const hosts of ["mac", { mac: true }, [7], [null], [""], ["..."], ["mac", "athena"], ["mac", "Athena"]]) {
+    const config = normalize(athena, { ...hypnos, hosts });
+    assert.deepEqual(config, invalid, JSON.stringify(hosts));
+    assert.equal(pill("mac", config).kind, "unknown");
+  }
+  assert.deepEqual(normalize({ ...athena, hosts: ["mac"] }, hypnos), invalid, "one host in two rows");
+  assert.deepEqual(normalize({ ...athena, hosts: ["hypnos"] }, hypnos), invalid, "a later row's name");
+  for (const hosts of [undefined, null, [], ["hypnos"], ["mac", "MAC"]]) {
+    assert.equal(normalize(athena, { ...hypnos, hosts }).invalid, false, JSON.stringify(hosts));
+  }
+});
+
 const MACHINES = {
   writer: "athena",
   machines: [{ name: "athena", label: "home", color: "blue" }, { name: "apollo", label: "server", color: "orange" }],

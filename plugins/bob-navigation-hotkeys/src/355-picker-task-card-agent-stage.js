@@ -230,7 +230,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
           preview.code === "desktop_required" ? reason : `${reason}. Press r to try again`);
         return;
       }
-      if (taskCardAgentPreviewIsCurrent(preview, session.saved)) {
+      if (taskCardAgentPreviewIsCurrent(preview, session.saved, session.machines)) {
         check.phase = "ready";
         check.preview = preview;
         this.settleTaskCardAgentCheck();

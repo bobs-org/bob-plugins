@@ -283,6 +283,20 @@ test("AC5b: dispatch_host names a dispatched run's machine, host never does, and
   assert.equal(h.agentMachineSlug("..."), "");
 });
 
+test("AC5b2: a run stamped with a machine's old name shows the name it has now", () => {
+  const config = {
+    ...MACHINES, machines: [...MACHINES.machines, { name: "hypnos", hosts: ["mac", "mac-local"], label: "laptop", color: "green" }],
+  };
+  for (const dispatchHost of ["mac", "Mac.local", "hypnos"]) {
+    const model = machineModelFor({ ...DISPATCH, state: "queued", dispatch_host: dispatchHost }, config);
+    assert.equal(model.text, "◌ Queued for hypnos", dispatchHost);
+    assert.deepEqual({ ...model.machine }, { name: "hypnos", kind: "named", color: "green" });
+  }
+  assert.equal(machineModelFor({ ...RUNNING, host: "mac" }, config).text, "● Running on hypnos · 12m", "a manual bind too");
+  assert.equal(h.agentMachineFor("macs", config).kind, "unknown");
+  assert.equal(h.agentMachineFor("", config).name, "athena");
+});
+
 test("AC5c: a manual bind names the configured machine it was seen on, and nothing else", () => {
   assert.equal(RUNNING.origin, "bind");
   const seenOn = (host, extra = {}) => machineModelFor({ ...RUNNING, host, ...extra });

@@ -13,12 +13,7 @@ const AGENT_MACHINE_NAME_MAX = 24;
 
 // bob-cli `writer_pin::host_slug`: how host names compare.
 function agentMachineSlug(value) {
-  try {
-    if (typeof value !== "string") return "";
-    return value.replace(/[^A-Za-z0-9_-]/gu, "-").toLowerCase().replace(/^-+|-+$/g, "");
-  } catch (_error) {
-    return "";
-  }
+  return taskSaseMachineHostSlug(value);
 }
 
 // The normalized machine list, or null when addressing is off, unreadable, or
@@ -34,16 +29,17 @@ function agentMachinesLive(options) {
 
 // `{ name, kind, color }` for one note's `dispatch_host`, or null when no
 // machine can be named. `kind` is `named`, `default` (no stamp), or `unknown`
-// (stamped by a machine that is no longer configured).
+// (stamped by a machine that is no longer configured). A renamed machine keeps
+// its old notes: a stamp in a row's `hosts` takes that row's name.
 function agentMachineFor(dispatchHost, config) {
   try {
     if (!config || config.invalid || !Array.isArray(config.machines)) return null;
     const slug = agentMachineSlug(dispatchHost);
     const name = slug || config.defaultName || "";
     if (!name) return null;
-    const known = config.machines.find((entry) => entry.name === name);
+    const known = taskSaseMachineRow(name, config);
     return Object.freeze({
-      name: known ? name : agentChipTrim(name, AGENT_MACHINE_NAME_MAX),
+      name: known ? known.name : agentChipTrim(name, AGENT_MACHINE_NAME_MAX),
       kind: !known ? "unknown" : slug ? "named" : "default",
       color: known ? known.color : null,
     });
@@ -60,14 +56,17 @@ function agentBindMachineFor(host, config) {
 }
 
 // Facts with their `machine`: the one a readable dispatch note is assigned to,
-// or the configured one a manual bind was seen on.
+// or the configured one a manual bind was seen on. `seenOn` is the configured
+// name of `host`, when it has one.
 function agentFactsWithMachine(facts, config) {
   try {
     if (!facts || facts.damaged || facts.unindexed) return facts;
     const machine = facts.origin === "dispatch"
       ? agentMachineFor(facts.dispatchHost, config)
       : facts.origin === "bind" ? agentBindMachineFor(facts.host, config) : null;
-    return machine ? Object.freeze({ ...facts, machine }) : facts;
+    if (!machine) return facts;
+    const seen = agentBindMachineFor(facts.host, config);
+    return Object.freeze({ ...facts, machine, ...(seen ? { seenOn: seen.name } : {}) });
   } catch (_error) {
     return facts;
   }

@@ -181,8 +181,8 @@ function agentGatewayUrlKey(value) {
 }
 
 // The gateways this config knows, in config order. Exactly one is the default
-// machine's; only that one may use `agent_card.gateway_url`. `host` matches a
-// note's machine, and `name` is what messages say: empty without a usable
+// machine's; only that one may use `agent_card.gateway_url`. `host` and `hosts`
+// match a note's machine, and `name` is what messages say: empty without a usable
 // machines list, so a single-gateway setup reads as it always has.
 function agentGatewayTargets(config) {
   const cfg = config && typeof config === "object" ? config : {};
@@ -193,6 +193,7 @@ function agentGatewayTargets(config) {
     return {
       name: machine.name,
       host: machine.name,
+      hosts: machine.hosts,
       label: machine.label,
       color: machine.color,
       isDefault,
@@ -202,18 +203,21 @@ function agentGatewayTargets(config) {
   });
   if (!targets.some((target) => target.isDefault)) {
     const host = typeof cfg.writer === "string" ? cfg.writer : "";
-    targets.unshift({ name: "", host, label: "", color: null, isDefault: true, known: true, url: defaultUrl });
+    targets.unshift({ name: "", host, hosts: [], label: "", color: null, isDefault: true, known: true, url: defaultUrl });
   }
   return Object.freeze(targets.map((target) => Object.freeze(target)));
 }
 
-// The gateway that owns one note's gates, from its `dispatch_host`. A note
-// without one belongs to the default machine. A machine the config does not
+// The gateway that owns one note's gates, from its `dispatch_host`, which may
+// be a machine's old name. A note without one belongs to the default machine. A
+// configured row wins over the unnamed default. A machine the config does not
 // know gets a target with no URL, never the default's.
 function agentGatewayTargetFor(dispatchHost, targets) {
   const host = agentMachineSlug(dispatchHost);
-  const hit = targets.find((target) => (host ? target.host === host : target.isDefault));
-  return hit || Object.freeze({ name: host, host, label: "", color: null, isDefault: false, known: false, url: "" });
+  const hit = host
+    ? taskSaseMachineRow(host, { machines: targets }) || targets.find((target) => target.host === host)
+    : targets.find((target) => target.isDefault);
+  return hit || Object.freeze({ name: host, host, hosts: [], label: "", color: null, isDefault: false, known: false, url: "" });
 }
 
 function agentGatewayForeignKeys(targets) {

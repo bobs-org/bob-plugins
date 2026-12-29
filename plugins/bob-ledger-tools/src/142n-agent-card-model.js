@@ -265,8 +265,9 @@ function agentCardModel(facts, context) {
       if (facts.host) {
         // The pill names the assigned machine, so a different observed host
         // says what it is.
-        const host = agentChipTrim(facts.host, 40);
-        strip.push(facts.machine && agentMachineSlug(facts.host) !== facts.machine.name ? "seen on " + host : host);
+        const seenOn = facts.seenOn || facts.host;
+        const host = agentChipTrim(seenOn, 40);
+        strip.push(facts.machine && agentMachineSlug(seenOn) !== facts.machine.name ? "seen on " + host : host);
       }
       const duration = agentCardDuration(facts, now);
       if (duration) strip.push(duration);

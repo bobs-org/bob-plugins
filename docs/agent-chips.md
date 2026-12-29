@@ -65,11 +65,11 @@ names its run's machine, in that machine's color, right after the state word:
 
 A dispatch note's name comes from sparse `dispatch_host`, which Bob stamps when a
 machine claims the task; `host` stays the machine that was seen running it. Without
-`dispatch_host` it belongs to the default machine (`agents.writer`). A name that is
-no longer in `agents.machines` wears the warning color and a dotted underline, and
-the tooltip says so. A manual bind names its `host`, but only if that is a configured
-machine. The six-word limit includes the name. Without a valid machines list, or on
-mobile, every chip reads as in the first table. The Agent Card and Agents Dash use
+`dispatch_host` it belongs to the default machine (`agents.writer`). A machine's old
+name in `hosts` shows its current one. An unknown name wears the warning color and a
+dotted underline, as the tooltip says. A manual bind names its `host` only if that is
+configured. The six-word limit includes the name. Without a valid machines list, or
+on mobile, every chip reads as in the first table. The Agent Card and Agents Dash use
 the same words.
 
 A missing or not-yet-indexed note, a note without `agent`, `run`, `state`, or

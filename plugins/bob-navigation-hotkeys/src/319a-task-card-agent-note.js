@@ -63,9 +63,18 @@ function taskCardAgentRefusalRow(contents, line) {
     : { reason: text.slice(0, at).trim(), fix: text.slice(at + TASK_WARNING_REASON_FIX_SEPARATOR.length).trim() });
 }
 
-// The machine a task runs on when its fence names none, or "".
+// The configured name of the machine a task runs on, or "". A fence may use a
+// machine's old name. The default machine runs a task whose fence names none.
 function taskCardAgentMachineName(machine, machines) {
-  return machine || (machines && machines.defaultName) || "";
+  const row = taskSaseMachineRow(machine, machines);
+  return (row && row.name) || machine || (machines && machines.defaultName) || "";
+}
+
+// Whether two written names, or two nulls, mean the same machine.
+function taskCardAgentSameMachine(one, other, machines) {
+  if (one === other) return true;
+  const row = taskSaseMachineRow(one, machines);
+  return Boolean(row) && row === taskSaseMachineRow(other, machines);
 }
 
 // The note cut down to one unindented task and what is under it. The card
@@ -99,7 +108,7 @@ function taskCardAgentRowDetail(note, opened, machines, runs = null, readWaits =
   if (!saved.ok) return saved.code === "sase_invalid" ? "⚠ The sase block needs fixing" : fresh;
   const [first, ...rest] = saved.payload.trim().split(/\r?\n/);
   if (first) return `Recipe ready · ${first.length > 60 || rest.length ? `${first.slice(0, 59).trimEnd()}…` : first}`;
-  return saved.machine ? `Recipe ready · @${saved.machine}` : fresh;
+  return saved.machine ? `Recipe ready · @${taskCardAgentMachineName(saved.machine, machines)}` : fresh;
 }
 
 // Find the task again after its note changed. A block ID that names one line

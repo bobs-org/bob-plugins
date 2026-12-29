@@ -13,12 +13,14 @@ class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
     );
   }
 
-  // The tasks whose agents come first, read again for every paint.
+  // The tasks whose agents come first, read again for every paint. Without
+  // one, a logged run of this very task may still have to stop.
   readTaskCardAgentWaits(target) {
-    return agentWaitsOfTask(
-      this, { path: String(target.path || this.filePath || ""), rawLine: target.rawLine },
-      cleanTaskDisplayText(target.rawLine),
-    );
+    const path = String(target.path || this.filePath || "");
+    const waits = agentWaitsOfTask(this, { path, rawLine: target.rawLine }, cleanTaskDisplayText(target.rawLine));
+    if (waits && waits.chip) return waits;
+    const contents = this.taskCardAgent ? this.taskCardAgent.session.contents : target.content ?? this.getEditorContent();
+    return taskCardAgentStopWait(taskCardAgentsApi(this.app), { path, contents, line: target.line }) || waits;
   }
 
   // Those tasks live in other notes, so this note does not change with them. The
@@ -67,7 +69,12 @@ class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
   // run away from the composer, which nothing may launch from then.
   refreshTaskCardAgentRuns(waited = false) {
     const stage = this.taskCardAgent;
-    if (!stage.runs.list.length) return true;
+    if (!stage.runs.list.length) {
+      // A logged run that has stopped since lets the next one start.
+      const waits = JSON.stringify(this.readTaskCardAgentWaits(stage.session.target));
+      if (stage.face === "compose" && waits !== JSON.stringify(stage.waits)) this.paintTaskCardAgentStage();
+      return true;
+    }
     const runs = this.readTaskCardAgentRuns(stage.session.target);
     const changed = JSON.stringify(runs) !== JSON.stringify(stage.runs);
     stage.runs = runs;

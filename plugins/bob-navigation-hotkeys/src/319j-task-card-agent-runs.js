@@ -167,7 +167,9 @@ function taskCardAgentRunAgain({ api, list }, { armed = false } = {}) {
     const reviewed = ["review", "review_thin"].includes(entry.state) && taskCardAgentCan(entry, "request-changes");
     return {
       ok: true, reason: "",
-      hint: reviewed ? "Request changes sends feedback with the next run"
+      hint: list.some((run) => run.entry.logs === true)
+        ? list.length > 1 ? "Files these runs in the Agent Log first" : "Files this run in the Agent Log first"
+        : reviewed ? "Request changes sends feedback with the next run"
         : list.length > 1 ? `Its link replaces these ${list.length}` : "With the saved recipe",
     };
   }
@@ -178,6 +180,24 @@ function taskCardAgentRunAgain({ api, list }, { armed = false } = {}) {
   return list.length > 1
     ? no("After these runs end", `${name} hasn't ended yet`)
     : no("After this run ends", "This run hasn't ended yet");
+}
+
+// The logged runs that a request has to wait for, in the shape of
+// `agentWaitsOfTask`, or null. An older Ledger Tools can't say.
+function taskCardAgentStopWait(api, { path, contents, line }) {
+  try {
+    const stopping = api && typeof api.stopping === "function" ? api.stopping({ path, contents, line }) : [];
+    if (!stopping.length) return null;
+    const [{ name, machine }] = stopping;
+    const runs = `${name}${stopping.length > 1 ? ` and ${stopping.length - 1} more` : ""}`;
+    const where = machine ? ` on ${machine}` : "";
+    return {
+      chip: `◌ Waiting for ${runs} to stop${where}`, amber: false,
+      text: `Starts once ${runs} ${stopping.length > 1 ? "have" : "has"} stopped${where}`,
+    };
+  } catch (_error) {
+    return null;
+  }
 }
 
 // The first row, named for the reason to go there. It promises only what the

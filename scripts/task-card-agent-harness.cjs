@@ -117,10 +117,12 @@ const agentNote = (state, overrides = {}) => ({
 });
 
 // `api.taskAgents` v1 over a map of agent notes. `null` is a missing note and
-// "unindexed" one that Obsidian has not read yet.
-function createAgents({ notes = {}, folder = "agents", actions = true, gate = true, open, version = 1, forTask } = {}) {
+// "unindexed" one that Obsidian has not read yet. `runLog` is the switch
+// `agents.run_log`, and `log(entry, task)` then files a run; without it the API
+// is that of an older Ledger Tools.
+function createAgents({ notes = {}, folder = "agents", actions = true, gate = true, open, version = 1, forTask, runLog = false, log, stopping = [] } = {}) {
   const state = {
-    notes: { ...notes }, listeners: new Set(), opened: [],
+    notes: { ...notes }, listeners: new Set(), opened: [], logged: [], stopping: [...stopping],
     set(name, frontmatter) {
       state.notes[name] = frontmatter;
       for (const listener of [...state.listeners]) listener();
@@ -143,8 +145,15 @@ function createAgents({ notes = {}, folder = "agents", actions = true, gate = tr
   state.api = {
     version,
     forTask: forTask || (({ text }) => ledger.taskAgentsFromLine(text, {
-      folder, now: NOW, cardActionsEnabled: actions, gateAnswers: () => gate, noteFor,
+      folder, now: NOW, cardActionsEnabled: actions, runLog, gateAnswers: () => gate, noteFor,
     })),
+    ...(log ? {
+      async log(entry, task) {
+        state.logged.push([entry.stem, task.path, task.text]);
+        return log(entry, task);
+      },
+      stopping: () => state.stopping,
+    } : {}),
     open(entry, task) {
       state.opened.push({ entry, ...task });
       return open ? open(entry, task) : { close: task.onClose };

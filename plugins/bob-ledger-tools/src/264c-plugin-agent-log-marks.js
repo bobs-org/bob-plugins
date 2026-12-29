@@ -23,13 +23,13 @@ const AGENT_LOG_HEADER_RE = /^\s*(?:🤖\s+)?agent log:?\s*$/iu;
 
 // `agent_log::parse_entry_head`: the result of an entry's first line and its
 // line-relative range, or null for any other line.
-function agentLogEntryHead(line) {
+function agentLogEntryHead(line, folder) {
   try {
     const text = String(line == null ? "" : line).trimEnd();
     const match = AGENT_LOG_HEAD_RE.exec(text);
     if (!match || !stampParseInside(match[2])) return null;
     const rest = text.slice(match[0].length);
-    const link = agentLinkTokens(rest)[0];
+    const link = agentLinkTokens(rest, folder)[0];
     if (!link || link.start !== 0) return null;
     const after = rest.slice(link.end);
     if (after !== "" && !after.startsWith(" · ")) return null;

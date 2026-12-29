@@ -166,8 +166,8 @@ function paintAgentMachineTag(host, machine) {
 
 // --- The `#agent` capsule ----------------------------------------------------
 
-// `link` is what the capsule says about the task's link in today's note
-// (`142w`), or "".
+// `link` is what the capsule says besides: the run it waits for (`271t`) and
+// the task's link in today's note (`142w`), or "".
 function agentTagMarkTooltip(tag, link = "") {
   const [armed, toggle] = AGENT_TAG_MARK_TOOLTIP.split("\n");
   return [armed, tag && tag.sentence, link, toggle].filter(Boolean).join("\n");

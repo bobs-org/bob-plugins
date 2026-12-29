@@ -247,6 +247,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       // A person filed the run in its task's Agent Log, and the owner has
       // confirmed that nothing of it is left.
       loggedAt: agentChipString(frontmatter.logged_at),
+      loggedState: agentChipString(frontmatter.logged_state).toLowerCase(),
       logSettledAt: agentChipString(frontmatter.log_settled_at),
     });
   } catch (error) {

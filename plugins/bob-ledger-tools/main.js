@@ -77,15 +77,21 @@ try {
 let syntaxTree = null;
 let foldedRanges = null;
 let unfoldEffect = null;
+let foldEffect = null;
+let foldable = null;
 try {
   const languageMod = require("@codemirror/language");
   syntaxTree = (languageMod && languageMod.syntaxTree) || null;
   foldedRanges = (languageMod && languageMod.foldedRanges) || null;
   unfoldEffect = (languageMod && languageMod.unfoldEffect) || null;
+  foldEffect = (languageMod && languageMod.foldEffect) || null;
+  foldable = (languageMod && languageMod.foldable) || null;
 } catch (error) {
   syntaxTree = null;
   foldedRanges = null;
   unfoldEffect = null;
+  foldEffect = null;
+  foldable = null;
 }
 // Gateway HTTP transport (epic 5): Obsidian's `requestUrl`, null-safe in
 // Node test stubs. Injectable per call for tests. Never throws.
@@ -27919,8 +27925,8 @@ function paintAgentMachineTag(host, machine) {
 
 // --- The `#agent` capsule ----------------------------------------------------
 
-// `link` is what the capsule says about the task's link in today's note
-// (`142w`), or "".
+// `link` is what the capsule says besides: the run it waits for (`271t`) and
+// the task's link in today's note (`142w`), or "".
 function agentTagMarkTooltip(tag, link = "") {
   const [armed, toggle] = AGENT_TAG_MARK_TOOLTIP.split("\n");
   return [armed, tag && tag.sentence, link, toggle].filter(Boolean).join("\n");
@@ -40538,6 +40544,7 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       // A person filed the run in its task's Agent Log, and the owner has
       // confirmed that nothing of it is left.
       loggedAt: agentChipString(frontmatter.logged_at),
+      loggedState: agentChipString(frontmatter.logged_state).toLowerCase(),
       logSettledAt: agentChipString(frontmatter.log_settled_at),
     });
   } catch (error) {
@@ -41259,24 +41266,32 @@ function agentCardModel(facts, context) {
     const hasNote = ctx.hasNote !== false && Boolean(facts);
     const dispatch = Boolean(readable && facts.origin === "dispatch");
     const actionsEnabled = Boolean(ctx.cardActionsEnabled && dispatch);
-    const state = readable ? facts.state : "";
+    const logged = agentRunIsLogged(facts) ? agentRunLogCardFacts(facts) : null;
+    // `filed` says that the task's line has let go of the run already.
+    const logKind = ctx.filed ? "" : agentRunLogKind(facts, { ...ctx, stem, canceled });
+    const offers = (id) => {
+      if (id === "drop" && logKind) return true;
+      if (logged || (id === "drop" && ctx.runLog && (canceled || agentChipLineClosed(ctx.lineText)))) return false;
+      return AGENT_CARD_ACTION_STATES[id].includes(facts.state);
+    };
     const actions = AGENT_CARD_ACTIONS.filter((action) => {
       if (action.id === "accept" || action.id === "request-changes" || action.id === "drop") {
-        return actionsEnabled && AGENT_CARD_ACTION_STATES[action.id].includes(state);
+        return actionsEnabled && offers(action.id);
       }
       return true;
     }).map((action) => Object.freeze({
       ...action,
+      ...(action.id === "drop" && logKind ? { label: AGENT_RUN_LOG_LABELS[logKind], log: logKind } : {}),
       enabled: action.id === "open-note" ? hasNote : true,
     }));
     const gateId = readable && typeof facts.gateId === "string" ? facts.gateId : "";
-    const gateReady = Boolean(dispatch && readable && facts.state === "needs_you" && gateId);
+    const gateReady = Boolean(dispatch && readable && facts.state === "needs_you" && gateId && !logged);
     return Object.freeze({
       name,
       gateId,
       gateReady,
       dispatchHost: readable ? agentChipString(facts.dispatchHost) : "",
-      pill: Object.freeze({
+      pill: logged ? logged.pill : Object.freeze({
         ...(chip && chip.machine ? { machine: chip.machine, textParts: chip.textParts } : {}),
         ...(chip && chip.mark ? { mark: chip.mark } : {}),
         text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
@@ -41284,7 +41299,7 @@ function agentCardModel(facts, context) {
         state: chip ? chip.state : "",
         label: chip ? chip.tooltip : "no status",
       }),
-      status: agentCardStatusLine(facts, chip, now),
+      status: logged ? logged.status : agentCardStatusLine(facts, chip, now),
       task: agentCardTaskTitle(ctx.lineText),
       context: Object.freeze(strip),
       contextText: strip.join(" · "),
@@ -41306,6 +41321,11 @@ function agentCardModel(facts, context) {
       host: agentCardHostFacts(facts),
       agent: agentCardAgentFacts(facts),
       actions: Object.freeze(actions),
+      logKind,
+      // The state Bob is asked to expect. The pill of a logged run has none.
+      runState: readable ? facts.state : "",
+      logNote: actionsEnabled ? agentRunLogNote(facts, logKind) : "",
+      logQuestion: logKind === "stop" ? agentRunLogQuestion(facts, name) : null,
       hint: actionsEnabled ? agentCardActionHint(actions) : AGENT_CARD_HINT,
       dispatch,
       cardActionsEnabled: actionsEnabled,
@@ -41490,6 +41510,9 @@ function buildAgentCardElement(doc, model) {
       const preview = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-close-after"));
       preview.setAttribute("aria-live", "polite");
     }
+    if (model.logNote) {
+      card.appendChild(agentCardEl(doc, "div", "bob-agent-card-log-note", model.logNote)).setAttribute("id", "bob-agent-card-log-note");
+    }
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
     for (const action of model.actions) {
       const button = actions.appendChild(agentCardEl(doc, "button", "bob-agent-card-action" + (["accept", "open-note"].includes(action.id) ? " mod-cta" : "")));
@@ -41497,6 +41520,7 @@ function buildAgentCardElement(doc, model) {
       button.setAttribute(AGENT_CARD_ACTION_ATTR, action.id);
       button.setAttribute("aria-keyshortcuts", action.keyName || (action.key === "esc" ? "Escape" : action.key.toUpperCase()));
       if (!action.enabled) button.setAttribute("disabled", "true");
+      if (action.log && model.logNote) button.setAttribute("aria-describedby", "bob-agent-card-log-note");
       button.appendChild(agentCardEl(doc, "kbd", "bob-agent-card-key", action.key));
       button.appendChild(agentCardEl(doc, "span", "bob-agent-card-action-label", action.label));
     }
@@ -43147,6 +43171,8 @@ function taskAgentEntry(token, note, context) {
     now: context.now,
     hasNote: Boolean(file),
     cardActionsEnabled: context.cardActionsEnabled,
+    runLog: context.runLog,
+    folder: context.folder,
   });
   const readable = taskAgentReadable(facts);
   const known = readable && Object.prototype.hasOwnProperty.call(AGENT_CHIP_STATES, facts.state);
@@ -43172,7 +43198,10 @@ function taskAgentEntry(token, note, context) {
     progress: taskAgentProgress(facts),
     superseded,
     redoPending,
-    canRunAgain: known && TASK_AGENT_OVER_STATES.includes(facts.state) && !superseded && !redoPending,
+    canRunAgain: known && (TASK_AGENT_OVER_STATES.includes(facts.state) || agentRunIsLogged(facts)) &&
+      !superseded && !redoPending,
+    // Whether Run again files this run in the task's Agent Log first.
+    logs: card.logKind === "log",
     actions: Object.freeze(card.actions
       .filter((action) => action.enabled && action.id !== "close")
       .map((action) => action.id)),
@@ -43182,7 +43211,7 @@ function taskAgentEntry(token, note, context) {
 
 // The runs one task line links, most urgent first; within a group the later
 // link wins, as on the agent walk. A note linked twice counts once, at its
-// later link. `context` is `{ folder, noteFor, now, cardActionsEnabled,
+// later link. `context` is `{ folder, noteFor, now, cardActionsEnabled, runLog,
 // gateAnswers }`, where `noteFor(token)` answers `{ file, facts }`.
 function taskAgentsFromLine(lineText, context) {
   const text = String(lineText || "");
@@ -43240,6 +43269,7 @@ const AGENT_WAIT_REASONS = Object.freeze({
   agent_unreadable: ["waiting", "Its agent note can't be read yet"],
   no_agent: ["not_started", "No agent works on it"],
   agent_dropped: ["not_started", "Its agent was dropped"],
+  agent_logged: ["not_started", "Its last run was logged"],
   agent_asks: ["needs_you", "Its agent has a question"],
   agent_failed: ["needs_you", "Its agent failed"],
   agent_partial: ["needs_you", "Its agent did only part of it"],
@@ -43427,12 +43457,15 @@ function agentWaitNoteFacts(note) {
     else blocks.set(block.id, [line]);
   });
   const rows = new Map();
+  // The tasks with an Agent Log.
+  const logs = new Set();
   for (const row of note.rows) {
+    if (row.role === "log-header" && row.kind === "agent") logs.add(row.ownerLine);
     if (row.depth !== 1 || (row.role !== "link" && row.role !== "warning")) continue;
     if (rows.has(row.ownerLine)) rows.get(row.ownerLine).push(row);
     else rows.set(row.ownerLine, [row]);
   }
-  facts = { blocks, rows, tasks: new Map() };
+  facts = { blocks, rows, logs, tasks: new Map() };
   AGENT_WAIT_NOTE_FACTS.set(note, facts);
   return facts;
 }
@@ -43522,6 +43555,8 @@ function agentWaitTask(note, line, env) {
     links: [],
     dependsOn: [],
     refused: false,
+    // An earlier run is filed in the task's Agent Log.
+    logged: facts.logs.has(line) && agentLogRunsOf(note, line, env.folder).length > 0,
   };
   for (const row of facts.rows.get(line) || []) {
     if (row.role === "warning") task.refused = task.refused || row.kind === "agent";
@@ -43541,6 +43576,7 @@ function agentWaitRunReason(facts) {
     return "agent_unreadable";
   }
   if (taskAgentSuperseded(facts)) return null;
+  if (facts.loggedAt) return "agent_logged";
   if (taskAgentRedoPending(facts)) return "redo_pending";
   switch (facts.state) {
     case "needs_you": return "agent_asks";
@@ -43689,7 +43725,7 @@ class AgentWaits {
       // The later link wins a tie, as on the agent walk.
       if (!speaks || agentWaitReasonRank(reason) <= agentWaitReasonRank(speaks)) speaks = reason;
     }
-    return speaks || (isTagged ? "agent_requested" : "no_agent");
+    return speaks || (isTagged ? "agent_requested" : task.logged ? "agent_logged" : "no_agent");
   }
 
   // What the agent at work on a task is doing, such as `running 12m`, or "".
@@ -44133,6 +44169,241 @@ function agentForBeadRow(facts) {
   } catch (error) {
     return null;
   }
+}
+// ---- src/142y-agent-run-log-model.js ----
+// --- Log run: when a run may be filed, and what the card says about it --------
+// `bob agents drop --log` files a run that is over in its task's Agent Log
+// (bob-cli `docs/agents.md`, "Log a run"). Here are only the rules and the
+// words, so that the Agent Card, the Task Card and the `#agent` capsule agree.
+// Bob has the last word on every run. Pure and synchronous.
+
+const AGENT_RUN_LOG_CONFIG_KEY = "agents.run_log";
+const AGENT_RUN_LOG_LABELS = Object.freeze({ log: "Log run", stop: "Stop and log" });
+// Bob's `logged_state` and `outcome` as the words of an entry (`264c`), with the
+// tone of the pill that shows them.
+const AGENT_RUN_LOG_RESULTS = Object.freeze({
+  done: Object.freeze({ text: "✓ Done", tone: "review" }),
+  partial: Object.freeze({ text: "◐ Partial", tone: "thin" }),
+  declined: Object.freeze({ text: "⊘ Declined", tone: "settled" }),
+  failed: Object.freeze({ text: "✕ Failed", tone: "failed" }),
+  stopped: Object.freeze({ text: "⊘ Stopped", tone: "settled" }),
+});
+
+// One switch of the shared Bob config, such as `agents.run_log`. Anything but
+// `true`, and a config that can't be read, means off.
+function agentConfigSwitch(name, options = {}) {
+  try {
+    const fsModule = options.fsModule === undefined ? planRequireOptionalNodeModule("fs") : options.fsModule;
+    if (!fsModule) return false;
+    const parser = options.parseYaml === undefined ? parseYaml : options.parseYaml;
+    if (typeof parser !== "function" || typeof sharedConfigBooleanViaSnapshot !== "function") return false;
+    const args = {
+      configPath: options.configPath || sharedConfigPath(options),
+      env: options.env,
+      osModule: options.osModule,
+      fsModule,
+      parseYaml: parser,
+    };
+    const [section, key] = name.split(".");
+    const result = sharedConfigBooleanViaSnapshot(
+      args,
+      (parsed) => parsed && parsed[section] && parsed[section][key],
+      false,
+    );
+    return Boolean(result && result.handled && result.value === true);
+  } catch (_error) {
+    return false;
+  }
+}
+
+function agentRunIsLogged(facts) {
+  return Boolean(facts) && !facts.damaged && !facts.unindexed && Boolean(facts.loggedAt);
+}
+
+// Whether the run got to work. `needs_you` alone does not say so: a launch
+// approval has that state too.
+function agentRunHasStarted(facts) {
+  return Boolean(facts.launchedAt || facts.outcome || facts.hostOutcome) ||
+    Number.isInteger(facts.hostCommits) || Number.isInteger(facts.hostArtifacts) ||
+    ["review", "review_thin", "failed", "declined"].includes(facts.state);
+}
+
+// What `d` does to a run besides today's Drop: `log`, `stop` (it may still be
+// working, so ask first), or "" for a run that can't be filed. `context` is
+// `{ runLog, stem, lineText, canceled, folder }`.
+//
+// A logged run whose link is still on its open task was cut short between Bob's
+// two writes, and the same command finishes it.
+function agentRunLogKind(facts, context) {
+  try {
+    if (!context.runLog || !taskAgentReadable(facts) || facts.origin !== "dispatch") return "";
+    if (context.canceled || agentChipLineClosed(context.lineText)) return "";
+    if (facts.loggedAt) {
+      const isLinked = agentChipLineStatus(context.lineText) !== null &&
+        agentLinkTokens(context.lineText, context.folder).some((token) => token.stem === context.stem);
+      return isLinked ? "log" : "";
+    }
+    // A change request starts the next run itself.
+    if (facts.changeRequest || !agentRunHasStarted(facts)) return "";
+    if (["review", "review_thin", "failed", "declined", "dropped"].includes(facts.state)) return "log";
+    return ["needs_you", "unknown"].includes(facts.state) ? "stop" : "";
+  } catch (_error) {
+    return "";
+  }
+}
+
+// The machine that would stop the run, or "".
+function agentRunMachineName(facts) {
+  return (facts.machine && facts.machine.name) || agentChipTrim(facts.dispatchHost, AGENT_MACHINE_NAME_MAX);
+}
+
+// `run_result` in bob-cli `agents/log_run.rs`: how a logged run ended. Its note
+// says `dropped` once it is settled, so `logged_state` is what counts.
+function agentRunLogResult(facts) {
+  const state = facts.loggedState || facts.state;
+  const outcome = String(facts.outcome || "").toLowerCase();
+  const returned = ["done", "partial", "declined"].includes(outcome) ? outcome : "";
+  if (state === "failed" || state === "declined") return AGENT_RUN_LOG_RESULTS[state];
+  if (["review", "review_thin", "accepted"].includes(state)) return AGENT_RUN_LOG_RESULTS[returned || "done"];
+  if (state === "unknown" || state === "dropped") {
+    return AGENT_RUN_LOG_RESULTS[returned || (facts.hostOutcome === "failed" ? "failed" : "stopped")];
+  }
+  return AGENT_RUN_LOG_RESULTS.stopped;
+}
+
+// The pill and the status line of a logged run.
+function agentRunLogCardFacts(facts) {
+  const { text, tone } = agentRunLogResult(facts);
+  const at = agentCardStamp(facts.loggedAt);
+  const machine = agentRunMachineName(facts);
+  const logged = `Logged${at ? ` ${at}` : ""}`;
+  return Object.freeze({
+    pill: Object.freeze({
+      text, tone, state: "logged", label: [facts.agent, text.slice(2), logged.toLowerCase()].filter(Boolean).join(" · "),
+    }),
+    status: [
+      logged,
+      facts.logSettledAt ? "" : `◌ stopping${machine ? ` on ${machine}` : ""}`,
+      facts.reason,
+    ].filter(Boolean).join(" · "),
+  });
+}
+
+// What the key does besides filing the run, or "" when nothing can be left.
+function agentRunLogNote(facts, kind) {
+  if (kind !== "log" || facts.loggedAt || !["failed", "dropped"].includes(facts.state)) return "";
+  const machine = agentRunMachineName(facts);
+  return `Log run also stops anything still running${machine ? ` on ${machine}` : ""}`;
+}
+
+// The one question before a run that may still be working is stopped.
+function agentRunLogQuestion(facts, name) {
+  const machine = agentRunMachineName(facts);
+  return Object.freeze({
+    title: `Stop ${name}${machine ? ` on ${machine}` : ""} and log it?`,
+    detail: facts.state === "needs_you"
+      ? "It waits for your answer. Its agents stop, and its open bead is canceled."
+      : "It may still be working. Its agents stop, and a bead that is still open is canceled.",
+  });
+}
+
+function agentRunLogArgs(stem, state, keepRecipe) {
+  const safeStem = agentCardSafeStem(stem);
+  if (!safeStem || !state) return null;
+  return ["agents", "drop", "-a", safeStem, "--log", ...(keepRecipe ? ["--keep-recipe"] : []),
+    "--expect-state", state, "-f", "json"];
+}
+
+// Bob's reply, for `bobSpawnJson`. A bob without `--log` prints a usage error
+// instead of JSON.
+function agentRunLogDecode(stdout, stderr, exitCode) {
+  const reply = agentCardDecodeVerbResponse(stdout, stderr, exitCode);
+  if (reply.ok) {
+    const { log } = reply.report;
+    return log && typeof log === "object" ? reply
+      : { ok: false, code: "unsupported", message: "" };
+  }
+  return reply.code === "bad-json" && /unexpected argument/i.test(String(stderr || ""))
+    ? { ok: false, code: "unsupported", message: "" } : reply;
+}
+
+const AGENT_RUN_LOG_PROBLEMS = Object.freeze({
+  "save-failed": "Obsidian could not save the task's note",
+  unavailable: "This run can't be logged from here",
+  unsupported: "Update bob to log runs",
+  run_log_off: "The Agent Log is off in Bob's config",
+  agent_refused: "Only Bryan can log a run",
+  state_conflict: "This run changed. Reopen the card and try again",
+  redo_pending: "Your change request already starts the next run",
+  run_logged: "This run is logged already",
+  run_not_started: "This run never started, so there is nothing to log",
+  agent_not_linked: "The task no longer links this run",
+  task_closed: "This task is closed",
+  task_not_found: "Its task can't be found",
+  note_queue_pending: "A change to this task is still on its way. Try again in a moment",
+  stale_note: "The task's note changed meanwhile. Try again to finish",
+  // The write may have landed all the same, and a repeat never files it twice.
+  timeout: "Bob took too long. Check the task, then try again",
+  "bob-not-found": "Bob isn't available on this device",
+});
+
+// Why a run was not logged, as one sentence without its full stop.
+function agentRunLogProblem(result) {
+  const { code = "", message = "" } = result || {};
+  if (Object.prototype.hasOwnProperty.call(AGENT_RUN_LOG_PROBLEMS, code)) return AGENT_RUN_LOG_PROBLEMS[code];
+  return answerCardSentence(agentChipTrim(message, 200)).replace(/\.$/, "") || "Bob could not log this run";
+}
+
+// What Bob did, for the notice. `log` is the report's own object.
+function agentRunLogReceipt(log, keptForTag) {
+  const parts = [];
+  if (log.entry === "deleted") parts.push("This run was logged before, and its entry stays deleted.");
+  else if (log.task_recipe === "removed") parts.push("Logged. The recipe moved to the Agent Log.");
+  else if (log.entry === "added" && log.recipe === "not_saved") {
+    parts.push("Logged without its recipe, which Bob had not saved.");
+  } else if (log.task_recipe === "kept" && keptForTag) parts.push("Logged. The next run keeps this recipe.");
+  else if (log.task_recipe === "kept" && log.recipe === "saved") parts.push("Logged. Your new recipe is unchanged.");
+  else if (log.task_recipe === "kept") parts.push("Logged. The recipe also stays on the task.");
+  else parts.push("Logged.");
+  if (log.may_be_running === true) {
+    const owner = agentChipTrim(log.owner, AGENT_MACHINE_NAME_MAX);
+    parts.push(owner ? `${owner} stops what is left of it.` : "What is left of it stops.");
+  }
+  return parts.join(" ");
+}
+
+function agentRunLogNotice(result) {
+  return result && result.ok
+    ? agentRunLogReceipt(result.report.log, result.keptForTag)
+    : `Not logged. ${agentRunLogProblem(result)}.`;
+}
+
+// --- The Agent Log of one task ------------------------------------------------
+
+// `agent_log::runs_of`: the runs filed in the Agent Log of the task on the
+// zero-based `line` of a note model, as `{ pathPart, stem, lineIndex }`. A line
+// that is no entry is left out.
+function agentLogRunsOf(note, line, folder) {
+  const headers = new Set();
+  const runs = [];
+  for (const row of note.rows) {
+    if (row.ownerLine !== line) continue;
+    if (row.role === "log-header" && row.kind === "agent") headers.add(row.lineIndex);
+    if (!agentLogIsEntryRow(row) || !headers.has(note.markdown.parents[row.lineIndex])) continue;
+    const text = note.texts[row.lineIndex];
+    const head = agentLogEntryHead(text, folder);
+    const link = head && agentLinkTokens(text, folder)[0];
+    if (link) runs.push({ pathPart: link.pathPart, stem: link.stem, lineIndex: row.lineIndex });
+  }
+  return runs;
+}
+
+// `demo-2 to stop on apollo`, with the others counted, or "".
+function agentStoppingRunsText(stopping) {
+  if (!stopping.length) return "";
+  const [{ name, machine }] = stopping;
+  const more = stopping.length > 1 ? ` and ${stopping.length - 1} more` : "";
+  return `${name}${more} to stop${machine ? ` on ${machine}` : ""}`;
 }
 // ---- src/142q-gmail-task-wires.js ----
 // --- Gmail task wires: which mail notes a task row belongs to --------------
@@ -224835,7 +225106,7 @@ class BobLedgerToolsTaskTagMarksMixin {
                                     agentRequestsForDoc(doc).get(line.number - 1),
                                     this.agentWaitsForDoc(filePath, doc).get(line.number - 1),
                                   ), agentRequestsForDoc(doc).has(line.number - 1)
-                                    ? this.agentTodayCapsuleLine(filePath, line.text) : "")
+                                    ? this.agentCapsuleLines(filePath, line.text, { doc, line: line.number - 1 }) : "")
                                   : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
@@ -225030,7 +225301,9 @@ class BobLedgerToolsTaskTagMarksMixin {
         const { lines, requests } = agentRequestsForText(info.text);
         const at = this.taskAnatomyReadingSectionLine(row, info, lines);
         const found = at && requests.get(at.lineIndex);
-        request = found ? { request: found, path: ctx.sourcePath, text: at.sourceLine } : null;
+        request = found ? {
+          request: found, path: ctx.sourcePath, text: at.sourceLine, source: { contents: info.text, line: at.lineIndex },
+        } : null;
       } catch (error) {
         request = null;
       }
@@ -225073,10 +225346,10 @@ class BobLedgerToolsTaskTagMarksMixin {
     let count = 0;
     for (const { anchor, row } of agents) {
       if (!tracked.has(row)) continue;
-      const { request, path, text } = this.agentTagReadingRequest(row, root, ctx) || {};
+      const { request, path, text, source } = this.agentTagReadingRequest(row, root, ctx) || {};
       if (this.taskTagMarksEnabled) {
         annotateAgentTagMark(anchor, agentTagFor(request, request && this.agentWaitsOf(path, { text })),
-          request ? this.agentTodayCapsuleLine(path, text) : "");
+          request ? this.agentCapsuleLines(path, text, source) : "");
       }
       count++;
     }
@@ -229439,13 +229712,13 @@ const AGENT_LOG_HEADER_RE = /^\s*(?:🤖\s+)?agent log:?\s*$/iu;
 
 // `agent_log::parse_entry_head`: the result of an entry's first line and its
 // line-relative range, or null for any other line.
-function agentLogEntryHead(line) {
+function agentLogEntryHead(line, folder) {
   try {
     const text = String(line == null ? "" : line).trimEnd();
     const match = AGENT_LOG_HEAD_RE.exec(text);
     if (!match || !stampParseInside(match[2])) return null;
     const rest = text.slice(match[0].length);
-    const link = agentLinkTokens(rest)[0];
+    const link = agentLinkTokens(rest, folder)[0];
     if (!link || link.start !== 0) return null;
     const after = rest.slice(link.end);
     if (after !== "" && !after.startsWith(" · ")) return null;
@@ -243871,29 +244144,7 @@ function agentCardPlainKey(event, key) {
 const AGENT_CARD_ACTIONS_CONFIG_KEY = "agent_card.actions";
 
 function agentCardActionsEnabled(options = {}) {
-  try {
-    const fsModule = options.fsModule === undefined ? planRequireOptionalNodeModule("fs") : options.fsModule;
-    if (!fsModule) return false;
-    const parser = options.parseYaml === undefined ? parseYaml : options.parseYaml;
-    if (typeof parser !== "function" || typeof sharedConfigBooleanViaSnapshot !== "function") return false;
-    const configPath = options.configPath || sharedConfigPath(options);
-    const args = {
-      configPath,
-      env: options.env,
-      osModule: options.osModule,
-      fsModule,
-      parseYaml: parser,
-    };
-    const [section, key] = AGENT_CARD_ACTIONS_CONFIG_KEY.split(".");
-    const result = sharedConfigBooleanViaSnapshot(
-      args,
-      (parsed) => parsed && parsed[section] && parsed[section][key],
-      false,
-    );
-    return Boolean(result && result.handled && result.value === true);
-  } catch (_error) {
-    return false;
-  }
+  return agentConfigSwitch(AGENT_CARD_ACTIONS_CONFIG_KEY, options);
 }
 
 function agentCardSafeStem(stem) {
@@ -244085,6 +244336,10 @@ class AgentCardModal extends AgentCardModalBase {
     this.stem = String(options.stem || "");
     this.lineText = String(options.lineText || "");
     this.canceled = options.canceled === true;
+    this.runLog = options.runLog === true;
+    // Set once this card has filed its run, and while it asks before that.
+    this.filed = false;
+    this.logQuestionEl = null;
     this.cardActionsEnabled = Boolean(options.cardActionsEnabled);
     this.onCloseCallback = options.onClose;
     this.history = null;
@@ -244211,6 +244466,10 @@ class AgentCardModal extends AgentCardModalBase {
         return;
       }
       if (bobCardTypesText(event, this.contentEl)) return;
+      if (this.logQuestionEl) {
+        this.agentRunLogQuestionKey(event);
+        return;
+      }
       const read = agentCardPlainKey(event, "p") && this.cardEl.querySelector(".bob-agent-plan-read");
       if (read) {
         bobCardConsume(event);
@@ -244244,6 +244503,11 @@ class AgentCardModal extends AgentCardModalBase {
       if (action === "accept" || action === "drop") {
         const plugin = this.agentCardPlugin;
         if (!plugin || typeof plugin.agentCardRunAction !== "function" || !this.agentCardHasAction(action)) return false;
+        if (action === "drop" && this.model.logKind) {
+          if (this.model.logKind === "stop") return this.agentRunLogAsk();
+          void plugin.agentRunLogFromCard(this);
+          return true;
+        }
         void plugin.agentCardRunAction(this, action);
         return true;
       }
@@ -244355,11 +244619,15 @@ class AgentCardModal extends AgentCardModalBase {
         now,
         hasNote: Boolean(this.file),
         cardActionsEnabled: this.cardActionsEnabled,
+        runLog: this.runLog,
+        folder: this.agentCardPlugin.agentWalkFolder(),
+        filed: this.filed,
       });
       if (!model) return false;
       this.model = this.model && this.model.emailTask ? agentCardEmailTaskModel(model) : model;
       this.agentCardWaitingForMetadata = false;
       this.agentCardActionPending = false;
+      this.logQuestionEl = null;
       const content = this.contentEl;
       const doc = this.agentCardDoc();
       // An open reader stays, with its text, scroll position, and focus.
@@ -244664,6 +244932,7 @@ class BobLedgerToolsAgentCardMixin {
       const cardActionsEnabled = typeof this.agentCardActionsEnabled === "function"
         ? this.agentCardActionsEnabled()
         : agentCardActionsEnabled();
+      const runLog = this.agentRunLogEnabled();
       const model = agentCardModel(facts, {
         stem: request && request.stem,
         lineText: request && request.lineText,
@@ -244671,6 +244940,8 @@ class BobLedgerToolsAgentCardMixin {
         now,
         hasNote: Boolean(file),
         cardActionsEnabled,
+        runLog,
+        folder: this.agentWalkFolder(),
       });
       if (!model) return null;
       try {
@@ -244685,6 +244956,7 @@ class BobLedgerToolsAgentCardMixin {
         lineText: request && request.lineText,
         canceled: request && request.canceled,
         cardActionsEnabled,
+        runLog,
         onClose: request && request.onClose,
       });
       this.agentCardModal = modal;
@@ -246629,9 +246901,11 @@ AgentCardModal.prototype.agentPlanCloseReader = function () {
   return true;
 };
 
-// Esc, `q`, and Ctrl+[ leave one layer: the feedback box, the reader, the card.
+// Esc, `q`, and Ctrl+[ leave one layer: the feedback box, the reader, the
+// question before a run is stopped, the card.
 AgentCardModal.prototype.agentCardBackOut = function () {
-  if (!this.planReader) this.close();
+  if (!this.planReader && this.logQuestionEl) this.agentRunLogCancel();
+  else if (!this.planReader) this.close();
   else if (!this.planReader.leaveFeedback()) this.agentPlanCloseReader();
 };
 // ---- src/271n-plugin-agent-gateway-pair.js ----
@@ -247124,8 +247398,9 @@ class BobLedgerToolsAgentEditSyncMixin {
 // --- Task agents: the runtime behind `api.taskAgents` v1 ---------------------
 // `BobLedgerToolsTaskAgentsMixin`, installed in `310-install-methods.js`. It
 // reads the metadata cache and shared config, writes nothing, and runs no
-// subprocess. The agent walk's listeners (`180b`) report note changes, since
-// both watch the same configured folder. The pure core is `142t`.
+// subprocess. Only `log` does: it is `d` on the Agent Card (`271t`). The agent
+// walk's listeners (`180b`) report note changes, since both watch the same
+// configured folder. The pure core is `142t`.
 
 class BobLedgerToolsTaskAgentsMixin {
   resetTaskAgents() {
@@ -247138,6 +247413,8 @@ class BobLedgerToolsTaskAgentsMixin {
       version: 1,
       forTask: (task) => this.taskAgentsForTask(task),
       open: (entry, options) => this.taskAgentsOpen(entry, options),
+      log: (entry, options) => this.taskAgentsLog(entry, options),
+      stopping: (task) => this.taskAgentsStopping(task),
       subscribe: (listener) => this.taskAgentsSubscribe(listener),
     });
   }
@@ -247153,6 +247430,7 @@ class BobLedgerToolsTaskAgentsMixin {
         folder: this.agentWalkFolder(),
         now: this.agentChipsNow(),
         cardActionsEnabled: this.agentCardActionsEnabled(),
+        runLog: this.agentRunLogEnabled(),
         gateAnswers: () => this.taskAgentsGateAnswers(),
         noteFor: (token) => {
           const note = this.agentCardNote(token.pathPart, sourcePath, machines);
@@ -248120,6 +248398,370 @@ class BobLedgerToolsAgentTodayMixin {
     });
   }
 }
+// ---- src/271t-plugin-agent-run-log.js ----
+// --- Log run: `d` on the Agent Card, and the runs that still stop --------------
+// `BobLedgerToolsAgentRunLogMixin`, installed in `310-install-methods.js`. The
+// rules and the words are `142y`. Bob does the write: this saves the open
+// editors first, so that no autosave can undo it, and folds the log afterwards.
+// Run again on the Task Card comes through `api.taskAgents.log` (`271p`).
+
+const AGENT_RUN_LOG_SHOWN_MS = 4000;
+const AGENT_RUN_LOG_POLL_MS = 40;
+
+function agentRunLogPlainText(text) {
+  return String(text).replace(/\r\n?/g, "\n");
+}
+
+// What a Markdown view holds, in either mode.
+function agentRunLogViewText(view) {
+  return agentRunLogPlainText(typeof view.getViewData === "function" ? view.getViewData() : view.editor.getValue());
+}
+
+// The zero-based lines of a task and of its Agent Log header, over a CodeMirror
+// document, or null without the task. `log` is null without a log.
+function agentRunLogPlace(doc, blockId) {
+  const note = taskAnatomyNoteModelForDoc(doc);
+  const lines = (note && agentWaitNoteFacts(note).blocks.get(blockId)) || [];
+  if (lines.length !== 1) return null;
+  const [task] = lines;
+  const header = note.rows.find((row) => row.ownerLine === task && row.role === "log-header" && row.kind === "agent");
+  return { task, log: header ? header.lineIndex : null };
+}
+
+function agentRunLogIsFolded(state, lineIndex) {
+  const line = state.doc.line(lineIndex + 1);
+  let folded = false;
+  foldedRanges(state).between(line.from, line.to, (from) => {
+    folded = folded || (from >= line.from && from <= line.to);
+  });
+  return folded;
+}
+
+// Whether a zero-based line is the task or one of the lines under it.
+function agentRunLogOwns(doc, task, lineIndex) {
+  const indent = (text) => /^[ \t]*/.exec(text)[0].replace(/\t/g, "    ").length;
+  const own = indent(doc.line(task + 1).text);
+  for (let at = task + 1; at <= lineIndex; at += 1) {
+    const { text } = doc.line(at + 1);
+    if (text.trim() && indent(text) <= own) return false;
+  }
+  return lineIndex >= task;
+}
+
+class BobLedgerToolsAgentRunLogMixin {
+  agentRunLogEnabled() {
+    return agentConfigSwitch(AGENT_RUN_LOG_CONFIG_KEY);
+  }
+
+  // --- The write -----------------------------------------------------------------
+
+  agentRunLogViews(paths) {
+    return this.app.workspace.getLeavesOfType("markdown")
+      .map(({ view }) => view)
+      .filter((view) => view && view.file && paths.includes(view.file.path));
+  }
+
+  // Bob reads and writes files, so every open editor of `paths` goes to disk
+  // first. Resolves to whether the disk now holds what they show.
+  async agentRunLogSave(paths) {
+    try {
+      const views = this.agentRunLogViews(paths);
+      for (const view of views) await view.save();
+      for (const view of views) {
+        if (agentRunLogPlainText(await this.app.vault.read(view.file)) !== agentRunLogViewText(view)) return false;
+      }
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  // File one run. Resolves to `{ ok, report, keptForTag, shown }` or to
+  // `{ ok: false, code, message }`, and never rejects. `shown` resolves once the
+  // open editors of the task's note have the new text, or to false.
+  async agentRunLogRun({ file, stem, state, keepRecipe = false }) {
+    const args = (keep) => agentRunLogArgs(stem, state, keep);
+    if (!file || !args(false)) return { ok: false, code: "unavailable" };
+    let task;
+    try {
+      task = this.agentCardTaskLink(file);
+      if (!task.note) throw new Error("no note");
+    } catch (_error) {
+      return { ok: false, code: "task_not_found" };
+    }
+    const { note, blockId } = task;
+    if (!(await this.agentRunLogSave([note.path, file.path]))) return { ok: false, code: "save-failed" };
+    // A tag that is there already asks for the next run, with this very recipe.
+    let keptForTag = false;
+    try {
+      const { text, line } = await this.agentCardBoundTask(file);
+      keptForTag = line > 0 && agentWaitIsTagged(text.split(/\r\n?|\n/)[line - 1]);
+    } catch (_error) {
+      return { ok: false, code: "task_not_found" };
+    }
+    const before = this.agentRunLogViews([note.path]).map((view) => [view, this.agentRunLogLook(view, blockId)]);
+    let result;
+    try {
+      const spawn = typeof this.agentCardSpawnJson === "function" ? this.agentCardSpawnJson.bind(this) : bobSpawnJson;
+      result = await spawn(args(keepRecipe || keptForTag), agentRunLogDecode, {
+        commandLabel: "bob agents drop --log",
+        resolveBobPath: () => this.apiStatsBobPath(),
+        getVaultPath: () => (typeof this.statsVaultBasePath === "function" ? this.statsVaultBasePath() : null),
+      });
+    } catch (_error) {
+      result = null;
+    }
+    if (!result || !result.ok) return result || { ok: false, code: "spawn-failed", message: "" };
+    return { ...result, keptForTag, shown: this.agentRunLogShow(note, blockId, before) };
+  }
+
+  // --- The editors around it -----------------------------------------------------
+
+  // What to put back afterwards: whether the log was open, and whether the
+  // cursor was on this task. Null where there is no editor to look at.
+  agentRunLogLook(view, blockId) {
+    try {
+      if (typeof view.getMode === "function" && view.getMode() !== "source") return null;
+      const { state } = view.editor.cm;
+      const place = agentRunLogPlace(state.doc, blockId);
+      if (!place) return null;
+      const cursor = state.doc.lineAt(state.selection.main.head).number - 1;
+      return {
+        isOpen: place.log !== null && !agentRunLogIsFolded(state, place.log),
+        isHere: agentRunLogOwns(state.doc, place.task, cursor),
+      };
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async agentRunLogShow(note, blockId, before) {
+    const until = Date.now() + AGENT_RUN_LOG_SHOWN_MS;
+    let shown = true;
+    for (const [view, look] of before) {
+      try {
+        for (;;) {
+          if (!view.file || view.file.path !== note.path) break;
+          if (agentRunLogPlainText(await this.app.vault.read(note)) === agentRunLogViewText(view)) {
+            if (look) this.agentRunLogTidy(view, blockId, look);
+            break;
+          }
+          if (Date.now() >= until) {
+            shown = false;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, AGENT_RUN_LOG_POLL_MS));
+        }
+      } catch (_error) {
+        shown = false;
+      }
+    }
+    return shown;
+  }
+
+  // Fold the log, unless it was open, and keep the cursor on the task.
+  agentRunLogTidy(view, blockId, { isOpen, isHere }) {
+    try {
+      const { cm } = view.editor;
+      const { state } = cm;
+      const place = agentRunLogPlace(state.doc, blockId);
+      if (!place) return false;
+      const spec = {};
+      if (place.log !== null && !isOpen && foldable && foldEffect && !agentRunLogIsFolded(state, place.log)) {
+        const header = state.doc.line(place.log + 1);
+        const range = foldable(state, header.from, header.to);
+        if (range) spec.effects = foldEffect.of(range);
+      }
+      const { head } = state.selection.main;
+      const at = state.doc.lineAt(head).number - 1;
+      const hidden = place.log !== null && !isOpen && at > place.log && agentRunLogOwns(state.doc, place.log, at);
+      if ((isHere && at !== place.task) || hidden) {
+        const task = state.doc.line(place.task + 1);
+        const column = head - state.doc.lineAt(head).from;
+        spec.selection = { anchor: Math.min(task.from + column, task.to) };
+      }
+      if (spec.effects || spec.selection) cm.dispatch(spec);
+      return true;
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  // --- The Agent Card -------------------------------------------------------------
+
+  async agentRunLogFromCard(modal) {
+    const { model } = modal;
+    if (modal.closed || modal.agentCardActionPending || !model || !model.logKind || !modal.agentCardHasAction("drop")) {
+      return { ok: false, code: "unavailable" };
+    }
+    const stem = agentCardSafeStem(model.agentStem);
+    const isOwn = Boolean(stem) && stem === agentCardSafeStem(modal.stem);
+    const wasLogged = model.pill.state === "logged";
+    modal.agentCardActionStarted();
+    const result = isOwn
+      ? await this.agentRunLogRun({ file: modal.file, stem, state: model.runState })
+      : { ok: false, code: "unavailable" };
+    try { new Notice(agentRunLogNotice(result)); } catch (_error) {}
+    if (result.ok) modal.filed = true;
+    if (modal.closed) return result;
+    // Without a change to the agent note, the cache has nothing to report.
+    if (result.ok && (wasLogged || result.report.changed === false)) modal.agentCardRefreshFromCache();
+    else modal.agentCardActionFinished(result.ok);
+    return result;
+  }
+
+  // --- api.taskAgents --------------------------------------------------------------
+
+  // Files the run of one `forTask` entry before its task runs again. The task
+  // keeps its recipe. `text` is the task's line. Resolves to `{ ok, shown,
+  // message }`; `message` says why not.
+  async taskAgentsLog(entry, { path, text } = {}) {
+    const refuse = (code) => ({ ok: false, shown: false, message: agentRunLogProblem({ code }) });
+    try {
+      const runLog = this.agentRunLogEnabled();
+      if (!runLog) return refuse("run_log_off");
+      const { file, facts } = this.agentCardNote(entry.pathPart, path, null);
+      const context = { runLog, stem: entry.stem, lineText: text, folder: this.agentWalkFolder() };
+      if (agentRunLogKind(facts, context) !== "log" || facts.agent !== entry.stem) return refuse("state_conflict");
+      const result = await this.agentRunLogRun({ file, stem: entry.stem, state: facts.state, keepRecipe: true });
+      if (!result.ok) return { ok: false, shown: false, message: agentRunLogProblem(result) };
+      return { ok: true, shown: await result.shown, message: "" };
+    } catch (_error) {
+      return refuse("");
+    }
+  }
+
+  // The logged runs that the next one still waits for, as `{ name, machine }`:
+  // nobody has confirmed yet that they are over. `line` is zero-based.
+  taskAgentsStopping({ path, contents, line } = {}) {
+    try {
+      if (!/agent log/i.test(String(contents || ""))) return Object.freeze([]);
+      return this.agentRunLogStopping(path, taskAnatomyNoteModel(contents), line);
+    } catch (_error) {
+      return Object.freeze([]);
+    }
+  }
+
+  agentRunLogStopping(path, note, line) {
+    const stopping = [];
+    if (note && agentWaitNoteFacts(note).logs.has(line)) {
+      const machines = this.agentMachines();
+      for (const { pathPart, stem } of agentLogRunsOf(note, line, this.agentWalkFolder())) {
+        const { facts } = this.agentCardNote(pathPart, path, machines);
+        if (!agentRunIsLogged(facts) || facts.logSettledAt) continue;
+        stopping.push(Object.freeze({ name: agentWalkName(facts.agent, stem), machine: agentRunMachineName(facts) }));
+      }
+    }
+    return Object.freeze(stopping);
+  }
+
+  // --- The `#agent` capsule ---------------------------------------------------------
+
+  // What the capsule says besides its machine: the run it waits for, then the
+  // link in today's note. `source` is the capsule's place, `{ doc, line }` in an
+  // editor or `{ contents, line }` in a rendered note, with a zero-based line.
+  agentCapsuleLines(path, text, { doc, contents, line }) {
+    let waits = "";
+    try {
+      const note = doc ? taskAnatomyNoteModelForDoc(doc) : this.agentRunLogRenderedNote(contents);
+      if (note && agentWaitNoteFacts(note).logs.has(line)) {
+        // Only such a capsule can change with an agent note.
+        this.agentRunLogCapsules = true;
+        waits = agentStoppingRunsText(this.agentRunLogStopping(path, note, line));
+      }
+    } catch (_error) {
+      waits = "";
+    }
+    return [waits && `Waits for ${waits}`, this.agentTodayCapsuleLine(path, text)].filter(Boolean).join("\n");
+  }
+
+  // The model of a rendered note, or null when it can hold no Agent Log. The
+  // capsules of one note ask one after the other, so the last one is kept.
+  agentRunLogRenderedNote(contents) {
+    if (!/agent log/i.test(contents)) return null;
+    const last = this.agentRunLogRendered;
+    if (last && last.contents === contents) return last.note;
+    const note = taskAnatomyNoteModel(contents);
+    this.agentRunLogRendered = { contents, note };
+    return note;
+  }
+
+  setupAgentRunLog() {
+    this.agentRunLogCapsules = false;
+    this.register(this.taskAgentsSubscribe(() => {
+      if (!this.agentRunLogCapsules) return;
+      this.agentRunLogCapsules = false;
+      this.refreshTaskTagMarkEditors();
+      this.refreshAgentWaitCapsulesInReading();
+    }));
+  }
+}
+
+// --- The question before a run is stopped, inside the card ------------------------
+
+AgentCardModal.prototype.agentRunLogAsk = function () {
+  if (this.logQuestionEl) return true;
+  const { logQuestion } = this.model;
+  const doc = this.agentCardDoc();
+  const actions = this.cardEl && this.cardEl.querySelector(".bob-agent-card-actions");
+  if (!logQuestion || !doc || !actions) return false;
+  const el = agentCardEl(doc, "div", "bob-agent-run-log-question");
+  el.setAttribute("role", "group");
+  el.setAttribute("aria-labelledby", "bob-agent-run-log-title");
+  el.appendChild(agentCardEl(doc, "div", "bob-agent-run-log-title", logQuestion.title)).setAttribute("id", "bob-agent-run-log-title");
+  el.appendChild(agentCardEl(doc, "div", "bob-agent-run-log-detail", logQuestion.detail)).setAttribute("id", "bob-agent-run-log-detail");
+  const buttons = el.appendChild(agentCardEl(doc, "div", "bob-agent-run-log-buttons"));
+  const button = (key, keyName, label, className, run) => {
+    const made = buttons.appendChild(agentCardEl(doc, "button", className));
+    made.setAttribute("type", "button");
+    made.setAttribute("aria-keyshortcuts", keyName);
+    made.appendChild(agentCardEl(doc, "kbd", "bob-agent-card-key", key));
+    made.appendChild(agentCardEl(doc, "span", "bob-agent-card-action-label", label));
+    made.addEventListener("click", (event) => {
+      bobCardConsume(event);
+      run();
+    });
+    return made;
+  };
+  const confirm = button("↵", "Enter", AGENT_RUN_LOG_LABELS.stop, "mod-warning", () => this.agentRunLogConfirm());
+  confirm.setAttribute("aria-describedby", "bob-agent-run-log-detail");
+  this.logBackEl = button("esc", "Escape", "Back", "", () => this.agentRunLogCancel());
+  actions.setAttribute("hidden", "");
+  actions.parentNode.insertBefore(el, actions);
+  this.logQuestionEl = el;
+  this.cardEl.querySelector(".bob-agent-card-hint").textContent = "↵ stop and log · esc back";
+  confirm.focus?.();
+  return true;
+};
+
+AgentCardModal.prototype.agentRunLogClose = function () {
+  const el = this.logQuestionEl;
+  this.logQuestionEl = null;
+  this.logBackEl = null;
+  if (!el) return false;
+  el.parentNode.removeChild(el);
+  this.cardEl.querySelector(".bob-agent-card-actions").removeAttribute("hidden");
+  this.cardEl.querySelector(".bob-agent-card-hint").textContent = this.model.hint;
+  return true;
+};
+
+AgentCardModal.prototype.agentRunLogCancel = function () {
+  if (this.agentRunLogClose()) this.agentCardFocus();
+};
+
+AgentCardModal.prototype.agentRunLogConfirm = function () {
+  if (!this.agentRunLogClose()) return;
+  this.agentCardFocus();
+  void this.agentCardPlugin.agentRunLogFromCard(this);
+};
+
+// Only Enter answers. A second `d` never confirms the first one.
+AgentCardModal.prototype.agentRunLogQuestionKey = function (event) {
+  if (!agentCardPlainKey(event, "enter")) return;
+  bobCardConsume(event);
+  if (this.logBackEl && event.target && this.logBackEl.contains(event.target)) this.agentRunLogCancel();
+  else this.agentRunLogConfirm();
+};
 // ---- src/271g-plugin-keep-moving-marks.js ----
 // --- Ledger keep-moving marks: Live Preview mixin ------------------------
 // `BobLedgerToolsKeepMovingMarksMixin` renders the quiet `⏭ N` mark after a
@@ -274359,6 +275001,11 @@ class BobLedgerToolsTaskLinkMarksMixin {
       // Task-link agent marks are best-effort.
     }
     this.setupAgentWaitMarks();
+    try {
+      this.setupAgentRunLog();
+    } catch (error) {
+      // Then a capsule says what it waits for once its note repaints.
+    }
     try {
       if (typeof this.setupKeepMovingMarks === "function") this.setupKeepMovingMarks();
     } catch (error) {
@@ -315393,6 +316040,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsAgentWaitsMixin,
   BobLedgerToolsAgentWaitMarksMixin,
   BobLedgerToolsAgentTodayMixin,
+  BobLedgerToolsAgentRunLogMixin,
   BobLedgerToolsAgentGatewayMixin,
   BobLedgerToolsAgentPlanLoadMixin,
   BobLedgerToolsKeepMovingMarksMixin,
@@ -319953,6 +320601,14 @@ try {
       agentTodayPlan,
       agentTodayStanding,
       agentTodayText,
+      BobLedgerToolsAgentRunLogMixin,
+      agentConfigSwitch,
+      agentLogRunsOf,
+      agentRunLogArgs,
+      agentRunLogDecode,
+      agentRunLogKind,
+      agentRunLogNotice,
+      agentRunLogResult,
     });
   }
 } catch (error) {

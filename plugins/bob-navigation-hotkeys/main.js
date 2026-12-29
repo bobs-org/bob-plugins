@@ -48389,7 +48389,7 @@ const AGENT_WAIT_COPY_HOLDS = "⧗ holds agents";
 const AGENT_WAIT_COPY_STATES = Object.freeze({
   finished: ["task_done", "agent_done"],
   waiting: ["agent_active", "agent_requested", "redo_pending", "agent_unreadable"],
-  not_started: ["no_agent", "agent_dropped"],
+  not_started: ["no_agent", "agent_dropped", "agent_logged"],
   needs_you: [
     "agent_asks", "agent_failed", "agent_partial", "agent_declined", "agent_unknown", "request_refused",
   ],
@@ -91337,11 +91337,15 @@ function taskCardAgentStatus(session, linked = 0, waits = null) {
 
 // The line on top while the next run of a linked task is composed.
 function taskCardAgentAgainStatus({ list }) {
+  // Only the launch itself takes the links away, and it did not finish.
+  if (!list.length) return { tone: "again", text: "↻ Run again", detail: "The last run is in the Agent Log." };
   const [{ name }] = list;
+  const logs = list.some(({ entry }) => entry && entry.logs === true);
   return {
     tone: "again",
     text: `↻ Run again after ${list.length > 1 ? `${list.length} agents` : name}`,
-    detail: list.length > 1 ? `The next 🤖 link replaces these ${list.length}.` : "The next 🤖 link replaces this one.",
+    detail: logs ? `${list.length > 1 ? "These runs move" : "This run moves"} to the Agent Log when you launch.`
+      : list.length > 1 ? `The next 🤖 link replaces these ${list.length}.` : "The next 🤖 link replaces this one.",
   };
 }
 
@@ -91584,7 +91588,9 @@ function taskCardAgentRunAgain({ api, list }, { armed = false } = {}) {
     const reviewed = ["review", "review_thin"].includes(entry.state) && taskCardAgentCan(entry, "request-changes");
     return {
       ok: true, reason: "",
-      hint: reviewed ? "Request changes sends feedback with the next run"
+      hint: list.some((run) => run.entry.logs === true)
+        ? list.length > 1 ? "Files these runs in the Agent Log first" : "Files this run in the Agent Log first"
+        : reviewed ? "Request changes sends feedback with the next run"
         : list.length > 1 ? `Its link replaces these ${list.length}` : "With the saved recipe",
     };
   }
@@ -91595,6 +91601,24 @@ function taskCardAgentRunAgain({ api, list }, { armed = false } = {}) {
   return list.length > 1
     ? no("After these runs end", `${name} hasn't ended yet`)
     : no("After this run ends", "This run hasn't ended yet");
+}
+
+// The logged runs that a request has to wait for, in the shape of
+// `agentWaitsOfTask`, or null. An older Ledger Tools can't say.
+function taskCardAgentStopWait(api, { path, contents, line }) {
+  try {
+    const stopping = api && typeof api.stopping === "function" ? api.stopping({ path, contents, line }) : [];
+    if (!stopping.length) return null;
+    const [{ name, machine }] = stopping;
+    const runs = `${name}${stopping.length > 1 ? ` and ${stopping.length - 1} more` : ""}`;
+    const where = machine ? ` on ${machine}` : "";
+    return {
+      chip: `◌ Waiting for ${runs} to stop${where}`, amber: false,
+      text: `Starts once ${runs} ${stopping.length > 1 ? "have" : "has"} stopped${where}`,
+    };
+  } catch (_error) {
+    return null;
+  }
 }
 
 // The first row, named for the reason to go there. It promises only what the
@@ -98094,7 +98118,9 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       this.refreshTaskCardAgentNote({ pressed: true });
   }
 
-  async commitTaskCardAgentLaunch(launch) {
+  async commitTaskCardAgentLaunch(composed) {
+    const launch = await this.logTaskCardAgentRuns(composed);
+    if (!launch) return false;
     const { session, plan } = launch;
     const { waits } = this.taskCardAgent;
     const applied = await this.commitTaskCardAgent(
@@ -98633,12 +98659,14 @@ class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
     );
   }
 
-  // The tasks whose agents come first, read again for every paint.
+  // The tasks whose agents come first, read again for every paint. Without
+  // one, a logged run of this very task may still have to stop.
   readTaskCardAgentWaits(target) {
-    return agentWaitsOfTask(
-      this, { path: String(target.path || this.filePath || ""), rawLine: target.rawLine },
-      cleanTaskDisplayText(target.rawLine),
-    );
+    const path = String(target.path || this.filePath || "");
+    const waits = agentWaitsOfTask(this, { path, rawLine: target.rawLine }, cleanTaskDisplayText(target.rawLine));
+    if (waits && waits.chip) return waits;
+    const contents = this.taskCardAgent ? this.taskCardAgent.session.contents : target.content ?? this.getEditorContent();
+    return taskCardAgentStopWait(taskCardAgentsApi(this.app), { path, contents, line: target.line }) || waits;
   }
 
   // Those tasks live in other notes, so this note does not change with them. The
@@ -98687,7 +98715,12 @@ class BulletPropertyPickerTaskCardAgentRunsMixin extends FilteredPickerModal {
   // run away from the composer, which nothing may launch from then.
   refreshTaskCardAgentRuns(waited = false) {
     const stage = this.taskCardAgent;
-    if (!stage.runs.list.length) return true;
+    if (!stage.runs.list.length) {
+      // A logged run that has stopped since lets the next one start.
+      const waits = JSON.stringify(this.readTaskCardAgentWaits(stage.session.target));
+      if (stage.face === "compose" && waits !== JSON.stringify(stage.waits)) this.paintTaskCardAgentStage();
+      return true;
+    }
     const runs = this.readTaskCardAgentRuns(stage.session.target);
     const changed = JSON.stringify(runs) !== JSON.stringify(stage.runs);
     stage.runs = runs;
@@ -98959,6 +98992,83 @@ class BulletPropertyPickerTaskCardAgentTargetMixin extends FilteredPickerModal {
     if (editor.focus) editor.focus();
     setEditorCursorSafely(editor, at.line, at.ch);
     if (editor !== this.editor && editor.scrollIntoView) editor.scrollIntoView({ from: at, to: at }, true);
+  }
+}
+// ---- src/355e-picker-task-card-agent-log.js ----
+// Run again files the earlier runs in the task's Agent Log before it asks for
+// the next one, so that no run is lost when its 🤖 link is replaced. Bob Ledger
+// Tools does the write (`api.taskAgents.log`), and says for each run whether it
+// can be filed. With `agents.run_log` off it says no, and nothing here happens.
+
+const TASK_CARD_AGENT_LOG_LATE = "Logged, but not launched: this note hasn't caught up. Press Enter again";
+
+class BulletPropertyPickerTaskCardAgentLogMixin extends FilteredPickerModal {
+  // Resolves to the launch to commit: the same one when there is nothing to
+  // log, or one for the note as Bob left it. Null means that nothing may
+  // launch, and the stage says why.
+  async logTaskCardAgentRuns(launch) {
+    const stage = this.taskCardAgent;
+    const { session } = launch;
+    const runs = session.linked && !session.armed ? stage.runs.list.filter(({ entry }) => entry && entry.logs === true) : [];
+    if (!runs.length) return launch;
+    if (!this.taskCardAgentLaunchHolds(launch)) return null;
+    const { path, rawLine } = session.target;
+    const api = taskCardAgentsApi(this.app);
+    let problem = "";
+    for (const { entry } of runs) {
+      let reply = null;
+      try {
+        reply = await api.log(entry, { path, text: rawLine });
+      } catch (_error) {
+        reply = null;
+      }
+      if (!reply || reply.ok !== true) {
+        problem = `Not launched. ${(reply && reply.message) || "This run could not be logged"}`;
+        break;
+      }
+    }
+    if (!this.taskCardAgentIsOpen(stage)) return null;
+    await this.pullTaskCardAgentNote(stage);
+    if (!this.taskCardAgentIsOpen(stage)) return null;
+    const next = this.followTaskCardAgentLog(session);
+    if (!next) {
+      // The note is not what this launch was made for, so it is shown again.
+      this.refreshTaskCardAgentNote();
+      if (problem && this.taskCardAgentIsOpen(stage)) stage.note = problem;
+    } else if (problem || runs.some(({ pathPart }) => this.taskCardAgentLinksRun(next.target, pathPart))) {
+      stage.note = problem || TASK_CARD_AGENT_LOG_LATE;
+    } else {
+      const plan = taskCardAgentLaunchPlan(next, taskCardAgentDraft(next));
+      if (plan.ok) return { ...launch, session: next, plan };
+      stage.note = `Not launched. ${plan.message}`;
+    }
+    if (this.taskCardAgentIsOpen(stage)) this.paintTaskCardAgentStage();
+    return null;
+  }
+
+  taskCardAgentLinksRun({ rawLine }, pathPart) {
+    return taskCardAgentLinks(rawLine, taskCardAgentFolder(this.taskCardAgentConfigOptions()))
+      .some((link) => link.pathPart.toLowerCase() === pathPart.toLowerCase());
+  }
+
+  // Move the stage onto the note as Bob left it, with every choice kept.
+  // Returns the new session, or null when more than the log has changed.
+  followTaskCardAgentLog(session) {
+    const stage = this.taskCardAgent;
+    const contents = this.readTaskCardAgentNote();
+    const target = contents === null ? null : taskCardAgentRelocate(contents, session.target);
+    if (!target) return null;
+    const runs = this.readTaskCardAgentRuns(target);
+    const read = this.readTaskCardAgentSession(contents, target, runs);
+    if (!read.ok || read.closed || read.armed || read.broken ||
+      read.saved.payload !== session.saved.payload || read.saved.machine !== session.saved.machine) return null;
+    // Still the next run of this recipe, though its links may be gone.
+    const { linked, fresh, asWritten, choices } = session;
+    const next = { ...read, linked, fresh, asWritten, choices };
+    this.moveTaskCardAgentCard(session.target, target, contents);
+    Object.assign(stage, { session: next, runs, runsStale: true, again: runs.list.length > 0 });
+    stage.todos.clear();
+    return next;
   }
 }
 // ---- src/360-picker-schedule-review.js ----
@@ -118514,6 +118624,7 @@ installBulletPropertyPickerMixins(BulletPropertyPickerModal, [
   BulletPropertyPickerTaskCardTagsStageMixin,
   BulletPropertyPickerTaskCardAgentStageMixin,
   BulletPropertyPickerTaskCardAgentRunsMixin,
+  BulletPropertyPickerTaskCardAgentLogMixin,
   BulletPropertyPickerTaskCardAgentTargetMixin,
   BulletPropertyPickerQuickRollMixin,
   BulletPropertyPickerScheduleReviewMixin,
@@ -190217,6 +190328,7 @@ try {
       taskCardAgentRunLine,
       taskCardAgentRunAgain,
       taskCardAgentRunView,
+      taskCardAgentStopWait,
       TASK_CARD_AGENT_HOME_HINT,
       TASK_CARD_AGENT_LINKS_LATER,
       taskCardAgentArming,

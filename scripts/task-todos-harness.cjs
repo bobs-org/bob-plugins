@@ -8,6 +8,15 @@ const { EditorState, StateEffect, StateField, RangeSetBuilder } = require("@code
 const livePreview = StateField.define({ create: () => true, update: (value) => value });
 const info = StateField.define({ create: () => ({ file: { path: "note.md" } }), update: (value) => value });
 const unfoldEffect = StateEffect.define();
+const foldEffect = StateEffect.define();
+// What Obsidian folds under a list item: the lines that are indented deeper.
+function foldable(state, from) {
+  const depth = (text) => /^\s*/.exec(text)[0].length;
+  const first = state.doc.lineAt(from);
+  let last = first;
+  for (let at = first.number + 1; at <= state.doc.lines && depth(state.doc.line(at).text) > depth(first.text); at += 1) last = state.doc.line(at);
+  return last === first ? null : { from: first.to, to: last.to };
+}
 // Folds the test set for the state it dispatches on.
 let folds = [];
 
@@ -41,6 +50,8 @@ Module._load = function loadWithStubs(request, parent, isMain) {
     return {
       syntaxTree: () => null,
       unfoldEffect,
+      foldEffect,
+      foldable,
       foldedRanges: () => {
         const builder = new RangeSetBuilder();
         const { Decoration } = originalLoad("@codemirror/view", parent, isMain);
@@ -295,6 +306,7 @@ module.exports = {
   livePreview,
   info,
   unfoldEffect,
+  foldEffect,
   setFolds(next) { folds = next; },
   makePlugin,
   makeVaultPlugin,

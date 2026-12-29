@@ -276,24 +276,32 @@ function agentCardModel(facts, context) {
     const hasNote = ctx.hasNote !== false && Boolean(facts);
     const dispatch = Boolean(readable && facts.origin === "dispatch");
     const actionsEnabled = Boolean(ctx.cardActionsEnabled && dispatch);
-    const state = readable ? facts.state : "";
+    const logged = agentRunIsLogged(facts) ? agentRunLogCardFacts(facts) : null;
+    // `filed` says that the task's line has let go of the run already.
+    const logKind = ctx.filed ? "" : agentRunLogKind(facts, { ...ctx, stem, canceled });
+    const offers = (id) => {
+      if (id === "drop" && logKind) return true;
+      if (logged || (id === "drop" && ctx.runLog && (canceled || agentChipLineClosed(ctx.lineText)))) return false;
+      return AGENT_CARD_ACTION_STATES[id].includes(facts.state);
+    };
     const actions = AGENT_CARD_ACTIONS.filter((action) => {
       if (action.id === "accept" || action.id === "request-changes" || action.id === "drop") {
-        return actionsEnabled && AGENT_CARD_ACTION_STATES[action.id].includes(state);
+        return actionsEnabled && offers(action.id);
       }
       return true;
     }).map((action) => Object.freeze({
       ...action,
+      ...(action.id === "drop" && logKind ? { label: AGENT_RUN_LOG_LABELS[logKind], log: logKind } : {}),
       enabled: action.id === "open-note" ? hasNote : true,
     }));
     const gateId = readable && typeof facts.gateId === "string" ? facts.gateId : "";
-    const gateReady = Boolean(dispatch && readable && facts.state === "needs_you" && gateId);
+    const gateReady = Boolean(dispatch && readable && facts.state === "needs_you" && gateId && !logged);
     return Object.freeze({
       name,
       gateId,
       gateReady,
       dispatchHost: readable ? agentChipString(facts.dispatchHost) : "",
-      pill: Object.freeze({
+      pill: logged ? logged.pill : Object.freeze({
         ...(chip && chip.machine ? { machine: chip.machine, textParts: chip.textParts } : {}),
         ...(chip && chip.mark ? { mark: chip.mark } : {}),
         text: chip ? chip.text : AGENT_CHIP_NEUTRAL_SHAPE + " no status",
@@ -301,7 +309,7 @@ function agentCardModel(facts, context) {
         state: chip ? chip.state : "",
         label: chip ? chip.tooltip : "no status",
       }),
-      status: agentCardStatusLine(facts, chip, now),
+      status: logged ? logged.status : agentCardStatusLine(facts, chip, now),
       task: agentCardTaskTitle(ctx.lineText),
       context: Object.freeze(strip),
       contextText: strip.join(" · "),
@@ -323,6 +331,11 @@ function agentCardModel(facts, context) {
       host: agentCardHostFacts(facts),
       agent: agentCardAgentFacts(facts),
       actions: Object.freeze(actions),
+      logKind,
+      // The state Bob is asked to expect. The pill of a logged run has none.
+      runState: readable ? facts.state : "",
+      logNote: actionsEnabled ? agentRunLogNote(facts, logKind) : "",
+      logQuestion: logKind === "stop" ? agentRunLogQuestion(facts, name) : null,
       hint: actionsEnabled ? agentCardActionHint(actions) : AGENT_CARD_HINT,
       dispatch,
       cardActionsEnabled: actionsEnabled,
@@ -507,6 +520,9 @@ function buildAgentCardElement(doc, model) {
       const preview = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-close-after"));
       preview.setAttribute("aria-live", "polite");
     }
+    if (model.logNote) {
+      card.appendChild(agentCardEl(doc, "div", "bob-agent-card-log-note", model.logNote)).setAttribute("id", "bob-agent-card-log-note");
+    }
     const actions = card.appendChild(agentCardEl(doc, "div", "bob-agent-card-actions"));
     for (const action of model.actions) {
       const button = actions.appendChild(agentCardEl(doc, "button", "bob-agent-card-action" + (["accept", "open-note"].includes(action.id) ? " mod-cta" : "")));
@@ -514,6 +530,7 @@ function buildAgentCardElement(doc, model) {
       button.setAttribute(AGENT_CARD_ACTION_ATTR, action.id);
       button.setAttribute("aria-keyshortcuts", action.keyName || (action.key === "esc" ? "Escape" : action.key.toUpperCase()));
       if (!action.enabled) button.setAttribute("disabled", "true");
+      if (action.log && model.logNote) button.setAttribute("aria-describedby", "bob-agent-card-log-note");
       button.appendChild(agentCardEl(doc, "kbd", "bob-agent-card-key", action.key));
       button.appendChild(agentCardEl(doc, "span", "bob-agent-card-action-label", action.label));
     }

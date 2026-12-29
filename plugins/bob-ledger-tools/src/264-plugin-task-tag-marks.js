@@ -410,7 +410,7 @@ class BobLedgerToolsTaskTagMarksMixin {
                                     agentRequestsForDoc(doc).get(line.number - 1),
                                     this.agentWaitsForDoc(filePath, doc).get(line.number - 1),
                                   ), agentRequestsForDoc(doc).has(line.number - 1)
-                                    ? this.agentTodayCapsuleLine(filePath, line.text) : "")
+                                    ? this.agentCapsuleLines(filePath, line.text, { doc, line: line.number - 1 }) : "")
                                   : new TaskTagMarkWidget(identity, inheritedEnabled);
                     const decoration = Decoration.replace({
                       widget,
@@ -605,7 +605,9 @@ class BobLedgerToolsTaskTagMarksMixin {
         const { lines, requests } = agentRequestsForText(info.text);
         const at = this.taskAnatomyReadingSectionLine(row, info, lines);
         const found = at && requests.get(at.lineIndex);
-        request = found ? { request: found, path: ctx.sourcePath, text: at.sourceLine } : null;
+        request = found ? {
+          request: found, path: ctx.sourcePath, text: at.sourceLine, source: { contents: info.text, line: at.lineIndex },
+        } : null;
       } catch (error) {
         request = null;
       }
@@ -648,10 +650,10 @@ class BobLedgerToolsTaskTagMarksMixin {
     let count = 0;
     for (const { anchor, row } of agents) {
       if (!tracked.has(row)) continue;
-      const { request, path, text } = this.agentTagReadingRequest(row, root, ctx) || {};
+      const { request, path, text, source } = this.agentTagReadingRequest(row, root, ctx) || {};
       if (this.taskTagMarksEnabled) {
         annotateAgentTagMark(anchor, agentTagFor(request, request && this.agentWaitsOf(path, { text })),
-          request ? this.agentTodayCapsuleLine(path, text) : "");
+          request ? this.agentCapsuleLines(path, text, source) : "");
       }
       count++;
     }

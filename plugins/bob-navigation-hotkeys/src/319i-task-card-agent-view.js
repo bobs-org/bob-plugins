@@ -58,11 +58,15 @@ function taskCardAgentStatus(session, linked = 0, waits = null) {
 
 // The line on top while the next run of a linked task is composed.
 function taskCardAgentAgainStatus({ list }) {
+  // Only the launch itself takes the links away, and it did not finish.
+  if (!list.length) return { tone: "again", text: "↻ Run again", detail: "The last run is in the Agent Log." };
   const [{ name }] = list;
+  const logs = list.some(({ entry }) => entry && entry.logs === true);
   return {
     tone: "again",
     text: `↻ Run again after ${list.length > 1 ? `${list.length} agents` : name}`,
-    detail: list.length > 1 ? `The next 🤖 link replaces these ${list.length}.` : "The next 🤖 link replaces this one.",
+    detail: logs ? `${list.length > 1 ? "These runs move" : "This run moves"} to the Agent Log when you launch.`
+      : list.length > 1 ? `The next 🤖 link replaces these ${list.length}.` : "The next 🤖 link replaces this one.",
   };
 }
 

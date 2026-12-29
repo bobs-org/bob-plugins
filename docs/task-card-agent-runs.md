@@ -50,6 +50,19 @@ all. In between, the stage says `◌ Armed again · @apollo`, or shows why dispa
 the task. Pressing `e` then takes the request back first, so nothing starts while you
 type.
 
+### With the Agent Log on {#run-again-log}
+
+With `agents.run_log: true`, launching first files each linked run in the task's
+[Agent Log](agent-log.md), as [**Log run**](agent-log.md#log-run) does, and then writes
+the recipe and the tag. The recipe stays on the task. `Esc` in the recipe changes nothing.
+
+- If a run can't be filed, nothing is launched, and the stage says why. Your choices stay.
+- `Logged, but not launched` means that the note on screen was behind the file. Press
+  `Enter` again.
+- An accepted run is not filed. Its link is replaced by the next one, as above.
+- A run that waits for your answer has to be stopped first: press `d` in its Agent Card,
+  then `a` on the task opens the recipe.
+
 ## Waiting for an agent {#waiting}
 
 When `#agent` is on the task and no agent has picked it up, the stage shows the
@@ -64,6 +77,15 @@ When `#agent` is on the task and no agent has picked it up, the stage shows the
 An agent that already picked up the task keeps running, even if its 🤖 link hasn't
 appeared yet. When the link arrives, the stage switches to the agent. When dispatch
 refused the task, its reason and fix replace the waiting line.
+
+### When a logged run still has to stop {#waits-for-a-stop}
+
+The next run starts only when nothing of the logged one is left. Until its machine has
+confirmed that, the line on top reads `◌ Waiting for sase-lk.4 to stop on apollo`, and the
+tooltip of `#agent` says `Waits for sase-lk.4 to stop on apollo`. If that machine is
+offline, the request waits until it is back.
+
+An entry that you deleted from the log can't be named here. Bob still waits for its run.
 
 ### When another task comes first {#waits-for-a-task}
 

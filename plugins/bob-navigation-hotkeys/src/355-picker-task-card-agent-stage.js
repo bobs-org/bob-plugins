@@ -556,7 +556,9 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       this.refreshTaskCardAgentNote({ pressed: true });
   }
 
-  async commitTaskCardAgentLaunch(launch) {
+  async commitTaskCardAgentLaunch(composed) {
+    const launch = await this.logTaskCardAgentRuns(composed);
+    if (!launch) return false;
     const { session, plan } = launch;
     const { waits } = this.taskCardAgent;
     const applied = await this.commitTaskCardAgent(

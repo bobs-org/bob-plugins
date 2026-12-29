@@ -64,6 +64,11 @@ class BobLedgerToolsTaskLinkMarksMixin {
     }
     this.setupAgentWaitMarks();
     try {
+      this.setupAgentRunLog();
+    } catch (error) {
+      // Then a capsule says what it waits for once its note repaints.
+    }
+    try {
       if (typeof this.setupKeepMovingMarks === "function") this.setupKeepMovingMarks();
     } catch (error) {
       // Keep-moving marks are best-effort.

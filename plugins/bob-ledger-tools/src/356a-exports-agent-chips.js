@@ -142,6 +142,14 @@ try {
       agentTodayPlan,
       agentTodayStanding,
       agentTodayText,
+      BobLedgerToolsAgentRunLogMixin,
+      agentConfigSwitch,
+      agentLogRunsOf,
+      agentRunLogArgs,
+      agentRunLogDecode,
+      agentRunLogKind,
+      agentRunLogNotice,
+      agentRunLogResult,
     });
   }
 } catch (error) {

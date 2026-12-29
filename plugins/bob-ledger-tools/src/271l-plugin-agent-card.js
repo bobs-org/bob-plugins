@@ -27,29 +27,7 @@ function agentCardPlainKey(event, key) {
 const AGENT_CARD_ACTIONS_CONFIG_KEY = "agent_card.actions";
 
 function agentCardActionsEnabled(options = {}) {
-  try {
-    const fsModule = options.fsModule === undefined ? planRequireOptionalNodeModule("fs") : options.fsModule;
-    if (!fsModule) return false;
-    const parser = options.parseYaml === undefined ? parseYaml : options.parseYaml;
-    if (typeof parser !== "function" || typeof sharedConfigBooleanViaSnapshot !== "function") return false;
-    const configPath = options.configPath || sharedConfigPath(options);
-    const args = {
-      configPath,
-      env: options.env,
-      osModule: options.osModule,
-      fsModule,
-      parseYaml: parser,
-    };
-    const [section, key] = AGENT_CARD_ACTIONS_CONFIG_KEY.split(".");
-    const result = sharedConfigBooleanViaSnapshot(
-      args,
-      (parsed) => parsed && parsed[section] && parsed[section][key],
-      false,
-    );
-    return Boolean(result && result.handled && result.value === true);
-  } catch (_error) {
-    return false;
-  }
+  return agentConfigSwitch(AGENT_CARD_ACTIONS_CONFIG_KEY, options);
 }
 
 function agentCardSafeStem(stem) {
@@ -241,6 +219,10 @@ class AgentCardModal extends AgentCardModalBase {
     this.stem = String(options.stem || "");
     this.lineText = String(options.lineText || "");
     this.canceled = options.canceled === true;
+    this.runLog = options.runLog === true;
+    // Set once this card has filed its run, and while it asks before that.
+    this.filed = false;
+    this.logQuestionEl = null;
     this.cardActionsEnabled = Boolean(options.cardActionsEnabled);
     this.onCloseCallback = options.onClose;
     this.history = null;
@@ -367,6 +349,10 @@ class AgentCardModal extends AgentCardModalBase {
         return;
       }
       if (bobCardTypesText(event, this.contentEl)) return;
+      if (this.logQuestionEl) {
+        this.agentRunLogQuestionKey(event);
+        return;
+      }
       const read = agentCardPlainKey(event, "p") && this.cardEl.querySelector(".bob-agent-plan-read");
       if (read) {
         bobCardConsume(event);
@@ -400,6 +386,11 @@ class AgentCardModal extends AgentCardModalBase {
       if (action === "accept" || action === "drop") {
         const plugin = this.agentCardPlugin;
         if (!plugin || typeof plugin.agentCardRunAction !== "function" || !this.agentCardHasAction(action)) return false;
+        if (action === "drop" && this.model.logKind) {
+          if (this.model.logKind === "stop") return this.agentRunLogAsk();
+          void plugin.agentRunLogFromCard(this);
+          return true;
+        }
         void plugin.agentCardRunAction(this, action);
         return true;
       }
@@ -511,11 +502,15 @@ class AgentCardModal extends AgentCardModalBase {
         now,
         hasNote: Boolean(this.file),
         cardActionsEnabled: this.cardActionsEnabled,
+        runLog: this.runLog,
+        folder: this.agentCardPlugin.agentWalkFolder(),
+        filed: this.filed,
       });
       if (!model) return false;
       this.model = this.model && this.model.emailTask ? agentCardEmailTaskModel(model) : model;
       this.agentCardWaitingForMetadata = false;
       this.agentCardActionPending = false;
+      this.logQuestionEl = null;
       const content = this.contentEl;
       const doc = this.agentCardDoc();
       // An open reader stays, with its text, scroll position, and focus.
@@ -820,6 +815,7 @@ class BobLedgerToolsAgentCardMixin {
       const cardActionsEnabled = typeof this.agentCardActionsEnabled === "function"
         ? this.agentCardActionsEnabled()
         : agentCardActionsEnabled();
+      const runLog = this.agentRunLogEnabled();
       const model = agentCardModel(facts, {
         stem: request && request.stem,
         lineText: request && request.lineText,
@@ -827,6 +823,8 @@ class BobLedgerToolsAgentCardMixin {
         now,
         hasNote: Boolean(file),
         cardActionsEnabled,
+        runLog,
+        folder: this.agentWalkFolder(),
       });
       if (!model) return null;
       try {
@@ -841,6 +839,7 @@ class BobLedgerToolsAgentCardMixin {
         lineText: request && request.lineText,
         canceled: request && request.canceled,
         cardActionsEnabled,
+        runLog,
         onClose: request && request.onClose,
       });
       this.agentCardModal = modal;

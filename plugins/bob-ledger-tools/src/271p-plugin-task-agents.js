@@ -1,8 +1,9 @@
 // --- Task agents: the runtime behind `api.taskAgents` v1 ---------------------
 // `BobLedgerToolsTaskAgentsMixin`, installed in `310-install-methods.js`. It
 // reads the metadata cache and shared config, writes nothing, and runs no
-// subprocess. The agent walk's listeners (`180b`) report note changes, since
-// both watch the same configured folder. The pure core is `142t`.
+// subprocess. Only `log` does: it is `d` on the Agent Card (`271t`). The agent
+// walk's listeners (`180b`) report note changes, since both watch the same
+// configured folder. The pure core is `142t`.
 
 class BobLedgerToolsTaskAgentsMixin {
   resetTaskAgents() {
@@ -15,6 +16,8 @@ class BobLedgerToolsTaskAgentsMixin {
       version: 1,
       forTask: (task) => this.taskAgentsForTask(task),
       open: (entry, options) => this.taskAgentsOpen(entry, options),
+      log: (entry, options) => this.taskAgentsLog(entry, options),
+      stopping: (task) => this.taskAgentsStopping(task),
       subscribe: (listener) => this.taskAgentsSubscribe(listener),
     });
   }
@@ -30,6 +33,7 @@ class BobLedgerToolsTaskAgentsMixin {
         folder: this.agentWalkFolder(),
         now: this.agentChipsNow(),
         cardActionsEnabled: this.agentCardActionsEnabled(),
+        runLog: this.agentRunLogEnabled(),
         gateAnswers: () => this.taskAgentsGateAnswers(),
         noteFor: (token) => {
           const note = this.agentCardNote(token.pathPart, sourcePath, machines);

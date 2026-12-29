@@ -395,13 +395,15 @@ without the command resolves as `unsupported`, and mobile as `desktop_only`.
 
 ### `taskAgents` v1
 
-`taskAgents` tells a task's own surface about its agents. It is read-only and
-synchronous, and it never throws.
+`taskAgents` tells a task's own surface about its agents. All of it but `log` is
+read-only and synchronous, and it never throws.
 
 | Member | Result |
 | --- | --- |
 | `forTask({ path, text })` | A frozen list with one entry per agent the task line `text` links, or an empty one. `path` is the note that holds the task |
 | `open(entry, { path, text, onClose })` | Opens the [Agent Card](https://bobs-org.github.io/reference/plugins/agent-chips/#agent-card) for an entry and returns the modal, or `null` when nothing opened. `onClose()` runs once when that card closes, even if no note changed |
+| `log(entry, { path, text })` | Files the run of an entry with `logs` in the task's [Agent Log](https://bobs-org.github.io/reference/plugins/agent-log/) through bob, after saving the open editors of its note. The recipe stays on the task. Resolves to `{ ok, shown, message }` and never rejects: `shown` is false when an open editor has not caught up yet, and `message` is why the run was not filed |
+| `stopping({ path, contents, line })` | The runs in the Agent Log of the task on the zero-based `line` of `contents` whose machine has not confirmed that they are over, as `{ name, machine }`. The next run waits for them |
 | `subscribe(listener)` | Calls `listener()` after an agent note changes, and returns an unsubscribe function. Read `forTask` again inside it |
 
 Only links into the configured `agents.folder` count, and links in inline code do
@@ -423,7 +425,8 @@ later link wins a tie, so the first waiting entry is the one `]a` lands on.
 | `machine` | `{ name, kind, color }`, or `null`. `kind` is `named`, `default`, or `unknown` |
 | `modeLabel`, `size`, `duration`, `status` | As on the Agent Card; empty when there is nothing to say |
 | `progress` | `{ text, done, total }`, or `null`. `done` and `total` are `null` unless `text` ends in `n/m` with `n` at most `m` and `m` above 0 |
-| `canRunAgain` | Whether this run is over and allows a new one: in `review`, `review_thin`, `failed`, `declined`, `dropped`, or `accepted`, and neither `superseded` nor `redoPending` |
+| `canRunAgain` | Whether this run is over and allows a new one: in `review`, `review_thin`, `failed`, `declined`, `dropped`, or `accepted`, or already logged, and neither `superseded` nor `redoPending` |
+| `logs` | Whether `log` can file this run. Always false while `agents.run_log` is off |
 | `superseded` | A newer run took over (`next`) |
 | `redoPending` | Bryan requested changes and the next run has not started. `state` keeps the old word, and `text` says `Changes requested` |
 | `actions` | IDs of what the Agent Card offers for this run with the current settings: `accept`, `request-changes`, `drop`, `open-note` |

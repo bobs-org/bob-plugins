@@ -498,7 +498,7 @@ From top to bottom:
    **Request changes** (`r`) shows the project, visibility and
    [agents building on this work](agent-waits.md#redo) before sending feedback.
    Missing visibility keeps Send disabled with **Checking visibility**.
-   **Drop** (`d`) drops the run.
+   **Drop** (`d`) drops the run. With the Agent Log on, it [files the run](agent-log.md#log-run).
 8. Collapsed **History** (`h`) lists the latest 30 managed events, oldest first.
 
 The card opens immediately from cached metadata and flags missing or damaged

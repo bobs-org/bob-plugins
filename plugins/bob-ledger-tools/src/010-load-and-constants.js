@@ -57,15 +57,21 @@ try {
 let syntaxTree = null;
 let foldedRanges = null;
 let unfoldEffect = null;
+let foldEffect = null;
+let foldable = null;
 try {
   const languageMod = require("@codemirror/language");
   syntaxTree = (languageMod && languageMod.syntaxTree) || null;
   foldedRanges = (languageMod && languageMod.foldedRanges) || null;
   unfoldEffect = (languageMod && languageMod.unfoldEffect) || null;
+  foldEffect = (languageMod && languageMod.foldEffect) || null;
+  foldable = (languageMod && languageMod.foldable) || null;
 } catch (error) {
   syntaxTree = null;
   foldedRanges = null;
   unfoldEffect = null;
+  foldEffect = null;
+  foldable = null;
 }
 // Gateway HTTP transport (epic 5): Obsidian's `requestUrl`, null-safe in
 // Node test stubs. Injectable per call for tests. Never throws.

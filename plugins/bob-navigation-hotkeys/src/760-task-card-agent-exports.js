@@ -36,6 +36,7 @@ try {
       taskCardAgentRunLine,
       taskCardAgentRunAgain,
       taskCardAgentRunView,
+      taskCardAgentStopWait,
       TASK_CARD_AGENT_HOME_HINT,
       TASK_CARD_AGENT_LINKS_LATER,
       taskCardAgentArming,

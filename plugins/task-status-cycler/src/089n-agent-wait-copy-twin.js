@@ -10,7 +10,7 @@ const AGENT_WAIT_COPY_HOLDS = "⧗ holds agents";
 const AGENT_WAIT_COPY_STATES = Object.freeze({
   finished: ["task_done", "agent_done"],
   waiting: ["agent_active", "agent_requested", "redo_pending", "agent_unreadable"],
-  not_started: ["no_agent", "agent_dropped"],
+  not_started: ["no_agent", "agent_dropped", "agent_logged"],
   needs_you: [
     "agent_asks", "agent_failed", "agent_partial", "agent_declined", "agent_unknown", "request_refused",
   ],

@@ -500,8 +500,10 @@ AgentCardModal.prototype.agentPlanCloseReader = function () {
   return true;
 };
 
-// Esc, `q`, and Ctrl+[ leave one layer: the feedback box, the reader, the card.
+// Esc, `q`, and Ctrl+[ leave one layer: the feedback box, the reader, the
+// question before a run is stopped, the card.
 AgentCardModal.prototype.agentCardBackOut = function () {
-  if (!this.planReader) this.close();
+  if (!this.planReader && this.logQuestionEl) this.agentRunLogCancel();
+  else if (!this.planReader) this.close();
   else if (!this.planReader.leaveFeedback()) this.agentPlanCloseReader();
 };

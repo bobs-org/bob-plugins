@@ -11818,6 +11818,44 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   gap: 0.5em;
 }
 
+.bob-agent-card-actions[hidden] {
+  display: none;
+}
+
+/* Agent card: Log run. A line above the keys says what else the key does, and
+   one question takes their place before a run is stopped. */
+.bob-agent-card-log-note {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
+.bob-agent-run-log-question {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  padding: 0.55em 0.7em;
+  border: 1px solid var(--background-modifier-border);
+  border-inline-start: 2px solid var(--text-warning);
+  border-radius: var(--radius-s);
+}
+
+.bob-agent-run-log-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-run-log-detail {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.bob-agent-run-log-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-block-start: 0.25em;
+}
+
 .bob-agent-card-key {
   margin-inline-end: 0.4em;
   font-family: var(--font-monospace);
@@ -12500,6 +12538,7 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   .bob-agent-gateway-machine > .bob-agent-gateway-pair-actions {
     grid-column: 1 / -1;
   }
+  .bob-agent-run-log-buttons,
   .bob-agent-card-feedback-actions {
     flex-direction: column;
     align-items: stretch;
@@ -12529,6 +12568,7 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
     outline: 1px dashed CanvasText;
   }
   .bob-agent-card-attested,
+  .bob-agent-run-log-question,
   .bob-agent-gateway {
     border: 1px solid CanvasText;
   }

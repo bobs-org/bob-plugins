@@ -85,6 +85,8 @@ function taskAgentEntry(token, note, context) {
     now: context.now,
     hasNote: Boolean(file),
     cardActionsEnabled: context.cardActionsEnabled,
+    runLog: context.runLog,
+    folder: context.folder,
   });
   const readable = taskAgentReadable(facts);
   const known = readable && Object.prototype.hasOwnProperty.call(AGENT_CHIP_STATES, facts.state);
@@ -110,7 +112,10 @@ function taskAgentEntry(token, note, context) {
     progress: taskAgentProgress(facts),
     superseded,
     redoPending,
-    canRunAgain: known && TASK_AGENT_OVER_STATES.includes(facts.state) && !superseded && !redoPending,
+    canRunAgain: known && (TASK_AGENT_OVER_STATES.includes(facts.state) || agentRunIsLogged(facts)) &&
+      !superseded && !redoPending,
+    // Whether Run again files this run in the task's Agent Log first.
+    logs: card.logKind === "log",
     actions: Object.freeze(card.actions
       .filter((action) => action.enabled && action.id !== "close")
       .map((action) => action.id)),
@@ -120,7 +125,7 @@ function taskAgentEntry(token, note, context) {
 
 // The runs one task line links, most urgent first; within a group the later
 // link wins, as on the agent walk. A note linked twice counts once, at its
-// later link. `context` is `{ folder, noteFor, now, cardActionsEnabled,
+// later link. `context` is `{ folder, noteFor, now, cardActionsEnabled, runLog,
 // gateAnswers }`, where `noteFor(token)` answers `{ file, facts }`.
 function taskAgentsFromLine(lineText, context) {
   const text = String(lineText || "");

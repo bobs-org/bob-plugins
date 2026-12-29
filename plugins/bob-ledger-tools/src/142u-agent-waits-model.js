@@ -28,6 +28,7 @@ const AGENT_WAIT_REASONS = Object.freeze({
   agent_unreadable: ["waiting", "Its agent note can't be read yet"],
   no_agent: ["not_started", "No agent works on it"],
   agent_dropped: ["not_started", "Its agent was dropped"],
+  agent_logged: ["not_started", "Its last run was logged"],
   agent_asks: ["needs_you", "Its agent has a question"],
   agent_failed: ["needs_you", "Its agent failed"],
   agent_partial: ["needs_you", "Its agent did only part of it"],
@@ -215,12 +216,15 @@ function agentWaitNoteFacts(note) {
     else blocks.set(block.id, [line]);
   });
   const rows = new Map();
+  // The tasks with an Agent Log.
+  const logs = new Set();
   for (const row of note.rows) {
+    if (row.role === "log-header" && row.kind === "agent") logs.add(row.ownerLine);
     if (row.depth !== 1 || (row.role !== "link" && row.role !== "warning")) continue;
     if (rows.has(row.ownerLine)) rows.get(row.ownerLine).push(row);
     else rows.set(row.ownerLine, [row]);
   }
-  facts = { blocks, rows, tasks: new Map() };
+  facts = { blocks, rows, logs, tasks: new Map() };
   AGENT_WAIT_NOTE_FACTS.set(note, facts);
   return facts;
 }
@@ -310,6 +314,8 @@ function agentWaitTask(note, line, env) {
     links: [],
     dependsOn: [],
     refused: false,
+    // An earlier run is filed in the task's Agent Log.
+    logged: facts.logs.has(line) && agentLogRunsOf(note, line, env.folder).length > 0,
   };
   for (const row of facts.rows.get(line) || []) {
     if (row.role === "warning") task.refused = task.refused || row.kind === "agent";
@@ -329,6 +335,7 @@ function agentWaitRunReason(facts) {
     return "agent_unreadable";
   }
   if (taskAgentSuperseded(facts)) return null;
+  if (facts.loggedAt) return "agent_logged";
   if (taskAgentRedoPending(facts)) return "redo_pending";
   switch (facts.state) {
     case "needs_you": return "agent_asks";
@@ -477,7 +484,7 @@ class AgentWaits {
       // The later link wins a tie, as on the agent walk.
       if (!speaks || agentWaitReasonRank(reason) <= agentWaitReasonRank(speaks)) speaks = reason;
     }
-    return speaks || (isTagged ? "agent_requested" : "no_agent");
+    return speaks || (isTagged ? "agent_requested" : task.logged ? "agent_logged" : "no_agent");
   }
 
   // What the agent at work on a task is doing, such as `running 12m`, or "".

@@ -54,6 +54,7 @@ const TASK_REQ_SCHEDULE_LOG_EMOJI = "\u{1f5d3}️";
 const TASK_REQ_WORK_LOG_EMOJI = "\u{1f6e0}️";
 const TASK_REQ_ROTTEN_LOG_EMOJI = "\u{1f940}";
 const TASK_REQ_REOPEN_LOG_EMOJI = "\u{1f4ec}";
+const TASK_REQ_AGENT_LOG_EMOJI = "\u{1f916}";
 const TASK_REQ_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -63,6 +64,8 @@ const TASK_REQ_MANAGED_LOG_LABELS = [
   ["Rotten log", "rotten"],
   ["REOPEN LOG", "reopen"],
   ["Reopen log", "reopen"],
+  ["AGENT LOG", "agent"],
+  ["Agent log", "agent"],
 ];
 // `gmail::config::DEFAULT_FOLDER`: the mail-note folder the pure wire rule
 // matches under. Threaded through `taskReqOptions` like bob-cli's
@@ -347,8 +350,8 @@ function taskReqStripLogEmoji(rest, emoji, optionalVariation) {
 }
 
 // `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
-// `reopen`, or null. A present emoji must agree with the label. Cancel Log
-// is separate.
+// `reopen`, `agent`, or null. A present emoji must agree with the label.
+// Cancel Log is separate.
 function taskReqManagedLogKind(line) {
   const rest = taskReqListItemBody(line);
   if (rest === null) return null;
@@ -357,6 +360,7 @@ function taskReqManagedLogKind(line) {
     [TASK_REQ_WORK_LOG_EMOJI, "work", false],
     [TASK_REQ_ROTTEN_LOG_EMOJI, "rotten", true],
     [TASK_REQ_REOPEN_LOG_EMOJI, "reopen", false],
+    [TASK_REQ_AGENT_LOG_EMOJI, "agent", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskReqStripLogEmoji(rest, emoji, optionalVariation);

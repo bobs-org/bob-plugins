@@ -9958,6 +9958,9 @@ body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatom
 body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="reopen"] {
   --bob-anatomy-mask: var(--bob-anatomy-glyph-reopen);
 }
+body.bob-task-anatomy-marks [data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="agent"] {
+  --bob-anatomy-mask: var(--bob-anatomy-glyph-agent);
+}
 body.bob-task-anatomy-marks [data-bob-anatomy-role="log-entry"] {
   --bob-anatomy-mask: var(--bob-anatomy-glyph-entry);
   --bob-anatomy-ink: var(--bob-anatomy-ink-log-entry);
@@ -10020,7 +10023,7 @@ body.bob-task-anatomy-marks .bob-anatomy-sase-marker {
 }
 /* Obsidian repeats the language in the copy control until hover. */
 body.bob-task-anatomy-marks .bob-anatomy-sase-marker ~ .code-block-flair:not(:has(svg)) {
-  color: transparent;
+  opacity: 0;
 }
 body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list::before,
 body.bob-task-anatomy-marks .bob-anatomy-sase-marker::before {
@@ -10087,6 +10090,10 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role] {
 body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role]::marker {
   color: transparent;
 }
+/* Forced colors ignore a transparent marker. */
+body.bob-task-anatomy-marks .bob-anatomy-sase-list > li {
+  list-style: none;
+}
 body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role] > .list-bullet {
   color: transparent;
   opacity: 0;
@@ -10147,6 +10154,100 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
   display: none;
 }
 
+/* Agent Log (docs/agent-log.md): a run is a muted row whose result
+   word alone has a tint. The shape and the word carry the result, so the tint
+   is never needed to read it. Detail rows sit one step below the run, links
+   keep the row's ink, and a logged SASE block has the bracket mark in the ink
+   of a log entry. */
+body.bob-task-anatomy-marks {
+  --bob-agent-log-done: color-mix(in srgb, var(--color-green) 45%, var(--text-normal));
+  --bob-agent-log-partial: color-mix(in srgb, var(--color-orange) 50%, var(--text-normal));
+  --bob-agent-log-failed: color-mix(in srgb, var(--color-red) 65%, var(--text-normal));
+  --bob-agent-log-quiet: var(--text-muted);
+}
+body.bob-task-anatomy-marks .bob-agent-log-result {
+  color: var(--bob-agent-log-quiet);
+  font-weight: 500;
+  white-space: nowrap;
+}
+body.bob-task-anatomy-marks .bob-agent-log-result[data-bob-agent-log-result="done"] {
+  color: var(--bob-agent-log-done);
+}
+body.bob-task-anatomy-marks .bob-agent-log-result[data-bob-agent-log-result="partial"] {
+  color: var(--bob-agent-log-partial);
+}
+body.bob-task-anatomy-marks .bob-agent-log-result[data-bob-agent-log-result="failed"] {
+  color: var(--bob-agent-log-failed);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] :is(.cm-hmd-internal-link, .cm-link, .cm-url, .cm-underline),
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] :is(.cm-hmd-internal-link, .cm-link) a,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] a:is(.internal-link, .external-link) {
+  color: inherit;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] :is(.cm-hmd-internal-link, .cm-link, .cm-underline):hover,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] a:is(.internal-link, .external-link):is(:hover, :focus-visible) {
+  color: var(--link-color-hover, var(--text-accent-hover));
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"]:not([data-bob-anatomy-depth="2"]) > :not(.cm-hmd-list-indent, .cm-formatting-list) {
+  font-size: 0.9em;
+}
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"][data-bob-anatomy-depth="3"] {
+  font-size: 0.9em;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] .cm-strong,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] strong {
+  color: inherit;
+  font-weight: 500;
+}
+/* Evidence already ends in ↗. */
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] .external-link,
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-entry"][data-bob-anatomy-kind="agent"] a.external-link {
+  padding-inline-end: 0;
+  background-image: none;
+}
+body.bob-task-anatomy-marks [data-bob-anatomy-role="sase-block"][data-bob-anatomy-kind="logged"] {
+  --bob-anatomy-ink: var(--bob-anatomy-ink-log-entry);
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="log-code"],
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="sase-block"][data-bob-anatomy-kind="logged"] code {
+  --code-normal: var(--bob-anatomy-ink-log-text);
+  color: var(--bob-anatomy-ink-log-text);
+}
+/* Obsidian's guide falls out of line in the box. */
+body.bob-task-anatomy-marks .cm-line:is([data-bob-anatomy-role="log-code"], [data-bob-anatomy-role="sase-block"][data-bob-anatomy-kind="logged"]) .cm-indent::before {
+  content: none;
+}
+/* With Bob SASE, Obsidian draws the block below the indent of its opener line,
+   over the marker. That line gets the bracket and joins the box. */
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="sase-block"][data-bob-anatomy-kind="logged"]:has(+ .cm-embed-block)::after {
+  content: "";
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  vertical-align: middle;
+  background-color: var(--bob-anatomy-ink);
+  opacity: calc(var(--bob-anatomy-opacity) * var(--bob-anatomy-owner-fade));
+  -webkit-mask: var(--bob-anatomy-mask) center / contain no-repeat;
+  mask: var(--bob-anatomy-mask) center / contain no-repeat;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="sase-block"][data-bob-anatomy-kind="logged"] + .cm-embed-block pre {
+  margin-block: 0;
+  padding-block-start: 0;
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role="sase-block"][data-bob-anatomy-kind="logged"] + .cm-embed-block code {
+  color: var(--bob-anatomy-ink-log-text);
+}
+/* The log of a closed task is what its runs left behind, so it isn't struck.
+   Only an inline-block stops the line of the task from reaching it. */
+body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log-header"][data-bob-anatomy-kind="agent"]:is([data-bob-anatomy-owner-state="done"], [data-bob-anatomy-owner-state="cancelled"]) {
+  display: inline-block;
+  width: -webkit-fill-available;
+  vertical-align: top;
+}
+
 @media (forced-colors: active) {
   body.bob-task-anatomy-marks [data-bob-anatomy-role]:is([data-bob-anatomy-role="answer"], [data-bob-anatomy-role="warning"], [data-bob-anatomy-role="log-header"], [data-bob-anatomy-role="link"], [data-bob-anatomy-role="wire"], [data-bob-anatomy-role="sase-block"]) {
     --bob-anatomy-ink: CanvasText !important;
@@ -10156,8 +10257,12 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
     --bob-anatomy-ink: GrayText !important;
     --bob-anatomy-opacity: 1 !important;
   }
+  body.bob-task-anatomy-marks .bob-agent-log-result[data-bob-agent-log-result] {
+    color: CanvasText;
+  }
   body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role]::before,
   body.bob-task-anatomy-marks .bob-anatomy-sase-marker::before,
+  body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-kind="logged"]::after,
   body.bob-task-anatomy-marks .cm-line[data-bob-anatomy-role] .cm-formatting-list::before {
     forced-color-adjust: none;
   }

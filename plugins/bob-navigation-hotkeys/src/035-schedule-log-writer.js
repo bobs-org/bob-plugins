@@ -68,7 +68,6 @@ function planScheduleLogEntry(content, taskLine, details = {}) {
     });
   }
 
-  const block = findCurrentBulletChildBlock(lines, taskIndex);
   const markerIndent = getDependencyChildIndent(lines, taskIndex);
   const entryIndent = `${markerIndent}${SCHEDULE_LOG_INDENT_UNIT}`;
   const lineTexts = Object.freeze([
@@ -77,7 +76,7 @@ function planScheduleLogEntry(content, taskLine, details = {}) {
   ]);
   return Object.freeze({
     valid: true, reason: null, changed: true, createdParent: true,
-    usedFallback, insertLine: block.endLineExclusive, lineTexts,
+    usedFallback, insertLine: findNewTaskLogLine(lines, taskIndex), lineTexts,
     lineText: lineTexts.join("\n"),
   });
 }

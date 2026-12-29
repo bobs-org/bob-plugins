@@ -203,6 +203,20 @@ test("planWorkLogInsertion inherits an existing tab-indented child prefix", () =
   );
 });
 
+test("planWorkLogInsertion puts a new Work Log above the Agent Log", () => {
+  const content = ["- [ ] #task Ship it", "\t- Keep this child", "\t- 🤖 **AGENT LOG**", "\t\t- typed by hand", "- [ ] #task Sibling"];
+  const plan = helpers.planWorkLogInsertion(content.join("\n"), 0, "Added coverage", { stamp: WORK_LOG_STAMP });
+  assert.deepEqual(plan.content.split("\n"), [
+    ...content.slice(0, 2),
+    "\t- 🛠️ **WORK LOG**",
+    "\t\t- *2026-08-15 14:32* — Added coverage",
+    ...content.slice(2),
+  ]);
+  const nested = ["- [ ] #task Ship it", "\t- [ ] #task Child", "\t\t- 🤖 **AGENT LOG**"];
+  assert.equal(helpers.planWorkLogInsertion(nested.join("\n"), 0, "Added", { stamp: WORK_LOG_STAMP }).content.split("\n")[3],
+    "\t- 🛠️ **WORK LOG**", "another task's Agent Log doesn't count");
+});
+
 test("planWorkLogInsertion prepends newest-first entries into existing marker spellings", () => {
   const canonical = [
     "- [ ] #task Ship it ^ship",

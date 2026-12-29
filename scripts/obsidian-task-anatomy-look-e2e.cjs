@@ -239,7 +239,7 @@ function pageRows() {
       count: row.getAttribute("data-bob-anatomy-count") || "",
       text: ownText.slice(0, 120),
       visible: visible.slice(0, 200),
-      flairVisible: Boolean(flair && !transparent(getComputedStyle(flair).color)),
+      flairVisible: Boolean(flair && getComputedStyle(flair).opacity !== "0" && !transparent(getComputedStyle(flair).color)),
       code: role === "sase-block" ? row.querySelector(":scope > pre > code")?.textContent : undefined,
       containsSourceEmoji: /[🅰❌🗓🛠🥀📬⛓🪢🔗🧱🚧🧩✉]/u.test(visible),
       emojiDisplay: sourceEmoji ? getComputedStyle(sourceEmoji).display : "",
@@ -1093,4 +1093,8 @@ module.exports = {
   pageRows,
   run,
   runScreenshot,
+  captureShot,
+  evaluate,
+  pause,
+  prepare,
 };

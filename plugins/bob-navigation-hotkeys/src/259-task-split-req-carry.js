@@ -589,6 +589,7 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       raw.includes("ROTTEN LOG") ||
       raw.includes("CANCEL LOG") ||
       raw.includes("REOPEN LOG") ||
+      raw.includes("AGENT LOG") ||
       raw.trimStart().startsWith("- (**")
     ) {
       return {

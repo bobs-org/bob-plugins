@@ -5907,6 +5907,21 @@ function findWorkLogMarker(lines, taskLine) {
   return null;
 }
 
+// Where a new Work Log goes: above the task's Agent Log, which stays its last
+// child, else at the end of its block.
+function findNewWorkLogLine(lines, taskLine) {
+  const endLine = findChildBlockEndLine(lines, taskLine);
+  for (let line = taskLine + 1; line <= endLine; line += 1) {
+    if (
+      taskReqManagedLogKind(String(lines[line] || "")) === "agent" &&
+      findNearestParentListItemLine(lines, line) === taskLine
+    ) {
+      return line;
+    }
+  }
+  return endLine + 1;
+}
+
 function findTaskDirectChildPrefix(lines, taskLine) {
   if (!Array.isArray(lines) || !Number.isInteger(taskLine)) {
     return null;
@@ -6104,7 +6119,7 @@ function planWorkLogInsertion(preimageContent, taskLine, rawSummary, options = {
     const entryIndent = `${directChildPrefix.indent}${childIndentUnitForIndent(directChildPrefix.indent)}`;
     const markerLineText = `${directChildPrefix.indent}${directChildPrefix.marker} ${WORK_LOG_EMOJI} **${WORK_LOG_LABEL}**`;
     const entryLineText = `${entryIndent}- ${workLogFormattedEntry}`;
-    workLogInsertLine = findChildBlockEndLine(lines, taskLine) + 1;
+    workLogInsertLine = findNewWorkLogLine(lines, taskLine);
     edit = insertionEditAtLine(
       content,
       lines,
@@ -24517,7 +24532,7 @@ installBlockIdPromptMixins(BlockIdPromptPlugin, [
 // Marker for the bold-only reader contract: bob-task-drawer-bold-only-v1
 
 const DRAWER_RESERVED_KEYS = new Set([
-  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "CANCEL LOG",
+  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "AGENT LOG", "CANCEL LOG",
   "DEPENDS ON", "BLOCKS", "LINKS", "LINKS TO", "LINKED FROM", "BACKLINKS",
   "TASKS", "NEXT & IN PROGRESS", "BLOCKED", "DONE & CANCELED",
   "POMODOROS", "EVENTS", "HIGHLIGHTS", "AREAS", "NOTEBOOKS", "ALBUMS", "PROJECTS",
@@ -24766,6 +24781,7 @@ const TASK_REQ_SCHEDULE_LOG_EMOJI = "\u{1f5d3}️";
 const TASK_REQ_WORK_LOG_EMOJI = "\u{1f6e0}️";
 const TASK_REQ_ROTTEN_LOG_EMOJI = "\u{1f940}";
 const TASK_REQ_REOPEN_LOG_EMOJI = "\u{1f4ec}";
+const TASK_REQ_AGENT_LOG_EMOJI = "\u{1f916}";
 const TASK_REQ_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -24775,6 +24791,8 @@ const TASK_REQ_MANAGED_LOG_LABELS = [
   ["Rotten log", "rotten"],
   ["REOPEN LOG", "reopen"],
   ["Reopen log", "reopen"],
+  ["AGENT LOG", "agent"],
+  ["Agent log", "agent"],
 ];
 // `gmail::config::DEFAULT_FOLDER`: the mail-note folder the pure wire rule
 // matches under. Threaded through `taskReqOptions` like bob-cli's
@@ -25059,8 +25077,8 @@ function taskReqStripLogEmoji(rest, emoji, optionalVariation) {
 }
 
 // `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
-// `reopen`, or null. A present emoji must agree with the label. Cancel Log
-// is separate.
+// `reopen`, `agent`, or null. A present emoji must agree with the label.
+// Cancel Log is separate.
 function taskReqManagedLogKind(line) {
   const rest = taskReqListItemBody(line);
   if (rest === null) return null;
@@ -25069,6 +25087,7 @@ function taskReqManagedLogKind(line) {
     [TASK_REQ_WORK_LOG_EMOJI, "work", false],
     [TASK_REQ_ROTTEN_LOG_EMOJI, "rotten", true],
     [TASK_REQ_REOPEN_LOG_EMOJI, "reopen", false],
+    [TASK_REQ_AGENT_LOG_EMOJI, "agent", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskReqStripLogEmoji(rest, emoji, optionalVariation);

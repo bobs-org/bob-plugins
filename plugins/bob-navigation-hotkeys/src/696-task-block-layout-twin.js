@@ -35,6 +35,7 @@ const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "drawer",
   "notes-drawer",
   "log",
+  "agent-log",
   "wire",
   "warning",
 ]);
@@ -338,7 +339,11 @@ function taskBlockSlotLine(doc, block, kind) {
     const drawer = firstIn("drawers");
     return drawer ? drawer.lineIndex : tail();
   }
-  if (kind === "log") return block.lastLineIndex + 1;
+  if (kind === "log") {
+    const agentLog = children.find(taskBlockIsAgentLog);
+    return agentLog ? agentLog.lineIndex : block.lastLineIndex + 1;
+  }
+  if (kind === "agent-log") return block.lastLineIndex + 1;
   throw new Error(`unknown task block child kind: ${kind}`);
 }
 
@@ -608,12 +613,16 @@ function taskBlockNoteHome(contents, task, options) {
   return drawer ? { home: "notes", drawer } : { home: "new-notes" };
 }
 
+function taskBlockIsAgentLog(child) {
+  return child.kind.type === "managed-log" && child.kind.log === "agent";
+}
+
 // Sort key of a child: zone rank plus a sub-rank that puts `NOTES` first
-// among the drawers.
+// among the drawers and the Agent Log last among the logs.
 function taskBlockSortKey(child) {
   const rank = taskBlockZoneRank(child.zone);
-  const sub = child.zone === "drawers" && !taskBlockIsNotesDrawer(child) ? 1 : 0;
-  return [rank, sub];
+  const last = child.zone === "drawers" ? !taskBlockIsNotesDrawer(child) : taskBlockIsAgentLog(child);
+  return [rank, last ? 1 : 0];
 }
 
 function taskBlockCompareKeys(left, right) {

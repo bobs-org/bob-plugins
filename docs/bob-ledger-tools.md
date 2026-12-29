@@ -422,7 +422,7 @@ Marks are display-only; session toggles restore source rendering:
   duplicate and unfinished openers, but only a valid one names a machine:
   `sase @apollo` wears an `@apollo` pill in its hue, an unnamed armed task
   a dim `@athena`, and unknown names warn dashed. Nested examples stay
-  ordinary code.
+  ordinary code. See the [Agent Log](agent-log.md).
   Fenced content never creates
   [task rows](https://bobs-org.github.io/task-anatomy/).
 - Explicit `[type:: NAME]` and legacy `[theme:: NAME]` fields show

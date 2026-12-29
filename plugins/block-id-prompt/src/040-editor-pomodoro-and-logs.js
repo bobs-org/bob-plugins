@@ -460,6 +460,21 @@ function findWorkLogMarker(lines, taskLine) {
   return null;
 }
 
+// Where a new Work Log goes: above the task's Agent Log, which stays its last
+// child, else at the end of its block.
+function findNewWorkLogLine(lines, taskLine) {
+  const endLine = findChildBlockEndLine(lines, taskLine);
+  for (let line = taskLine + 1; line <= endLine; line += 1) {
+    if (
+      taskReqManagedLogKind(String(lines[line] || "")) === "agent" &&
+      findNearestParentListItemLine(lines, line) === taskLine
+    ) {
+      return line;
+    }
+  }
+  return endLine + 1;
+}
+
 function findTaskDirectChildPrefix(lines, taskLine) {
   if (!Array.isArray(lines) || !Number.isInteger(taskLine)) {
     return null;
@@ -657,7 +672,7 @@ function planWorkLogInsertion(preimageContent, taskLine, rawSummary, options = {
     const entryIndent = `${directChildPrefix.indent}${childIndentUnitForIndent(directChildPrefix.indent)}`;
     const markerLineText = `${directChildPrefix.indent}${directChildPrefix.marker} ${WORK_LOG_EMOJI} **${WORK_LOG_LABEL}**`;
     const entryLineText = `${entryIndent}- ${workLogFormattedEntry}`;
-    workLogInsertLine = findChildBlockEndLine(lines, taskLine) + 1;
+    workLogInsertLine = findNewWorkLogLine(lines, taskLine);
     edit = insertionEditAtLine(
       content,
       lines,

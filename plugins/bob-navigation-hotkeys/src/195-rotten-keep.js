@@ -491,11 +491,11 @@ function buildRottenKeepPromptModel(options = {}) {
     empty: !reason,
     previewTitle: previewEntryText,
     previewDestination: history.status === "missing" || history.status === "none"
-      ? "Adds 🥀 ROTTEN LOG as the task's last child"
+      ? "Adds 🥀 ROTTEN LOG below the task's notes"
       : "Prepends under 🥀 ROTTEN LOG",
     warning: reason.includes("::") ? '"::" creates a Dataview inline field on this bullet' : "",
     destinationText: history.status === "missing" || history.status === "none"
-      ? "Adds 🥀 ROTTEN LOG as the task's last child" : "Prepends under 🥀 ROTTEN LOG",
+      ? "Adds 🥀 ROTTEN LOG below the task's notes" : "Prepends under 🥀 ROTTEN LOG",
     historyRows: entries.slice(0, 3).map((item) => ({
       date: formatRottenLogDisplayDate(item.date, item.time), reason: item.reason,
       kept: item.kind === "stayed" ? `stayed in ${item.rung} after ${item.keeps} keep${item.keeps === 1 ? "" : "s"}`

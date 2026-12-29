@@ -34,6 +34,9 @@ links its replacement. Waiting tasks that are canceled together don't count.
 
 ## While they stop {#stopping}
 
+A run that was filed in the [Agent Log](agent-log.md) shows the same chip
+there until it is settled.
+
 The canceled line shows `◌ stopping` where its [agent chip](agent-chips.md) was, or
 `◌ Stopping on apollo` with `agents.machines` set. The chip appears as soon as the line
 reads `[-]` and goes away when the agent note reads Dropped. Opening the task again

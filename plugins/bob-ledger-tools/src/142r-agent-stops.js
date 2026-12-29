@@ -25,8 +25,18 @@ function agentNoteUnfinished(facts) {
 // The chip of a canceled line, or null when nothing is left to stop: a
 // finished run, a manual bind, or a note that cannot be read.
 function agentStoppingChipModel(facts, now) {
+  return agentNoteUnfinished(facts) ? agentStoppingModel(facts, now, "task canceled") : null;
+}
+
+// The chip of a run in an Agent Log: `◌ stopping` until its owner has settled
+// it, whatever state it had, then null. The entry itself says how it ended.
+function agentLoggedChipModel(facts, now) {
+  if (!facts || facts.damaged || facts.unindexed || !facts.loggedAt || facts.logSettledAt) return null;
+  return agentStoppingModel(facts, now, "run logged");
+}
+
+function agentStoppingModel(facts, now, why) {
   try {
-    if (!agentNoteUnfinished(facts)) return null;
     const { shape, word, tone, state } = AGENT_STOPPING;
     const machine = facts.machine || null;
     const parts = machine
@@ -36,7 +46,7 @@ function agentStoppingChipModel(facts, now) {
     const tooltip = [
       facts.agent,
       text.slice(shape.length + 1),
-      "task canceled",
+      why,
       machine && machine.kind === "unknown" ? machine.name + " is not a configured machine" : "",
     ].filter(Boolean).join(" · ");
     return Object.freeze({

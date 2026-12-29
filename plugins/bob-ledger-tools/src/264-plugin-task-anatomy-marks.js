@@ -4,7 +4,7 @@
 // Gmail wires wear a slot glyph.
 // Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "warning", "link", "wire", "sase-block", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "warning", "link", "wire", "sase-block", "log-header", "log-entry", "log-code"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -22,6 +22,7 @@ const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   work: "🛠️",
   rotten: "🥀",
   reopen: "📬",
+  agent: "🤖",
 });
 // Whether this opener starts the one valid recipe its task owns. Any other
 // opener keeps its brackets but names no machine: dispatch refuses the block, so
@@ -60,6 +61,7 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
     work: /^🛠\uFE0F?[ \t]+/u,
     rotten: /^🥀\uFE0F?[ \t]+/u,
     reopen: /^📬\uFE0F?[ \t]+/u,
+    agent: /^🤖\uFE0F?[ \t]+/u,
   }),
   link: Object.freeze({
     "depends-on": /^(?:⛓|🔗)\uFE0F?[ \t]+/u,
@@ -130,6 +132,8 @@ function taskAnatomyLogEmojiRange(line, kind) {
   return taskAnatomyEmojiRange(line, "log-header", kind);
 }
 
+// Direct entries per log header. An Agent Log counts its runs, so a line typed
+// by hand there is left out.
 function taskAnatomyDirectLogCounts(rows) {
   const counts = new Map();
   try {
@@ -140,7 +144,8 @@ function taskAnatomyDirectLogCounts(rows) {
       for (let next = index + 1; next < rows.length; next += 1) {
         const row = rows[next];
         if (!row || row.ownerLine !== header.ownerLine || row.depth <= header.depth) break;
-        if (row.role === "log-entry" && row.depth === header.depth + 1) count += 1;
+        if (row.role !== "log-entry" || row.depth !== header.depth + 1) continue;
+        if (row.kind !== "agent" || row.run) count += 1;
       }
       counts.set(header.lineIndex, count);
     }
@@ -162,7 +167,8 @@ function taskAnatomyMarkModelForDoc(doc) {
     const cached = TASK_ANATOMY_MARK_DOC_MODELS.get(doc);
     if (cached && cached.byLine) return cached;
     const build = () => {
-      const rows = taskAnatomyForestForDoc(doc);
+      const forest = taskAnatomyForestForDoc(doc);
+      const rows = forest.length ? agentLogMarkRows(forest, taskAnatomyNoteModelForDoc(doc)) : forest;
       const marked = rows
         .filter((row) => row && TASK_ANATOMY_MARK_ROLES.has(row.role))
         .sort((a, b) => a.lineIndex - b.lineIndex);
@@ -499,6 +505,17 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           builder.add(line.from, line.from, lineDecoration);
           const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
           if (lineRange && additions) additions.push(lineRange);
+          if (row.run) {
+            const mark = Decoration.mark({
+              class: AGENT_LOG_RESULT_CLASS,
+              attributes: { [AGENT_LOG_RESULT_ATTR]: row.run.result },
+            });
+            const from = line.from + row.run.from;
+            const to = line.from + row.run.to;
+            builder.add(from, to, mark);
+            const markRange = editorDecorationRange(mark, from, to);
+            if (markRange && additions) additions.push(markRange);
+          }
           if ((!widget && !TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) || claimed || onCaret) continue;
           const range = widget
             ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
@@ -575,6 +592,11 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         if (tag === "LI") rows.push(node);
         // Obsidian puts the source line on the code child of a bare
         // fence. Bulleted fences already have an LI at that line.
+        if (tag === "PRE" && node.parentElement?.matches("li > .block-language-sase")) {
+          // Bob SASE renders a block that is no recipe itself, without a line.
+          const code = node.querySelector(":scope > code.language-sase:not([data-line])");
+          if (code) rows.push(code);
+        }
         if (tag === "PRE" && node.parentElement?.tagName === "LI") {
           const code = node.querySelector(':scope > code[data-line][class~="language-sase" i]');
           if (code && code.dataset.line !== node.parentElement.dataset.line) rows.push(code);
@@ -616,7 +638,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     list.className = "bob-anatomy-sase-list";
     list.setAttribute("role", "presentation");
     li.setAttribute("role", "presentation");
-    li.dataset.line = code.dataset.line;
+    if (code.dataset.line) li.dataset.line = code.dataset.line;
     list.appendChild(li);
     pre.replaceWith(list);
     li.appendChild(pre);
@@ -626,7 +648,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   taskAnatomyUnwrapRenderedEmoji(li) {
     try {
       if (!li || typeof li.querySelectorAll !== "function") return;
-      const spans = [...li.querySelectorAll("span[" + TASK_ANATOMY_READING_EMOJI_ATTR + "=\"true\"]")];
+      const spans = [...li.querySelectorAll(`span[${TASK_ANATOMY_READING_EMOJI_ATTR}="true"], span.${AGENT_LOG_RESULT_CLASS}`)];
       for (const span of spans) {
         const parent = span.parentNode;
         if (!parent) continue;
@@ -696,6 +718,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     if (pill) Object.assign(attrs, pill);
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
     this.taskAnatomyWrapRenderedEmoji(li, row);
+    if (row.run) agentLogWrapResult(li, row.run);
   }
 
   renderTaskAnatomyIn(root, ctx) {
@@ -724,7 +747,8 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           const lines = info.text.split(/\r?\n/);
           let note = { rows: [], markdown: null };
           try { note = taskAnatomyNoteModel(info.text); } catch (error) { /* no rows to mark */ }
-          const { rows, markdown } = note;
+          const { markdown } = note;
+          const rows = agentLogMarkRows(note.rows, note);
           model = {
             lines,
             markdown,
@@ -733,7 +757,9 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           };
           sectionCache.set(cacheKey, model);
         }
-        const mapped = this.taskAnatomyReadingSectionLine(li, info, model.lines);
+        const mapped = li.tagName === "CODE" && !li.dataset.line
+          ? agentLogRenderedFence(li, model.byLine, (item) => this.taskAnatomyReadingSectionLine(item, info, model.lines))
+          : this.taskAnatomyReadingSectionLine(li, info, model.lines);
         if (!mapped) continue;
         const row = model.byLine.get(mapped.lineIndex);
         if (!row || !TASK_ANATOMY_MARK_ROLES.has(row.role)) continue;

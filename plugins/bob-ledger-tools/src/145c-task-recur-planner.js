@@ -111,7 +111,7 @@ function taskRecurZone(line) {
   const logical = String(line || "");
   if (/\*\*LINKS(?: TO)?:\*\*/iu.test(logical)) return "links";
   if (/\*\*LINKED FROM:\*\*/iu.test(logical)) return "linkedFrom";
-  if (/\*\*(?:CANCEL|SCHEDULE|REOPEN|WORK|ROTTEN) LOG\*\*/iu.test(logical)) return "log";
+  if (/\*\*(?:CANCEL|SCHEDULE|REOPEN|WORK|ROTTEN|AGENT) LOG\*\*/iu.test(logical)) return "log";
   const drawer = logical.match(/^\s*(?:[-*+]|\d+[.)])\s+\*\*([^*]+)\*\*\s*$/u);
   if (drawer) return drawer[1].trim().toLowerCase() === "notes" ? "notes" : "drawer";
   const checkbox = taskRecurCheckbox(logical);
@@ -167,7 +167,9 @@ function taskRecurResetReqChunk(rawChunk, child, nodes, idLines) {
 function taskRecurCountKept(lines, child) {
   let notes = 0; let logs = 0;
   if (taskRecurZone(lines[child.line]) === "log") {
-    logs = lines.slice(child.line, child.end + 1).filter((line) => line.trim()).length;
+    // A logged SASE block belongs to its entry and is no row of its own.
+    const { live } = taskMarkdownIndex(lines, null);
+    for (let i = child.line; i <= child.end; i += 1) if (live[i] && lines[i].trim()) logs += 1;
     return { notes, logs };
   }
   for (let i = child.line; i <= child.end; i += 1) {

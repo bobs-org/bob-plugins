@@ -792,6 +792,9 @@ function getProjectFromTaskNoticeText(
   if (kindSet.has(MANAGED_TASK_LOG_KIND_REOPEN)) {
     details.push("reopen log moved");
   }
+  if (kindSet.has(MANAGED_TASK_LOG_KIND_AGENT)) {
+    details.push("agent log moved");
+  }
 
   return `Created project${projectSuffix} from task "${taskText}" (${details.join("; ")})`;
 }

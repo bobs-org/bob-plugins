@@ -250,6 +250,22 @@ test("planManagedTaskLogEntry creates the log last and prepends entries", () => 
   assert.equal(ambiguousPlan.reason, "ambiguous-markers");
 });
 
+test("a new log goes above the Agent Log, which stays the last child", () => {
+  const lines = ["- [ ] #task T", "\t- child", "\t- 🤖 **AGENT LOG**", "\t\t- typed by hand"];
+  for (const kind of [h.MANAGED_TASK_LOG_KIND_ROTTEN, h.MANAGED_TASK_LOG_KIND_WORK]) {
+    const plan = h.planManagedTaskLogEntry(lines.join("\n"), 0, { kind, entryText: "*2026-10-23* — reason" });
+    assert.equal(plan.createdParent, true);
+    assert.equal(plan.insertLine, 2, kind);
+  }
+  const work = lines.slice();
+  assert.equal(h.insertLaneWorkLogEntry(work, 0, "did work", "2026-10-23"), true);
+  assert.match(work[2], /WORK LOG/);
+  assert.deepEqual(work.slice(-2), lines.slice(-2));
+  const parsed = h.parseManagedTaskLogParentBullet(lines[2]);
+  assert.equal(parsed.kind, h.MANAGED_TASK_LOG_KIND_AGENT);
+  assert.equal(h.parseManagedTaskLogParentBullet("\t- 🛠️ **AGENT LOG**"), null);
+});
+
 test("Work Log writes never file under the Rotten marker", () => {
   const withRotten = [
     "- [ ] #task T",

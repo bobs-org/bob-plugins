@@ -375,6 +375,7 @@ const MANAGED_TASK_LOG_KIND_WORK = "work";
 const MANAGED_TASK_LOG_KIND_CANCEL = "cancel";
 const MANAGED_TASK_LOG_KIND_ROTTEN = "rotten";
 const MANAGED_TASK_LOG_KIND_REOPEN = "reopen";
+const MANAGED_TASK_LOG_KIND_AGENT = "agent";
 
 // Managed "schedule log" child bullet, e.g. `  - 🗓️ **SCHEDULE LOG**`, with a
 // newest-first list of `*<from> → <to>* — <reason>` entries nested one level
@@ -452,6 +453,12 @@ const REOPEN_LOG_LABEL = "REOPEN LOG";
 const REOPEN_LOG_PARENT_RE = buildManagedTaskLogParentRe(REOPEN_LOG_EMOJI, [
   REOPEN_LOG_LABEL,
   "Reopen log",
+]);
+// Bob's record of a task's finished agent runs. Bob alone writes it, and it
+// stays the task's last child: a new log of another kind goes above it.
+const AGENT_LOG_PARENT_RE = buildManagedTaskLogParentRe("🤖", [
+  "AGENT LOG",
+  "Agent log",
 ]);
 // Managed Rotten Log entry grammar (`docs/freshness.md` §2a): one rung
 // event per line — a counted keep (`kept N× in <Rung>` / `kept N× at
@@ -6593,6 +6600,17 @@ function parseManagedTaskLogParentBullet(line) {
     });
   }
 
+  const agentMatch = AGENT_LOG_PARENT_RE.exec(text);
+  if (agentMatch) {
+    const { indent, marker, emoji } = agentMatch.groups;
+    return Object.freeze({
+      indent,
+      marker,
+      hasEmoji: Boolean(emoji),
+      kind: MANAGED_TASK_LOG_KIND_AGENT,
+    });
+  }
+
   return null;
 }
 
@@ -6610,6 +6628,13 @@ function findManagedTaskLogParents(lines, taskLine, kind) {
     }
   }
   return Object.freeze(parents);
+}
+
+// Where a new managed log goes: above the task's Agent Log, else at the end
+// of its block.
+function findNewTaskLogLine(lines, taskLine) {
+  const [agentLog] = findManagedTaskLogParents(lines, taskLine, MANAGED_TASK_LOG_KIND_AGENT);
+  return agentLog ? agentLog.line : findCurrentBulletChildBlock(lines, taskLine).endLineExclusive;
 }
 
 function planManagedTaskLogEntry(content, taskLine, { kind, entryText } = {}) {
@@ -6641,12 +6666,11 @@ function planManagedTaskLogEntry(content, taskLine, { kind, entryText } = {}) {
       lineTexts: Object.freeze([`${entryIndent}${entryMarker} ${entryText}`]),
     });
   }
-  const block = findCurrentBulletChildBlock(lines, taskIndex);
   const markerIndent = getDependencyChildIndent(lines, taskIndex);
   const entryIndent = `${markerIndent}${MANAGED_TASK_LOG_INDENT_UNIT}`;
   const insertLine = kind === MANAGED_TASK_LOG_KIND_CANCEL
     ? taskIndex + 1
-    : block.endLineExclusive;
+    : findNewTaskLogLine(lines, taskIndex);
   return Object.freeze({ valid: true, reason: null, changed: true, createdParent: true,
     insertLine,
     lineTexts: Object.freeze([`${markerIndent}- ${markerText}`, `${entryIndent}- ${entryText}`]),
@@ -7401,7 +7425,6 @@ function planScheduleLogEntry(content, taskLine, details = {}) {
     });
   }
 
-  const block = findCurrentBulletChildBlock(lines, taskIndex);
   const markerIndent = getDependencyChildIndent(lines, taskIndex);
   const entryIndent = `${markerIndent}${SCHEDULE_LOG_INDENT_UNIT}`;
   const lineTexts = Object.freeze([
@@ -7410,7 +7433,7 @@ function planScheduleLogEntry(content, taskLine, details = {}) {
   ]);
   return Object.freeze({
     valid: true, reason: null, changed: true, createdParent: true,
-    usedFallback, insertLine: block.endLineExclusive, lineTexts,
+    usedFallback, insertLine: findNewTaskLogLine(lines, taskIndex), lineTexts,
     lineText: lineTexts.join("\n"),
   });
 }
@@ -25429,6 +25452,9 @@ function getProjectFromTaskNoticeText(
   }
   if (kindSet.has(MANAGED_TASK_LOG_KIND_REOPEN)) {
     details.push("reopen log moved");
+  }
+  if (kindSet.has(MANAGED_TASK_LOG_KIND_AGENT)) {
+    details.push("agent log moved");
   }
 
   return `Created project${projectSuffix} from task "${taskText}" (${details.join("; ")})`;
@@ -43708,11 +43734,11 @@ function buildRottenKeepPromptModel(options = {}) {
     empty: !reason,
     previewTitle: previewEntryText,
     previewDestination: history.status === "missing" || history.status === "none"
-      ? "Adds 🥀 ROTTEN LOG as the task's last child"
+      ? "Adds 🥀 ROTTEN LOG below the task's notes"
       : "Prepends under 🥀 ROTTEN LOG",
     warning: reason.includes("::") ? '"::" creates a Dataview inline field on this bullet' : "",
     destinationText: history.status === "missing" || history.status === "none"
-      ? "Adds 🥀 ROTTEN LOG as the task's last child" : "Prepends under 🥀 ROTTEN LOG",
+      ? "Adds 🥀 ROTTEN LOG below the task's notes" : "Prepends under 🥀 ROTTEN LOG",
     historyRows: entries.slice(0, 3).map((item) => ({
       date: formatRottenLogDisplayDate(item.date, item.time), reason: item.reason,
       kept: item.kind === "stayed" ? `stayed in ${item.rung} after ${item.keeps} keep${item.keeps === 1 ? "" : "s"}`
@@ -61495,11 +61521,10 @@ function insertLaneWorkLogEntry(workingLines, taskLine, summary, stampText) {
   );
   const taskMarker = taskMarkerMatch ? taskMarkerMatch[1] : "-";
   void taskMarker;
-  const block = findCurrentBulletChildBlock(workingLines, taskLine);
   const markerLine = `${childIndent}- ${WORK_LOG_EMOJI} **${WORK_LOG_LABEL}**`;
   const entryLine = `${childIndent}\t- ${entryText}`;
   void taskIndent;
-  workingLines.splice(block.endLineExclusive, 0, markerLine, entryLine);
+  workingLines.splice(findNewTaskLogLine(workingLines, taskLine), 0, markerLine, entryLine);
   return true;
 }
 
@@ -71764,6 +71789,7 @@ function taskSplitSelectCandidates(candidates, lines, selection, owner, options)
       raw.includes("ROTTEN LOG") ||
       raw.includes("CANCEL LOG") ||
       raw.includes("REOPEN LOG") ||
+      raw.includes("AGENT LOG") ||
       raw.trimStart().startsWith("- (**")
     ) {
       return {
@@ -181506,7 +181532,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
 // Marker for the bold-only reader contract: bob-task-drawer-bold-only-v1
 
 const DRAWER_RESERVED_KEYS = new Set([
-  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "CANCEL LOG",
+  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "AGENT LOG", "CANCEL LOG",
   "DEPENDS ON", "BLOCKS", "LINKS", "LINKS TO", "LINKED FROM", "BACKLINKS",
   "TASKS", "NEXT & IN PROGRESS", "BLOCKED", "DONE & CANCELED",
   "POMODOROS", "EVENTS", "HIGHLIGHTS", "AREAS", "NOTEBOOKS", "ALBUMS", "PROJECTS",
@@ -181755,6 +181781,7 @@ const TASK_REQ_SCHEDULE_LOG_EMOJI = "\u{1f5d3}️";
 const TASK_REQ_WORK_LOG_EMOJI = "\u{1f6e0}️";
 const TASK_REQ_ROTTEN_LOG_EMOJI = "\u{1f940}";
 const TASK_REQ_REOPEN_LOG_EMOJI = "\u{1f4ec}";
+const TASK_REQ_AGENT_LOG_EMOJI = "\u{1f916}";
 const TASK_REQ_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -181764,6 +181791,8 @@ const TASK_REQ_MANAGED_LOG_LABELS = [
   ["Rotten log", "rotten"],
   ["REOPEN LOG", "reopen"],
   ["Reopen log", "reopen"],
+  ["AGENT LOG", "agent"],
+  ["Agent log", "agent"],
 ];
 // `gmail::config::DEFAULT_FOLDER`: the mail-note folder the pure wire rule
 // matches under. Threaded through `taskReqOptions` like bob-cli's
@@ -182048,8 +182077,8 @@ function taskReqStripLogEmoji(rest, emoji, optionalVariation) {
 }
 
 // `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
-// `reopen`, or null. A present emoji must agree with the label. Cancel Log
-// is separate.
+// `reopen`, `agent`, or null. A present emoji must agree with the label.
+// Cancel Log is separate.
 function taskReqManagedLogKind(line) {
   const rest = taskReqListItemBody(line);
   if (rest === null) return null;
@@ -182058,6 +182087,7 @@ function taskReqManagedLogKind(line) {
     [TASK_REQ_WORK_LOG_EMOJI, "work", false],
     [TASK_REQ_ROTTEN_LOG_EMOJI, "rotten", true],
     [TASK_REQ_REOPEN_LOG_EMOJI, "reopen", false],
+    [TASK_REQ_AGENT_LOG_EMOJI, "agent", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskReqStripLogEmoji(rest, emoji, optionalVariation);
@@ -182557,6 +182587,7 @@ const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "drawer",
   "notes-drawer",
   "log",
+  "agent-log",
   "wire",
   "warning",
 ]);
@@ -182860,7 +182891,11 @@ function taskBlockSlotLine(doc, block, kind) {
     const drawer = firstIn("drawers");
     return drawer ? drawer.lineIndex : tail();
   }
-  if (kind === "log") return block.lastLineIndex + 1;
+  if (kind === "log") {
+    const agentLog = children.find(taskBlockIsAgentLog);
+    return agentLog ? agentLog.lineIndex : block.lastLineIndex + 1;
+  }
+  if (kind === "agent-log") return block.lastLineIndex + 1;
   throw new Error(`unknown task block child kind: ${kind}`);
 }
 
@@ -183130,12 +183165,16 @@ function taskBlockNoteHome(contents, task, options) {
   return drawer ? { home: "notes", drawer } : { home: "new-notes" };
 }
 
+function taskBlockIsAgentLog(child) {
+  return child.kind.type === "managed-log" && child.kind.log === "agent";
+}
+
 // Sort key of a child: zone rank plus a sub-rank that puts `NOTES` first
-// among the drawers.
+// among the drawers and the Agent Log last among the logs.
 function taskBlockSortKey(child) {
   const rank = taskBlockZoneRank(child.zone);
-  const sub = child.zone === "drawers" && !taskBlockIsNotesDrawer(child) ? 1 : 0;
-  return [rank, sub];
+  const last = child.zone === "drawers" ? !taskBlockIsNotesDrawer(child) : taskBlockIsAgentLog(child);
+  return [rank, last ? 1 : 0];
 }
 
 function taskBlockCompareKeys(left, right) {
@@ -185766,7 +185805,7 @@ module.exports.helpers = {
   MANAGED_TASK_LOG_KIND_SCHEDULE,
   MANAGED_TASK_LOG_KIND_WORK,
   MANAGED_TASK_LOG_KIND_CANCEL,
-  MANAGED_TASK_LOG_KIND_ROTTEN, MANAGED_TASK_LOG_KIND_REOPEN,
+  MANAGED_TASK_LOG_KIND_ROTTEN, MANAGED_TASK_LOG_KIND_REOPEN, MANAGED_TASK_LOG_KIND_AGENT,
   SCHEDULE_LOG_EMOJI,
   SCHEDULE_LOG_LABEL,
   CANCEL_LOG_EMOJI,

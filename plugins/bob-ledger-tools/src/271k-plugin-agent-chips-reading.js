@@ -196,10 +196,13 @@ class BobLedgerToolsAgentChipsReadingMixin {
         try {
           this.agentChipReadingWrapGlyph(anchor);
           const existing = this.agentChipReadingHostAfter(anchor);
-          const status = this.agentChipReadingOwnerStatus(this.agentChipReadingOwnerItem(anchor));
+          const item = this.agentChipReadingOwnerItem(anchor);
+          const status = this.agentChipReadingOwnerStatus(item);
           if (status === "x" || status === "X") continue;
           const token = { pathPart: path, stem };
-          const model = status === "-"
+          const model = agentLogOwnsItem(item)
+            ? this.agentLoggedModelFor(token, sourcePath, now, memo)
+            : status === "-"
             ? this.agentStoppingModelFor(token, sourcePath, now, memo)
             : this.agentChipModelFor(token, sourcePath, now, memo);
           if (!model) continue;

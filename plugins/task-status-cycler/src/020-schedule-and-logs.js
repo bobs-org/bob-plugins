@@ -309,6 +309,21 @@ function findWorkLogMarker(lines, taskLine) {
   return null;
 }
 
+// Where a new Work Log goes: above the task's Agent Log, which stays its last
+// child, else at the end of its block.
+function findNewWorkLogLine(lines, taskLine) {
+  const endLine = findTaskChildBlockEndLine(lines, taskLine);
+  for (let line = taskLine + 1; line <= endLine; line += 1) {
+    if (
+      taskReqManagedLogKind(String(lines[line] || "")) === "agent" &&
+      findNearestParentListItemLine(lines, line) === taskLine
+    ) {
+      return line;
+    }
+  }
+  return endLine + 1;
+}
+
 // The list-item prefix (indent and marker) of `parentLine`'s first direct
 // child list item, or null when it has none yet. Shared by both Work Log
 // insertion sites: finding an existing entry's style under a marker, and
@@ -445,7 +460,7 @@ function planPomodoroWorkLogGroupInsertion(lines, taskLine, descendantRoots, sta
         ? directChildPrefix.indent
         : `${taskIndent}${childIndentUnitForIndent(taskIndent)}`;
       const parentMarker = directChildPrefix ? directChildPrefix.marker : "-";
-      insertLine = findTaskChildBlockEndLine(lines, taskLine) + 1;
+      insertLine = findNewWorkLogLine(lines, taskLine);
       entryIndent = `${parentIndent}${childIndentUnitForIndent(parentIndent)}`;
       entryMarker = "-";
       markerLineText = `${parentIndent}${parentMarker} ${WORK_LOG_EMOJI} **${WORK_LOG_LABEL}**`;

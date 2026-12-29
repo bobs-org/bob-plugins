@@ -113,6 +113,7 @@ function taskReqIsStructuralContainer(line) {
     if (/^(?:⛓️\s*)?\*\*(?:DEPENDS ON|BLOCKS|SUB-PROJECTS|LINKS|LINKED FROM)(?::)?\*\*/i.test(body)) return true;
     if (body.startsWith("❌") && body.includes("CANCEL LOG")) return true;
     if (/^(?:📬\s*)?\*\*(?:REOPEN LOG|Reopen log)(?::)?\*\*$/.test(body)) return true;
+    if (/^(?:🤖\s*)?\*\*(?:AGENT LOG|Agent log)(?::)?\*\*$/.test(body)) return true;
     if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*$/.test(body)) return true;
     if (taskReqLedgerIsGmailWire(line)) return true;
     return false;

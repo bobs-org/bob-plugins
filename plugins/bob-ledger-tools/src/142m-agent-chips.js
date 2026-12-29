@@ -244,6 +244,10 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       // nonempty value means Bryan already answered it.
       changeRequest: agentChipString(frontmatter.change_request),
       taskChanges: agentTaskChangesFromFrontmatter(frontmatter),
+      // A person filed the run in its task's Agent Log, and the owner has
+      // confirmed that nothing of it is left.
+      loggedAt: agentChipString(frontmatter.logged_at),
+      logSettledAt: agentChipString(frontmatter.log_settled_at),
     });
   } catch (error) {
     return null;

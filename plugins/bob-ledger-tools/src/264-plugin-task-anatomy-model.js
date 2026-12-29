@@ -31,6 +31,7 @@ const TASK_ANATOMY_SCHEDULE_LOG_EMOJI = "🗓️";
 const TASK_ANATOMY_WORK_LOG_EMOJI = "🛠️";
 const TASK_ANATOMY_ROTTEN_LOG_EMOJI = "🥀";
 const TASK_ANATOMY_REOPEN_LOG_EMOJI = "📬";
+const TASK_ANATOMY_AGENT_LOG_EMOJI = "🤖";
 const TASK_ANATOMY_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -40,6 +41,8 @@ const TASK_ANATOMY_MANAGED_LOG_LABELS = [
   ["Rotten log", "rotten"],
   ["REOPEN LOG", "reopen"],
   ["Reopen log", "reopen"],
+  ["AGENT LOG", "agent"],
+  ["Agent log", "agent"],
 ];
 
 const TASK_ANATOMY_DOC_MODELS = new WeakMap();
@@ -218,7 +221,7 @@ function taskAnatomyStripLogEmoji(rest, emoji, optionalVariation) {
 }
 
 // `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
-// `reopen`, or null. A present emoji must agree with the label (so a 🗓️
+// `reopen`, `agent`, or null. A present emoji must agree with the label (so a 🗓️
 // emoji on a Rotten label is no marker at all). Cancel Log is separate.
 function taskAnatomyManagedLogKind(line) {
   const item = taskReqListItem(line);
@@ -229,6 +232,7 @@ function taskAnatomyManagedLogKind(line) {
     [TASK_ANATOMY_WORK_LOG_EMOJI, "work", false],
     [TASK_ANATOMY_ROTTEN_LOG_EMOJI, "rotten", true],
     [TASK_ANATOMY_REOPEN_LOG_EMOJI, "reopen", false],
+    [TASK_ANATOMY_AGENT_LOG_EMOJI, "agent", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskAnatomyStripLogEmoji(rest, emoji, optionalVariation);

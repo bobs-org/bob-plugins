@@ -175,6 +175,14 @@ test("planPomodoroWorkLogGroupInsertion ignores a Work Log marker belonging to a
   assert.equal(plan.insertedLines[0], "\t- 🛠️ **WORK LOG**");
 });
 
+test("planPomodoroWorkLogGroupInsertion puts a new Work Log above the Agent Log", () => {
+  const lines = ["- [ ] #task Target ^t", "\t- note", "\t- 🤖 **AGENT LOG**", "\t\t- typed by hand"];
+  const entry = [{ marker: "-", bodyText: "New entry", children: [] }];
+  const plan = helpers.planPomodoroWorkLogGroupInsertion(lines, 0, entry, "2026-08-26 14:32");
+  assert.equal(plan.insertLine, 2);
+  assert.equal(plan.insertedLines[0], "\t- 🛠️ **WORK LOG**");
+});
+
 test("planPomodoroWorkLogGroupInsertion inherits an existing two-space entry indent without mixing tabs", () => {
   const lines = [
     "- [ ] #task Target ^t",

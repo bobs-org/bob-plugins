@@ -469,6 +469,19 @@ node --experimental-websocket scripts/obsidian-task-anatomy-e2e.cjs \
   --only question -r /tmp/anatomy-look/report.json
 ```
 
+## Agent Log e2e
+
+`scripts/obsidian-agent-log-e2e.cjs` checks the [Agent Log](https://bobs-org.github.io/reference/plugins/agent-log/)
+in a real scratch Obsidian: header, count, result tints, quiet links, the one
+`◌ stopping` chip, logged `sase` blocks, and folding. It covers zero to three runs in
+light, dark and forced colors, wide and narrow, in Live Preview and Reading view, and
+once with Bob SASE on. `-r` also saves a screenshot of each case next to the report.
+`scripts/test-ledger-tools-agent-log.cjs` runs its offline self-test.
+
+```bash
+npm run test:e2e:agent-log -- -r /tmp/agent-log/report.json
+```
+
 ## Agent edit sync e2e
 
 `scripts/obsidian-agent-edit-sync-e2e.cjs` types into tasks of a scratch Git vault and

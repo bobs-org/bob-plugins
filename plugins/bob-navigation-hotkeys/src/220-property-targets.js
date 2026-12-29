@@ -691,11 +691,10 @@ function insertLaneWorkLogEntry(workingLines, taskLine, summary, stampText) {
   );
   const taskMarker = taskMarkerMatch ? taskMarkerMatch[1] : "-";
   void taskMarker;
-  const block = findCurrentBulletChildBlock(workingLines, taskLine);
   const markerLine = `${childIndent}- ${WORK_LOG_EMOJI} **${WORK_LOG_LABEL}**`;
   const entryLine = `${childIndent}\t- ${entryText}`;
   void taskIndent;
-  workingLines.splice(block.endLineExclusive, 0, markerLine, entryLine);
+  workingLines.splice(findNewTaskLogLine(workingLines, taskLine), 0, markerLine, entryLine);
   return true;
 }
 

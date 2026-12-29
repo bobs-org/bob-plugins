@@ -1293,6 +1293,21 @@ function findWorkLogMarker(lines, taskLine) {
   return null;
 }
 
+// Where a new Work Log goes: above the task's Agent Log, which stays its last
+// child, else at the end of its block.
+function findNewWorkLogLine(lines, taskLine) {
+  const endLine = findTaskChildBlockEndLine(lines, taskLine);
+  for (let line = taskLine + 1; line <= endLine; line += 1) {
+    if (
+      taskReqManagedLogKind(String(lines[line] || "")) === "agent" &&
+      findNearestParentListItemLine(lines, line) === taskLine
+    ) {
+      return line;
+    }
+  }
+  return endLine + 1;
+}
+
 // The list-item prefix (indent and marker) of `parentLine`'s first direct
 // child list item, or null when it has none yet. Shared by both Work Log
 // insertion sites: finding an existing entry's style under a marker, and
@@ -1429,7 +1444,7 @@ function planPomodoroWorkLogGroupInsertion(lines, taskLine, descendantRoots, sta
         ? directChildPrefix.indent
         : `${taskIndent}${childIndentUnitForIndent(taskIndent)}`;
       const parentMarker = directChildPrefix ? directChildPrefix.marker : "-";
-      insertLine = findTaskChildBlockEndLine(lines, taskLine) + 1;
+      insertLine = findNewWorkLogLine(lines, taskLine);
       entryIndent = `${parentIndent}${childIndentUnitForIndent(parentIndent)}`;
       entryMarker = "-";
       markerLineText = `${parentIndent}${parentMarker} ${WORK_LOG_EMOJI} **${WORK_LOG_LABEL}**`;
@@ -44236,7 +44251,7 @@ class TaskStatusCyclerReqDropMixin {
 // Marker for the bold-only reader contract: bob-task-drawer-bold-only-v1
 
 const DRAWER_RESERVED_KEYS = new Set([
-  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "CANCEL LOG",
+  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "AGENT LOG", "CANCEL LOG",
   "DEPENDS ON", "BLOCKS", "LINKS", "LINKS TO", "LINKED FROM", "BACKLINKS",
   "TASKS", "NEXT & IN PROGRESS", "BLOCKED", "DONE & CANCELED",
   "POMODOROS", "EVENTS", "HIGHLIGHTS", "AREAS", "NOTEBOOKS", "ALBUMS", "PROJECTS",
@@ -44485,6 +44500,7 @@ const TASK_REQ_SCHEDULE_LOG_EMOJI = "\u{1f5d3}️";
 const TASK_REQ_WORK_LOG_EMOJI = "\u{1f6e0}️";
 const TASK_REQ_ROTTEN_LOG_EMOJI = "\u{1f940}";
 const TASK_REQ_REOPEN_LOG_EMOJI = "\u{1f4ec}";
+const TASK_REQ_AGENT_LOG_EMOJI = "\u{1f916}";
 const TASK_REQ_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -44494,6 +44510,8 @@ const TASK_REQ_MANAGED_LOG_LABELS = [
   ["Rotten log", "rotten"],
   ["REOPEN LOG", "reopen"],
   ["Reopen log", "reopen"],
+  ["AGENT LOG", "agent"],
+  ["Agent log", "agent"],
 ];
 // `gmail::config::DEFAULT_FOLDER`: the mail-note folder the pure wire rule
 // matches under. Threaded through `taskReqOptions` like bob-cli's
@@ -44778,8 +44796,8 @@ function taskReqStripLogEmoji(rest, emoji, optionalVariation) {
 }
 
 // `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
-// `reopen`, or null. A present emoji must agree with the label. Cancel Log
-// is separate.
+// `reopen`, `agent`, or null. A present emoji must agree with the label.
+// Cancel Log is separate.
 function taskReqManagedLogKind(line) {
   const rest = taskReqListItemBody(line);
   if (rest === null) return null;
@@ -44788,6 +44806,7 @@ function taskReqManagedLogKind(line) {
     [TASK_REQ_WORK_LOG_EMOJI, "work", false],
     [TASK_REQ_ROTTEN_LOG_EMOJI, "rotten", true],
     [TASK_REQ_REOPEN_LOG_EMOJI, "reopen", false],
+    [TASK_REQ_AGENT_LOG_EMOJI, "agent", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskReqStripLogEmoji(rest, emoji, optionalVariation);
@@ -45287,6 +45306,7 @@ const TASK_BLOCK_CHILD_KINDS = Object.freeze([
   "drawer",
   "notes-drawer",
   "log",
+  "agent-log",
   "wire",
   "warning",
 ]);
@@ -45590,7 +45610,11 @@ function taskBlockSlotLine(doc, block, kind) {
     const drawer = firstIn("drawers");
     return drawer ? drawer.lineIndex : tail();
   }
-  if (kind === "log") return block.lastLineIndex + 1;
+  if (kind === "log") {
+    const agentLog = children.find(taskBlockIsAgentLog);
+    return agentLog ? agentLog.lineIndex : block.lastLineIndex + 1;
+  }
+  if (kind === "agent-log") return block.lastLineIndex + 1;
   throw new Error(`unknown task block child kind: ${kind}`);
 }
 
@@ -45860,12 +45884,16 @@ function taskBlockNoteHome(contents, task, options) {
   return drawer ? { home: "notes", drawer } : { home: "new-notes" };
 }
 
+function taskBlockIsAgentLog(child) {
+  return child.kind.type === "managed-log" && child.kind.log === "agent";
+}
+
 // Sort key of a child: zone rank plus a sub-rank that puts `NOTES` first
-// among the drawers.
+// among the drawers and the Agent Log last among the logs.
 function taskBlockSortKey(child) {
   const rank = taskBlockZoneRank(child.zone);
-  const sub = child.zone === "drawers" && !taskBlockIsNotesDrawer(child) ? 1 : 0;
-  return [rank, sub];
+  const last = child.zone === "drawers" ? !taskBlockIsNotesDrawer(child) : taskBlockIsAgentLog(child);
+  return [rank, last ? 1 : 0];
 }
 
 function taskBlockCompareKeys(left, right) {

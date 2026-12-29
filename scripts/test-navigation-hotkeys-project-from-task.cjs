@@ -1182,9 +1182,9 @@ test("getProjectFromTaskNoticeText reports moved log kinds in a fixed order", ()
       "Ship_widget",
       0,
       0,
-      ["work", "schedule", "work", "rotten", "reopen", "unknown"],
+      ["work", "schedule", "work", "agent", "rotten", "reopen", "unknown"],
     ),
-    'Created project Ship_widget from task "Ship the widget" (task removed from Area; schedule log moved; work log moved; rotten log moved; reopen log moved)',
+    'Created project Ship_widget from task "Ship the widget" (task removed from Area; schedule log moved; work log moved; rotten log moved; reopen log moved; agent log moved)',
   );
   assert.equal(
     helpers.getProjectFromTaskNoticeText(

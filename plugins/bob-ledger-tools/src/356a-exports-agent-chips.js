@@ -25,6 +25,7 @@ try {
       AGENT_UNFINISHED_STATES,
       agentNoteUnfinished,
       agentStoppingChipModel,
+      agentLoggedChipModel,
       agentStopStatus,
       agentStopEntry,
       agentNoteFactsFromFrontmatter,

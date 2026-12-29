@@ -160,6 +160,17 @@ function parseManagedTaskLogParentBullet(line) {
     });
   }
 
+  const agentMatch = AGENT_LOG_PARENT_RE.exec(text);
+  if (agentMatch) {
+    const { indent, marker, emoji } = agentMatch.groups;
+    return Object.freeze({
+      indent,
+      marker,
+      hasEmoji: Boolean(emoji),
+      kind: MANAGED_TASK_LOG_KIND_AGENT,
+    });
+  }
+
   return null;
 }
 
@@ -177,6 +188,13 @@ function findManagedTaskLogParents(lines, taskLine, kind) {
     }
   }
   return Object.freeze(parents);
+}
+
+// Where a new managed log goes: above the task's Agent Log, else at the end
+// of its block.
+function findNewTaskLogLine(lines, taskLine) {
+  const [agentLog] = findManagedTaskLogParents(lines, taskLine, MANAGED_TASK_LOG_KIND_AGENT);
+  return agentLog ? agentLog.line : findCurrentBulletChildBlock(lines, taskLine).endLineExclusive;
 }
 
 function planManagedTaskLogEntry(content, taskLine, { kind, entryText } = {}) {
@@ -208,12 +226,11 @@ function planManagedTaskLogEntry(content, taskLine, { kind, entryText } = {}) {
       lineTexts: Object.freeze([`${entryIndent}${entryMarker} ${entryText}`]),
     });
   }
-  const block = findCurrentBulletChildBlock(lines, taskIndex);
   const markerIndent = getDependencyChildIndent(lines, taskIndex);
   const entryIndent = `${markerIndent}${MANAGED_TASK_LOG_INDENT_UNIT}`;
   const insertLine = kind === MANAGED_TASK_LOG_KIND_CANCEL
     ? taskIndex + 1
-    : block.endLineExclusive;
+    : findNewTaskLogLine(lines, taskIndex);
   return Object.freeze({ valid: true, reason: null, changed: true, createdParent: true,
     insertLine,
     lineTexts: Object.freeze([`${markerIndent}- ${markerText}`, `${entryIndent}- ${entryText}`]),

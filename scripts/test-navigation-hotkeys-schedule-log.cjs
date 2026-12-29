@@ -412,6 +412,13 @@ test("getScheduleLogEntryIndent reuses an existing entry indent or falls back to
   assert.equal(helpers.getScheduleLogEntryIndent(withoutEntries, 1), "  \t");
 });
 
+test("planScheduleLogEntry creates its log above the Agent Log", () => {
+  const content = "- [ ] #task Ship [scheduled:: 2026-08-20]\n\t- note\n\t- 🤖 **AGENT LOG**\n\t\t- typed by hand";
+  const plan = helpers.planScheduleLogEntry(content, 0, { stamp: STAMP, from: "2026-08-13", to: "2026-08-20", reason: "waiting" });
+  assert.equal(plan.createdParent, true);
+  assert.equal(plan.insertLine, 2);
+});
+
 test("planScheduleLogEntry creates, prepends, guards, and preserves blockquote context", () => {
   const fresh = "- [ ] #task Ship the thing [scheduled:: 2026-08-20] ^ship";
   const created = helpers.planScheduleLogEntry(fresh, 0, {

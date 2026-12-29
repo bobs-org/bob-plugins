@@ -30436,7 +30436,7 @@ function clearTaskTagTypeAttrs(el) {
 // Marker for the bold-only reader contract: bob-task-drawer-bold-only-v1
 
 const DRAWER_RESERVED_KEYS = new Set([
-  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "CANCEL LOG",
+  "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "AGENT LOG", "CANCEL LOG",
   "DEPENDS ON", "BLOCKS", "LINKS", "LINKS TO", "LINKED FROM", "BACKLINKS",
   "TASKS", "NEXT & IN PROGRESS", "BLOCKED", "DONE & CANCELED",
   "POMODOROS", "EVENTS", "HIGHLIGHTS", "AREAS", "NOTEBOOKS", "ALBUMS", "PROJECTS",
@@ -30744,6 +30744,7 @@ function taskReqIsStructuralContainer(line) {
     if (/^(?:⛓️\s*)?\*\*(?:DEPENDS ON|BLOCKS|SUB-PROJECTS|LINKS|LINKED FROM)(?::)?\*\*/i.test(body)) return true;
     if (body.startsWith("❌") && body.includes("CANCEL LOG")) return true;
     if (/^(?:📬\s*)?\*\*(?:REOPEN LOG|Reopen log)(?::)?\*\*$/.test(body)) return true;
+    if (/^(?:🤖\s*)?\*\*(?:AGENT LOG|Agent log)(?::)?\*\*$/.test(body)) return true;
     if (/^(?:🗓️?\s*|🛠️\s*|🥀\uFE0F?\s*)?\*\*(?:SCHEDULE|WORK|ROTTEN) LOG(?::)?\*\*$/.test(body)) return true;
     if (taskReqLedgerIsGmailWire(line)) return true;
     return false;
@@ -40534,6 +40535,10 @@ function agentNoteFactsFromFrontmatter(frontmatter) {
       // nonempty value means Bryan already answered it.
       changeRequest: agentChipString(frontmatter.change_request),
       taskChanges: agentTaskChangesFromFrontmatter(frontmatter),
+      // A person filed the run in its task's Agent Log, and the owner has
+      // confirmed that nothing of it is left.
+      loggedAt: agentChipString(frontmatter.logged_at),
+      logSettledAt: agentChipString(frontmatter.log_settled_at),
     });
   } catch (error) {
     return null;
@@ -42817,8 +42822,18 @@ function agentNoteUnfinished(facts) {
 // The chip of a canceled line, or null when nothing is left to stop: a
 // finished run, a manual bind, or a note that cannot be read.
 function agentStoppingChipModel(facts, now) {
+  return agentNoteUnfinished(facts) ? agentStoppingModel(facts, now, "task canceled") : null;
+}
+
+// The chip of a run in an Agent Log: `◌ stopping` until its owner has settled
+// it, whatever state it had, then null. The entry itself says how it ended.
+function agentLoggedChipModel(facts, now) {
+  if (!facts || facts.damaged || facts.unindexed || !facts.loggedAt || facts.logSettledAt) return null;
+  return agentStoppingModel(facts, now, "run logged");
+}
+
+function agentStoppingModel(facts, now, why) {
   try {
-    if (!agentNoteUnfinished(facts)) return null;
     const { shape, word, tone, state } = AGENT_STOPPING;
     const machine = facts.machine || null;
     const parts = machine
@@ -42828,7 +42843,7 @@ function agentStoppingChipModel(facts, now) {
     const tooltip = [
       facts.agent,
       text.slice(shape.length + 1),
-      "task canceled",
+      why,
       machine && machine.kind === "unknown" ? machine.name + " is not a configured machine" : "",
     ].filter(Boolean).join(" · ");
     return Object.freeze({
@@ -51453,7 +51468,7 @@ function taskRecurZone(line) {
   const logical = String(line || "");
   if (/\*\*LINKS(?: TO)?:\*\*/iu.test(logical)) return "links";
   if (/\*\*LINKED FROM:\*\*/iu.test(logical)) return "linkedFrom";
-  if (/\*\*(?:CANCEL|SCHEDULE|REOPEN|WORK|ROTTEN) LOG\*\*/iu.test(logical)) return "log";
+  if (/\*\*(?:CANCEL|SCHEDULE|REOPEN|WORK|ROTTEN|AGENT) LOG\*\*/iu.test(logical)) return "log";
   const drawer = logical.match(/^\s*(?:[-*+]|\d+[.)])\s+\*\*([^*]+)\*\*\s*$/u);
   if (drawer) return drawer[1].trim().toLowerCase() === "notes" ? "notes" : "drawer";
   const checkbox = taskRecurCheckbox(logical);
@@ -51509,7 +51524,9 @@ function taskRecurResetReqChunk(rawChunk, child, nodes, idLines) {
 function taskRecurCountKept(lines, child) {
   let notes = 0; let logs = 0;
   if (taskRecurZone(lines[child.line]) === "log") {
-    logs = lines.slice(child.line, child.end + 1).filter((line) => line.trim()).length;
+    // A logged SASE block belongs to its entry and is no row of its own.
+    const { live } = taskMarkdownIndex(lines, null);
+    for (let i = child.line; i <= child.end; i += 1) if (live[i] && lines[i].trim()) logs += 1;
     return { notes, logs };
   }
   for (let i = child.line; i <= child.end; i += 1) {
@@ -226330,6 +226347,7 @@ const TASK_ANATOMY_SCHEDULE_LOG_EMOJI = "🗓️";
 const TASK_ANATOMY_WORK_LOG_EMOJI = "🛠️";
 const TASK_ANATOMY_ROTTEN_LOG_EMOJI = "🥀";
 const TASK_ANATOMY_REOPEN_LOG_EMOJI = "📬";
+const TASK_ANATOMY_AGENT_LOG_EMOJI = "🤖";
 const TASK_ANATOMY_MANAGED_LOG_LABELS = [
   ["SCHEDULE LOG", "schedule"],
   ["Schedule log", "schedule"],
@@ -226339,6 +226357,8 @@ const TASK_ANATOMY_MANAGED_LOG_LABELS = [
   ["Rotten log", "rotten"],
   ["REOPEN LOG", "reopen"],
   ["Reopen log", "reopen"],
+  ["AGENT LOG", "agent"],
+  ["Agent log", "agent"],
 ];
 
 const TASK_ANATOMY_DOC_MODELS = new WeakMap();
@@ -226517,7 +226537,7 @@ function taskAnatomyStripLogEmoji(rest, emoji, optionalVariation) {
 }
 
 // `capture::parse_managed_task_log_marker`: `schedule`, `work`, `rotten`,
-// `reopen`, or null. A present emoji must agree with the label (so a 🗓️
+// `reopen`, `agent`, or null. A present emoji must agree with the label (so a 🗓️
 // emoji on a Rotten label is no marker at all). Cancel Log is separate.
 function taskAnatomyManagedLogKind(line) {
   const item = taskReqListItem(line);
@@ -226528,6 +226548,7 @@ function taskAnatomyManagedLogKind(line) {
     [TASK_ANATOMY_WORK_LOG_EMOJI, "work", false],
     [TASK_ANATOMY_ROTTEN_LOG_EMOJI, "rotten", true],
     [TASK_ANATOMY_REOPEN_LOG_EMOJI, "reopen", false],
+    [TASK_ANATOMY_AGENT_LOG_EMOJI, "agent", false],
   ];
   for (const [emoji, expected, optionalVariation] of pairs) {
     const after = taskAnatomyStripLogEmoji(rest, emoji, optionalVariation);
@@ -229392,6 +229413,158 @@ try {
 } catch (error) {
   // Test exports are best-effort.
 }
+// ---- src/264c-plugin-agent-log-marks.js ----
+// --- Agent Log marks: entry heads, logged SASE blocks, and quiet links ------
+// The `🤖 **AGENT LOG**` at the end of a task keeps its finished agent runs
+// (bob-cli `docs/task-anatomy.md`, "Agent Log"). The anatomy forest gives its
+// rows their roles; this file reads what an entry says. bob-cli
+// `src/native/agent_log.rs` owns the format, and only Bob writes entries.
+// A line there that is no entry, such as one typed by hand, keeps its tick but
+// is no run. Pure and synchronous; never throws.
+
+const AGENT_LOG_RESULTS = Object.freeze({
+  "✓ Done": "done",
+  "◐ Partial": "partial",
+  "⊘ Declined": "declined",
+  "✕ Failed": "failed",
+  "⊘ Stopped": "stopped",
+});
+const AGENT_LOG_HEAD_RE = new RegExp(
+  `^([ \\t]*(?:[-*+]|\\d+[.)])[ \\t]+\\*(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})\\* — )(${Object.keys(AGENT_LOG_RESULTS).join("|")}) · `,
+  "u",
+);
+const AGENT_LOG_RESULT_CLASS = "bob-agent-log-result";
+const AGENT_LOG_RESULT_ATTR = "data-bob-agent-log-result";
+const AGENT_LOG_HEADER_RE = /^\s*(?:🤖\s+)?agent log:?\s*$/iu;
+
+// `agent_log::parse_entry_head`: the result of an entry's first line and its
+// line-relative range, or null for any other line.
+function agentLogEntryHead(line) {
+  try {
+    const text = String(line == null ? "" : line).trimEnd();
+    const match = AGENT_LOG_HEAD_RE.exec(text);
+    if (!match || !stampParseInside(match[2])) return null;
+    const rest = text.slice(match[0].length);
+    const link = agentLinkTokens(rest)[0];
+    if (!link || link.start !== 0) return null;
+    const after = rest.slice(link.end);
+    if (after !== "" && !after.startsWith(" · ")) return null;
+    const from = match[1].length;
+    return Object.freeze({ result: AGENT_LOG_RESULTS[match[3]], label: match[3], from, to: from + match[3].length });
+  } catch (error) {
+    return null;
+  }
+}
+
+function agentLogIsEntryRow(row) {
+  return Boolean(row) && row.role === "log-entry" && row.kind === "agent";
+}
+
+// The forest's rows for painting: a run's row also carries its `run`, and the
+// lines of a logged SASE block get rows of their own. That block is history. It
+// isn't in the forest, because it is never the task's recipe.
+function agentLogMarkRows(rows, note) {
+  try {
+    if (!note || !note.markdown || !rows.some(agentLogIsEntryRow)) return rows;
+    const headers = new Set(rows.filter((row) => row.role === "log-header" && row.kind === "agent")
+      .map((row) => row.lineIndex));
+    const { parents, fences } = note.markdown;
+    const marked = rows.map((row) => {
+      const run = agentLogIsEntryRow(row) && headers.has(parents[row.lineIndex])
+        ? agentLogEntryHead(note.texts[row.lineIndex])
+        : null;
+      return run ? { ...row, run } : row;
+    });
+    const byLine = new Map(marked.map((row) => [row.lineIndex, row]));
+    for (const fence of fences) {
+      const entry = byLine.get(parents[fence.openIndex]);
+      if (!agentLogIsEntryRow(entry) || !taskSaseInfoIsSase(fence.info)) continue;
+      const row = (lineIndex, role) => ({
+        ...entry, run: undefined, line: lineIndex + 1, lineIndex, role, kind: "logged", depth: entry.depth + 1, fence,
+      });
+      marked.push(row(fence.openIndex, "sase-block"));
+      for (let at = fence.openIndex + 1; at < fence.endIndex; at += 1) marked.push(row(at, "log-code"));
+    }
+    return marked.sort((a, b) => a.lineIndex - b.lineIndex);
+  } catch (error) {
+    return rows;
+  }
+}
+
+// Whether a line of a CodeMirror document sits in an Agent Log.
+function agentLogOwnsLine(doc, lineIndex) {
+  try {
+    const model = taskAnatomyMarkModelForDoc(doc);
+    return Boolean(model) && agentLogIsEntryRow(model.byLine.get(lineIndex));
+  } catch (error) {
+    return false;
+  }
+}
+
+// The same for a rendered list item, read from the DOM so that it also holds
+// in embeds and hover previews, which have no source section.
+function agentLogOwnsItem(item) {
+  try {
+    let node = item && item.parentNode;
+    for (let guard = 0; node && guard < 40; guard += 1) {
+      if (String(node.tagName || "").toUpperCase() === "LI") {
+        let text = "";
+        let strong = false;
+        for (const child of node.childNodes || []) {
+          const tag = String(child.tagName || "").toUpperCase();
+          if (tag === "UL" || tag === "OL") continue;
+          strong = strong || tag === "STRONG" || Boolean(child.querySelector && child.querySelector("strong"));
+          text += String(child.nodeType === 3 ? child.nodeValue : child.textContent || "");
+        }
+        if (strong && AGENT_LOG_HEADER_RE.test(text)) return true;
+      }
+      node = node.parentNode;
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
+
+// The opener line of a rendered `code` that has no source line of its own: the
+// logged block of the entry it sits in. Null in any other list item.
+function agentLogRenderedFence(code, byLine, lineOf) {
+  const item = code.closest("li");
+  const entry = item && lineOf(item);
+  if (!entry || !agentLogIsEntryRow(byLine.get(entry.lineIndex))) return null;
+  for (let at = entry.lineIndex + 1; byLine.has(at); at += 1) {
+    const row = byLine.get(at);
+    if (row.role === "sase-block" && row.kind === "logged") return { lineIndex: at };
+    if (row.depth <= byLine.get(entry.lineIndex).depth) return null;
+  }
+  return null;
+}
+
+// Reading view: wrap the result word of an entry, so CSS can tint it. The
+// date marks have already split the text around the stamp and the dash.
+function agentLogWrapResult(li, run) {
+  try {
+    const host = li.querySelector(":scope > p") || li;
+    for (const node of [...host.childNodes]) {
+      const tag = String(node.tagName || "").toUpperCase();
+      if (tag === "A" || tag === "UL" || tag === "OL") return false;
+      if (node.nodeType !== 3) continue;
+      const at = String(node.nodeValue || "").indexOf(run.label);
+      if (at === -1) continue;
+      const word = at > 0 ? node.splitText(at) : node;
+      word.splitText(run.label.length);
+      const span = li.ownerDocument.createElement("span");
+      span.setAttribute("class", AGENT_LOG_RESULT_CLASS);
+      span.setAttribute(AGENT_LOG_RESULT_ATTR, run.result);
+      word.parentNode.insertBefore(span, word);
+      span.appendChild(word);
+      return true;
+    }
+    return false;
+  } catch (error) {
+    return false;
+  }
+}
 // ---- src/264-plugin-task-anatomy-marks.js ----
 // --- Task anatomy marks: role attributes and slot glyphs -------------------
 // The taskAnatomyForest is the one row-role authority. The answer, Bob's
@@ -229399,7 +229572,7 @@ try {
 // Gmail wires wear a slot glyph.
 // Note, checklist, subtask, req and drawer rows are never painted here.
 
-const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "warning", "link", "wire", "sase-block", "log-header", "log-entry"]);
+const TASK_ANATOMY_MARK_ROLES = new Set(["answer", "warning", "link", "wire", "sase-block", "log-header", "log-entry", "log-code"]);
 const TASK_ANATOMY_MARK_ATTRS = Object.freeze([
   "data-bob-anatomy-role",
   "data-bob-anatomy-kind",
@@ -229417,6 +229590,7 @@ const TASK_ANATOMY_LOG_EMOJI = Object.freeze({
   work: "🛠️",
   rotten: "🥀",
   reopen: "📬",
+  agent: "🤖",
 });
 // Whether this opener starts the one valid recipe its task owns. Any other
 // opener keeps its brackets but names no machine: dispatch refuses the block, so
@@ -229455,6 +229629,7 @@ const TASK_ANATOMY_IDENTITY_EMOJI = Object.freeze({
     work: /^🛠\uFE0F?[ \t]+/u,
     rotten: /^🥀\uFE0F?[ \t]+/u,
     reopen: /^📬\uFE0F?[ \t]+/u,
+    agent: /^🤖\uFE0F?[ \t]+/u,
   }),
   link: Object.freeze({
     "depends-on": /^(?:⛓|🔗)\uFE0F?[ \t]+/u,
@@ -229525,6 +229700,8 @@ function taskAnatomyLogEmojiRange(line, kind) {
   return taskAnatomyEmojiRange(line, "log-header", kind);
 }
 
+// Direct entries per log header. An Agent Log counts its runs, so a line typed
+// by hand there is left out.
 function taskAnatomyDirectLogCounts(rows) {
   const counts = new Map();
   try {
@@ -229535,7 +229712,8 @@ function taskAnatomyDirectLogCounts(rows) {
       for (let next = index + 1; next < rows.length; next += 1) {
         const row = rows[next];
         if (!row || row.ownerLine !== header.ownerLine || row.depth <= header.depth) break;
-        if (row.role === "log-entry" && row.depth === header.depth + 1) count += 1;
+        if (row.role !== "log-entry" || row.depth !== header.depth + 1) continue;
+        if (row.kind !== "agent" || row.run) count += 1;
       }
       counts.set(header.lineIndex, count);
     }
@@ -229557,7 +229735,8 @@ function taskAnatomyMarkModelForDoc(doc) {
     const cached = TASK_ANATOMY_MARK_DOC_MODELS.get(doc);
     if (cached && cached.byLine) return cached;
     const build = () => {
-      const rows = taskAnatomyForestForDoc(doc);
+      const forest = taskAnatomyForestForDoc(doc);
+      const rows = forest.length ? agentLogMarkRows(forest, taskAnatomyNoteModelForDoc(doc)) : forest;
       const marked = rows
         .filter((row) => row && TASK_ANATOMY_MARK_ROLES.has(row.role))
         .sort((a, b) => a.lineIndex - b.lineIndex);
@@ -229894,6 +230073,17 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           builder.add(line.from, line.from, lineDecoration);
           const lineRange = editorDecorationRange(lineDecoration, line.from, line.from);
           if (lineRange && additions) additions.push(lineRange);
+          if (row.run) {
+            const mark = Decoration.mark({
+              class: AGENT_LOG_RESULT_CLASS,
+              attributes: { [AGENT_LOG_RESULT_ATTR]: row.run.result },
+            });
+            const from = line.from + row.run.from;
+            const to = line.from + row.run.to;
+            builder.add(from, to, mark);
+            const markRange = editorDecorationRange(mark, from, to);
+            if (markRange && additions) additions.push(markRange);
+          }
           if ((!widget && !TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) || claimed || onCaret) continue;
           const range = widget
             ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
@@ -229970,6 +230160,11 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
         if (tag === "LI") rows.push(node);
         // Obsidian puts the source line on the code child of a bare
         // fence. Bulleted fences already have an LI at that line.
+        if (tag === "PRE" && node.parentElement?.matches("li > .block-language-sase")) {
+          // Bob SASE renders a block that is no recipe itself, without a line.
+          const code = node.querySelector(":scope > code.language-sase:not([data-line])");
+          if (code) rows.push(code);
+        }
         if (tag === "PRE" && node.parentElement?.tagName === "LI") {
           const code = node.querySelector(':scope > code[data-line][class~="language-sase" i]');
           if (code && code.dataset.line !== node.parentElement.dataset.line) rows.push(code);
@@ -230011,7 +230206,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     list.className = "bob-anatomy-sase-list";
     list.setAttribute("role", "presentation");
     li.setAttribute("role", "presentation");
-    li.dataset.line = code.dataset.line;
+    if (code.dataset.line) li.dataset.line = code.dataset.line;
     list.appendChild(li);
     pre.replaceWith(list);
     li.appendChild(pre);
@@ -230021,7 +230216,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   taskAnatomyUnwrapRenderedEmoji(li) {
     try {
       if (!li || typeof li.querySelectorAll !== "function") return;
-      const spans = [...li.querySelectorAll("span[" + TASK_ANATOMY_READING_EMOJI_ATTR + "=\"true\"]")];
+      const spans = [...li.querySelectorAll(`span[${TASK_ANATOMY_READING_EMOJI_ATTR}="true"], span.${AGENT_LOG_RESULT_CLASS}`)];
       for (const span of spans) {
         const parent = span.parentNode;
         if (!parent) continue;
@@ -230091,6 +230286,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     if (pill) Object.assign(attrs, pill);
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
     this.taskAnatomyWrapRenderedEmoji(li, row);
+    if (row.run) agentLogWrapResult(li, row.run);
   }
 
   renderTaskAnatomyIn(root, ctx) {
@@ -230119,7 +230315,8 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           const lines = info.text.split(/\r?\n/);
           let note = { rows: [], markdown: null };
           try { note = taskAnatomyNoteModel(info.text); } catch (error) { /* no rows to mark */ }
-          const { rows, markdown } = note;
+          const { markdown } = note;
+          const rows = agentLogMarkRows(note.rows, note);
           model = {
             lines,
             markdown,
@@ -230128,7 +230325,9 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
           };
           sectionCache.set(cacheKey, model);
         }
-        const mapped = this.taskAnatomyReadingSectionLine(li, info, model.lines);
+        const mapped = li.tagName === "CODE" && !li.dataset.line
+          ? agentLogRenderedFence(li, model.byLine, (item) => this.taskAnatomyReadingSectionLine(item, info, model.lines))
+          : this.taskAnatomyReadingSectionLine(li, info, model.lines);
         if (!mapped) continue;
         const row = model.byLine.get(mapped.lineIndex);
         if (!row || !TASK_ANATOMY_MARK_ROLES.has(row.role)) continue;
@@ -243107,6 +243306,18 @@ class BobLedgerToolsAgentChipsMixin {
     }
   }
 
+  // The chip of a link in an Agent Log, or null: the entry says how the run
+  // ended, so a live chip would only contradict it.
+  agentLoggedModelFor(token, sourcePath, now, memo) {
+    try {
+      const facts = this.agentNoteFacts(token && token.pathPart, sourcePath, memo);
+      if (!facts || facts.unindexed) this.agentChipsAwaitingIndex = true;
+      return agentLoggedChipModel(facts, now);
+    } catch (error) {
+      return null;
+    }
+  }
+
   // `api.agentStops` v1. The caller passes only tasks it is about to cancel,
   // as `{ path, text }`: `text` is the task line, with or without its list
   // marker. Each run is listed once, in line order.
@@ -243255,6 +243466,7 @@ class BobLedgerToolsAgentChipsMixin {
           if (!tokens.length) continue;
           const canceled = agentChipLineCanceled(text);
           const closed = agentChipLineClosed(text);
+          const logged = agentLogOwnsLine(view.state.doc, line.number - 1);
           for (const token of tokens) {
             try {
               if (this.agentChipPosInCode(view, updateToken, line.from + token.start + 1)) continue;
@@ -243265,7 +243477,9 @@ class BobLedgerToolsAgentChipsMixin {
                 }));
               }
               if (closed && !canceled) continue;
-              const model = canceled
+              const model = logged
+                ? this.agentLoggedModelFor(token, sourcePath, now, memo)
+                : canceled
                 ? this.agentStoppingModelFor(token, sourcePath, now, memo)
                 : this.agentChipModelFor(token, sourcePath, now, memo);
               if (!model) continue;
@@ -243580,10 +243794,13 @@ class BobLedgerToolsAgentChipsReadingMixin {
         try {
           this.agentChipReadingWrapGlyph(anchor);
           const existing = this.agentChipReadingHostAfter(anchor);
-          const status = this.agentChipReadingOwnerStatus(this.agentChipReadingOwnerItem(anchor));
+          const item = this.agentChipReadingOwnerItem(anchor);
+          const status = this.agentChipReadingOwnerStatus(item);
           if (status === "x" || status === "X") continue;
           const token = { pathPart: path, stem };
-          const model = status === "-"
+          const model = agentLogOwnsItem(item)
+            ? this.agentLoggedModelFor(token, sourcePath, now, memo)
+            : status === "-"
             ? this.agentStoppingModelFor(token, sourcePath, now, memo)
             : this.agentChipModelFor(token, sourcePath, now, memo);
           if (!model) continue;
@@ -318821,6 +319038,8 @@ try {
       taskAnatomyDirectLogCounts,
       taskAnatomySasePillAttrs,
       taskAnatomyMarkModelForDoc,
+      agentLogEntryHead,
+      agentLogOwnsItem,
       BobLedgerToolsTaskAnatomyMarksMixin,
       BOB_LINK_LABEL_EMOJI_RE,
       dependencyChipLabelFill,
@@ -319617,6 +319836,7 @@ try {
       AGENT_UNFINISHED_STATES,
       agentNoteUnfinished,
       agentStoppingChipModel,
+      agentLoggedChipModel,
       agentStopStatus,
       agentStopEntry,
       agentNoteFactsFromFrontmatter,

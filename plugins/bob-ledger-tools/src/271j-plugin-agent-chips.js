@@ -221,6 +221,18 @@ class BobLedgerToolsAgentChipsMixin {
     }
   }
 
+  // The chip of a link in an Agent Log, or null: the entry says how the run
+  // ended, so a live chip would only contradict it.
+  agentLoggedModelFor(token, sourcePath, now, memo) {
+    try {
+      const facts = this.agentNoteFacts(token && token.pathPart, sourcePath, memo);
+      if (!facts || facts.unindexed) this.agentChipsAwaitingIndex = true;
+      return agentLoggedChipModel(facts, now);
+    } catch (error) {
+      return null;
+    }
+  }
+
   // `api.agentStops` v1. The caller passes only tasks it is about to cancel,
   // as `{ path, text }`: `text` is the task line, with or without its list
   // marker. Each run is listed once, in line order.
@@ -369,6 +381,7 @@ class BobLedgerToolsAgentChipsMixin {
           if (!tokens.length) continue;
           const canceled = agentChipLineCanceled(text);
           const closed = agentChipLineClosed(text);
+          const logged = agentLogOwnsLine(view.state.doc, line.number - 1);
           for (const token of tokens) {
             try {
               if (this.agentChipPosInCode(view, updateToken, line.from + token.start + 1)) continue;
@@ -379,7 +392,9 @@ class BobLedgerToolsAgentChipsMixin {
                 }));
               }
               if (closed && !canceled) continue;
-              const model = canceled
+              const model = logged
+                ? this.agentLoggedModelFor(token, sourcePath, now, memo)
+                : canceled
                 ? this.agentStoppingModelFor(token, sourcePath, now, memo)
                 : this.agentChipModelFor(token, sourcePath, now, memo);
               if (!model) continue;

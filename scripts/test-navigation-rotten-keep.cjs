@@ -462,7 +462,7 @@ test("prompt copy shows the rung question, allowance, and tallies", () => {
   assert.match(empty.subtitleLines[0], /ROTTEN · 9d/);
   assert.equal(empty.subtitleLines[1], "keep 3 of 2 in Ready · the next due keep opens the decay card · none logged yet");
   assert.equal(empty.placeholder, "Why keep it in Ready? (optional · ↵ logs 🤷)");
-  assert.match(empty.destinationText, /last child/);
+  assert.match(empty.destinationText, /^Adds 🥀 ROTTEN LOG/);
   assert.equal(empty.previewEntryText, h.formatRottenLogEntryText({ stamp: STAMP, reason: "", keeps: 3, rung: "Ready" }));
   assert.equal(empty.enterHint, "Keep & log");
   const entry = { date: "2026-10-16", reason: "🤷 no reason given", keeps: 2, rung: "Ready", lane: null, kind: "kept" };

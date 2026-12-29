@@ -628,4 +628,5 @@ opens Agents Dash filtered directly to that queue.
 
 - [Agent plan reader](agent-plan-reader.md) — read a plan and answer it on its card.
 - [Agent walk](agent-walk.md) — step through tasks that need you.
+- [Agent Log](agent-log.md) — finished runs, without a live chip.
 - [Canceling a task with an agent](agent-stops.md) — which agents stop, and when.

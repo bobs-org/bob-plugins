@@ -856,6 +856,46 @@ test("AC39: a row's text that Tasks renders on its own follows the status of the
   assert.equal(plugin.agentChipReadingOwnerItem(anchor).getAttribute("data-task"), " ");
 });
 
+const LOGGED = Object.freeze({ ...DISPATCH, state: "dropped", logged_at: "2026-12-14T18:44:00-05:00" });
+const SETTLED = Object.freeze({ ...LOGGED, log_settled_at: "2026-12-14T18:45:00-05:00" });
+
+test("AC40: an Agent Log link has no live chip, only ◌ stopping until the run is settled", () => {
+  const run = `\t\t- *2026-12-14 18:44* — ✓ Done · ${LINK} · Images load`;
+  for (const status of ["/", "x", "-"]) {
+    const text = `- [${status}] #task Fix images\n\t- 🤖 **AGENT LOG**\n${run}`;
+    for (const [note, chips] of [[LOGGED, ["◌ stopping"]], [SETTLED, []], [REVIEW, []], [undefined, []]]) {
+      assert.deepEqual(editorChips(pluginWith({ [NOTE]: note }), text), chips, status);
+    }
+  }
+  assert.deepEqual(editorChips(pluginWith({ [NOTE]: SETTLED }), `- [/] #task Fix images\n\t- 🛠️ **WORK LOG**\n${run}`),
+    ["⊘ dropped"], "any other list keeps the live chip");
+  const model = h.agentLoggedChipModel(factsFor(LOGGED), NOW);
+  assert.match(model.tooltip, / · stopping · run logged$/);
+  assert.equal(h.agentLoggedChipModel(factsFor(SETTLED), NOW), null);
+  assert.equal(h.agentLoggedChipModel(null, NOW), null);
+});
+
+test("AC41: Reading view follows the same rule, also without a source section", () => {
+  for (const [frontmatter, chips] of [[LOGGED, ["◌ stopping"]], [SETTLED, []], [REVIEW, []]]) {
+    for (const status of ["/", "x", "-"]) {
+      const doc = makeDom();
+      const { root, li, anchor } = readingTask(doc, { status });
+      // Task > Agent Log header > entry with the link.
+      const nest = (parent) => parent.appendChild(doc.createElement("ul")).appendChild(doc.createElement("li"));
+      const header = nest(li);
+      header.appendChild(doc.createTextNode("🤖 "));
+      header.appendChild(doc.createElement("strong")).appendChild(doc.createTextNode("AGENT LOG"));
+      const entry = nest(header);
+      entry.appendChild(anchor);
+      assert.equal(h.agentLogOwnsItem(entry), true);
+      assert.equal(h.agentLogOwnsItem(header), false);
+      assert.equal(h.agentLogOwnsItem(li), false);
+      pluginWith({ [NOTE]: frontmatter }).sweepAgentChipsReadingView({ el: root, sourcePath: "work.md", ctx: {} });
+      assert.deepEqual(root.querySelectorAll(".bob-agent-chip").map((node) => node.textContent), chips, status);
+    }
+  }
+});
+
 test("AC20: Reading view repaints a reused chip host in place", () => {
   const doc = makeDom();
   const { root, anchor } = readingTask(doc);

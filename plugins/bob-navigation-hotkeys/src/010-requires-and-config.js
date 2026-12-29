@@ -355,6 +355,7 @@ const MANAGED_TASK_LOG_KIND_WORK = "work";
 const MANAGED_TASK_LOG_KIND_CANCEL = "cancel";
 const MANAGED_TASK_LOG_KIND_ROTTEN = "rotten";
 const MANAGED_TASK_LOG_KIND_REOPEN = "reopen";
+const MANAGED_TASK_LOG_KIND_AGENT = "agent";
 
 // Managed "schedule log" child bullet, e.g. `  - 🗓️ **SCHEDULE LOG**`, with a
 // newest-first list of `*<from> → <to>* — <reason>` entries nested one level
@@ -432,6 +433,12 @@ const REOPEN_LOG_LABEL = "REOPEN LOG";
 const REOPEN_LOG_PARENT_RE = buildManagedTaskLogParentRe(REOPEN_LOG_EMOJI, [
   REOPEN_LOG_LABEL,
   "Reopen log",
+]);
+// Bob's record of a task's finished agent runs. Bob alone writes it, and it
+// stays the task's last child: a new log of another kind goes above it.
+const AGENT_LOG_PARENT_RE = buildManagedTaskLogParentRe("🤖", [
+  "AGENT LOG",
+  "Agent log",
 ]);
 // Managed Rotten Log entry grammar (`docs/freshness.md` §2a): one rung
 // event per line — a counted keep (`kept N× in <Rung>` / `kept N× at

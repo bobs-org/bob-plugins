@@ -14,6 +14,8 @@ try {
       taskAnatomyDirectLogCounts,
       taskAnatomySasePillAttrs,
       taskAnatomyMarkModelForDoc,
+      agentLogEntryHead,
+      agentLogOwnsItem,
       BobLedgerToolsTaskAnatomyMarksMixin,
       BOB_LINK_LABEL_EMOJI_RE,
       dependencyChipLabelFill,

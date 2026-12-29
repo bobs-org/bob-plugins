@@ -556,6 +556,55 @@ test("AC-card-6: History reads the managed region's timeline only", () => {
   assert.equal(h.agentCardHistory(NOTE_TEXT.replace("bob:agent:end", "bob:agent:stop")).state, "damaged");
   const fenced = NOTE_TEXT.replace("## Notes", "```\n<!-- bob:agent:begin v1 -->\n```");
   assert.equal(h.agentCardHistory(fenced).state, "ok", "markers in a code fence do not count");
+  // A saved SASE block in a longer fence can hold an unbalanced inner fence,
+  // region markers, and timeline text without damaging or polluting History.
+  const withRecipe = NOTE_TEXT.replace(
+    "\n**Timeline**\n",
+    [
+      "",
+      "**SASE block**",
+      "",
+      "````sase",
+      "#plan Check fences",
+      "```sh",
+      "<!-- bob:agent:end -->",
+      "**Timeline**",
+      "",
+      "- *2026-12-01 09:00* — fake event",
+      "````",
+      "",
+      "**Timeline**",
+      "",
+    ].join("\n"),
+  );
+  const fromRecipe = h.agentCardHistory(withRecipe);
+  assert.equal(fromRecipe.state, "ok", "unbalanced inner fence and markers stay inside the longer fence");
+  assert.deepEqual(fromRecipe.entries.map((entry) => [entry.at, entry.text]), [
+    ["2026-12-14 18:40", "claimed"],
+    ["2026-12-14 18:51", "running · picked up on athena"],
+    ["2026-12-14 19:05", "review"],
+  ]);
+  // A shorter plain closing fence inside the longer fence still does not close it.
+  const withShortClose = NOTE_TEXT.replace(
+    "\n**Timeline**\n",
+    [
+      "",
+      "**SASE block**",
+      "",
+      "````sase",
+      "```",
+      "<!-- bob:agent:begin v1 -->",
+      "**Timeline**",
+      "- *2026-12-01 09:01* — still inside",
+      "````",
+      "",
+      "**Timeline**",
+      "",
+    ].join("\n"),
+  );
+  const fromShortClose = h.agentCardHistory(withShortClose);
+  assert.equal(fromShortClose.state, "ok");
+  assert.equal(fromShortClose.entries.length, 3);
   const noEntries = NOTE_TEXT.replace(/- \*2026[^\n]*\n/g, "");
   assert.equal(h.agentCardHistory(noEntries).state, "empty");
   // Bryan's own Notes below the region never join History.

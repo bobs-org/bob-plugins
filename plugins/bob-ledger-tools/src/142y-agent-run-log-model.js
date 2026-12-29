@@ -189,7 +189,7 @@ function agentRunLogReceipt(log, keptForTag) {
   else if (log.entry === "added" && log.recipe === "not_saved") {
     parts.push("Logged without its recipe, which Bob had not saved.");
   } else if (log.task_recipe === "kept" && keptForTag) parts.push("Logged. The next run keeps this recipe.");
-  else if (log.task_recipe === "kept" && log.recipe === "saved") parts.push("Logged. Your new recipe is unchanged.");
+  else if (log.task_recipe === "kept" && (log.recipe === "saved" || log.recipe === "none")) parts.push("Logged. Your new recipe is unchanged.");
   else if (log.task_recipe === "kept") parts.push("Logged. The recipe also stays on the task.");
   else parts.push("Logged.");
   if (log.may_be_running === true) {

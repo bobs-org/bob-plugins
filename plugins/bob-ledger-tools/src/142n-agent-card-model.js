@@ -372,19 +372,22 @@ function agentCardHistory(text) {
   try {
     if (typeof text !== "string") return agentCardHistoryResult("unread");
     const lines = text.split(/\r?\n/);
-    let fence = "";
+    let fence = null;
     let begin = -1;
     let end = -1;
     let damaged = false;
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
-      const fenceMatch = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-      if (fenceMatch) {
-        if (!fence) fence = fenceMatch[1][0];
-        else if (fenceMatch[1][0] === fence) fence = "";
+      if (fence) {
+        if (planClosesFence(line, fence)) fence = null;
         continue;
       }
-      if (fence || line.indexOf(AGENT_CARD_REGION_PREFIX) === -1) continue;
+      const open = planFenceMarker(line);
+      if (open) {
+        fence = open;
+        continue;
+      }
+      if (line.indexOf(AGENT_CARD_REGION_PREFIX) === -1) continue;
       const marker = line.trim();
       if (marker === AGENT_CARD_REGION_BEGIN && begin === -1 && end === -1) begin = index;
       else if (marker === AGENT_CARD_REGION_END && begin !== -1 && end === -1) end = index;
@@ -394,7 +397,17 @@ function agentCardHistory(text) {
     if (begin === -1) return agentCardHistoryResult("none");
     const entries = [];
     let inTimeline = false;
+    fence = null;
     for (const line of lines.slice(begin + 1, end)) {
+      if (fence) {
+        if (planClosesFence(line, fence)) fence = null;
+        continue;
+      }
+      const open = planFenceMarker(line);
+      if (open) {
+        fence = open;
+        continue;
+      }
       if (line.trim() === AGENT_CARD_TIMELINE_HEAD) {
         inTimeline = true;
         continue;

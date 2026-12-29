@@ -135,6 +135,7 @@ test("the command, and every reply of bob in words", () => {
   assert.equal(said({ ...added, task_recipe: "kept" }), "Logged. Your new recipe is unchanged.");
   assert.equal(said({ ...added, task_recipe: "kept" }, true), "Logged. The next run keeps this recipe.");
   assert.equal(said({ ...added, recipe: "copied", task_recipe: "kept" }), "Logged. The recipe also stays on the task.");
+  assert.equal(said({ ...added, recipe: "none", task_recipe: "kept" }), "Logged. Your new recipe is unchanged.");
   assert.equal(said({ ...added, recipe: "none", task_recipe: "none" }), "Logged.");
   assert.equal(said({ ...added, recipe: "not_saved", task_recipe: "none" }), "Logged without its recipe, which Bob had not saved.");
   assert.equal(said({ entry: "deleted" }), "This run was logged before, and its entry stays deleted.");

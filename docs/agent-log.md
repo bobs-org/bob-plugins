@@ -62,4 +62,5 @@ When bob was interrupted, or took too long, press `d` again: a run is never file
 
 - [Agent chips](agent-chips.md) — the live state of an agent on its task.
 - [Agent runs on the Task Card](task-card-agent-runs.md) — run a task again.
+- [Run another agent on the same task](https://bobs-org.github.io/guides/run-another-agent-on-the-same-task/) — guide to Log run, Run again, and waiting tags.
 - [Canceling a task with an agent](agent-stops.md) — which agents stop, and when.

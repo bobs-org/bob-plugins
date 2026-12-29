@@ -313,9 +313,10 @@ pills.
 
 ## Agent
 
-`a` opens the Agent stage. It picks a recipe for an agent, shows what will be
-written, and launches it by adding `#agent`. Once the task has an agent, the same key
-shows [how it's going](task-card-agent-runs.md).
+`a` opens the Agent stage to pick a recipe, preview writes, and launch with
+`#agent`. With an agent linked, `a` shows [how it's going](task-card-agent-runs.md);
+for repeat runs, see
+[Run another agent on the same task](https://bobs-org.github.io/guides/run-another-agent-on-the-same-task/).
 
 The stage is off until you set `agent_card.delegate: true` in
 `~/.config/bob/config.yml`. While it is off, the Task Card has no Agent row and `a`

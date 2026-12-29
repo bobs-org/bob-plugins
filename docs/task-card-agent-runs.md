@@ -55,6 +55,8 @@ type.
 With `agents.run_log: true`, launching first files each linked run in the task's
 [Agent Log](agent-log.md), as [**Log run**](agent-log.md#log-run) does, and then writes
 the recipe and the tag. The recipe stays on the task. `Esc` in the recipe changes nothing.
+See [Run another agent on the same task](https://bobs-org.github.io/guides/run-another-agent-on-the-same-task/)
+for the full workflow.
 
 - If a run can't be filed, nothing is launched, and the stage says why. Your choices stay.
 - `Logged, but not launched` means that the note on screen was behind the file. Press

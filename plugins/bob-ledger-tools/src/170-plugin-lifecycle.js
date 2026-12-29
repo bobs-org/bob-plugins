@@ -323,6 +323,7 @@ class BobLedgerToolsPlugin extends Plugin {
       taskAgents: this.taskAgentsApi(),
       agentWaits: this.agentWaitsApi(),
       agentToday: this.agentTodayApi(),
+      machineCapacity: this.machineCapacityApi(),
       renderDashboardLaneBadge: (parent, options = {}) =>
         this.renderDashboardLaneBadge(parent, options),
       readyBudget: () => this.readyBudget(),

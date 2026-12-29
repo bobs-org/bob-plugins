@@ -810,6 +810,7 @@ test("SBAR4: desktop status bar mounts in setupStatusBarItems, debounces metadat
   plugin.setupFreshnessStatusBar = () => { throw new Error("freshness failed"); };
   plugin.setupGmailTasksIndicator = () => { throw new Error("gmail failed"); };
   plugin.setupKeepInboxIndicator = () => { throw new Error("keep failed"); };
+  plugin.setupMachineCapacity = () => {};
   plugin.agentsDashFolder = () => "agents";
   plugin.agentsDashIsEnabled = () => true;
   let barEnabled = false;
@@ -847,6 +848,7 @@ test("SBAR4: desktop status bar mounts in setupStatusBarItems, debounces metadat
   bootPlugin.setupFreshnessStatusBar = () => {};
   bootPlugin.setupGmailTasksIndicator = () => {};
   bootPlugin.setupKeepInboxIndicator = () => {};
+  bootPlugin.setupMachineCapacity = () => {};
   bootPlugin.agentsStatusBarIsEnabled = () => true;
   bootPlugin.setupStatusBarItems();
   assert.equal(bootEl.getAttribute("aria-hidden"), "true");

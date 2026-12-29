@@ -228,6 +228,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsGmailTasksMixin,
   BobLedgerToolsGmailTasksIndexMixin,
   BobLedgerToolsGmailTasksActionsMixin,
+  BobLedgerToolsMachineCapacityMixin,
   BobLedgerToolsTodayLocationMixin,
   BobLedgerToolsSnoozedPlanChipMixin,
   BobLedgerToolsCrowdedPlanChipMixin,

@@ -130,6 +130,7 @@ now Notice, with the destination-name segment omitted.
 | `taskAgents` | 1 | List the agents one task line links, most urgent first, say which allow a new run, and open the Agent Card: [`taskAgents` v1](#taskagents-v1). |
 | `agentWaits` | 2 | Tell which tasks hold a task's agent, which agents wait for a task, and what a link, a completion or a cancel would do to them: [`agentWaits` v2](#agentwaits-v2). |
 | `agentToday` | 1 | Tell where today's note links an agent task, and let Bob add that link: [`agentToday` v1](#agenttoday-v1). |
+| `machineCapacity` | 1 | Read how many default agents each machine can start now, and hear when that changes: [`machineCapacity` v1](#machinecapacity-v1). |
 | `priorityMarks` | 1 | Model and render priority marks. |
 | `blockMarks` | 1 | Classify a canonical Blocked task line and explain its display mark. |
 | `dateMarks` | 1 | Model and render canonical date marks. |
@@ -518,6 +519,30 @@ after another, because they can share one new Pomodoro.
 
 Pomodoro names come from the daily note, so render them as text, never as HTML or
 Markdown.
+
+### `machineCapacity` v1
+
+`machineCapacity` hands out the rows behind the [footer
+item](https://bobs-org.github.io/reference/plugins/machine-capacity/). Bob writes
+every word and number in them. Reading never starts a request.
+
+| Member | Result |
+| --- | --- |
+| `rows()` | One frozen row per machine, in `agents.machines` order, as it holds right now. Synchronous. `[]` before the first answer, on mobile, with no machines, and with a bob that is too old |
+| `onChange(listener)` | Call `listener(rows)` after anything but `asOf` and `staleAt` changed, by a new answer or because a number got too old. Returns its unsubscribe |
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `label`, `hue` | The machine's row in `agents.machines` |
+| `status` | `live`, `stale` or `unavailable` |
+| `tone` | `room`, `none`, `blocked` or `unknown`. Test this, not `glance`, to tell whether there is a number |
+| `glance`, `headline`, `detail`, `note` | Text to show, such as `1`, `1 free`, `6.25 of 8 in use` and `Update SASE on athena`. `detail` and `note` may be `null` |
+| `fill` | The free share from 0 to 1, or `null` without a gauge |
+| `used`, `limit`, `free`, `room`, `queued` | The counts, or `null` while `tone` is `unknown` |
+| `asOf`, `staleAt` | When the reading was taken and when it runs out, in epoch milliseconds, or `null` |
+
+A row that ran out already reads as `unknown`, so callers need no clock. The counts
+inform; they never decide whether a launch is allowed.
 
 ### `closeAfter` v1
 

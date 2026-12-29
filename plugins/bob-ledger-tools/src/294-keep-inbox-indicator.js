@@ -149,6 +149,11 @@ class BobLedgerToolsKeepInboxMixin {
     } catch (error) {
       // The Agents status bar never breaks other status-bar items.
     }
+    try {
+      if (typeof this.setupMachineCapacity === "function") this.setupMachineCapacity();
+    } catch (error) {
+      // The capacity item never breaks the items before it.
+    }
   }
 
   setupKeepInboxIndicator() {

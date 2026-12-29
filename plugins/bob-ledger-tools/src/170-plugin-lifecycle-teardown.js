@@ -15,6 +15,11 @@ BobLedgerToolsPlugin.prototype.teardownLedgerToolsSurfaces = function () {
     if (typeof this.teardownGmailTasksIndex === "function") {
       this.teardownGmailTasksIndex();
     }
+    try {
+      this.teardownMachineCapacity();
+    } catch (error) {
+      // The capacity item never blocks the rest of the teardown.
+    }
     if (typeof this.disposeSnoozeWaker === "function") {
       this.disposeSnoozeWaker();
     }

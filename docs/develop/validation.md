@@ -482,6 +482,20 @@ once with Bob SASE on. `-r` also saves a screenshot of each case next to the rep
 npm run test:e2e:agent-log -- -r /tmp/agent-log/report.json
 ```
 
+## Machine capacity e2e
+
+`scripts/obsidian-machine-capacity-e2e.cjs` checks the [machine capacity
+item](https://bobs-org.github.io/reference/plugins/machine-capacity/) in a
+real scratch Obsidian with a stub `bob`: its place, words and contrast in light, dark and
+forced colors, wide and narrow; its hover text; its popover by mouse, key and command; an
+old bob; and a cramped walk footer. `-r` also saves screenshots next to the report, and
+`--only capacity-flows` leaves the looks out.
+`scripts/test-ledger-tools-machine-capacity.cjs` runs its offline self-test.
+
+```bash
+npm run test:e2e:machine-capacity -- -r /tmp/machine-capacity/report.json
+```
+
 ## Agent edit sync e2e
 
 `scripts/obsidian-agent-edit-sync-e2e.cjs` types into tasks of a scratch Git vault and

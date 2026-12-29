@@ -1,5 +1,7 @@
 const assert = require("node:assert/strict");
+const childProcess = require("node:child_process");
 const { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } = require("node:fs");
+const { syncBuiltinESMExports } = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -118,9 +120,87 @@ test("fragment line limit is enforced before writing output", async () => {
 
 test("fragment syntax errors are rejected before writing output", async () => {
   const { buildPlugins } = await builderModule;
-  const repo = fixture({ "bad.js": "const value = ;\n" });
-  assert.throws(() => quiet(() => buildPlugins(repo.root)), /src\/bad.js does not parse under Node/);
+  const repo = fixture({
+    "bad.js": "const first = 1;\nconst second = 2;\nconst broken = ;\nconst fourth = 4;\n",
+  });
+  assert.throws(() => quiet(() => buildPlugins(repo.root)), (error) => {
+    assert.match(error.message, /src\/bad\.js does not parse under Node/);
+    assert.match(error.message, /bad\.js:3\b/);
+    assert.match(error.message, /const broken = ;/);
+    return true;
+  });
   assert.equal(existsSync(repo.outputPath), false);
+});
+
+test("assembled bundle syntax errors are rejected before writing output", async () => {
+  const { buildPlugins } = await builderModule;
+  const repo = fixture(
+    {
+      "first.js": "const duplicateName = 1;\n",
+      "second.js": "const duplicateName = 2;\n",
+    },
+    ["first.js", "second.js"],
+  );
+  assert.throws(() => quiet(() => buildPlugins(repo.root)), (error) => {
+    assert.match(error.message, /assembled main\.js does not parse under Node/);
+    assert.match(error.message, /assembled main\.js:\d+/);
+    assert.match(error.message, /already been declared/);
+    return true;
+  });
+  assert.equal(existsSync(repo.outputPath), false);
+});
+
+test("syntax check matches CommonJS module wrapper scope", async () => {
+  const { buildPlugins } = await builderModule;
+  const topLevelReturn = fixture({
+    "early-return.js": "if (false) return;\nconst ok = 1;\n",
+  });
+  quiet(() => buildPlugins(topLevelReturn.root));
+  assert.equal(existsSync(topLevelReturn.outputPath), true);
+
+  const shadowedRequire = fixture({
+    "shadow-require.js": "const require = 1;\n",
+  });
+  assert.throws(() => quiet(() => buildPlugins(shadowedRequire.root)), (error) => {
+    assert.match(error.message, /src\/shadow-require\.js does not parse under Node/);
+    assert.match(error.message, /shadow-require\.js:1\b/);
+    assert.match(error.message, /already been declared/);
+    return true;
+  });
+  assert.equal(existsSync(shadowedRequire.outputPath), false);
+});
+
+test("build and build:check neither spawn child processes nor execute plugin code", async () => {
+  const { buildPlugins } = await builderModule;
+  const repo = fixture(
+    {
+      "first.js": 'const sentinel = "never-run";\nthrow new Error("plugin executed");\n',
+      "second.js": "void sentinel;\n",
+    },
+    ["first.js", "second.js"],
+  );
+  const launchNames = ["exec", "execFile", "execFileSync", "execSync", "fork", "spawn", "spawnSync"];
+  const originals = {};
+  let launches = 0;
+  for (const name of launchNames) {
+    originals[name] = childProcess[name];
+    childProcess[name] = function countedLaunch(...args) {
+      launches += 1;
+      return originals[name].apply(this, args);
+    };
+  }
+  syncBuiltinESMExports();
+  try {
+    quiet(() => buildPlugins(repo.root));
+    assert.equal(launches, 0, "build must not launch child processes");
+    quiet(() => buildPlugins(repo.root, { check: true }));
+    assert.equal(launches, 0, "build:check must not launch child processes");
+  } finally {
+    for (const name of launchNames) {
+      childProcess[name] = originals[name];
+    }
+    syncBuiltinESMExports();
+  }
 });
 
 test("malformed, empty, duplicate, and traversal manifests are rejected read-only", async (t) => {

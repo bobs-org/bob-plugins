@@ -9,13 +9,14 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { compileFunction } from "node:vm";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const DEFAULT_ROOT = dirname(dirname(SCRIPT_PATH));
 const MAX_FRAGMENT_LINES = 1000;
+const CJS_WRAPPER_PARAMS = ["exports", "require", "module", "__filename", "__dirname"];
 
 function isInside(parent, candidate) {
   const rel = relative(parent, candidate);
@@ -29,22 +30,14 @@ function physicalLineCount(text) {
   return endings + (endsWithLineEnding ? 0 : 1);
 }
 
-function syntaxCheck(source, label, filename = null) {
+// Compile in-process with the CommonJS wrapper parameters so syntax checks
+// match Node's module scope without spawning a process for each of the 1,600+
+// fragments.
+function syntaxCheck(source, label, filename) {
   try {
-    if (filename) {
-      execFileSync(process.execPath, ["--check", filename], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    } else {
-      execFileSync(process.execPath, ["--check"], {
-        input: source,
-        encoding: "utf8",
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-    }
+    compileFunction(source, CJS_WRAPPER_PARAMS, { filename });
   } catch (error) {
-    const detail = String(error.stderr || error.message || "").trim().split("\n").slice(0, 5).join("\n");
+    const detail = String(error.stack || error.message || "").trim().split("\n").slice(0, 5).join("\n");
     throw new Error(`${label} does not parse under Node: ${detail}`);
   }
 }
@@ -220,7 +213,7 @@ function validatePlugin(root, pluginId) {
     }
   }
   const bundle = Buffer.concat(parts);
-  syntaxCheck(bundle, `[${pluginId}] assembled main.js`);
+  syntaxCheck(bundle.toString("utf8"), `[${pluginId}] assembled main.js`, "assembled main.js");
   return {
     id: pluginId,
     outputPath: join(pluginRoot, "main.js"),

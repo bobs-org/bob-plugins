@@ -24,6 +24,7 @@
     "test:e2e:cabinets": "xvfb-run -a node scripts/obsidian-cabinets-e2e.cjs",
     "test:e2e:track-card-look": "node scripts/obsidian-track-card-look-e2e.cjs",
     "test:e2e:agent-log": "xvfb-run -a node --experimental-websocket scripts/obsidian-agent-log-e2e.cjs",
+    "test:e2e:agent-run-log": "xvfb-run -a node --experimental-websocket scripts/obsidian-agent-run-log-e2e.cjs",
     "test:e2e:machine-capacity": "xvfb-run -a node --experimental-websocket scripts/obsidian-machine-capacity-e2e.cjs",
     "test:e2e:agent-waits": "xvfb-run -a node --experimental-websocket scripts/obsidian-agent-waits-e2e.cjs",
     "test:e2e:agent-changes": "xvfb-run -a node --experimental-websocket scripts/obsidian-agent-task-changes-e2e.cjs",

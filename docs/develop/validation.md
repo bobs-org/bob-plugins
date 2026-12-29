@@ -482,6 +482,16 @@ once with Bob SASE on. `-r` also saves a screenshot of each case next to the rep
 npm run test:e2e:agent-log -- -r /tmp/agent-log/report.json
 ```
 
+`scripts/obsidian-agent-run-log-e2e.cjs` presses the keys behind it: `d` on the Agent Card
+and Run again on the Task Card, against a real `bob`. It types into a note that is open
+twice, declines and answers the question, makes a save fail, launches the next run, and
+switches `agents.run_log` off. Each case compares the vault's files before and after. Name
+a debug `bob`, never the installed one:
+
+```bash
+BOB_AGENT_LOG_BOB=<bob-cli-checkout>/target/debug/bob npm run test:e2e:agent-run-log
+```
+
 ## Machine capacity e2e
 
 `scripts/obsidian-machine-capacity-e2e.cjs` checks the [machine capacity

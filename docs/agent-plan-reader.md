@@ -64,7 +64,7 @@ run. It is downloaded after the gate and kept in memory only, never in a note, a
 setting, or a log.
 
 For why reading happens in the card's own window, see the
-[plan review study](https://github.com/bbugyi200/dev--research/blob/main/202612/obsidian_plan_review/obsidian_plan_review.md).
+[plan review study](https://github.com/bugyi-life/dev--research/blob/main/202612/obsidian_plan_review/obsidian_plan_review.md).
 
 ## Related
 

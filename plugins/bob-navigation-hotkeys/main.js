@@ -91280,6 +91280,42 @@ function taskCardAgentSummary(session) {
 // What the Agent stage shows, as plain data. The DOM code only draws it, and
 // tests read it without a modal. Every state is a shape and a word.
 
+const TASK_CARD_AGENT_CAPACITY_TONES = new Set(["room", "none", "blocked"]);
+
+// `api.machineCapacity` v1 from Bob Ledger Tools, or null. Reading never
+// starts a request.
+function taskCardAgentMachineCapacityApi(app) {
+  const plugins = app && app.plugins && app.plugins.plugins;
+  const api = plugins && plugins["bob-ledger-tools"] && plugins["bob-ledger-tools"].api;
+  const capacity = api && api.machineCapacity;
+  return capacity && Number(capacity.version) >= 1 && typeof capacity.rows === "function" ? capacity : null;
+}
+
+function taskCardAgentMachineCapacityRows(app) {
+  const api = taskCardAgentMachineCapacityApi(app);
+  if (!api) return [];
+  try {
+    const rows = api.rows();
+    return Array.isArray(rows) ? rows : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+// Capacity headline for the chosen machine pill, or null when the API is
+// missing, the machine is unknown, or its reading is unknown.
+function taskCardAgentMachineCapacity(rows, pill) {
+  if (!pill || pill.kind === "unknown" || !pill.name || !Array.isArray(rows)) return null;
+  const name = String(pill.name).toLowerCase();
+  const row = rows.find((entry) => entry && typeof entry.name === "string" && entry.name.toLowerCase() === name);
+  if (!row || !TASK_CARD_AGENT_CAPACITY_TONES.has(row.tone)) return null;
+  const headline = typeof row.headline === "string" ? row.headline.trim() : "";
+  if (!headline) return null;
+  const detail = typeof row.detail === "string" ? row.detail.trim() : "";
+  const note = typeof row.note === "string" ? row.note.trim() : "";
+  return { tone: row.tone, headline, title: [detail, note].filter(Boolean).join("\n") };
+}
+
 // The one line under the destination. The most pressing thing wins.
 function taskCardAgentMessage(session, stage, verdict, todos) {
   if (stage.queued) {
@@ -91350,7 +91386,7 @@ function taskCardAgentAgainStatus({ list }) {
 }
 
 // `stage` holds what is on screen but not in the note: `{ check, queued, note,
-// runs, waits, lost }`. `todos` counts the proposed task's TODOs; null is
+// runs, waits, capacity, lost }`. `todos` counts the proposed task's TODOs; null is
 // unknown.
 function taskCardAgentView(session, stage, todos = 0) {
   const { catalog, choices, armed, linked, fresh, broken, machines } = session;
@@ -91374,10 +91410,11 @@ function taskCardAgentView(session, stage, todos = 0) {
     const choice = taskCardAgentChoose(session, { model: taskCardAgentNext(models, choices.model) });
     return { value: choices.model || "default", enabled: choice.ok, reason: choice.ok ? "" : choice.message };
   })() : null;
-  const machine = !broken && taskCardAgentCanCycleMachine(session) ? {
-    pill: taskSaseMachinePillFor(choices.machine, true, machines) ||
-      (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null),
-  } : null;
+  const machine = !broken && taskCardAgentCanCycleMachine(session) ? (() => {
+    const pill = taskSaseMachinePillFor(choices.machine, true, machines) ||
+      (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null);
+    return { pill, capacity: taskCardAgentMachineCapacity(stage.capacity, pill) };
+  })() : null;
   const usable = fresh ? catalog.recipes.length > 0 : !broken;
   const verb = armed ? "Update" : linked ? "Run again" : "Launch";
   return {
@@ -97624,7 +97661,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       // The agents: which face is on screen, the picked agent, whether `n`
       // asked for the next run, and the Agent Card while it is on top.
       face: "", runs, pick: null, again: false, card: null, cardOpened: false, runsStale: false,
-      waits: null, els: null, check: null, queued: null, note: "", lost: false, approval: null,
+      waits: null, capacity: [], els: null, check: null, queued: null, note: "", lost: false, approval: null,
       committed: false, cardStale: false, timer: null, watch: [], todos: new Map(),
     };
     this.stage = TASK_CARD_AGENT_STAGE;
@@ -97674,6 +97711,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (stage.lost) return taskCardAgentLostView(TASK_CARD_AGENT_LOST);
     stage.waits = this.readTaskCardAgentWaits(session.target);
     if (stage.face === "run") return taskCardAgentRunView(session, stage);
+    stage.capacity = taskCardAgentMachineCapacityRows(this.app);
     const key = session.choices;
     if (!stage.todos.has(key)) stage.todos.set(key, this.countTaskCardAgentTodos(session));
     return taskCardAgentView(session, stage, stage.todos.get(key));
@@ -97887,6 +97925,19 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (agents && typeof agents.subscribe === "function") {
       const stop = agents.subscribe(changed);
       if (typeof stop === "function") stage.watch.push(stop);
+    }
+    const capacity = taskCardAgentMachineCapacityApi(this.app);
+    if (capacity && typeof capacity.onChange === "function") {
+      try {
+        const stop = capacity.onChange(() => {
+          if (this.taskCardAgentIsOpen(stage) && !this.opening && !stage.card && stage.face === "compose") {
+            this.paintTaskCardAgentStage();
+          }
+        });
+        if (typeof stop === "function") stage.watch.push(stop);
+      } catch (_error) {
+        // The stage stays open without live capacity updates.
+      }
     }
     this.watchTaskCardAgentWaits(stage);
   }
@@ -98359,7 +98410,10 @@ function renderTaskCardAgentSkeleton(contentEl, { title, place, act }) {
   const checkEl = rootEl.createDiv({ cls: "bob-task-card-agent-check", attr: { role: "status" } });
   const issuesEl = rootEl.createDiv({ cls: "bob-task-card-agent-issues" });
   const footerEl = rootEl.createDiv({ cls: "bob-cnp-footer bob-task-card-agent-footer" });
-  return { rootEl, backEl, statusEl, listEl, optionsEl, writesEl, alsoEl, checkEl, issuesEl, footerEl, act, painted: {} };
+  return {
+    rootEl, backEl, statusEl, listEl, optionsEl, capacityEl: null, writesEl, alsoEl, checkEl, issuesEl, footerEl,
+    act, painted: {},
+  };
 }
 
 function taskCardAgentRegion(els, name, value, draw) {
@@ -98415,9 +98469,23 @@ function drawTaskCardAgentPill(el, pill, tag = "span") {
   if (hue) pillEl.setAttribute("style", `--bob-task-card-agent-machine-color: var(--color-${hue})`);
 }
 
+// The chosen machine's free room from Bob Ledger Tools (`api.machineCapacity`),
+// updated in place so live changes never move focus or selection.
+function drawTaskCardAgentCapacity(el, capacity) {
+  el.className = `bob-task-card-agent-capacity${capacity ? ` is-${capacity.tone}` : " is-off"}`;
+  if (!capacity) {
+    el.removeAttribute("title");
+    return;
+  }
+  if (capacity.title) el.setAttribute("title", capacity.title);
+  else el.removeAttribute("title");
+  el.createSpan({ cls: "bob-task-card-agent-capacity-sep", text: "·", attr: { "aria-hidden": "true" } });
+  el.createSpan({ cls: "bob-task-card-agent-capacity-text", text: capacity.headline });
+}
+
 // Extras get one line, model and machine the next, so a longer value never
 // pushes a chip onto a new line.
-function drawTaskCardAgentOptions(el, { extras, model, machine }, act) {
+function drawTaskCardAgentOptions(el, { extras, model, machine }, act, els = null) {
   const group = () => el.createDiv({ cls: "bob-task-card-agent-group" });
   const extrasEl = extras.length ? group() : null;
   const choicesEl = model || machine ? group() : null;
@@ -98455,7 +98523,15 @@ function drawTaskCardAgentOptions(el, { extras, model, machine }, act) {
       buttonEl.createSpan({ cls: `bob-task-card-agent-value${pill ? " is-default" : ""}`, text: "default" });
     }
     if (pill) drawTaskCardAgentPill(buttonEl, pill);
+    const capacityEl = buttonEl.createSpan({ cls: "bob-task-card-agent-capacity is-off" });
+    if (els) {
+      els.capacityEl = capacityEl;
+      delete els.painted.capacity;
+    }
     taskCardAgentControl(buttonEl, () => act("machine"));
+  } else if (els) {
+    els.capacityEl = null;
+    delete els.painted.capacity;
   }
 }
 
@@ -98533,8 +98609,16 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
   const { act } = els;
   taskCardAgentRegion(els, "status", view.status, (el) => drawTaskCardAgentStatus(el, view.status));
   taskCardAgentRegion(els, "list", view.rows, (el) => drawTaskCardAgentRows(el, view.rows, act));
-  const options = { extras: view.extras, model: view.model, machine: view.machine };
-  taskCardAgentRegion(els, "options", options, (el) => drawTaskCardAgentOptions(el, options, act));
+  const options = {
+    extras: view.extras,
+    model: view.model,
+    machine: view.machine ? { pill: view.machine.pill } : null,
+  };
+  taskCardAgentRegion(els, "options", options, (el) => drawTaskCardAgentOptions(el, options, act, els));
+  if (els.capacityEl) {
+    const capacity = view.machine ? view.machine.capacity : null;
+    taskCardAgentRegion(els, "capacity", capacity, (el) => drawTaskCardAgentCapacity(el, capacity));
+  }
   const { writes } = view;
   const pills = writes ? writes.machines.map(({ name }) =>
     taskSaseMachinePillFor(name, true, machines) || { kind: "unknown", name, color: null }) : [];
@@ -190321,6 +190405,9 @@ try {
       taskCardAgentToggleExtra,
       taskCardAgentLaunchPlan,
       taskCardAgentEditPlan,
+      taskCardAgentMachineCapacityApi,
+      taskCardAgentMachineCapacityRows,
+      taskCardAgentMachineCapacity,
       taskCardAgentView,
       taskCardAgentFolder,
       taskCardAgentLinks,

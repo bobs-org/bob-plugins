@@ -62,7 +62,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
       // The agents: which face is on screen, the picked agent, whether `n`
       // asked for the next run, and the Agent Card while it is on top.
       face: "", runs, pick: null, again: false, card: null, cardOpened: false, runsStale: false,
-      waits: null, els: null, check: null, queued: null, note: "", lost: false, approval: null,
+      waits: null, capacity: [], els: null, check: null, queued: null, note: "", lost: false, approval: null,
       committed: false, cardStale: false, timer: null, watch: [], todos: new Map(),
     };
     this.stage = TASK_CARD_AGENT_STAGE;
@@ -112,6 +112,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (stage.lost) return taskCardAgentLostView(TASK_CARD_AGENT_LOST);
     stage.waits = this.readTaskCardAgentWaits(session.target);
     if (stage.face === "run") return taskCardAgentRunView(session, stage);
+    stage.capacity = taskCardAgentMachineCapacityRows(this.app);
     const key = session.choices;
     if (!stage.todos.has(key)) stage.todos.set(key, this.countTaskCardAgentTodos(session));
     return taskCardAgentView(session, stage, stage.todos.get(key));
@@ -325,6 +326,19 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (agents && typeof agents.subscribe === "function") {
       const stop = agents.subscribe(changed);
       if (typeof stop === "function") stage.watch.push(stop);
+    }
+    const capacity = taskCardAgentMachineCapacityApi(this.app);
+    if (capacity && typeof capacity.onChange === "function") {
+      try {
+        const stop = capacity.onChange(() => {
+          if (this.taskCardAgentIsOpen(stage) && !this.opening && !stage.card && stage.face === "compose") {
+            this.paintTaskCardAgentStage();
+          }
+        });
+        if (typeof stop === "function") stage.watch.push(stop);
+      } catch (_error) {
+        // The stage stays open without live capacity updates.
+      }
     }
     this.watchTaskCardAgentWaits(stage);
   }

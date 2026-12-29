@@ -3933,6 +3933,34 @@ button.bob-task-undo {
   color: var(--bob-agent-warning-ink);
 }
 
+.bob-task-card-agent-capacity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bob-task-card-agent-capacity.is-off {
+  display: none;
+}
+
+.bob-task-card-agent-capacity-sep {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.bob-task-card-agent-capacity.is-room .bob-task-card-agent-capacity-text {
+  color: var(--text-normal);
+  font-weight: 500;
+}
+
+.bob-task-card-agent-capacity.is-blocked .bob-task-card-agent-capacity-text {
+  color: var(--bob-agent-warning-ink);
+  font-weight: 600;
+}
+
 .bob-task-card-agent-writes {
   padding: 6px 10px 8px;
   border: 1px solid var(--background-modifier-border);

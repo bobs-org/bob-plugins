@@ -5,9 +5,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { EditorState } = require("@codemirror/state");
-const { click } = require("./modal-harness.cjs");
+const modalHarness = require("./modal-harness.cjs");
+const { click } = modalHarness;
+const { BLOCKED, capacityReport, machine: capacityMachine } = require("./machine-capacity-fixture.cjs");
 const {
-  ARMED, PLAIN, agentNote, deferred, fence, find, helpers, notices, openAgent, openCard, refuse, row, screen, settle, text,
+  ARMED, MACHINES, PLAIN, agentNote, deferred, fence, find, helpers, ledger, linked, notices, openAgent, openCard, refuse, row, screen, settle, text,
 } = require("./task-card-agent-harness.cjs");
 
 const LAUNCHED = ARMED + fence("#plan");
@@ -611,11 +613,252 @@ test("Tags g on and off keeps a hand-typed recipe byte for byte", async () => {
   assert.deepEqual(launch.writes, [ARMED + recipe]);
 });
 
+// In-memory `api.machineCapacity` v1 provider for stage tests.
+function createCapacity(initial = []) {
+  let rows = initial;
+  const listeners = new Set();
+  return {
+    listeners,
+    set(next) {
+      rows = next;
+      for (const listener of [...listeners]) listener(rows);
+    },
+    api: {
+      version: 1,
+      rows: () => rows,
+      onChange(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  };
+}
+
+const capacityNode = (stage) => find(stage.picker.contentEl, "bob-task-card-agent-capacity")[0];
+
+test("machineCapacity helper picks known headlines and ignores missing or unknown readings", () => {
+  const rows = [
+    { name: "athena", tone: "room", headline: "1 free", detail: "6.25 of 8 in use · 2 queued", note: null },
+    { name: "apollo", tone: "none", headline: "0 free", detail: "4.25 of 5 in use", note: "0.75 unit free, so a default agent would queue" },
+    { name: "mac", tone: "unknown", headline: "no answer", detail: "Last seen 0 of 2 in use", note: "Update SASE on mac" },
+    { name: "zeus", tone: "blocked", headline: "blocked", detail: null, note: "New agents are blocked" },
+    { name: "odd", tone: "sparkling", headline: "9 free", detail: null, note: null },
+    { name: "blank", tone: "room", headline: "   ", detail: null, note: null },
+  ];
+  assert.deepEqual(
+    helpers.taskCardAgentMachineCapacity(rows, { kind: "default", name: "athena", color: "blue" }),
+    { tone: "room", headline: "1 free", title: "6.25 of 8 in use · 2 queued" },
+  );
+  assert.deepEqual(
+    helpers.taskCardAgentMachineCapacity(rows, { kind: "named", name: "APOLLO", color: "orange" }),
+    { tone: "none", headline: "0 free", title: "4.25 of 5 in use\n0.75 unit free, so a default agent would queue" },
+  );
+  assert.deepEqual(
+    helpers.taskCardAgentMachineCapacity(rows, { kind: "named", name: "zeus", color: "red" }),
+    { tone: "blocked", headline: "blocked", title: "New agents are blocked" },
+  );
+  for (const pill of [
+    null,
+    { kind: "unknown", name: "athena", color: null },
+    { kind: "named", name: "mac", color: "green" },
+    { kind: "named", name: "odd", color: "blue" },
+    { kind: "named", name: "blank", color: "blue" },
+    { kind: "named", name: "missing", color: "blue" },
+  ]) {
+    assert.equal(helpers.taskCardAgentMachineCapacity(rows, pill), null, JSON.stringify(pill));
+  }
+  assert.equal(helpers.taskCardAgentMachineCapacity(null, { kind: "named", name: "athena", color: "blue" }), null);
+  assert.equal(helpers.taskCardAgentMachineCapacityApi(null), null);
+  assert.equal(helpers.taskCardAgentMachineCapacityApi({ plugins: { plugins: { "bob-ledger-tools": { api: { machineCapacity: { version: 0, rows: () => [] } } } } } }), null);
+  assert.deepEqual(helpers.taskCardAgentMachineCapacityRows({ plugins: { plugins: { "bob-ledger-tools": { api: { machineCapacity: { version: 1, rows: () => { throw new Error("boom"); } } } } } } }), []);
+});
+
+test("the chosen machine shows its capacity headline and updates as @ cycles", async () => {
+  const now = Date.parse("2026-12-28T20:40:06Z");
+  const report = capacityReport(now, [
+    capacityMachine("athena", "live", now - 6e3),
+    capacityMachine("apollo", "live", now - 6e3),
+    capacityMachine("mac", "stale", now - 720e3, { note: "Update SASE on mac" }),
+  ]);
+  const cap = createCapacity(report.machines);
+  const three = {
+    agents: {
+      writer: "athena",
+      machines: [...MACHINES.agents.machines, { name: "mac", label: "laptop", color: "green" }],
+    },
+  };
+  const stage = await openAgent({ shared: three, ledger: { machineCapacity: cap.api } });
+  assert.equal(screen(stage).options.at(-1), "@ Machine default @athena · 1 free");
+  assert.ok(capacityNode(stage).classes.includes("is-room"));
+  assert.equal(capacityNode(stage).getAttribute("title"), "6.25 of 8 in use · 2 queued");
+  assert.equal(screen(stage).writes, "#agent #plan", "Writes never carries capacity text");
+
+  await press(stage, "@");
+  assert.equal(screen(stage).options.at(-1), "@ Machine @athena · 1 free");
+
+  await press(stage, "@");
+  assert.equal(screen(stage).options.at(-1), "@ Machine @apollo · 0 free");
+  assert.ok(capacityNode(stage).classes.includes("is-none"));
+  assert.equal(capacityNode(stage).getAttribute("title"), "4.25 of 5 in use\n0.75 unit free, so a default agent would queue");
+
+  await press(stage, "@");
+  assert.equal(screen(stage).options.at(-1), "@ Machine @mac", "unknown/stale reading says nothing");
+  assert.ok(capacityNode(stage).classes.includes("is-off"));
+  assert.equal(capacityNode(stage).getAttribute("title"), undefined);
+
+  cap.set([capacityMachine("mac", "live", now - 6e3, BLOCKED)]);
+  assert.equal(screen(stage).options.at(-1), "@ Machine @mac · blocked");
+  assert.ok(capacityNode(stage).classes.includes("is-blocked"));
+  assert.equal(capacityNode(stage).getAttribute("title"), "New agents are blocked");
+  assert.equal(cap.listeners.size, 1);
+  stage.key("Escape");
+  assert.equal(cap.listeners.size, 0, "leaving unsubscribes from machineCapacity");
+});
+
+test("capacity updates live without moving the cursor, selection, or focus", async () => {
+  const now = Date.parse("2026-12-28T20:40:06Z");
+  const cap = createCapacity([
+    capacityMachine("athena", "live", now - 6e3),
+    capacityMachine("apollo", "live", now - 6e3),
+  ]);
+  const stage = await openAgent({ ledger: { machineCapacity: cap.api } });
+  stage.editor.setCursor({ line: 0, ch: 14 });
+  await press(stage, "4", "b", "@", "@");
+  assert.match(screen(stage).selected, /^❯ 4 Fix/);
+  assert.equal(screen(stage).options.at(-1), "@ Machine @apollo · 0 free");
+  const machineBtn = button(stage, "machine");
+  const previewsBefore = stage.previews();
+
+  // Focus on the workflow list stays put when capacity updates.
+  stage.picker.taskCardAgent.els.listEl.focus();
+  cap.set([
+    capacityMachine("athena", "live", now - 6e3),
+    { ...capacityMachine("apollo", "live", now - 6e3), tone: "room", glance: "2", headline: "2 free", detail: "3 of 5 in use", note: null },
+  ]);
+  assert.equal(screen(stage).options.at(-1), "@ Machine @apollo · 2 free");
+  assert.equal(button(stage, "machine"), machineBtn, "the machine button stays in place");
+  assert.equal(modalHarness.activeElement, stage.picker.taskCardAgent.els.listEl);
+  assert.match(screen(stage).selected, /^❯ 4 Fix/);
+  assert.equal(screen(stage).writes, "#agent @apollo #beau Is this worth it? #if_so_plan");
+  assert.deepEqual(stage.editor.getCursor(), { line: 0, ch: 14 });
+  assert.equal(stage.previews(), previewsBefore, "capacity updates never restart preview");
+
+  // Focus on the Machine button itself stays put when capacity expires to unknown.
+  machineBtn.focus();
+  cap.set([
+    capacityMachine("athena", "live", now - 6e3),
+    capacityMachine("apollo", "stale", now - 300e3),
+  ]);
+  assert.equal(screen(stage).options.at(-1), "@ Machine @apollo");
+  assert.equal(button(stage, "machine"), machineBtn);
+  assert.equal(modalHarness.activeElement, machineBtn);
+  assert.match(screen(stage).selected, /^❯ 4 Fix/);
+  assert.deepEqual(stage.editor.getCursor(), { line: 0, ch: 14 });
+
+  // Closing the modal unsubscribes and ignores late events.
+  stage.picker.close();
+  assert.equal(cap.listeners.size, 0);
+  cap.set([capacityMachine("apollo", "live", now - 6e3)]);
+  assert.equal(stage.picker.taskCardAgent, null);
+});
+
+test("capacity says nothing without the API, on an unknown machine, or with no default writer", async () => {
+  const now = Date.parse("2026-12-28T20:40:06Z");
+  const cap = createCapacity([capacityMachine("athena", "live", now - 6e3), capacityMachine("apollo", "live", now - 6e3)]);
+  const noApi = await openAgent({ agents: null });
+  assert.equal(screen(noApi).options.at(-1), "@ Machine default @athena");
+
+  const empty = await openAgent({ ledger: { machineCapacity: createCapacity([]).api } });
+  assert.equal(screen(empty).options.at(-1), "@ Machine default @athena");
+
+  const unknownSaved = await openAgent({ contents: PLAIN + fence("#plan", "apolo"), ledger: { machineCapacity: cap.api } });
+  assert.equal(screen(unknownSaved).options.at(-1), "@ Machine ⚠ @apolo");
+
+  const noWriter = await openAgent({
+    shared: { agents: { machines: MACHINES.agents.machines } },
+    ledger: { machineCapacity: cap.api },
+  });
+  assert.equal(screen(noWriter).options.at(-1), "@ Machine default");
+  await press(noWriter, "@");
+  assert.equal(screen(noWriter).options.at(-1), "@ Machine @athena · 1 free");
+});
+
+test("a full or blocked machine informs without blocking launch, and a queued Enter survives updates", async () => {
+  const now = Date.parse("2026-12-28T20:40:06Z");
+  for (const rowState of [
+    capacityMachine("apollo", "live", now - 6e3),
+    capacityMachine("apollo", "live", now - 6e3, BLOCKED),
+  ]) {
+    const cap = createCapacity([capacityMachine("athena", "live", now - 6e3), rowState]);
+    const stage = await openAgent({ ledger: { machineCapacity: cap.api } });
+    await press(stage, "@", "@");
+    assert.equal(screen(stage).options.at(-1), `@ Machine @apollo · ${rowState.headline}`);
+    assert.equal(screen(stage).state, "✓ Ready");
+    assert.equal(screen(stage).footer[0], "⏎ Launch");
+    assert.deepEqual(stage.writes, [], "@ never launches");
+    await press(stage, "Enter");
+    assert.deepEqual(stage.writes, [ARMED + fence("#plan", "apollo")]);
+  }
+
+  // A capacity update during a pending check keeps a queued launch armed.
+  const reply = deferred();
+  const cap = createCapacity([capacityMachine("athena", "live", now - 6e3)]);
+  const queued = await openAgent({
+    preview: (report) => reply.promise.then(() => report),
+    ledger: { machineCapacity: cap.api },
+  });
+  await press(queued, "Enter");
+  assert.equal(screen(queued).message, "Launches when the check passes · Esc cancels");
+  cap.set([{ ...capacityMachine("athena", "live", now - 6e3), tone: "none", glance: "0", headline: "0 free" }]);
+  assert.equal(screen(queued).options.at(-1), "@ Machine default @athena · 0 free");
+  assert.equal(screen(queued).message, "Launches when the check passes · Esc cancels");
+  reply.resolve();
+  await settle();
+  assert.deepEqual(queued.writes, [LAUNCHED]);
+
+  // Run face ignores capacity updates until Run again opens the composer.
+  const runCap = createCapacity([capacityMachine("athena", "live", now - 6e3)]);
+  const runStage = await openAgent({
+    contents: linked(["abc-12"]) + fence("#plan"),
+    agents: { notes: { "abc-12": agentNote("review") } },
+    ledger: { machineCapacity: runCap.api },
+  });
+  assert.equal(runStage.picker.taskCardAgent.face, "run");
+  runCap.set([{ ...capacityMachine("athena", "live", now - 6e3), tone: "room", glance: "3", headline: "3 free" }]);
+  await press(runStage, "n");
+  assert.equal(screen(runStage).options.at(-1), "@ Machine default @athena · 3 free");
+});
+
+test("real bob-ledger-tools machineCapacityRows drops the headline once stale_at passes", async () => {
+  const now = Date.parse("2026-12-28T20:40:06Z");
+  const decoded = ledger.machineCapacityDecode(JSON.stringify(capacityReport(now)), "", null).report;
+  let clock = now;
+  const listeners = new Set();
+  const api = {
+    version: 1,
+    rows: () => ledger.machineCapacityRows(decoded, clock),
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const stage = await openAgent({ ledger: { machineCapacity: api } });
+  assert.equal(screen(stage).options.at(-1), "@ Machine default @athena · 1 free");
+  await press(stage, "@", "@");
+  assert.equal(screen(stage).options.at(-1), "@ Machine @apollo · 0 free");
+  clock = now + 174e3;
+  for (const listener of [...listeners]) listener(api.rows());
+  assert.equal(screen(stage).options.at(-1), "@ Machine @apollo", "expired reading becomes unknown and disappears");
+  stage.picker.close();
+  assert.equal(listeners.size, 0);
+});
+
 test("docs/task-card.md describes the Agent stage", () => {
   const doc = fs.readFileSync(path.join(__dirname, "../docs/task-card.md"), "utf8").replace(/\s+/g, " ");
   for (const phrase of [
     "agent_card.delegate: true", "agent_card.recipes", "sase bob preview", "Take back", "As written",
     "Launches when the check passes", "#agent_plan", "#agent_research", "#research_swarm", "Edit in note",
+    "machine-capacity.md", "never blocks",
   ]) assert.ok(doc.includes(phrase), `docs/task-card.md mentions ${phrase}`);
   assert.equal(typeof helpers.taskCardDelegateBanner, "undefined");
 });

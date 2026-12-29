@@ -1,6 +1,42 @@
 // What the Agent stage shows, as plain data. The DOM code only draws it, and
 // tests read it without a modal. Every state is a shape and a word.
 
+const TASK_CARD_AGENT_CAPACITY_TONES = new Set(["room", "none", "blocked"]);
+
+// `api.machineCapacity` v1 from Bob Ledger Tools, or null. Reading never
+// starts a request.
+function taskCardAgentMachineCapacityApi(app) {
+  const plugins = app && app.plugins && app.plugins.plugins;
+  const api = plugins && plugins["bob-ledger-tools"] && plugins["bob-ledger-tools"].api;
+  const capacity = api && api.machineCapacity;
+  return capacity && Number(capacity.version) >= 1 && typeof capacity.rows === "function" ? capacity : null;
+}
+
+function taskCardAgentMachineCapacityRows(app) {
+  const api = taskCardAgentMachineCapacityApi(app);
+  if (!api) return [];
+  try {
+    const rows = api.rows();
+    return Array.isArray(rows) ? rows : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+// Capacity headline for the chosen machine pill, or null when the API is
+// missing, the machine is unknown, or its reading is unknown.
+function taskCardAgentMachineCapacity(rows, pill) {
+  if (!pill || pill.kind === "unknown" || !pill.name || !Array.isArray(rows)) return null;
+  const name = String(pill.name).toLowerCase();
+  const row = rows.find((entry) => entry && typeof entry.name === "string" && entry.name.toLowerCase() === name);
+  if (!row || !TASK_CARD_AGENT_CAPACITY_TONES.has(row.tone)) return null;
+  const headline = typeof row.headline === "string" ? row.headline.trim() : "";
+  if (!headline) return null;
+  const detail = typeof row.detail === "string" ? row.detail.trim() : "";
+  const note = typeof row.note === "string" ? row.note.trim() : "";
+  return { tone: row.tone, headline, title: [detail, note].filter(Boolean).join("\n") };
+}
+
 // The one line under the destination. The most pressing thing wins.
 function taskCardAgentMessage(session, stage, verdict, todos) {
   if (stage.queued) {
@@ -71,7 +107,7 @@ function taskCardAgentAgainStatus({ list }) {
 }
 
 // `stage` holds what is on screen but not in the note: `{ check, queued, note,
-// runs, waits, lost }`. `todos` counts the proposed task's TODOs; null is
+// runs, waits, capacity, lost }`. `todos` counts the proposed task's TODOs; null is
 // unknown.
 function taskCardAgentView(session, stage, todos = 0) {
   const { catalog, choices, armed, linked, fresh, broken, machines } = session;
@@ -95,10 +131,11 @@ function taskCardAgentView(session, stage, todos = 0) {
     const choice = taskCardAgentChoose(session, { model: taskCardAgentNext(models, choices.model) });
     return { value: choices.model || "default", enabled: choice.ok, reason: choice.ok ? "" : choice.message };
   })() : null;
-  const machine = !broken && taskCardAgentCanCycleMachine(session) ? {
-    pill: taskSaseMachinePillFor(choices.machine, true, machines) ||
-      (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null),
-  } : null;
+  const machine = !broken && taskCardAgentCanCycleMachine(session) ? (() => {
+    const pill = taskSaseMachinePillFor(choices.machine, true, machines) ||
+      (choices.machine ? { kind: "unknown", name: choices.machine, color: null } : null);
+    return { pill, capacity: taskCardAgentMachineCapacity(stage.capacity, pill) };
+  })() : null;
   const usable = fresh ? catalog.recipes.length > 0 : !broken;
   const verb = armed ? "Update" : linked ? "Run again" : "Launch";
   return {

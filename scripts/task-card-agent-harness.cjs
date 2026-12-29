@@ -487,6 +487,6 @@ const deferred = () => {
 };
 
 module.exports = {
-  ARMED, CONFIG, MACHINES, NOW, PLAIN, SOURCE, ago, agentLink, agentNote, createAgents, deferred, fence, find, helpers, linked, notices, openAgent, openCard, openedModals,
+  ARMED, CONFIG, MACHINES, NOW, PLAIN, SOURCE, ago, agentLink, agentNote, createAgents, deferred, fence, find, helpers, ledger, linked, notices, openAgent, openCard, openedModals,
   TODAY, previewReport, refuse, row, screen, settle, text, today,
 };

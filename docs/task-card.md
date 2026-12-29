@@ -30,11 +30,9 @@ selected dependent waits on the source task.
 `bob-navigation-hotkeys:task-card-links`) opens Links to for the task
 under the cursor or a dedicated Task Link's linked task, opening its note
 first. `Ctrl+Shift+Alt+L` (command
-`bob-navigation-hotkeys:task-card-linked-from`) opens Linked from. When
-either relation gesture would append a `^block-id` to an existing
-source so the LINKED FROM mirror can link back, the New block ID
-stage opens pre-filled with that mint; ↵ writes it in the same
-transaction and Esc cancels with nothing written. See
+`bob-navigation-hotkeys:task-card-linked-from`) opens Linked from. Appending a
+missing `^block-id` for the LINKED FROM mirror opens the same New block ID
+stage. See
 [Task relations](task-relations.md). On either relation line,
 `Space`, `Ctrl+Shift+L`, and `Ctrl+Shift+Alt+L` open that task's
 matching stage directly. On a Depends-On or BLOCKS line, the L chords open
@@ -143,14 +141,12 @@ default always clears (including invalid, duplicate, and none defaults),
 selecting the inherited type also clears, and any single configured type —
 including PLAN and other exempt types — is choosable with catalog spelling.
 On a task with no override, choosing its inherited type writes nothing; the
-notice names the type and its declaring area or project note, for example,
-`WRITE is already inherited from area note job; nothing was written`. Closed
-tasks keep their history. No status, ID, route, freshness, stamp, schedule,
-Work Log, or review-walk change is caused by a type edit; the edit never
-advances the walk and never stamps freshness. A backlog task without a live
-link gains none, so no new Today membership is created. Types are never
-capped, so adding a type does not block the field or link update. A partial
-ledger failure after a durable field write shows
+notice names the type and its declaring area or project note (for example,
+`WRITE is already inherited from area note job; nothing was written`). Closed
+tasks keep their history. Type edits leave status, ID, route, freshness,
+schedule, Work Log, and the review walk untouched. Backlog tasks without a live
+link gain no Today membership, and uncapped types never block the update. A
+partial ledger failure after a durable field write shows
 `Type BUILD set · link not moved — Ctrl+Shift+M to move it` and leaves the
 `type_mismatch` lint and ledger mark to show the drift.
 `Back`, `Escape`, and `Ctrl+[` write nothing. `q` types in the Type filter.
@@ -345,7 +341,7 @@ Fix login redirect
    3  Research          Research swarm, then a plan
 
    b  Beautiful  ✓      g  Grill
-   m  Model  default    @  Machine  default @athena
+   m  Model  default    @  Machine  default @athena · 1 free
 
    Writes
    #agent    #beau #plan
@@ -361,7 +357,7 @@ Fix login redirect
 | A row's digit, `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | Select a workflow. Selecting never launches |
 | An extra's own letter | Add or remove that extra |
 | `m` | Cycle through the default model and the configured ones |
-| `@` | Cycle through the default machine and each configured one |
+| `@` | Cycle through the default machine and each configured one, showing its [free agent room](machine-capacity.md) (`@apollo · 1 free`, `0 free`, or `blocked`) live from Bob Ledger Tools without moving cursor or selection; unknown readings stay blank and a full machine never blocks a launch |
 | `Enter` | **Launch**, or **Update** when `#agent` is already on the task |
 | `e` | **Edit in note**: save this recipe without launching, with the caret in it |
 | `x` | **Take back** the request, when `#agent` is on the task |

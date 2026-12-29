@@ -54,7 +54,10 @@ function renderTaskCardAgentSkeleton(contentEl, { title, place, act }) {
   const checkEl = rootEl.createDiv({ cls: "bob-task-card-agent-check", attr: { role: "status" } });
   const issuesEl = rootEl.createDiv({ cls: "bob-task-card-agent-issues" });
   const footerEl = rootEl.createDiv({ cls: "bob-cnp-footer bob-task-card-agent-footer" });
-  return { rootEl, backEl, statusEl, listEl, optionsEl, writesEl, alsoEl, checkEl, issuesEl, footerEl, act, painted: {} };
+  return {
+    rootEl, backEl, statusEl, listEl, optionsEl, capacityEl: null, writesEl, alsoEl, checkEl, issuesEl, footerEl,
+    act, painted: {},
+  };
 }
 
 function taskCardAgentRegion(els, name, value, draw) {
@@ -110,9 +113,23 @@ function drawTaskCardAgentPill(el, pill, tag = "span") {
   if (hue) pillEl.setAttribute("style", `--bob-task-card-agent-machine-color: var(--color-${hue})`);
 }
 
+// The chosen machine's free room from Bob Ledger Tools (`api.machineCapacity`),
+// updated in place so live changes never move focus or selection.
+function drawTaskCardAgentCapacity(el, capacity) {
+  el.className = `bob-task-card-agent-capacity${capacity ? ` is-${capacity.tone}` : " is-off"}`;
+  if (!capacity) {
+    el.removeAttribute("title");
+    return;
+  }
+  if (capacity.title) el.setAttribute("title", capacity.title);
+  else el.removeAttribute("title");
+  el.createSpan({ cls: "bob-task-card-agent-capacity-sep", text: "·", attr: { "aria-hidden": "true" } });
+  el.createSpan({ cls: "bob-task-card-agent-capacity-text", text: capacity.headline });
+}
+
 // Extras get one line, model and machine the next, so a longer value never
 // pushes a chip onto a new line.
-function drawTaskCardAgentOptions(el, { extras, model, machine }, act) {
+function drawTaskCardAgentOptions(el, { extras, model, machine }, act, els = null) {
   const group = () => el.createDiv({ cls: "bob-task-card-agent-group" });
   const extrasEl = extras.length ? group() : null;
   const choicesEl = model || machine ? group() : null;
@@ -150,7 +167,15 @@ function drawTaskCardAgentOptions(el, { extras, model, machine }, act) {
       buttonEl.createSpan({ cls: `bob-task-card-agent-value${pill ? " is-default" : ""}`, text: "default" });
     }
     if (pill) drawTaskCardAgentPill(buttonEl, pill);
+    const capacityEl = buttonEl.createSpan({ cls: "bob-task-card-agent-capacity is-off" });
+    if (els) {
+      els.capacityEl = capacityEl;
+      delete els.painted.capacity;
+    }
     taskCardAgentControl(buttonEl, () => act("machine"));
+  } else if (els) {
+    els.capacityEl = null;
+    delete els.painted.capacity;
   }
 }
 
@@ -228,8 +253,16 @@ function paintTaskCardAgentView(els, view, { recipes = null, machines = null, is
   const { act } = els;
   taskCardAgentRegion(els, "status", view.status, (el) => drawTaskCardAgentStatus(el, view.status));
   taskCardAgentRegion(els, "list", view.rows, (el) => drawTaskCardAgentRows(el, view.rows, act));
-  const options = { extras: view.extras, model: view.model, machine: view.machine };
-  taskCardAgentRegion(els, "options", options, (el) => drawTaskCardAgentOptions(el, options, act));
+  const options = {
+    extras: view.extras,
+    model: view.model,
+    machine: view.machine ? { pill: view.machine.pill } : null,
+  };
+  taskCardAgentRegion(els, "options", options, (el) => drawTaskCardAgentOptions(el, options, act, els));
+  if (els.capacityEl) {
+    const capacity = view.machine ? view.machine.capacity : null;
+    taskCardAgentRegion(els, "capacity", capacity, (el) => drawTaskCardAgentCapacity(el, capacity));
+  }
   const { writes } = view;
   const pills = writes ? writes.machines.map(({ name }) =>
     taskSaseMachinePillFor(name, true, machines) || { kind: "unknown", name, color: null }) : [];

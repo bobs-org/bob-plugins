@@ -140,7 +140,7 @@ async function reopen(client, { note, agent, text, panes = 1, state }) {
   await waitFor(client, "window.app.workspace.activeLeaf.view.editor.getValue()", (shown) => shown === text, "the note on screen");
 }
 
-const view = (client) => client.evaluate(`(() => {
+const VIEW = `(() => {
   const leaves = window.app.workspace.getLeavesOfType("markdown").map(({ view }) => view);
   const { editor } = window.app.workspace.activeLeaf.view;
   return {
@@ -148,7 +148,9 @@ const view = (client) => client.evaluate(`(() => {
     shown: leaves.map((one) => one.editor.cm.contentDOM.textContent),
     line: editor.getCursor().line,
   };
-})()`);
+})()`;
+const view = (client) => client.evaluate(VIEW);
+const waitForView = (client, holds, what) => waitFor(client, VIEW, holds, what);
 
 const command = (client, id) => client.evaluate(`window.app.commands.executeCommandById(${js(id)})`);
 const cardText = (client) => client.evaluate(`document.querySelector("${CARD}")?.textContent || ""`);
@@ -213,12 +215,10 @@ const cases = [
     const disk = await settled(client, vault, note, 2);
     assertNote(disk, filed("", [agent], entry(agent, "✓ Done", OLD)), "\n- [ ] #task Sibling ^sibling\n\nBelow, and typed just now\n");
     assert.deepEqual(changed(before, files(vault)), [agentFile(agent), note], "nothing else changed");
-    const { line, shown } = await view(client);
-    assert.equal(line, 0, "the cursor is on the task");
-    for (const pane of shown) {
-      assert.match(pane, /AGENT LOG/);
-      assert.doesNotMatch(pane, /Run the benchmark/, "the log is folded");
-    }
+    // The editors have the new text a moment before the log in them is folded.
+    const { shown } = await waitForView(client,
+      (now) => now.shown.every((pane) => !/Run the benchmark/.test(pane)) && now.line === 0, "the folded log and the cursor on the task");
+    for (const pane of shown) assert.match(pane, /AGENT LOG/);
     // The card stays, with the real result and nothing left to do.
     const card = await waitFor(client, `document.querySelector("${CARD}")?.textContent || ""`, (body) => /Logged \d/.test(body), "the logged card");
     assert.match(card, /Done/);

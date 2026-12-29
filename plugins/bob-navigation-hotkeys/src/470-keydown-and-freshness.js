@@ -818,7 +818,7 @@ function matchReviewRecurringCursor(queue, cursor) {
 
 // Remaining walk counts after excluding handled keys: `{ commitments,
 // rotten, post, pre }`. Commitments are the PRE/GMAIL/NEW/PROJECTS/
-// REVIEW/PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
+// REVIEW/REF/PENDING/NEXT/RECURRING/TICKLER tiers. Legacy REFERENCES rows are recognized
 // only when marked from a freshness namespace <=10. POST is the closing tier.
 function reviewWalkRemaining(queue, excludedKeys) {
   const excluded =

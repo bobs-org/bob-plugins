@@ -14,6 +14,9 @@
 // 4. Verifies combined draw order across all daily Task Link marks in both
 //    Live Preview (real CodeMirror `Decoration.set` sorting) and Reading view
 //    (priority order and reverse order).
+// 5. Runs every vault in `walks_cases` through the models behind 🔓 and 🔑
+//    (`unblockedTodayLinks`, `freesMarkLinks`) and compares the links, texts, and
+//    tooltips with the exact `link_marks` that `bob walks` reports (bob-cli-1ax.1.8).
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -323,6 +326,56 @@ function assertTooltipMatches(caseId, bobMark, obsModel) {
       assert.ok(normalizedObs.includes(part), `${caseId}: reason "${part}" in "${tooltip}"`);
     }
   }
+}
+
+// --- Planning marks (🔓 and 🔑) over whole vaults ---------------------------
+
+// `vectorTasks` rows with the fields that the planning marks read.
+function planningTasks(notes) {
+  return vectorTasks(notes).map((task) => {
+    const line = notes[task.path].split("\n")[task.lineNumber].trimEnd();
+    const field = (name) => (new RegExp(`\\[${name}:: *([^\\]]+)\\]`).exec(line) || [])[1] || null;
+    const block = /\s\^([A-Za-z0-9-]+)$/.exec(line);
+    return {
+      ...task,
+      blockLink: block ? ` ^${block[1]}` : "",
+      description: line.replace(/^\s*[-*+] \[.\] /, ""),
+      dependsOn: (field("dependsOn") || "").split(",").map((id) => id.trim()).filter(Boolean),
+      doneDate: field("completion"),
+      tags: line.match(/#[A-Za-z0-9_/-]+/g) || [],
+    };
+  });
+}
+
+// What the plugin draws on the daily note's ledger, in Bob's `link_marks` shape.
+function planningLinkMarks(testCase) {
+  const { now, daily } = vectors.walks_defaults;
+  const today = now.slice(0, 10);
+  const tasks = planningTasks(testCase.notes);
+  const ledger = testCase.notes[daily] || "";
+  const index = h.unblockedGlyphIndex(tasks);
+  const rows = new Map();
+  const add = (entry, kind, text, label) => {
+    const { order, place } = catalog.marks.find((mark) => mark.kind === kind);
+    const linked = h.unblockedGlyphLinkedTask(index, entry.target, entry.blockId, daily);
+    if (!rows.has(entry.line)) {
+      rows.set(entry.line, {
+        ledger_line: entry.line + 1,
+        path: linked.path,
+        block_id: entry.blockId,
+        marks: [],
+      });
+    }
+    rows.get(entry.line).marks.push({ kind, place, order, text, label });
+  };
+  for (const entry of h.unblockedTodayLinks(ledger, tasks, today, { dailyPath: daily })) {
+    add(entry, "unblocked", h.UNBLOCKED_GLYPH_TEXT, h.unblockedGlyphTooltip(entry.unblockedBy));
+  }
+  const memo = { tasks, dateText: today };
+  for (const entry of h.freesMarkLinks(ledger, memo, today, { dailyPath: daily })) {
+    add(entry, "frees", `${h.FREES_MARK_KEY} ${entry.count}`, h.freesMarkTooltip(entry));
+  }
+  return [...rows.values()].sort((a, b) => a.ledger_line - b.ledger_line);
 }
 
 // --- Daily Task Link widget discovery from `src/fragments.json` ------------
@@ -888,6 +941,17 @@ test("every vectors.json case matches bob-ledger-tools on winner, state, pip, to
       assert.equal(chip.text, expectedOffClock.text, `${id}: off-clock text`);
       assert.equal(chip.tooltip, expectedOffClock.label, `${id}: off-clock tooltip`);
     }
+  }
+});
+
+test("every walks_cases vault gives the plugin's own 🔓 and 🔑 the link_marks that bob walks reports", () => {
+  assert.ok(vectors.walks_cases.length >= 32);
+  for (const testCase of vectors.walks_cases) {
+    assert.deepEqual(
+      planningLinkMarks(testCase),
+      testCase.expect.link_marks,
+      `${testCase.id}: ${testCase.about}`,
+    );
   }
 });
 

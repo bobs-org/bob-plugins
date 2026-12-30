@@ -235,6 +235,9 @@ class BobLedgerToolsReviewLaneMixin {
       } catch (error) {
         // The badges below still repaint; the lists follow the next Tasks update.
       }
+      // A rebuilt queue repaints the marks itself. Without one they still say
+      // whether Bob will ask, which follows the lane and not the walk group.
+      this.scheduleFreshnessMarksRefresh();
     }
     this.schedulePlanBlockRerender();
     this.scheduleFreshnessStatusBar();

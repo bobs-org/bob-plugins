@@ -540,8 +540,9 @@ function isFreshnessDecayDecisionEntry(entry) {
 // `resolved` is `[{ target, match }]` with `match` a
 // `matchFreshStampExactEntry` result. An exact, due, at-limit row skips
 // without changing fresh/count; everything else stamps (counted only
-// when exactly eligible). Skip is a named decision outcome, not a
-// swallowed write failure. Pass `{ enabled: false }` to stamp every
+// when exactly eligible). A `held` target, whose agent waits on Bryan,
+// stamps too, even when an older queue says it decides. Skip is a named
+// decision outcome, not a swallowed write failure. Pass `{ enabled: false }` to stamp every
 // target (older freshness namespaces fall back to counting). Returns
 // `{ stamp, skipped }`. Never throws.
 function partitionFreshStampDecisionSkips(resolved, options) {
@@ -558,6 +559,7 @@ function partitionFreshStampDecisionSkips(resolved, options) {
         skipDecisions &&
         match &&
         match.ok === true &&
+        !(item.target && item.target.held === true) &&
         isFreshnessDecayDecisionEntry(match.entry) &&
         freshnessDecayDecisionSkipsLane(lane)
       ) {

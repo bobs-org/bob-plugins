@@ -278,6 +278,7 @@ class BobLedgerToolsFreshnessMarkModelMixin {
             const resolution = freshnessMarkResolution(row, dateText, config, {
               cardCapable: freshnessDecayCardCapable(this.app),
               laneCardCapable: freshnessDecayLaneCardCapable(this.app),
+              waitingOf: this.reviewLaneWaitingOf(),
             });
             if (resolution) {
               const model = buildModel({
@@ -323,6 +324,7 @@ class BobLedgerToolsFreshnessMarkModelMixin {
             const resolution = freshnessMarkResolution(row, dateText, config, {
               cardCapable: freshnessDecayCardCapable(this.app),
               laneCardCapable: freshnessDecayLaneCardCapable(this.app),
+              waitingOf: this.reviewLaneWaitingOf(),
             });
             const model = buildModel({
               source,
@@ -428,6 +430,7 @@ class BobLedgerToolsFreshnessMarkModelMixin {
             const resolution = freshnessMarkResolution(row, dateText, config, {
               cardCapable: freshnessDecayCardCapable(this.app),
               laneCardCapable: freshnessDecayLaneCardCapable(this.app),
+              waitingOf: this.reviewLaneWaitingOf(),
             });
             const status =
               resolution &&

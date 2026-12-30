@@ -589,7 +589,9 @@ class BobNavigationHotkeysLaneReviewMixin {
     // Every other explicit keep still goes through `keepLine` uncounted so
     // the streak is preserved, never reset. Early and Today-linked lane
     // keeps stamp quietly with an "early · not counted" notice: no
-    // prompt and no Rotten Log entry (`early_keeps = quiet`).
+    // prompt and no Rotten Log entry (`early_keeps = quiet`). A task in
+    // REVIEW is `held`: its keep stamps the same quiet way, even when an
+    // older queue still says a decision is due.
     const localDayBefore = this.laneReleaseDateText();
     const singleKeep = options.countExplicit !== true && safeTargets.length === 1;
     const keepsSupported = freshnessSupportsKeeps(api);
@@ -616,7 +618,15 @@ class BobNavigationHotkeysLaneReviewMixin {
       }, content);
       const isToday = match.ok === true ? freshnessTargetIsToday(api, match.entry) : false;
       const keep = keepsSupported
-        ? classifyRottenKeepTarget({ match, raw, stamper: options.stamper, dateText: options.dateText, isToday, priorityProperty })
+        ? classifyRottenKeepTarget({
+          match,
+          raw,
+          stamper: options.stamper,
+          dateText: options.dateText,
+          isToday,
+          inReview: isLineInReviewLane(this.app, raw, target.path),
+          priorityProperty,
+        })
         : { counted: false, keepsBefore: parseKeepsCount(raw), keepsAfter: parseKeepsCount(raw), rung: null };
       const status = getObsidianTaskCheckboxStatus(raw);
       const laneRow = status === "/" || status === "*";
@@ -630,6 +640,7 @@ class BobNavigationHotkeysLaneReviewMixin {
           path: target.path,
           raw,
           counted: singleKeep ? keep.counted === true : keepsSupported ? keep.counted === true : match.ok,
+          held: keep.held === true,
         }),
         match,
       });
@@ -689,6 +700,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       options.countExplicit !== true &&
       resolved.length === 1 &&
       resolved[0].match.ok === true &&
+      resolved[0].target.held !== true &&
       isFreshnessDecayDecisionEntry(resolved[0].match.entry) &&
       freshnessDecayDecisionSkipsLane(resolved[0].match.entry.lane)
     ) {
@@ -875,18 +887,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       new Notice(freshStampRefusalNotice(plan.refusal));
       return false;
     }
-    // Uncounted lane rows with a prior-day stamp kept quietly: one
-    // shared "early · not counted" tail on the stamp notice.
-    let quietTail = "";
-    for (const entry of plan.stamped) {
-      if (entry.counted !== false) continue;
-      const status = getObsidianTaskCheckboxStatus(entry.before);
-      if (status !== "/" && status !== "*") continue;
-      if (freshnessQuietNotCountedNotice(entry.before, options.dateText)) {
-        quietTail = freshnessQuietNotCountedNotice(entry.before, options.dateText);
-        break;
-      }
-    }
+    const quietTail = freshStampNotCountedTail(plan.stamped, options.dateText);
     if (plan.content !== content) {
       const nextLines = plan.content.split(/\r?\n/);
       const settled = this.applyNavSettledEditorWrite(cm, filePath, {

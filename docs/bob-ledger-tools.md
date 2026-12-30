@@ -19,7 +19,7 @@ Cards: [Album cards](albums.md), [Record Card](record-card.md),
 | --- | --- |
 | Name | Bob Ledger Tools |
 | ID | `bob-ledger-tools` |
-| Version | 1.236.0 |
+| Version | 1.237.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Render Bob’s task and Pomodoro information in Obsidian: planning and freshness marks, task-link agent marks, dependencies, relations, calendar events, task types, Today Walk (`api.todayWalk` v1 and the `t` walker footer), Agent Walk (`api.agentWalk` v1 and the `a` walker footer), ledger navigation, and a status-bar count of Gmail tasks that need a look. Report-driven cards cover bank subscriptions, Stats, Reading Board, albums, projects, and areas. Snippets, session toggles, and versioned APIs connect these views to Bob and other Bob plugins. |
@@ -547,9 +547,9 @@ models and chips, queue, counts, lints, and status bar. `freshness.decay`
 carries per-rung allowances (`pending_keeps` for WIP, `next_keeps` for Next,
 `ready_keeps` for Ready and every P-level, each 0–999 or `false`, else `keeps`).
 `decide` is true on due Ready rows and on due PENDING and NEXT rows at their rung
-limit. Keep pips always render; the leaf and `Alt+F to decide` need decay
-on and navigation's decay card, and due lane rows its rung-aware version (3+).
-READY counts gate on the read-time bucket, keeping NEW and ROTTEN review out.
+limit, but never on WIP rows whose agent waits; those show no leaf. Keep pips
+always render; the leaf and `Alt+F to decide` need decay on and navigation's card,
+and due lane rows its rung-aware version (3+). READY counts gate on the read-time bucket, keeping NEW and ROTTEN review out.
 
 PRE/POST sort by stage; other groups keep a note's rows together, in place for
 the day. Staged POST says `Ctrl+Enter done · ]s skip`; unstaged,
@@ -559,7 +559,7 @@ GMAIL, REVIEW, and REF only regroup due rows. GMAIL takes email tasks, WIP and
 Next ones only for a newer reply. REVIEW takes WIP tasks whose
 [agent](agent-walk.md) waits on you, and REF the other reading tasks (`#ref` or
 `^ref`). The footer says why: `bob-cli-16i · failed · 2h`, `in WIP · confirmed
-yesterday`. Keys, marks and `decide` follow each row's own group, where it stays
+yesterday`. Keys and marks follow each row's own group, where it stays
 while mail or agent cannot be read. News regroups mid-walk, also on mobile.
 
 Other plugins write `fresh` and `keeps` only through the [shared

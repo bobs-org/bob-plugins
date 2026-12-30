@@ -8944,8 +8944,9 @@ function isFreshnessDecayDecisionEntry(entry) {
 // `resolved` is `[{ target, match }]` with `match` a
 // `matchFreshStampExactEntry` result. An exact, due, at-limit row skips
 // without changing fresh/count; everything else stamps (counted only
-// when exactly eligible). Skip is a named decision outcome, not a
-// swallowed write failure. Pass `{ enabled: false }` to stamp every
+// when exactly eligible). A `held` target, whose agent waits on Bryan,
+// stamps too, even when an older queue says it decides. Skip is a named
+// decision outcome, not a swallowed write failure. Pass `{ enabled: false }` to stamp every
 // target (older freshness namespaces fall back to counting). Returns
 // `{ stamp, skipped }`. Never throws.
 function partitionFreshStampDecisionSkips(resolved, options) {
@@ -8962,6 +8963,7 @@ function partitionFreshStampDecisionSkips(resolved, options) {
         skipDecisions &&
         match &&
         match.ok === true &&
+        !(item.target && item.target.held === true) &&
         isFreshnessDecayDecisionEntry(match.entry) &&
         freshnessDecayDecisionSkipsLane(lane)
       ) {
@@ -43463,6 +43465,21 @@ function freshnessQuietNotCountedNotice(raw, dateText) {
   }
 }
 
+// The one shared tail for the lane rows of a stamp that did not count. A task
+// in REVIEW says so, first stamp included; other rows say so when early.
+function freshStampNotCountedTail(stamped, dateText) {
+  for (const entry of Array.isArray(stamped) ? stamped : []) {
+    if (entry.counted !== false) continue;
+    const status = getObsidianTaskCheckboxStatus(entry.before);
+    if (status !== "/" && status !== "*") continue;
+    const tail = entry.held === true
+      ? " · in review · not counted"
+      : freshnessQuietNotCountedNotice(entry.before, dateText);
+    if (tail) return tail;
+  }
+  return "";
+}
+
 // A counted keep is predicted by the same pure helper that will stamp it.
 // Callers gate this on freshnessSupportsKeeps; legacy stampers never log.
 // Counts exact due rows on every rung (WIP, Next, Ready, P-levels) and
@@ -43471,8 +43488,10 @@ function freshnessQuietNotCountedNotice(raw, dateText) {
 // tickler, unresolved-cache, and Pomodoro rows stamp uncounted through
 // the existing path and preserve the streak. `isToday` is Today
 // membership for the row (a Task Link under today's open Pomodoros);
-// pass true to keep Today-linked rows uncounted.
-function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, priorityProperty } = {}) {
+// pass true to keep Today-linked rows uncounted. `inReview` says that the
+// row's agent waits on Bryan: a keep that would count is `held` instead, so
+// it only stamps and never asks.
+function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, inReview, priorityProperty } = {}) {
   const keepsBefore = parseKeepsCount(raw);
   const uncounted = { counted: false, keepsBefore, keepsAfter: keepsBefore, rung: null };
   if (isPomodoroFreshnessLedgerLine(raw)) return uncounted;
@@ -43481,6 +43500,7 @@ function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, prio
   if (match.entry.returnedBy === "unblocked" || isToday === true ||
       freshStampLineHasToday(raw, dateText) ||
       !classifyFreshStampTarget(raw).ok) return uncounted;
+  if (inReview === true) return { ...uncounted, held: true };
   const rung = rottenKeepRungForTarget(raw, match.entry, priorityProperty);
   try {
     const after = String(stamper(raw, dateText, { counted: true }) ?? raw);
@@ -61904,6 +61924,16 @@ function getLedgerIsInReview(app) {
   } catch (error) {
     return null;
   }
+}
+
+// Whether a live line is `[/]` and in REVIEW now, so its keep never decides.
+// The status comes first: `getLedgerIsInReview` would read a Next line as `[/]`.
+function isLineInReviewLane(app, rawLine, path) {
+  if (getObsidianTaskCheckboxStatus(rawLine) !== "/") {
+    return false;
+  }
+  const isInReview = getLedgerIsInReview(app);
+  return isInReview !== null && isInReview(rawLine, String(path || ""));
 }
 
 function reviewLaneTargetKey(path, line) {
@@ -122571,18 +122601,19 @@ function freshStampRefusalNotice(refusal) {
 // Pure stamp plan over 0-based targets: classify every target first so one
 // refusal refuses the whole batch with the note unchanged, then stamp each
 // line through the injected `stamper`. Each target is a 0-based line index
-// (legacy) or `{ line, path, raw, counted }` with the pre-write 0-based
-// line, the note path, the pre-write raw text, and the exact-eligibility
-// decision (`docs/freshness.md` §2a). The stamper runs as
+// (legacy) or `{ line, path, raw, counted, held }` with the pre-write
+// 0-based line, the note path, the pre-write raw text, the
+// exact-eligibility decision (`docs/freshness.md` §2a), and whether a
+// waiting agent held the count. The stamper runs as
 // `stamper(before, dateText, decision)` where `decision` is
-// `{ counted, path, line, raw }` (legacy index targets decide
+// `{ counted, held, path, line, raw }` (legacy index targets decide
 // `{ counted: false }` with no path/raw); keep stampers pass `counted`
 // through to `api.freshness.keepLine`, while legacy stampers ignore the
 // third argument. A throwing stamper refuses the batch (`stamp`) with no
 // partial write, so a missing/throwing v5 `keepLine` fails without writing
 // instead of falling back to the now-resetting generic stamper. Returns
 // `{ ok, refusal, content, stamped }` where `stamped` is
-// `[{ line, before, after, counted }]`.
+// `[{ line, before, after, counted, held }]`.
 function planFreshStampBatch(content, targetLines, stamper, dateText) {
   const text = String(content || "");
   const { lines, lineEnding } = splitMarkdownContent(text);
@@ -122602,6 +122633,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
             ? null
             : String(target.raw),
         counted: target.counted === true,
+        held: target.held === true,
       });
     }
     return Object.freeze({
@@ -122609,6 +122641,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
       path: null,
       raw: null,
       counted: false,
+      held: false,
     });
   });
   for (const target of targets) {
@@ -122639,6 +122672,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
     const before = String(lines[target.line] || "");
     const decision = Object.freeze({
       counted: target.counted,
+      held: target.held,
       path: target.path,
       line: target.line,
       raw: target.raw === null ? before : target.raw,
@@ -122661,6 +122695,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
         before,
         after,
         counted: target.counted,
+        held: target.held,
       }),
     );
   }
@@ -127304,7 +127339,9 @@ class BobNavigationHotkeysLaneReviewMixin {
     // Every other explicit keep still goes through `keepLine` uncounted so
     // the streak is preserved, never reset. Early and Today-linked lane
     // keeps stamp quietly with an "early · not counted" notice: no
-    // prompt and no Rotten Log entry (`early_keeps = quiet`).
+    // prompt and no Rotten Log entry (`early_keeps = quiet`). A task in
+    // REVIEW is `held`: its keep stamps the same quiet way, even when an
+    // older queue still says a decision is due.
     const localDayBefore = this.laneReleaseDateText();
     const singleKeep = options.countExplicit !== true && safeTargets.length === 1;
     const keepsSupported = freshnessSupportsKeeps(api);
@@ -127331,7 +127368,15 @@ class BobNavigationHotkeysLaneReviewMixin {
       }, content);
       const isToday = match.ok === true ? freshnessTargetIsToday(api, match.entry) : false;
       const keep = keepsSupported
-        ? classifyRottenKeepTarget({ match, raw, stamper: options.stamper, dateText: options.dateText, isToday, priorityProperty })
+        ? classifyRottenKeepTarget({
+          match,
+          raw,
+          stamper: options.stamper,
+          dateText: options.dateText,
+          isToday,
+          inReview: isLineInReviewLane(this.app, raw, target.path),
+          priorityProperty,
+        })
         : { counted: false, keepsBefore: parseKeepsCount(raw), keepsAfter: parseKeepsCount(raw), rung: null };
       const status = getObsidianTaskCheckboxStatus(raw);
       const laneRow = status === "/" || status === "*";
@@ -127345,6 +127390,7 @@ class BobNavigationHotkeysLaneReviewMixin {
           path: target.path,
           raw,
           counted: singleKeep ? keep.counted === true : keepsSupported ? keep.counted === true : match.ok,
+          held: keep.held === true,
         }),
         match,
       });
@@ -127404,6 +127450,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       options.countExplicit !== true &&
       resolved.length === 1 &&
       resolved[0].match.ok === true &&
+      resolved[0].target.held !== true &&
       isFreshnessDecayDecisionEntry(resolved[0].match.entry) &&
       freshnessDecayDecisionSkipsLane(resolved[0].match.entry.lane)
     ) {
@@ -127590,18 +127637,7 @@ class BobNavigationHotkeysLaneReviewMixin {
       new Notice(freshStampRefusalNotice(plan.refusal));
       return false;
     }
-    // Uncounted lane rows with a prior-day stamp kept quietly: one
-    // shared "early · not counted" tail on the stamp notice.
-    let quietTail = "";
-    for (const entry of plan.stamped) {
-      if (entry.counted !== false) continue;
-      const status = getObsidianTaskCheckboxStatus(entry.before);
-      if (status !== "/" && status !== "*") continue;
-      if (freshnessQuietNotCountedNotice(entry.before, options.dateText)) {
-        quietTail = freshnessQuietNotCountedNotice(entry.before, options.dateText);
-        break;
-      }
-    }
+    const quietTail = freshStampNotCountedTail(plan.stamped, options.dateText);
     if (plan.content !== content) {
       const nextLines = plan.content.split(/\r?\n/);
       const settled = this.applyNavSettledEditorWrite(cm, filePath, {
@@ -128499,6 +128535,10 @@ class BobNavigationHotkeysFreshnessDecayMixin {
       if (match.ok !== true || !isFreshnessDecayDecisionEntry(match.entry)) {
         return stale("eligibility");
       }
+      // The agent came back while the card was open.
+      if (isLineInReviewLane(this.app, liveLine, cardCtx.filePath)) {
+        return stale("in-review");
+      }
       if (rottenKeepRungForTarget(liveLine, match.entry, cardCtx.property) !== cardCtx.rung) {
         return stale("rung");
       }
@@ -128556,8 +128596,8 @@ class BobNavigationHotkeysFreshnessDecayMixin {
   }
 
   // Rebuild for a fresh choice after a stale commit: new preview, new
-  // card. False when the task no longer decides — the next press stamps —
-  // or when another task now sits on the card's line.
+  // card. False when the task no longer decides, as in REVIEW — the next
+  // press stamps — or when another task now sits on the card's line.
   async reopenFreshnessDecayCard(cardCtx) {
     try {
       const cm = cardCtx ? cardCtx.cm : null;
@@ -128584,6 +128624,9 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         raw: liveLine,
       }, sameLine ? content : undefined);
       if (match.ok !== true || !isFreshnessDecayDecisionEntry(match.entry)) {
+        return false;
+      }
+      if (isLineInReviewLane(this.app, liveLine, cardCtx.filePath)) {
         return false;
       }
       const cursor = getEditorCursor(cm) || { line: cardCtx.line, ch: 0 };
@@ -128996,6 +129039,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
                   stamper: options.stamper,
                   dateText: options.dateText,
                   isToday,
+                  inReview: isLineInReviewLane(this.app, raw, group.path),
                   priorityProperty,
                 })
               : { counted: false, keepsBefore: parseKeepsCount(raw), keepsAfter: parseKeepsCount(raw), rung: null };
@@ -129006,6 +129050,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
                 path: group.path,
                 raw,
                 counted: canCountKeeps ? keep.counted === true : match.ok,
+                held: keep.held === true,
               }),
               keep,
               isToday,
@@ -129211,18 +129256,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
         return false;
       }
     }
-    // Uncounted lane rows with a prior-day stamp kept quietly: one
-    // shared "early · not counted" tail on the stamp notice.
-    let quietTail = "";
-    for (const entry of stampedAll) {
-      if (entry.counted !== false) continue;
-      const status = getObsidianTaskCheckboxStatus(entry.before);
-      if (status !== "/" && status !== "*") continue;
-      if (freshnessQuietNotCountedNotice(entry.before, options.dateText)) {
-        quietTail = freshnessQuietNotCountedNotice(entry.before, options.dateText);
-        break;
-      }
-    }
+    const quietTail = freshStampNotCountedTail(stampedAll, options.dateText);
     // Ctrl+Alt+F advances through the shared tail with the stamp text
     // as its preamble, giving one composed toast.
     const linkPreamble = this.finishFreshStamp(

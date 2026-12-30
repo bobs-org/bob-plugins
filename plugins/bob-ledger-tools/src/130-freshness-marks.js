@@ -432,7 +432,9 @@ function freshnessMarkReason(status, row, today) {
 // card supports lane rungs; only the display affordances read them,
 // never the `decide` flag itself. `decayLimit` is the row's rung
 // allowance (an integer, or `false` when that rung never asks).
-// Never throws.
+// `inReview` (asked through `options.waitingOf`, the REVIEW lane's
+// lookup) marks a `[/]` row whose agent waits: it keeps its tier but
+// never decides, due or not. Never throws.
 function freshnessMarkResolution(row, todayText, config, options) {
   try {
     if (!row || typeof row !== "object") {
@@ -482,6 +484,7 @@ function freshnessMarkResolution(row, todayText, config, options) {
       config && config.decay && typeof config.decay === "object"
         ? config.decay
         : { enabled: true, keeps: 3 };
+    const inReview = freshnessMarkInReview(row, status, options && options.waitingOf);
     return {
       state: evaluated.state,
       tier: evaluated.tier || null,
@@ -493,7 +496,8 @@ function freshnessMarkResolution(row, todayText, config, options) {
       intervalDays: evaluated.intervalDays,
       intervalSource: evaluated.intervalSource,
       keeps: evaluated.keeps,
-      decide: evaluated.decide,
+      decide: evaluated.decide && !inReview,
+      inReview,
       decayKeeps:
         Number.isInteger(decay.keeps) && decay.keeps >= 0 ? decay.keeps : 3,
       decayLimit: freshnessDecayLimitFor(decay, evaluated.lane),
@@ -570,7 +574,8 @@ function freshnessMarkDotCap(limit) {
 // no streak to report. Wording is truthful about card availability:
 // the "asks" clause appears only when decay is on and the compatible
 // nav decision card is installed; with decay off or in a mixed-version
-// session the line counts only. Proper singulars; an explicit sentence
+// session the line counts only, and so it does for a task in REVIEW,
+// which Bob does not ask about. Proper singulars; an explicit sentence
 // for threshold zero. Never throws.
 function freshnessMarkKeepsLine(keeps, options) {
   try {
@@ -586,6 +591,9 @@ function freshnessMarkKeepsLine(keeps, options) {
     }
     if (!settings.enabled) {
       return head + " · decay off";
+    }
+    if (settings.inReview) {
+      return head;
     }
     if (settings.limit === 0) {
       return head + " · Bob asks every review";
@@ -805,6 +813,7 @@ function freshnessMarkModel(input) {
         ? freshnessMarkKeepsLine(keeps, {
             active: isLaneRow ? laneCardCapable : cardCapable,
             enabled: resolution.decayEnabled !== false && !rungOff,
+            inReview: resolution.inReview === true,
             limit,
           })
         : freshnessMarkKeepsLine(keeps, {

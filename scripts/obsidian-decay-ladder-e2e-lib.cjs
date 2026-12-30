@@ -42,7 +42,29 @@ const TASKS = Object.freeze({
     description: "Batch skip B",
     created: "2026-10-30",
   }),
+  returned: Object.freeze({
+    id: "returned-1",
+    description: "Check the returned draft",
+    created: "2026-10-28",
+  }),
 });
+
+const AGENT_NOTE_PATH = "agents/2026/draft-1.md";
+
+// The agent of the `returned` task: `review` puts the task in the REVIEW lane,
+// and `running` puts it back in PENDING.
+function agentNote(state) {
+  return [
+    "---",
+    "agent: draft-1",
+    "run: run-draft-1",
+    `state: ${state}`,
+    "state_since: 2026-11-02T09:00:00-05:00",
+    "evidence: 1",
+    "---",
+    "",
+  ].join("\n");
+}
 
 const CARD_TITLES = Object.freeze({
   wip: "Kept 2× in WIP",
@@ -184,6 +206,7 @@ function field(name, value) {
 function taskLine(options) {
   const status = options.status == null ? " " : String(options.status);
   const parts = [`- [${status}] #task ${options.description}`];
+  if (options.agent) parts.push(`[[${options.agent.replace(/\.md$/, "")}|🤖 agent]]`);
   if (options.fresh) parts.push(field("fresh", options.fresh));
   if (options.refresh) parts.push(field("refresh", options.refresh));
   if (options.keeps != null) parts.push(field("keeps", options.keeps));
@@ -246,6 +269,15 @@ function seedNote(dates) {
       created: TASKS.skipB.created,
       id: TASKS.skipB.id,
     }),
+    taskLine({
+      status: "/",
+      description: TASKS.returned.description,
+      agent: AGENT_NOTE_PATH,
+      fresh: d.initialFresh,
+      keeps: 2,
+      created: TASKS.returned.created,
+      id: TASKS.returned.id,
+    }),
     "",
   ].join("\n");
 }
@@ -281,9 +313,10 @@ function extractRottenLogBodies(content, description) {
       }
       continue;
     }
-    const match = /^\t\t- \*(\d{4}-\d{2}-\d{2})\* — (.+)$/.exec(line);
+    // Entries carry the minute they were written; older ones only the date.
+    const match = /^\t\t- \*(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?\* — (.+)$/.exec(line);
     if (match) {
-      bodies.push({ date: match[1], body: match[2] });
+      bodies.push({ date: match[1], time: match[2] || null, body: match[3] });
       continue;
     }
     if (/^\t- /.test(line) && !/^\t\t/.test(line)) break;
@@ -358,7 +391,20 @@ function assertTaskFields(line, expected) {
   return { ok: true, got };
 }
 
-function assertLogBodies(content, description, expected) {
+// Whether a log entry was written between two moments, to the minute. The
+// stamp is the wall clock's: `pinToday` moves only the review day.
+function writtenBetween(row, { since, until }) {
+  const from = new Date(since);
+  from.setSeconds(0, 0);
+  if (!row.time) return row.date >= fmtDate(from) && row.date <= fmtDate(until);
+  const at = parseDay(row.date);
+  const [hour, minute] = row.time.split(":").map(Number);
+  at.setHours(hour, minute, 0, 0);
+  return at >= from && at <= until;
+}
+
+// `written` is `{ since, until }`: when the entries must have been logged.
+function assertLogBodies(content, description, expected, written) {
   const got = extractRottenLogBodies(content, description);
   if (got.length !== expected.length) {
     return {
@@ -373,6 +419,9 @@ function assertLogBodies(content, description, expected) {
     const row = got[index];
     if (want.date && row.date !== want.date) {
       return { ok: false, reason: `log[${index}] date ${row.date} want ${want.date}`, got, expected };
+    }
+    if (written && !writtenBetween(row, written)) {
+      return { ok: false, reason: `log[${index}] stamp ${row.date} ${row.time || ""} is not from this run`, got, expected };
     }
     if (row.body !== want.body) {
       return { ok: false, reason: `log[${index}] ${JSON.stringify(row.body)} want ${JSON.stringify(want.body)}`, got, expected };
@@ -450,6 +499,8 @@ module.exports = {
   LEAF,
   ROTTEN_MARKER,
   TASKS,
+  AGENT_NOTE_PATH,
+  agentNote,
   CARD_TITLES,
   CARD_STEP_LABELS,
   scratchRoot,
@@ -473,6 +524,7 @@ module.exports = {
   parseTaskLine,
   assertNoWorkLog,
   assertTaskFields,
+  writtenBetween,
   assertLogBodies,
   assertCardProbe,
   skipNotice,

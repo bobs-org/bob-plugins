@@ -449,18 +449,19 @@ function freshStampRefusalNotice(refusal) {
 // Pure stamp plan over 0-based targets: classify every target first so one
 // refusal refuses the whole batch with the note unchanged, then stamp each
 // line through the injected `stamper`. Each target is a 0-based line index
-// (legacy) or `{ line, path, raw, counted }` with the pre-write 0-based
-// line, the note path, the pre-write raw text, and the exact-eligibility
-// decision (`docs/freshness.md` §2a). The stamper runs as
+// (legacy) or `{ line, path, raw, counted, held }` with the pre-write
+// 0-based line, the note path, the pre-write raw text, the
+// exact-eligibility decision (`docs/freshness.md` §2a), and whether a
+// waiting agent held the count. The stamper runs as
 // `stamper(before, dateText, decision)` where `decision` is
-// `{ counted, path, line, raw }` (legacy index targets decide
+// `{ counted, held, path, line, raw }` (legacy index targets decide
 // `{ counted: false }` with no path/raw); keep stampers pass `counted`
 // through to `api.freshness.keepLine`, while legacy stampers ignore the
 // third argument. A throwing stamper refuses the batch (`stamp`) with no
 // partial write, so a missing/throwing v5 `keepLine` fails without writing
 // instead of falling back to the now-resetting generic stamper. Returns
 // `{ ok, refusal, content, stamped }` where `stamped` is
-// `[{ line, before, after, counted }]`.
+// `[{ line, before, after, counted, held }]`.
 function planFreshStampBatch(content, targetLines, stamper, dateText) {
   const text = String(content || "");
   const { lines, lineEnding } = splitMarkdownContent(text);
@@ -480,6 +481,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
             ? null
             : String(target.raw),
         counted: target.counted === true,
+        held: target.held === true,
       });
     }
     return Object.freeze({
@@ -487,6 +489,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
       path: null,
       raw: null,
       counted: false,
+      held: false,
     });
   });
   for (const target of targets) {
@@ -517,6 +520,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
     const before = String(lines[target.line] || "");
     const decision = Object.freeze({
       counted: target.counted,
+      held: target.held,
       path: target.path,
       line: target.line,
       raw: target.raw === null ? before : target.raw,
@@ -539,6 +543,7 @@ function planFreshStampBatch(content, targetLines, stamper, dateText) {
         before,
         after,
         counted: target.counted,
+        held: target.held,
       }),
     );
   }

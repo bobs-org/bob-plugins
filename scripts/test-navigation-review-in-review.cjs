@@ -1,14 +1,14 @@
 // REVIEW review rows in bob-navigation-hotkeys (`docs/freshness.md` §4 in
 // bob-cli): the group only moves a due PENDING task whose agent waits on
-// Bryan. Every answer key gives the same result as on the same row in PENDING,
-// and the row's place, label, color, landing column, and journal group come
-// from REVIEW.
+// Bryan. A keep there only stamps: it never counts, asks, or logs. Every other
+// answer key gives the same result as on the same row in PENDING, and the row's
+// place, label, color, landing column, and journal group come from REVIEW.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const {
-  notices, helpers, DATE, makePlugin, land, clearNotices,
+  notices, helpers, DATE, makePlugin, land, clearNotices, flushAll,
 } = require("./navigation-review-gestures-harness.cjs");
 const { KEYS, ROLL_CONFIG, landOnRows, outcome, row } = require("./navigation-review-regroup-harness.cjs");
 
@@ -48,9 +48,36 @@ function pendingRows(lines = [2, 3]) {
   }));
 }
 
-const landed = (inReview, extra) => landOnRows([agentRow(inReview, extra), ...pendingRows()]);
+// Ledger Tools' own lane question. It reads any line as if it were `[/]`.
+function answerInReview(plugin, inReview = true) {
+  plugin.app.plugins.plugins["bob-ledger-tools"].api.isInReview = ({ originalMarkdown }) =>
+    inReview && originalMarkdown.includes("[[agents/2026/two");
+}
 
-for (const [key, press] of Object.entries(KEYS)) {
+async function landed(inReview, extra, others = pendingRows()) {
+  const fixture = await landOnRows([agentRow(inReview, extra), ...others]);
+  answerInReview(fixture.plugin, inReview);
+  // What a keep would ask, and the card it would open.
+  fixture.prompts = [];
+  fixture.cards = [];
+  const { plugin } = fixture;
+  const ask = plugin.requestFreshnessRefreshAnswers;
+  plugin.requestFreshnessRefreshAnswers = function asked(options) {
+    fixture.prompts.push(options);
+    return ask.call(this, options);
+  };
+  plugin.openFreshnessDecayCard = (card) => {
+    fixture.cards.push(card);
+    return true;
+  };
+  return fixture;
+}
+
+const KEEPS = ["Alt+F", "Ctrl+Alt+F"];
+const HELD = " · in review · not counted";
+const stamped = (line) => line.replace(/\[fresh:: [^\]]*\]/, `[fresh:: ${DATE}]`);
+
+for (const [key, press] of Object.entries(KEYS).filter(([name]) => !KEEPS.includes(name))) {
   test(`${key} answers a REVIEW row as it does in PENDING`, async () => {
     const results = [];
     for (const inReview of [false, true]) {
@@ -64,10 +91,193 @@ for (const [key, press] of Object.entries(KEYS)) {
     }
     assert.ok(results[0].notices.length > 0, "the key did something");
     assert.deepEqual(results[1], results[0]);
-    if (key.endsWith("Alt+F")) assert.match(results[1].content, /\[keeps:: 2\]/, "a counted keep");
-    assert.equal(results[1].landing, key === "Alt+F" ? "walk.md:1" : "walk.md:2");
+    assert.equal(results[1].landing, "walk.md:2");
   });
 }
+
+for (const key of KEEPS) {
+  // A queue from before the return, or from an older ledger, still decides.
+  for (const [name, extra, keeps] of [
+    ["below its limit", {}, 1],
+    ["at its limit", { originalMarkdown: TASK.replace("[keeps:: 1]", "[keeps:: 2]") }, 2],
+    ["at its limit in an older queue", { originalMarkdown: TASK.replace("[keeps:: 1]", "[keeps:: 2]"), decide: true }, 2],
+  ]) {
+    test(`${key} only stamps a REVIEW row ${name}`, async () => {
+      const fixture = await landed(true, extra);
+      const before = fixture.editor.getLine(0);
+      const result = await outcome(fixture, await KEYS[key](fixture));
+      assert.equal(fixture.editor.getLine(0), stamped(before));
+      assert.match(result.content, new RegExp(`^[^\\n]*\\[keeps:: ${keeps}\\]\\n- \\[/\\]`), "no log under the task");
+      assert.deepEqual([fixture.prompts, fixture.cards], [[], []]);
+      assert.equal(result.keepCalls.includes(true), false, "never counted, not even as a trial");
+      assert.equal(result.notices.length, 1);
+      assert.ok(result.notices[0].split("\n")[0].endsWith(HELD), result.notices[0]);
+      assert.deepEqual(fixture.events.map((event) => event.tier), ["in_review"]);
+      assert.equal(result.landing, key === "Alt+F" ? "walk.md:1" : "walk.md:2");
+    });
+  }
+}
+
+test("the same keys still count and ask on a PENDING row", async () => {
+  for (const key of KEEPS) {
+    const fixture = await landed(false);
+    const result = await outcome(fixture, await KEYS[key](fixture));
+    assert.match(result.content, /\[keeps:: 2\]\n\t- 🥀 \*\*ROTTEN LOG\*\*\n[^\n]*Waiting · kept 2× in WIP/);
+    assert.equal(fixture.prompts.length, 1, key);
+    assert.deepEqual(fixture.events.map((event) => event.tier), ["pending"]);
+    const due = await landed(false, { decide: true });
+    await KEYS[key](due);
+    assert.equal(due.cards.length, 1, `${key} opens the card`);
+    assert.equal(due.editor.getLine(0), TASK);
+  }
+});
+
+test("a REVIEW row that walks in GMAIL only stamps too", async () => {
+  const fixture = await landed(true, {
+    tier: "gmail", tierLabel: "GMAIL", baseTier: "pending", agent: null, linkCh: null, decide: true,
+  });
+  const result = await outcome(fixture, await KEYS["Alt+F"](fixture));
+  assert.equal(fixture.editor.getLine(0), stamped(TASK));
+  assert.ok(result.notices[0].endsWith(HELD), result.notices[0]);
+  assert.deepEqual([fixture.prompts, fixture.cards], [[], []]);
+  assert.deepEqual(fixture.events.map((event) => event.tier), ["gmail"]);
+});
+
+test("a first stamp in REVIEW says that it did not count", async () => {
+  const never = TASK.replace(/ \[fresh::.*$/, "");
+  const fixture = await landed(true, { originalMarkdown: never, fresh: null });
+  const result = await outcome(fixture, await KEYS["Alt+F"](fixture));
+  assert.equal(fixture.editor.getLine(0), `${never} [fresh:: ${DATE}]`);
+  assert.ok(result.notices[0].endsWith(HELD), result.notices[0]);
+});
+
+test("early, Today, and repeated keeps on a REVIEW task say what they always said", async () => {
+  const early = " · early · not counted";
+  const press = async (fixture) => (await outcome(fixture, await KEYS["Alt+F"](fixture))).notices[0];
+  // Early: the row is not in the queue.
+  const gone = await landed(true);
+  gone.plugin.app.plugins.plugins["bob-ledger-tools"].api.freshness.queue = () => [];
+  assert.ok((await press(gone)).endsWith(early));
+  const today = await landed(true);
+  today.plugin.app.plugins.plugins["bob-ledger-tools"].api.freshness.isToday = () => true;
+  assert.ok((await press(today)).endsWith(early));
+  const again = await landed(true, { originalMarkdown: stamped(TASK) });
+  assert.doesNotMatch(await press(again), /not counted/);
+});
+
+test("a Next task with a waiting agent still counts, and still decides", async () => {
+  const line = TASK.replace("[/]", "[*]");
+  const next = { originalMarkdown: line, tier: "next", tierLabel: "NEXT", lane: "next", baseTier: "next", agent: null };
+  const fixture = await landed(true, next);
+  const result = await outcome(fixture, await KEYS["Alt+F"](fixture));
+  assert.match(result.content, /\[keeps:: 2\]\n\t- 🥀 [^\n]*\n[^\n]*kept 2× in Next/);
+  const due = await landed(true, { ...next, decide: true });
+  await KEYS["Alt+F"](due);
+  assert.equal(due.cards.length, 1);
+});
+
+test("without isInReview a REVIEW row counts and decides as before", async () => {
+  const older = async (extra) => {
+    const fixture = await landed(true, extra);
+    delete fixture.plugin.app.plugins.plugins["bob-ledger-tools"].api.isInReview;
+    await KEYS["Alt+F"](fixture);
+    return fixture;
+  };
+  assert.match((await older()).editor.getValue(), /\[keeps:: 2\]\n\t- 🥀/);
+  assert.equal((await older({ decide: true })).cards.length, 1);
+});
+
+// A REVIEW row and an ordinary one, both due in the queue, then one that counts.
+function mixedRows() {
+  const [limit, below] = pendingRows();
+  return [
+    agentRow(true, { decide: true }),
+    { ...limit, originalMarkdown: `${limit.originalMarkdown} [keeps:: 2]`, decide: true },
+    below,
+  ];
+}
+
+test("a counted batch confirms the REVIEW row, and skips only the ordinary one at its limit", async () => {
+  const [held, limit, below] = mixedRows();
+  const fixture = await landed(true, held, [limit, below]);
+  await fixture.plugin.refreshTaskFreshness(fixture.editor, {
+    countExplicit: true, additionalTaskCount: 2,
+    dateText: DATE, keepReason: "Waiting", stampText: "2026-10-08 09:00",
+  });
+  await flushAll(fixture.plugin);
+  const lines = fixture.editor.getValue().split("\n");
+  assert.equal(lines[0], stamped(TASK));
+  assert.equal(lines[1], limit.originalMarkdown, "still due");
+  assert.match(lines[2], /\[fresh:: 2026-10-08\] \[keeps:: 1\]$/);
+  assert.match(lines.slice(3).join("\n"), /^\t- 🥀 \*\*ROTTEN LOG\*\*\n[^\n]*kept 1× in WIP$/);
+  assert.equal(fixture.prompts.length, 1);
+  assert.equal(fixture.prompts[0].keepTargets.length, 1, "asks about the one that counts");
+  assert.equal(fixture.cards.length, 0);
+  assert.match(notices.at(-1), /^Fresh ✓ 2 tasks .* · kept 1× .* · 1 needs a decision · in review · not counted$/);
+});
+
+test("Task Links confirm the REVIEW task, by the note it lives in", async () => {
+  const rows = mixedRows().map((entry, index) => {
+    const blockId = ["held", "limit", "below"][index];
+    return { ...entry, blockId, originalMarkdown: `${entry.originalMarkdown} ^${blockId}` };
+  });
+  const fixture = makePlugin({
+    rows,
+    activePath: "home.md",
+    notes: { "home.md": rows.map((entry) => `- [[walk#^${entry.blockId}]]`).join("\n") },
+  });
+  const { plugin, editors } = fixture;
+  const { api } = plugin.app.plugins.plugins["bob-ledger-tools"];
+  const donor = await landed(true);
+  Object.assign(api.freshness, {
+    version: 6,
+    keepLine: (line, ...rest) => {
+      const [, text, id] = /^(.*?)( \^\w+)?$/.exec(line);
+      return donor.plugin.app.plugins.plugins["bob-ledger-tools"].api.freshness.keepLine(text, ...rest) + (id || "");
+    },
+  });
+  const asked = [];
+  api.isInReview = ({ originalMarkdown, path }) => {
+    asked.push(path);
+    return originalMarkdown.includes("[[agents/2026/two");
+  };
+  plugin.writeLinkPickerNoteChange = async (path, _file, _before, after) => { editors.get(path).content = after; };
+  plugin.resolveLinkTargetFile = () => plugin.app.vault.getAbstractFileByPath("walk.md");
+  clearNotices();
+  for (const [countExplicit, additionalTaskCount] of [[false, 0], [true, 2]]) {
+    editors.get("walk.md").content = rows.map((entry) => entry.originalMarkdown).join("\n");
+    await plugin.refreshTaskFreshness(editors.get("home.md"), {
+      countExplicit, additionalTaskCount,
+      dateText: DATE, keepReason: "Waiting", stampText: "2026-10-08 09:00",
+    });
+    await flushAll(plugin);
+    const lines = editors.get("walk.md").getValue().split("\n");
+    assert.equal(lines[0], stamped(rows[0].originalMarkdown));
+    assert.equal(lines[1], rows[1].originalMarkdown);
+    assert.equal(lines[2].includes("[keeps:: 1]"), countExplicit);
+    assert.ok(notices.at(-1).endsWith(`${countExplicit ? " · 1 needs a decision" : ""}${HELD}`), notices.at(-1));
+  }
+  assert.deepEqual([...new Set(asked)], ["walk.md"]);
+});
+
+test("an agent that returns while the card is open leaves the task alone", async () => {
+  for (const action of ["step", "stay", "drop", "reword"]) {
+    const fixture = await landed(false, { decide: true });
+    const { plugin, editor, cards } = fixture;
+    plugin.getFreshnessDateText = () => DATE;
+    await KEYS["Alt+F"](fixture);
+    assert.equal(cards.length, 1);
+    const [card] = cards;
+    assert.equal(plugin.revalidateFreshnessDecayCard(card).reason, null);
+    answerInReview(plugin);
+    clearNotices();
+    assert.equal(await plugin.applyFreshnessDecayCardChoice(card, action, { reason: "Late" }), false);
+    assert.equal(editor.getLine(0), TASK, action);
+    assert.equal(cards.length, 1, "and no second card");
+    assert.match(notices.join("\n"), /queue changed/i);
+    assert.equal(plugin.revalidateFreshnessDecayCard(card).reason, "in-review");
+  }
+});
 
 test("Alt+N answers a REVIEW row away from the landing", async () => {
   const results = [];
@@ -79,21 +289,6 @@ test("Alt+N answers a REVIEW row away from the landing", async () => {
   }
   assert.deepEqual(results[1], results[0]);
   assert.equal(results[1].landing, "walk.md:2");
-});
-
-test("a REVIEW row at its keep limit opens the same decay card", async () => {
-  const cards = [];
-  for (const inReview of [false, true]) {
-    const fixture = await landed(inReview, { decide: true });
-    fixture.plugin.openFreshnessDecayCard = (card) => {
-      cards.push({ rung: card.rung, keeps: card.keeps, line: card.line });
-      return true;
-    };
-    await KEYS["Alt+F"](fixture);
-    assert.equal(fixture.editor.getLine(0), TASK);
-  }
-  assert.equal(cards.length, 2, "both open the card");
-  assert.deepEqual(cards[1], cards[0]);
 });
 
 test("Alt+P previews the same roll on a REVIEW row", () => {

@@ -60,13 +60,17 @@ for (const vector of cases) {
   });
 }
 
-// REVIEW regroups and never adds. With every lookup failing it is off, and
-// GMAIL stands.
-test("with no agent lookup every row, count and answer is as it was, in its base group", async (t) => {
+// REVIEW never adds a row. With every lookup failing it is off, GMAIL stands,
+// and a waiting agent no longer holds the decay question of a PENDING row.
+test("with no agent lookup every row is in its base group, and only held decisions come back", async (t) => {
   let moved = 0;
+  let held = 0;
   for (const vector of cases) {
     t.mock.timers.reset();
     const { plugin, memo: on } = await vectorReview(t, vector);
+    const waits = new Set(on.queue
+      .filter((entry) => entry.baseTier === "pending" && plugin.reviewLaneRow(entry).agent)
+      .map(rowKey));
     plugin.reviewLaneRow = () => { throw new Error("no metadata"); };
     bump(plugin, "freshnessAgentGen");
     const off = plugin.freshnessEnsureMemo();
@@ -77,14 +81,19 @@ test("with no agent lookup every row, count and answer is as it was, in its base
     for (const entry of on.queue) {
       const row = base.get(rowKey(entry));
       assert.equal(row.tier, entry.tier === "in_review" ? "pending" : entry.tier, vector.id);
-      assert.deepEqual({ ...row, ...placed }, { ...entry, ...placed }, vector.id);
+      const decide = row.decide && !waits.has(rowKey(entry));
+      assert.deepEqual({ ...row, ...placed, decide }, { ...entry, ...placed }, vector.id);
+      if (row.decide !== entry.decide) held += 1;
       moved += entry.tier === row.tier ? 0 : 1;
     }
-    const groups = { byTier: 0, inReviewDue: 0, pendingDue: 0 };
+    const groups = { byTier: 0, inReviewDue: 0, pendingDue: 0, decide: 0 };
     assert.deepEqual({ ...off.counts, ...groups }, { ...on.counts, ...groups }, vector.id);
     assert.equal(off.counts.byTier.in_review, 0);
     assert.equal(off.counts.pendingDue, on.counts.pendingDue + on.counts.inReviewDue, vector.id);
+    const decisions = ({ queue }) => queue.filter((entry) => entry.decide).length;
+    assert.deepEqual([off.counts.decide, on.counts.decide], [decisions(off), decisions(on)], vector.id);
   }
+  assert.equal(held, 2, "IR9 and IR17 each hold one decision");
   assert.ok(moved > 20, `the vectors must move rows: ${moved}`);
 });
 
@@ -223,6 +232,126 @@ test("a return during a rebuild joins it and keeps its evaluations", async (t) =
   assert.deepEqual(review.tiers(), ["new plain.md:1", "in_review a.md:1", "in_review b.md:1", "next c.md:1"]);
   assert.equal(plugin.freshnessSliceJob, null);
   assert.equal(review.evaluatedNotes, evaluatedNotes + 1, "only the edited note");
+});
+
+// --- The decay question ---------------------------------------------------------------
+
+const DECAY = { freshness: { decay: { pending_keeps: 2 } } };
+const kept = (count, extra = "") =>
+  `- [/] #task Lease ${extra}[[agents/2026/ann|🤖 ann]] [fresh:: 2026-12-20] [keeps:: ${count}]`;
+const ADA = { "mail/ada.md": mail("Ada", "yours", "2026-12-23T09:00:00-05:00") };
+
+// One task with its agent, and a Navigation new enough to ask about WIP.
+async function deciding(t, line, state, { config = DECAY, notes = {}, card = 3 } = {}) {
+  const review = await walking(t, { "a.md": line, "agents/2026/ann.md": agent("ann", state), ...notes }, { config });
+  review.vault.app.plugins.plugins["bob-navigation-hotkeys"] = { api: { freshnessDecayCard: { version: card } } };
+  // Task Freshness marks exactly as the editor and a rendered view ask for them.
+  review.marks = () => {
+    const { plugin } = review;
+    const source = h.freshnessMarkSource(line, TODAY);
+    const { lineNumber } = plugin.freshnessMemo.rows.find((candidate) => candidate.path === "a.md");
+    plugin.freshnessMarkSnapshot = null;
+    const editor = plugin.freshnessMarkModelForLine({ source, text: line, path: "a.md", lineNumber, doc: line });
+    // The line moved: the editor falls back to rows with the same fields.
+    const moved = plugin.freshnessMarkModelForLine({ source, text: line, path: "a.md", lineNumber: 40, doc: line });
+    const rendered = plugin.freshnessMarkModelForText({ source, path: "a.md" });
+    const view = ({ glyph, decide, dots, tooltip }) =>
+      ({ glyph, decide, dots, asks: (/Bob asks [^\n]*/.exec(tooltip) || [null])[0] });
+    assert.deepEqual(view(rendered), view(editor), "a rendered view agrees with the editor");
+    assert.deepEqual(view(moved), view(editor), "and so does a moved line");
+    return view(editor);
+  };
+  review.answer = async (next) => {
+    review.vault.edit("agents/2026/ann.md", agent("ann", next));
+    await review.settle();
+  };
+  return review;
+}
+
+test("a waiting agent holds a due decision, and answering it asks again without a task edit", async (t) => {
+  const review = await deciding(t, kept(2), "review");
+  const decision = () => [review.memo.queue[0].tier, review.memo.queue[0].decide, review.memo.counts.decide];
+  assert.deepEqual(decision(), ["in_review", false, 0]);
+  assert.deepEqual(review.marks(), { glyph: "refresh", decide: false, dots: "••", asks: null });
+  await review.answer("running");
+  assert.deepEqual(decision(), ["pending", true, 1]);
+  assert.deepEqual(review.marks(), { glyph: "leaf", decide: true, dots: "••", asks: "Bob asks at 2" });
+  await review.answer("failed");
+  assert.deepEqual(decision(), ["in_review", false, 0]);
+  assert.equal("decideHeld" in review.memo.queue[0], false, "the queue's shape is public");
+  assert.equal([...review.plugin.freshnessNoteCache.values()].flatMap((note) => note.fullEvaluated)
+    .every((evaluated) => evaluated.decide === true && !("decideHeld" in evaluated)), true, "the cache is not held");
+});
+
+test("an email row at its limit rebuilds the queue as its agent starts and stops waiting", async (t) => {
+  const review = await deciding(t, kept(2, "[[mail/ada]] "), "running", { notes: ADA });
+  const seen = [];
+  const look = () => {
+    const [entry] = review.memo.queue;
+    seen.push([entry.tier, entry.baseTier, entry.agent, entry.decide, review.memo.counts.decide]);
+  };
+  look();
+  let { agentGen } = review;
+  for (const state of ["review", "running"]) {
+    await review.answer(state);
+    assert.equal(review.agentGen, agentGen += 1, state);
+    look();
+  }
+  assert.deepEqual(seen, [
+    ["gmail", "pending", null, true, 1],
+    ["gmail", "pending", null, false, 0],
+    ["gmail", "pending", null, true, 1],
+  ]);
+  // Another waiting state leaves the held decision as it is.
+  await review.answer("review");
+  ({ agentGen } = review);
+  await review.answer("needs_you");
+  assert.equal(review.agentGen, agentGen);
+});
+
+test("an email row below its limit repaints its mark and rebuilds nothing", async (t) => {
+  const review = await deciding(t, kept(1, "[[mail/ada]] "), "running", { notes: ADA });
+  const { agentGen, memo, plugin } = review;
+  assert.deepEqual(review.marks(), { glyph: "refresh", decide: false, dots: "•", asks: "Bob asks at 2" });
+  // An agent note is no task, so Tasks keeps its own list.
+  review.vault.frozenTasks = review.vault.tasks();
+  let repaints = 0;
+  plugin.refreshFreshnessMarkEditors = () => { repaints += 1; };
+  await review.answer("review");
+  assert.deepEqual([review.agentGen, review.memo === memo, repaints], [agentGen, true, 1]);
+  assert.deepEqual(review.marks(), { glyph: "refresh", decide: false, dots: "•", asks: null });
+  await review.answer("running");
+  assert.deepEqual([review.agentGen, repaints], [agentGen, 2]);
+  assert.equal(review.marks().asks, "Bob asks at 2");
+});
+
+test("a mark in REVIEW stops saying when Bob asks, at every count and after a stamp", async (t) => {
+  const zero = { freshness: { decay: { pending_keeps: 0 } } };
+  const stamped = kept(1).replace("2026-12-20", TODAY);
+  for (const [line, options, waiting, running] of [
+    [kept(1), {}, ["refresh", "•", null], ["refresh", "•", "Bob asks at 2"]],
+    [stamped, {}, ["check", "•", null], ["check", "•", "Bob asks at 2"]],
+    [kept(1), { config: zero }, ["refresh", "•", null], ["leaf", "•", "Bob asks every review"]],
+    [row("Never kept", "ann"), { config: zero }, ["refresh", null, null], ["leaf", null, null]],
+    // An older Navigation cannot ask, so neither mark promises it.
+    [kept(2), { card: 2 }, ["refresh", "••", null], ["refresh", "••", null]],
+  ]) {
+    t.mock.timers.reset();
+    const review = await deciding(t, line, "review", options);
+    const look = () => { const { glyph, dots, asks } = review.marks(); return [glyph, dots, asks]; };
+    assert.deepEqual(look(), waiting, line);
+    await review.answer("running");
+    assert.deepEqual(look(), running, line);
+  }
+});
+
+test("only a [/] mark is held, and a failed lookup holds none", async (t) => {
+  const next = await deciding(t, kept(3).replace("[/]", "[*]"), "review");
+  assert.deepEqual([next.marks().glyph, next.memo.counts.decide], ["leaf", 1]);
+  t.mock.timers.reset();
+  const { plugin, marks } = await deciding(t, kept(2), "review");
+  plugin.reviewLaneRow = () => { throw new Error("no metadata"); };
+  assert.equal(marks().glyph, "leaf");
 });
 
 // --- Readers of the memo ------------------------------------------------------------

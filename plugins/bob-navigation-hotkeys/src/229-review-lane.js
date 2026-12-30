@@ -29,6 +29,16 @@ function getLedgerIsInReview(app) {
   }
 }
 
+// Whether a live line is `[/]` and in REVIEW now, so its keep never decides.
+// The status comes first: `getLedgerIsInReview` would read a Next line as `[/]`.
+function isLineInReviewLane(app, rawLine, path) {
+  if (getObsidianTaskCheckboxStatus(rawLine) !== "/") {
+    return false;
+  }
+  const isInReview = getLedgerIsInReview(app);
+  return isInReview !== null && isInReview(rawLine, String(path || ""));
+}
+
 function reviewLaneTargetKey(path, line) {
   return `${path || ""}::${line}`;
 }

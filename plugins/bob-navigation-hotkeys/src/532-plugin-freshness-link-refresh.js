@@ -88,6 +88,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
                   stamper: options.stamper,
                   dateText: options.dateText,
                   isToday,
+                  inReview: isLineInReviewLane(this.app, raw, group.path),
                   priorityProperty,
                 })
               : { counted: false, keepsBefore: parseKeepsCount(raw), keepsAfter: parseKeepsCount(raw), rung: null };
@@ -98,6 +99,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
                 path: group.path,
                 raw,
                 counted: canCountKeeps ? keep.counted === true : match.ok,
+                held: keep.held === true,
               }),
               keep,
               isToday,
@@ -303,18 +305,7 @@ async function refreshTaskFreshnessOnLinks(cm, cursor, content, options = {}) {
         return false;
       }
     }
-    // Uncounted lane rows with a prior-day stamp kept quietly: one
-    // shared "early · not counted" tail on the stamp notice.
-    let quietTail = "";
-    for (const entry of stampedAll) {
-      if (entry.counted !== false) continue;
-      const status = getObsidianTaskCheckboxStatus(entry.before);
-      if (status !== "/" && status !== "*") continue;
-      if (freshnessQuietNotCountedNotice(entry.before, options.dateText)) {
-        quietTail = freshnessQuietNotCountedNotice(entry.before, options.dateText);
-        break;
-      }
-    }
+    const quietTail = freshStampNotCountedTail(stampedAll, options.dateText);
     // Ctrl+Alt+F advances through the shared tail with the stamp text
     // as its preamble, giving one composed toast.
     const linkPreamble = this.finishFreshStamp(

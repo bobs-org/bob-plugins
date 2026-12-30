@@ -120,7 +120,7 @@ now Notice, with the destination-name segment omitted.
 | `themes` | 1 | Share the Pomodoro theme catalog; `hueFor`, `componentsOf`, `historyRows`, and `similarTo` are synchronous, `fetch` and `snapshot` serve the cached `bob themes list` report, `hide`/`unhide`/`color`/`rename` spawn bob with `--via`, and `onChange` subscribes to updates. |
 | `workBadges` | 2 | Return count-to-limit badge tones through `tone` and `todayTone`. |
 | `snoozed` | 1 | Read cached Snoozed rows, planned identities, and next wake time; the desktop waker invokes Bob's CLI writer internally. |
-| `freshness` | 16 | Read or update freshness, refresh intervals, keep counts, review queue, and unblocked metadata. |
+| `freshness` | 17 | Read or update freshness, refresh intervals, keep counts, review queue, and unblocked metadata. |
 | `noteReady` | 1 | Read per-note Ready-lane counts and render the crowded-note chip. |
 | `dashboardCollections` | 1 | Snapshot or render PROJECTS and REFERENCES badges. |
 | `laneWalk` | 2 | Serve the Pending/Next/Ready-off-Today walk list behind `]w` / `[w` and `]W` / `[W`. |
@@ -831,6 +831,7 @@ GMAIL, else `null`. From v16, `inReviewTier`: `queue()` may hold the `in_review`
 group, labeled REVIEW, between `projects` and `pending`, and `counts()` has
 `inReviewDue` and `byTier.in_review`. Its entries are due PENDING rows whose
 agent waits, so `pendingDue` no longer counts them and `baseTier` is `pending`.
+`decide` is `false` on them, and on a `gmail` entry from `pending` whose agent waits.
 `agent` is `{ note, name, group, since }`, with `group` one of `needs_you`,
 `failed`, or `review`, and `linkCh` is that agent's column, as in `agentWalk`;
 both are `null` in other groups. From v17, `refTier`: `queue()` may hold the `ref`

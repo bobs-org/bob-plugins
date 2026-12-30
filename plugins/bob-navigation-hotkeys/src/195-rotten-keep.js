@@ -97,6 +97,21 @@ function freshnessQuietNotCountedNotice(raw, dateText) {
   }
 }
 
+// The one shared tail for the lane rows of a stamp that did not count. A task
+// in REVIEW says so, first stamp included; other rows say so when early.
+function freshStampNotCountedTail(stamped, dateText) {
+  for (const entry of Array.isArray(stamped) ? stamped : []) {
+    if (entry.counted !== false) continue;
+    const status = getObsidianTaskCheckboxStatus(entry.before);
+    if (status !== "/" && status !== "*") continue;
+    const tail = entry.held === true
+      ? " · in review · not counted"
+      : freshnessQuietNotCountedNotice(entry.before, dateText);
+    if (tail) return tail;
+  }
+  return "";
+}
+
 // A counted keep is predicted by the same pure helper that will stamp it.
 // Callers gate this on freshnessSupportsKeeps; legacy stampers never log.
 // Counts exact due rows on every rung (WIP, Next, Ready, P-levels) and
@@ -105,8 +120,10 @@ function freshnessQuietNotCountedNotice(raw, dateText) {
 // tickler, unresolved-cache, and Pomodoro rows stamp uncounted through
 // the existing path and preserve the streak. `isToday` is Today
 // membership for the row (a Task Link under today's open Pomodoros);
-// pass true to keep Today-linked rows uncounted.
-function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, priorityProperty } = {}) {
+// pass true to keep Today-linked rows uncounted. `inReview` says that the
+// row's agent waits on Bryan: a keep that would count is `held` instead, so
+// it only stamps and never asks.
+function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, inReview, priorityProperty } = {}) {
   const keepsBefore = parseKeepsCount(raw);
   const uncounted = { counted: false, keepsBefore, keepsAfter: keepsBefore, rung: null };
   if (isPomodoroFreshnessLedgerLine(raw)) return uncounted;
@@ -115,6 +132,7 @@ function classifyRottenKeepTarget({ match, raw, stamper, dateText, isToday, prio
   if (match.entry.returnedBy === "unblocked" || isToday === true ||
       freshStampLineHasToday(raw, dateText) ||
       !classifyFreshStampTarget(raw).ok) return uncounted;
+  if (inReview === true) return { ...uncounted, held: true };
   const rung = rottenKeepRungForTarget(raw, match.entry, priorityProperty);
   try {
     const after = String(stamper(raw, dateText, { counted: true }) ?? raw);

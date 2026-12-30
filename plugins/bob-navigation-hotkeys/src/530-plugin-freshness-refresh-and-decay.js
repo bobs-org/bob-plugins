@@ -463,6 +463,10 @@ class BobNavigationHotkeysFreshnessDecayMixin {
       if (match.ok !== true || !isFreshnessDecayDecisionEntry(match.entry)) {
         return stale("eligibility");
       }
+      // The agent came back while the card was open.
+      if (isLineInReviewLane(this.app, liveLine, cardCtx.filePath)) {
+        return stale("in-review");
+      }
       if (rottenKeepRungForTarget(liveLine, match.entry, cardCtx.property) !== cardCtx.rung) {
         return stale("rung");
       }
@@ -520,8 +524,8 @@ class BobNavigationHotkeysFreshnessDecayMixin {
   }
 
   // Rebuild for a fresh choice after a stale commit: new preview, new
-  // card. False when the task no longer decides — the next press stamps —
-  // or when another task now sits on the card's line.
+  // card. False when the task no longer decides, as in REVIEW — the next
+  // press stamps — or when another task now sits on the card's line.
   async reopenFreshnessDecayCard(cardCtx) {
     try {
       const cm = cardCtx ? cardCtx.cm : null;
@@ -548,6 +552,9 @@ class BobNavigationHotkeysFreshnessDecayMixin {
         raw: liveLine,
       }, sameLine ? content : undefined);
       if (match.ok !== true || !isFreshnessDecayDecisionEntry(match.entry)) {
+        return false;
+      }
+      if (isLineInReviewLane(this.app, liveLine, cardCtx.filePath)) {
         return false;
       }
       const cursor = getEditorCursor(cm) || { line: cardCtx.line, ch: 0 };

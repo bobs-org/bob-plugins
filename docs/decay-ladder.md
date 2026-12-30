@@ -13,6 +13,12 @@ These answers are explicit; freshness never demotes a task on a timer.
 
 ## Live verification
 
+On 2026-12-29 the e2e passed on Athena with Obsidian 1.16.2, again in an isolated
+scratch vault. That run added the REVIEW steps: at its limit, a WIP task whose agent
+waits is stamped by a real Alt+F with its count kept, no card and no log entry, and the
+card opens once the agent runs again. One check, `wip-drop-card-closed`, is reported as
+skipped because of a known bug: D drops the task but leaves its card open.
+
 The real-Obsidian e2e passed twice on Athena on 2026-11-03 with Obsidian
 1.15.0 and Tasks 8.6.0. Each run passed all 48 checks with no skips. It
 verified WIP keep, step, undo, and drop; Next keep and stay; Ready keep and

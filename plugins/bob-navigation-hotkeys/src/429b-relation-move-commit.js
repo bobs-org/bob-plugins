@@ -120,12 +120,20 @@ function formatRelationMoveSuccessNotice(summary, label) {
   const name = String(label || (summary && summary.label) || "").trim() || "that relation";
   const source = relationMoveSourceTitle(summary);
   const target = relationMoveTargetTitle(summary);
-  const effect = summary && summary.effect === "complete" ? "✓ completed" : "⊘ cancelled";
+  const complete = Boolean(summary && summary.effect === "complete");
+  const effect = complete ? "✓ completed" : "⊘ cancelled";
+  const starts = complete
+    ? agentWaitCopyStarts(
+        summary && Number.isInteger(summary.agentStarts) && summary.agentStarts > 0
+          ? summary.agentStarts
+          : 0,
+      )
+    : "";
   const moved = summary && Array.isArray(summary.moved) ? summary.moved.length : 0;
   const warnings = summary && Array.isArray(summary.warnings)
     ? summary.warnings.map((warning) => String((warning && warning.message) || warning || "")).filter(Boolean)
     : [];
-  const parts = [`🪢 ${source} — ${name} → ${target} · ${effect}`];
+  const parts = [`🪢 ${source} — ${name} → ${target} · ${effect}${starts}`];
   if (moved > 0) parts.push(`⛓ moved ${moved} to “${target}”`);
   parts.push(...warnings);
   return parts.filter(Boolean).join(" · ");

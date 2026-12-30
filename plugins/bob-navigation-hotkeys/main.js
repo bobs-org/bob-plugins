@@ -111434,6 +111434,17 @@ function relationMoveOutcomeIdentity(row) {
   });
 }
 
+function relationMoveAgentStartCount(report) {
+  const list = report && typeof report === "object" && Array.isArray(report.agent_starts)
+    ? report.agent_starts
+    : [];
+  let count = 0;
+  for (const entry of list) {
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) count += 1;
+  }
+  return count;
+}
+
 function relationMoveConfirmationNonce(summary, context = {}) {
   const value = summary && typeof summary === "object" ? summary : {};
   const rows = Array.isArray(value.sourceReports) ? value.sourceReports : [];
@@ -111525,6 +111536,9 @@ function relationMovePreviewSummary(report, context = {}) {
     warnings,
     offers: relationMoveCollectOffers(body),
     plannedPaths,
+    // Intentionally omitted from `nonce`: an agent becoming free between
+    // preview and apply must not force a fresh confirmation.
+    agentStarts: effect === "cancel" ? 0 : relationMoveAgentStartCount(body),
     authoritative: true,
     report: body,
   };
@@ -113634,12 +113648,20 @@ function formatRelationMoveSuccessNotice(summary, label) {
   const name = String(label || (summary && summary.label) || "").trim() || "that relation";
   const source = relationMoveSourceTitle(summary);
   const target = relationMoveTargetTitle(summary);
-  const effect = summary && summary.effect === "complete" ? "✓ completed" : "⊘ cancelled";
+  const complete = Boolean(summary && summary.effect === "complete");
+  const effect = complete ? "✓ completed" : "⊘ cancelled";
+  const starts = complete
+    ? agentWaitCopyStarts(
+        summary && Number.isInteger(summary.agentStarts) && summary.agentStarts > 0
+          ? summary.agentStarts
+          : 0,
+      )
+    : "";
   const moved = summary && Array.isArray(summary.moved) ? summary.moved.length : 0;
   const warnings = summary && Array.isArray(summary.warnings)
     ? summary.warnings.map((warning) => String((warning && warning.message) || warning || "")).filter(Boolean)
     : [];
-  const parts = [`🪢 ${source} — ${name} → ${target} · ${effect}`];
+  const parts = [`🪢 ${source} — ${name} → ${target} · ${effect}${starts}`];
   if (moved > 0) parts.push(`⛓ moved ${moved} to “${target}”`);
   parts.push(...warnings);
   return parts.filter(Boolean).join(" · ");

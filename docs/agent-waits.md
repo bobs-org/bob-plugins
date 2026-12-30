@@ -74,7 +74,9 @@ still queued, or that you dropped, doesn't count.
 - The Task Card's [Agent stage](task-card-agent-runs.md#waits-for-a-task) says it before you
   launch.
 - Completing the other task adds `· starts 1 agent` to its [notice](task-status-cycler.md)
-  when nothing else holds the waiting agent. Bob launches it; the notice only says so.
+  when nothing else holds the waiting agent, including through a
+  [complete label](task-relations.md) that moves dependent tasks. Bob launches it; the
+  notice only says so.
 - [Canceling it](agent-stops.md#waiting) warns `1 agent waits for this task and won't start`.
 - A task that an agent has is no longer offered to you: it is tagged, or it links a run
   that is not over.

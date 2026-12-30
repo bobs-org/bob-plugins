@@ -1166,3 +1166,294 @@ test("delegated complete shows bob's close-after message once on the landing", a
   assert.ok(calls.walk[0].extra.notice.endsWith(message));
   assert.equal(calls.undo[0][0].includes(message), false);
 });
+
+const AGENT_START_ONE = {
+  note_path: "work.md",
+  block_id: "docs",
+  line: 4,
+  text: "Write the docs",
+  after: [{ note_path: "work.md", block_id: "lexer", text: "Fix the lexer" }],
+};
+const AGENT_START_TWO = {
+  note_path: "work.md",
+  block_id: "bench",
+  line: 8,
+  text: "Benchmark the parser",
+  after: [{ note_path: "work.md", block_id: "lexer", text: "Fix the lexer" }],
+};
+
+test("complete relate notice adds starts count right after ✓ completed for zero, one, and two starts", async () => {
+  const lexer = { path: "work.md", line: 1, blockId: "lexer", text: "Fix the lexer" };
+  const parser = { path: "work.md", line: 2, blockId: "parser", text: "Write the parser" };
+  const context = {
+    label: "implemented by",
+    effect: "complete",
+    sources: [lexer],
+    target: parser,
+    direction: "to",
+    inputKey: "k",
+    capabilityKey: "ready:ok",
+  };
+  const makeComplete = (agentStarts, moved = [], warnings = []) => completeReport({
+    moved,
+    warnings,
+    report: agentStarts === undefined ? {} : { agent_starts: agentStarts },
+  }).report;
+
+  const zero = helpers.relationMovePreviewSummary(makeComplete([]), context);
+  assert.equal(zero.agentStarts, 0);
+  assert.equal(
+    helpers.formatRelationMoveSuccessNotice(
+      { ...zero, sourceReports: [], sources: [lexer], target: parser, moved: [] },
+      "implemented by",
+    ),
+    "🪢 Fix the lexer — implemented by → Write the parser · ✓ completed",
+  );
+
+  const oneNoMove = helpers.relationMovePreviewSummary(makeComplete([AGENT_START_ONE]), context);
+  assert.equal(oneNoMove.agentStarts, 1);
+  assert.equal(
+    helpers.formatRelationMoveSuccessNotice(
+      { ...oneNoMove, sourceReports: [], sources: [lexer], target: parser, moved: [] },
+      "implemented by",
+    ),
+    "🪢 Fix the lexer — implemented by → Write the parser · ✓ completed · starts 1 agent",
+  );
+
+  const oneMoved = helpers.relationMovePreviewSummary(
+    makeComplete([AGENT_START_ONE], [{ path: DEP.path, line: 0, block_id: DEP.blockId, text: DEP.text }]),
+    context,
+  );
+  assert.equal(
+    helpers.formatRelationMoveSuccessNotice(
+      { ...oneMoved, sourceReports: [], sources: [lexer], target: parser },
+      "implemented by",
+    ),
+    "🪢 Fix the lexer — implemented by → Write the parser · ✓ completed · starts 1 agent · ⛓ moved 1 to “Write the parser”",
+  );
+
+  const twoWithWarning = helpers.relationMovePreviewSummary(
+    makeComplete(
+      [AGENT_START_ONE, AGENT_START_TWO],
+      [{ path: DEP.path, line: 0, block_id: DEP.blockId, text: DEP.text }],
+      [{ code: "warn", message: "⚠ Checked" }],
+    ),
+    context,
+  );
+  assert.equal(twoWithWarning.agentStarts, 2);
+  assert.equal(
+    helpers.formatRelationMoveSuccessNotice(
+      { ...twoWithWarning, sourceReports: [], sources: [lexer], target: parser },
+      "implemented by",
+    ),
+    "🪢 Fix the lexer — implemented by → Write the parser · ✓ completed · starts 2 agents · ⛓ moved 1 to “Write the parser” · ⚠ Checked",
+  );
+
+  for (const [starts, expected] of [
+    [[], "🪢 Open source — implemented by → Target · ✓ completed · ⛓ moved 1 to “Target”"],
+    [[AGENT_START_ONE], "🪢 Open source — implemented by → Target · ✓ completed · starts 1 agent · ⛓ moved 1 to “Target”"],
+    [[AGENT_START_ONE, AGENT_START_TWO], "🪢 Open source — implemented by → Target · ✓ completed · starts 2 agents · ⛓ moved 1 to “Target”"],
+  ]) {
+    const fixture = completeReport({ report: { agent_starts: starts } });
+    const { picker, calls } = makePicker({ effect: "complete", fixture });
+    assert.equal(
+      await picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]),
+      true,
+    );
+    assert.equal(calls.undo[0][0], expected);
+    assert.equal(calls.walk[0].extra.notice, expected);
+  }
+});
+
+test("missing or malformed agent_starts key adds nothing to the relate notice", async () => {
+  const context = {
+    label: "implemented by",
+    effect: "complete",
+    sources: [OPEN_SOURCE],
+    target: TARGET,
+  };
+  const expected = "🪢 Open source — implemented by → Target · ✓ completed · ⛓ moved 1 to “Target”";
+
+  const omitted = helpers.relationMovePreviewSummary(completeReport().report, context);
+  assert.equal(omitted.agentStarts, 0);
+  assert.equal(helpers.formatRelationMoveSuccessNotice(omitted, "implemented by"), expected);
+
+  for (const malformed of [null, 1, "1", {}, true, [null, "bad", 42, []]]) {
+    const report = completeReport({ report: { agent_starts: malformed } }).report;
+    const summary = helpers.relationMovePreviewSummary(report, context);
+    assert.equal(summary.agentStarts, 0);
+    assert.equal(helpers.formatRelationMoveSuccessNotice(summary, "implemented by"), expected);
+  }
+
+  const mixed = helpers.relationMovePreviewSummary(
+    completeReport({ report: { agent_starts: [AGENT_START_ONE, null, "bad", []] } }).report,
+    context,
+  );
+  assert.equal(mixed.agentStarts, 1);
+
+  for (const badCount of [undefined, null, "1", NaN, -1, Infinity, {}]) {
+    assert.equal(
+      helpers.formatRelationMoveSuccessNotice({ ...omitted, agentStarts: badCount }, "implemented by"),
+      expected,
+    );
+  }
+
+  for (const extra of [{}, { agent_starts: "1" }, { agent_starts: null }]) {
+    const fixture = completeReport({ report: extra });
+    const { picker, calls } = makePicker({ effect: "complete", fixture });
+    assert.equal(
+      await picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]),
+      true,
+    );
+    assert.equal(calls.undo[0][0], expected);
+    assert.equal(calls.walk[0].extra.notice, expected);
+  }
+});
+
+test("cancel relate notice never adds agent starts", async () => {
+  const expected = "🪢 Open source — superseded by → Target · ⊘ cancelled · ⛓ moved 1 to “Target”";
+  const fixture = cancelReport({ report: { agent_starts: [AGENT_START_ONE] } });
+  const summary = helpers.relationMovePreviewSummary(fixture.report, {
+    label: "superseded by",
+    effect: "cancel",
+    sources: [OPEN_SOURCE],
+    target: TARGET,
+  });
+  assert.equal(summary.agentStarts, 0);
+  assert.equal(helpers.formatRelationMoveSuccessNotice(summary, "superseded by"), expected);
+  assert.equal(
+    helpers.formatRelationMoveSuccessNotice({ ...summary, agentStarts: 2 }, "superseded by"),
+    expected,
+  );
+
+  const { picker, calls } = makePicker({ effect: "cancel", fixture });
+  assert.equal(
+    await picker.commitRelationMoveLabel({}, "superseded by", [{ ...TARGET, label: "superseded by" }]),
+    true,
+  );
+  assert.equal(calls.undo[0][0], expected);
+  assert.equal(calls.walk[0].extra.notice, expected);
+});
+
+test("agent_starts changes after preview never re-arm confirmation and use the applied report", async () => {
+  const context = {
+    label: "implemented by",
+    effect: "complete",
+    sources: [OPEN_SOURCE],
+    target: TARGET,
+    direction: "to",
+    inputKey: "same-key",
+    capabilityKey: "ready:ok",
+  };
+  const noneNonce = helpers.relationMovePreviewSummary(completeReport().report, context).nonce;
+  const emptyNonce = helpers.relationMovePreviewSummary(
+    completeReport({ report: { agent_starts: [] } }).report,
+    context,
+  ).nonce;
+  const oneNonce = helpers.relationMovePreviewSummary(
+    completeReport({ report: { agent_starts: [AGENT_START_ONE] } }).report,
+    context,
+  ).nonce;
+  const twoNonce = helpers.relationMovePreviewSummary(
+    completeReport({ report: { agent_starts: [AGENT_START_ONE, AGENT_START_TWO] } }).report,
+    context,
+  ).nonce;
+  assert.equal(noneNonce, emptyNonce);
+  assert.equal(noneNonce, oneNonce);
+  assert.equal(noneNonce, twoNonce);
+
+  // Preview starts at 0, drift check sees 1, apply sees 2 -> no re-arm, notice says 2.
+  const previewZero = completeReport();
+  const previewOne = completeReport({ report: { agent_starts: [AGENT_START_ONE] } });
+  const appliedTwo = completeReport({ report: { agent_starts: [AGENT_START_ONE, AGENT_START_TWO] } });
+  let previewCalls = 0;
+  const growing = makePicker({
+    effect: "complete",
+    fixture: previewZero,
+    api: {
+      version: 1,
+      capability: async () => ({ ok: true }),
+      preview: async () => {
+        previewCalls += 1;
+        return { ok: true, report: previewCalls === 1 ? previewZero.report : previewOne.report };
+      },
+      apply: async () => {
+        Object.assign(growing.diskTexts, appliedTwo.after);
+        return { ok: true, report: { ...appliedTwo.report, dry_run: false } };
+      },
+    },
+  });
+  assert.equal(
+    await growing.picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]),
+    true,
+  );
+  assert.equal(previewCalls, 2);
+  assert.equal(
+    growing.calls.undo[0][0],
+    "🪢 Open source — implemented by → Target · ✓ completed · starts 2 agents · ⛓ moved 1 to “Target”",
+  );
+  assert.equal(growing.calls.walk[0].extra.notice, growing.calls.undo[0][0]);
+
+  // Preview sees 1 start, apply sees 0 -> notice omits starts.
+  const shrinking = makePicker({
+    effect: "complete",
+    fixture: previewOne,
+    applyResult: { ok: true, report: { ...previewZero.report, dry_run: false } },
+  });
+  assert.equal(
+    await shrinking.picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]),
+    true,
+  );
+  assert.equal(
+    shrinking.calls.undo[0][0],
+    "🪢 Open source — implemented by → Target · ✓ completed · ⛓ moved 1 to “Target”",
+  );
+  assert.equal(shrinking.calls.walk[0].extra.notice, shrinking.calls.undo[0][0]);
+
+  // Two-source confirmation: first Return arms with 0 starts; second Return sees 1 start
+  // and applies directly without asking for a third confirmation.
+  const twoPreviewZero = completeReport();
+  twoPreviewZero.report.relation_completes.push({
+    ...twoPreviewZero.report.relation_completes[0],
+    source: { path: SECOND_SOURCE.path, line: SECOND_SOURCE.line, block_id: SECOND_SOURCE.blockId, text: SECOND_SOURCE.text },
+  });
+  const twoPreviewOne = completeReport({ report: { agent_starts: [AGENT_START_ONE] } });
+  twoPreviewOne.report.relation_completes.push({
+    ...twoPreviewOne.report.relation_completes[0],
+    source: { path: SECOND_SOURCE.path, line: SECOND_SOURCE.line, block_id: SECOND_SOURCE.blockId, text: SECOND_SOURCE.text },
+  });
+  let twoCalls = 0;
+  const confirmed = makePicker({
+    effect: "complete",
+    sources: [OPEN_SOURCE, SECOND_SOURCE],
+    fixture: twoPreviewZero,
+    estimateCount: 1,
+    api: {
+      version: 1,
+      capability: async () => ({ ok: true }),
+      preview: async () => {
+        twoCalls += 1;
+        return { ok: true, report: twoCalls === 1 ? twoPreviewZero.report : twoPreviewOne.report };
+      },
+      apply: async () => {
+        confirmed.calls.apply.push("applied");
+        Object.assign(confirmed.diskTexts, twoPreviewOne.after);
+        return { ok: true, report: { ...twoPreviewOne.report, dry_run: false } };
+      },
+    },
+  });
+  assert.equal(
+    await confirmed.picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]),
+    false,
+  );
+  assert.equal(confirmed.calls.apply.length, 0);
+  assert.equal(
+    await confirmed.picker.commitRelationMoveLabel({}, "implemented by", [{ ...TARGET, label: "implemented by" }]),
+    true,
+  );
+  assert.equal(confirmed.calls.apply.length, 1);
+  assert.equal(
+    confirmed.calls.undo[0][0],
+    "🪢 2 tasks — implemented by → Target · ✓ completed · starts 1 agent · ⛓ moved 2 to “Target”",
+  );
+});

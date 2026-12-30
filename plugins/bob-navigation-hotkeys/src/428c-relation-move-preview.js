@@ -348,6 +348,17 @@ function relationMoveOutcomeIdentity(row) {
   });
 }
 
+function relationMoveAgentStartCount(report) {
+  const list = report && typeof report === "object" && Array.isArray(report.agent_starts)
+    ? report.agent_starts
+    : [];
+  let count = 0;
+  for (const entry of list) {
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) count += 1;
+  }
+  return count;
+}
+
 function relationMoveConfirmationNonce(summary, context = {}) {
   const value = summary && typeof summary === "object" ? summary : {};
   const rows = Array.isArray(value.sourceReports) ? value.sourceReports : [];
@@ -439,6 +450,9 @@ function relationMovePreviewSummary(report, context = {}) {
     warnings,
     offers: relationMoveCollectOffers(body),
     plannedPaths,
+    // Intentionally omitted from `nonce`: an agent becoming free between
+    // preview and apply must not force a fresh confirmation.
+    agentStarts: effect === "cancel" ? 0 : relationMoveAgentStartCount(body),
     authoritative: true,
     report: body,
   };

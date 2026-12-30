@@ -309,7 +309,7 @@ class BlockIdPromptTaskWikilinksMixin {
     if (this.promptOpen) {
       return;
     }
-    this.ensureTaskWikilinkIndex();
+    this.ensureTaskWikilinkIndex().setAgentIds(openTaskAgentIdIndex(this));
     const key = sourceKey(source);
     this.lastPromptKey = key;
     this.promptOpen = true;

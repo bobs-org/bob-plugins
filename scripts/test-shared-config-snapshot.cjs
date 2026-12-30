@@ -13,6 +13,7 @@ const manifest = (plugin) =>
 const LEDGER_TWIN = "011-shared-config-snapshot-twin.js";
 const NAV_TWIN = "011-shared-config-snapshot-twin.js";
 const CYCLER_TWIN = "011-shared-config-snapshot-twin.js";
+const PROMPT_TWIN = "011-shared-config-snapshot-twin.js";
 
 function loadHelpers(name) {
   return require(path.join(__dirname, name)).helpers;
@@ -24,6 +25,8 @@ test("shared config twins are byte-identical and under the fragment cap", () => 
   const cycler = fs.readFileSync(src("task-status-cycler", CYCLER_TWIN));
   assert.ok(ledger.equals(nav), "ledger/nav twins match");
   assert.ok(ledger.equals(cycler), "ledger/cycler twins match");
+  const prompt = fs.readFileSync(src("block-id-prompt", PROMPT_TWIN));
+  assert.ok(ledger.equals(prompt), "ledger/block-id-prompt twins match");
   const lines = ledger.toString("utf8").split("\n").length;
   assert.ok(lines <= 1000, `twin is ${lines} lines (cap 1000)`);
 });
@@ -33,6 +36,7 @@ test("shared config fragments load before consumers and land in bundles", () => 
     ["bob-ledger-tools", LEDGER_TWIN, "090-freshness-config.js"],
     ["bob-navigation-hotkeys", NAV_TWIN, "020-config-load-and-tasks.js"],
     ["task-status-cycler", CYCLER_TWIN, "087-successor-place.js"],
+    ["block-id-prompt", PROMPT_TWIN, "014e-task-agent-ids-twin.js"],
   ]) {
     const files = manifest(plugin);
     const twinIdx = files.indexOf(twin);
@@ -235,7 +239,7 @@ test("stats reader shares the snapshot and replacement invalidates", () => {
 });
 
 test("source audit: every config read routes through the shared loader", () => {
-  const plugins = ["bob-ledger-tools", "bob-navigation-hotkeys", "task-status-cycler"];
+  const plugins = ["block-id-prompt", "bob-ledger-tools", "bob-navigation-hotkeys", "task-status-cycler"];
   const allowedNonConfig = new Set([
     "plugins/bob-command-mode/src/050-run-store.js",
     "plugins/bob-command-mode/src/060-runner.js",

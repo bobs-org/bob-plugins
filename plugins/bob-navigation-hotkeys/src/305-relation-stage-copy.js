@@ -27,8 +27,8 @@ function relationStageScopeCandidates(candidates, scope, direction, previousDail
   });
 }
 
-function relationStageScopeMatchCount(candidates, query) {
-  return orderDependencyStageMatches(candidates, query, () => 0).length;
+function relationStageScopeMatchCount(candidates, query, agentIds = null) {
+  return orderDependencyStageMatches(candidates, query, () => 0, agentIds).length;
 }
 
 function relationStageEmptyCopy(query, scope, otherCount, direction = "to") {

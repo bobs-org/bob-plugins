@@ -4,9 +4,9 @@
   "policy": "ceil(current_bytes * 1.05) at the inspected tree; normal test/build runs never regenerate or raise ceilings",
   "bundles": {
     "block-id-prompt": {
-      "bytes": 853010,
-      "ceiling": 895661,
-      "sha": "176a3d721fa5fb4e"
+      "bytes": 915223,
+      "ceiling": 960985,
+      "sha": "85597ffb12faec9b"
     },
     "bob-articles": {
       "bytes": 136188,

@@ -173,7 +173,7 @@ function createProseTaskMode(ctx) {
       detail = { left: "↵ closes this list · nothing is inserted", right: "esc close" };
       live = `${emptyCopy}. ${detail.left}`;
     } else if (selected) {
-      live = `Task ${safeIndex + 1} of ${total}: ${String(selected.displayText || selected.primary || "")}${selected.disabled ? `. ${selected.disabled.full}` : ""}`;
+      live = `Task ${safeIndex + 1} of ${total}: ${String(selected.displayText || selected.primary || "")}${selected.agentId ? `, agent ${selected.agentId}` : ""}${selected.disabled ? `. ${selected.disabled.full}` : ""}`;
     }
     if (stage === "list" && scopeAnnouncement) {
       live = scopeAnnouncement;

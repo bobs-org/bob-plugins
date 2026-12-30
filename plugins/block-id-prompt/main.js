@@ -23,6 +23,7 @@ const {
   Modal,
   Notice,
   normalizePath,
+  parseYaml,
   Plugin,
   Setting,
   setIcon,
@@ -254,6 +255,475 @@ function splitWikiLinkBody(body) {
   };
 }
 
+// ---- src/011-shared-config-snapshot-twin.js ----
+// Shared config snapshot loader. Keep this fragment byte-identical in
+// block-id-prompt, bob-ledger-tools, bob-navigation-hotkeys, and
+// task-status-cycler.
+// No cross-plugin imports: the four copies share one cache through a
+// versioned renderer-local registry on globalThis. Injected test
+// filesystem/parser identities stay isolated through weak keys; only the
+// current snapshot per path is retained with bounded path retention.
+const SHARED_CONFIG_TWIN_VERSION = 1;
+const SHARED_CONFIG_REGISTRY_SYMBOL = Symbol.for("bob.sharedConfig.snapshot.v1");
+const SHARED_CONFIG_MAX_PATHS = 32;
+const SHARED_CONFIG_RELATIVE_PATH = "bob/config.yml";
+
+function sharedConfigRequireOptionalNodeModule(name) {
+  try {
+    if (typeof require !== "function") return null;
+    return require(name);
+  } catch (_error) {
+    return null;
+  }
+}
+
+function sharedConfigTrimSlashes(value, side) {
+  const text = String(value || "");
+  if (side === "left") return text.replace(/^\/+/, "");
+  if (side === "right") return text.replace(/\/+$/, "");
+  return text.replace(/^\/+|\/+$/g, "");
+}
+
+function sharedConfigJoinPathSegments(firstSegment, ...restSegments) {
+  const first = sharedConfigTrimSlashes(firstSegment, "right");
+  const rest = restSegments
+    .map((segment) => sharedConfigTrimSlashes(segment, "both"))
+    .filter((segment) => segment.length > 0);
+  return [first, ...rest].filter((segment) => segment.length > 0).join("/");
+}
+
+function sharedConfigHomeDir(osModule, env) {
+  if (osModule && typeof osModule.homedir === "function") {
+    try {
+      const home = osModule.homedir();
+      if (typeof home === "string" && home.trim()) return home;
+    } catch (_error) {
+      // Fall through to $HOME below.
+    }
+  }
+  if (env && typeof env.HOME === "string" && env.HOME.trim()) return env.HOME;
+  return "~";
+}
+
+// Unified path precedence: explicit configPath, nonblank XDG_CONFIG_HOME,
+// os.homedir(), HOME, then the "~" fallback. Whitespace-only XDG/HOME values
+// are ignored; joining matches the four legacy resolvers.
+function sharedConfigPath(options = {}) {
+  try {
+    if (typeof options.configPath === "string" && options.configPath) return options.configPath;
+  } catch (_error) {}
+  const env = options.env || (typeof process !== "undefined" && process.env ? process.env : {});
+  const osModule = options.osModule === undefined
+    ? sharedConfigRequireOptionalNodeModule("os")
+    : options.osModule;
+  let xdg = null;
+  try {
+    if (env && typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim()) {
+      xdg = env.XDG_CONFIG_HOME;
+    }
+  } catch (_error) {
+    xdg = null;
+  }
+  let configHome = xdg;
+  if (!configHome) {
+    let homeDir = null;
+    try {
+      homeDir = sharedConfigHomeDir(osModule, env);
+    } catch (_error) {
+      homeDir = "~";
+    }
+    configHome = sharedConfigJoinPathSegments(homeDir, ".config");
+  }
+  return sharedConfigJoinPathSegments(configHome, SHARED_CONFIG_RELATIVE_PATH);
+}
+
+function sharedConfigRegistry() {
+  const existing = globalThis[SHARED_CONFIG_REGISTRY_SYMBOL];
+  if (existing && existing.version === SHARED_CONFIG_TWIN_VERSION) return existing;
+  const created = {
+    version: SHARED_CONFIG_TWIN_VERSION,
+    byFs: new WeakMap(),
+    fallback: new Map(),
+    nullParser: { label: "null-parser" },
+    counters: { stats: 0, reads: 0, parses: 0 },
+  };
+  try {
+    globalThis[SHARED_CONFIG_REGISTRY_SYMBOL] = created;
+  } catch (_error) {}
+  return created;
+}
+
+function sharedConfigParserKey(registry, parseFn) {
+  if (typeof parseFn === "function") return parseFn;
+  return registry.nullParser;
+}
+
+function sharedConfigPathMap(registry, fsModule, parseFn, create) {
+  const parserKey = sharedConfigParserKey(registry, parseFn);
+  if (fsModule !== null && (typeof fsModule === "object" || typeof fsModule === "function")) {
+    let byParser = null;
+    try {
+      byParser = registry.byFs.get(fsModule);
+    } catch (_error) {
+      byParser = null;
+    }
+    if (!byParser && create) {
+      byParser = new WeakMap();
+      try {
+        registry.byFs.set(fsModule, byParser);
+      } catch (_error) {}
+    }
+    if (!byParser) return null;
+    let pathMap = null;
+    try {
+      pathMap = byParser.get(parserKey);
+    } catch (_error) {
+      pathMap = null;
+    }
+    if (!pathMap && create) {
+      pathMap = new Map();
+      try {
+        byParser.set(parserKey, pathMap);
+      } catch (_error) {}
+    }
+    return pathMap;
+  }
+  if (!create) return registry.fallback.get(parserKey) || null;
+  let pathMap = registry.fallback.get(parserKey);
+  if (!pathMap) {
+    pathMap = new Map();
+    registry.fallback.set(parserKey, pathMap);
+  }
+  return pathMap;
+}
+
+// Fingerprint a config path: "mtime:size" plus ctime/inode when available so
+// atomic replacement and same-size rewrites invalidate. "missing" is a stable
+// cacheable key (callers re-stat every access so creation recovers). Null
+// means unknown (no statSync or a non-ENOENT stat failure): never cached.
+function sharedConfigFingerprint(fsModule, configPath) {
+  try {
+    if (!fsModule || typeof fsModule.statSync !== "function") return null;
+  } catch (_error) {
+    return null;
+  }
+  try {
+    const registry = sharedConfigRegistry();
+    try {
+      registry.counters.stats += 1;
+    } catch (_error) {}
+    const stat = fsModule.statSync(configPath);
+    const mtime = stat && stat.mtimeMs !== undefined && stat.mtimeMs !== null
+      ? stat.mtimeMs
+      : stat && stat.mtime !== undefined && stat.mtime !== null
+        ? Number(stat.mtime)
+        : "?";
+    const size = stat && stat.size !== undefined && stat.size !== null ? stat.size : "?";
+    const ctime = stat && stat.ctimeMs !== undefined && stat.ctimeMs !== null
+      ? stat.ctimeMs
+      : stat && stat.ctime !== undefined && stat.ctime !== null
+        ? Number(stat.ctime)
+        : null;
+    const ino = stat && stat.ino !== undefined && stat.ino !== null ? stat.ino : null;
+    if (ctime !== null && ctime !== "?" && ino !== null) return `${mtime}:${size}:${ctime}:${ino}`;
+    if (ctime !== null && ctime !== "?") return `${mtime}:${size}:${ctime}`;
+    if (ino !== null) return `${mtime}:${size}:${ino}`;
+    return `${mtime}:${size}`;
+  } catch (error) {
+    if (error && error.code === "ENOENT") return "missing";
+    return null;
+  }
+}
+
+function sharedConfigDeepFreeze(value, seen) {
+  if (!value || typeof value !== "object") return value;
+  try {
+    seen = seen || new Set();
+    if (seen.has(value)) return value;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const entry of value) sharedConfigDeepFreeze(entry, seen);
+    } else {
+      for (const key of Object.keys(value)) sharedConfigDeepFreeze(value[key], seen);
+    }
+    Object.freeze(value);
+  } catch (_error) {}
+  return value;
+}
+
+function sharedConfigRemember(pathMap, configPath, entry) {
+  try {
+    if (pathMap.has(configPath)) pathMap.delete(configPath);
+    while (pathMap.size >= SHARED_CONFIG_MAX_PATHS) {
+      const oldest = pathMap.keys().next();
+      if (oldest.done) break;
+      pathMap.delete(oldest.value);
+    }
+    pathMap.set(configPath, entry);
+  } catch (_error) {}
+}
+
+// Snapshot shape: { status, raw, parsed, parseError, fingerprint, statKey,
+// configPath, errorCode }. Status is one of ok/missing/unreadable/invalid/
+// unstable/unavailable. Parsed objects are deep-frozen so one caller cannot
+// mutate another caller's view. Callers map every non-ok status to their own
+// documented defaults; last-good is never served because the cache key is
+// the fingerprint itself.
+function sharedConfigSnapshot(options = {}) {
+  const env = options.env || (typeof process !== "undefined" && process.env ? process.env : {});
+  const osModule = options.osModule !== undefined
+    ? options.osModule
+    : sharedConfigRequireOptionalNodeModule("os");
+  let configPath = null;
+  try {
+    configPath = typeof options.configPath === "string" && options.configPath
+      ? options.configPath
+      : sharedConfigPath({ env, osModule });
+  } catch (_error) {
+    configPath = typeof options.configPath === "string" && options.configPath
+      ? options.configPath
+      : "bob/config.yml";
+  }
+  const fsModule = options.fsModule !== undefined
+    ? options.fsModule
+    : sharedConfigRequireOptionalNodeModule("fs");
+  if (!fsModule || typeof fsModule.readFileSync !== "function") {
+    return {
+      status: "unavailable", raw: undefined, parsed: undefined, parseError: undefined,
+      fingerprint: null, statKey: null, configPath, errorCode: "unavailable",
+    };
+  }
+  const hasParserOpt = Object.prototype.hasOwnProperty.call(options, "parseYaml");
+  let parseFn = null;
+  try {
+    if (hasParserOpt) {
+      parseFn = options.parseYaml;
+    } else if (typeof parseYaml !== "undefined") {
+      parseFn = parseYaml;
+    } else {
+      parseFn = null;
+    }
+  } catch (_error) {
+    parseFn = hasParserOpt ? options.parseYaml : null;
+  }
+  if (parseFn !== null && typeof parseFn !== "function") parseFn = null;
+  const registry = sharedConfigRegistry();
+  const pathMap = sharedConfigPathMap(registry, fsModule, parseFn, true);
+
+  const lookup = (fingerprint) => {
+    if (fingerprint === null || !pathMap) return null;
+    try {
+      const cached = pathMap.get(configPath);
+      if (cached && cached.fingerprint === fingerprint) return cached;
+    } catch (_error) {}
+    return null;
+  };
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const before = sharedConfigFingerprint(fsModule, configPath);
+    if (before !== null) {
+      const cached = lookup(before);
+      if (cached) return cached;
+    }
+    let raw = null;
+    try {
+      try {
+        registry.counters.reads += 1;
+      } catch (_error) {}
+      raw = fsModule.readFileSync(configPath, "utf8");
+    } catch (readError) {
+      const code = readError && readError.code ? String(readError.code) : "read-error";
+      if (code === "ENOENT" || (readError && readError.code === "ENOENT")) {
+        const missing = {
+          status: "missing", raw: undefined, parsed: undefined, parseError: readError,
+          fingerprint: "missing", statKey: "missing", configPath, errorCode: "missing",
+        };
+        if (before === "missing" && pathMap) sharedConfigRemember(pathMap, configPath, missing);
+        else if (before === null) { /* unknown stat: do not cache */ }
+        else {
+          const afterMissing = sharedConfigFingerprint(fsModule, configPath);
+          if (afterMissing === "missing" && pathMap) sharedConfigRemember(pathMap, configPath, missing);
+        }
+        return missing;
+      }
+      return {
+        status: "unreadable", raw: undefined, parsed: undefined, parseError: readError,
+        fingerprint: before, statKey: before, configPath, errorCode: code,
+      };
+    }
+    const after = sharedConfigFingerprint(fsModule, configPath);
+    if (before !== null && after !== null && before !== after) {
+      if (attempt === 0) continue;
+      return {
+        status: "unstable", raw: undefined, parsed: undefined, parseError: undefined,
+        fingerprint: after, statKey: after, configPath, errorCode: "unstable",
+      };
+    }
+    const fingerprint = after !== null ? after : before;
+    if (fingerprint === null) {
+      if (parseFn) {
+        try {
+          try {
+            registry.counters.parses += 1;
+          } catch (_error) {}
+          const parsed = parseFn(raw);
+          sharedConfigDeepFreeze(parsed);
+          return {
+            status: "ok", raw, parsed, parseError: undefined,
+            fingerprint: null, statKey: null, configPath, errorCode: null,
+          };
+        } catch (parseError) {
+          return {
+            status: "invalid", raw, parsed: undefined, parseError,
+            fingerprint: null, statKey: null, configPath, errorCode: "invalid",
+          };
+        }
+      }
+      return {
+        status: "ok", raw, parsed: undefined, parseError: undefined,
+        fingerprint: null, statKey: null, configPath, errorCode: null,
+      };
+    }
+    if (!parseFn) {
+      const entry = {
+        status: "ok", raw, parsed: undefined, parseError: undefined,
+        fingerprint, statKey: fingerprint, configPath, errorCode: null,
+      };
+      if (pathMap) sharedConfigRemember(pathMap, configPath, entry);
+      return entry;
+    }
+    let parsed = null;
+    try {
+      try {
+        registry.counters.parses += 1;
+      } catch (_error) {}
+      parsed = parseFn(raw);
+    } catch (parseError) {
+      const entry = {
+        status: "invalid", raw, parsed: undefined, parseError,
+        fingerprint, statKey: fingerprint, configPath, errorCode: "invalid",
+      };
+      if (pathMap) sharedConfigRemember(pathMap, configPath, entry);
+      return entry;
+    }
+    sharedConfigDeepFreeze(parsed);
+    const entry = {
+      status: "ok", raw, parsed, parseError: undefined,
+      fingerprint, statKey: fingerprint, configPath, errorCode: null,
+    };
+    if (pathMap) sharedConfigRemember(pathMap, configPath, entry);
+    return entry;
+  }
+  return {
+    status: "unstable", raw: undefined, parsed: undefined, parseError: undefined,
+    fingerprint: null, statKey: null, configPath, errorCode: "unstable",
+  };
+}
+
+function resetSharedConfigSnapshotCache() {
+  try {
+    const registry = sharedConfigRegistry();
+    try {
+      registry.byFs = new WeakMap();
+    } catch (_error) {}
+    try {
+      registry.fallback = new Map();
+    } catch (_error) {}
+    try {
+      registry.counters.stats = 0;
+      registry.counters.reads = 0;
+      registry.counters.parses = 0;
+    } catch (_error) {}
+  } catch (_error) {}
+}
+
+function sharedConfigTestCounters() {
+  try {
+    const registry = sharedConfigRegistry();
+    return { ...registry.counters };
+  } catch (_error) {
+    return { stats: 0, reads: 0, parses: 0 };
+  }
+}
+
+function sharedConfigSnapshotSafe(options) {
+  try {
+    if (typeof sharedConfigSnapshot !== "function") return null;
+    return sharedConfigSnapshot(options || {});
+  } catch (_error) {
+    return null;
+  }
+}
+
+function sharedConfigCacheKey(configPath, fingerprint) {
+  try {
+    if (fingerprint === null || fingerprint === undefined) return null;
+    return `${configPath}|${fingerprint}`;
+  } catch (_error) {
+    return null;
+  }
+}
+
+// Shared boolean kill-switch fast path. Extract reads the boolean from parsed
+// YAML (or returns undefined for missing/invalid). Returns { handled, value,
+// key } when the snapshot decides; handled false means fall through to legacy.
+function sharedConfigBooleanViaSnapshot(args, extract, defaultValue) {
+  try {
+    const snapshot = sharedConfigSnapshotSafe(args);
+    if (!snapshot) return { handled: false };
+    if (snapshot.status === "ok" && snapshot.parsed) {
+      let value = defaultValue;
+      try {
+        const extracted = extract(snapshot.parsed);
+        if (typeof extracted === "boolean") value = extracted;
+        else if (extracted !== undefined && extracted !== null) value = defaultValue;
+      } catch (_error) {}
+      return { handled: true, value, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    if (snapshot.status === "missing" || snapshot.status === "invalid") {
+      return { handled: true, value: defaultValue, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    return { handled: false };
+  } catch (_error) {
+    return { handled: false };
+  }
+}
+
+// Shared raw-text fast path for scalar readers (cycler). Returns { handled,
+// raw, key } on stable ok, { handled, missing } on missing, else unhandled.
+function sharedConfigRawViaSnapshot(args) {
+  try {
+    const snapshot = sharedConfigSnapshotSafe(args);
+    if (!snapshot) return { handled: false };
+    if (snapshot.status === "ok" && typeof snapshot.raw === "string") {
+      return { handled: true, raw: snapshot.raw, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    if (snapshot.status === "missing" || snapshot.status === "invalid" || snapshot.status === "unreadable") {
+      return { handled: true, missing: true, key: sharedConfigCacheKey(args.configPath, snapshot.fingerprint) };
+    }
+    return { handled: false };
+  } catch (_error) {
+    return { handled: false };
+  }
+}
+
+try {
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      SHARED_CONFIG_TWIN_VERSION,
+      SHARED_CONFIG_MAX_PATHS,
+      sharedConfigPath,
+      sharedConfigFingerprint,
+      sharedConfigSnapshot,
+      sharedConfigSnapshotSafe,
+      sharedConfigCacheKey,
+      sharedConfigBooleanViaSnapshot,
+      sharedConfigRawViaSnapshot,
+      resetSharedConfigSnapshotCache,
+      sharedConfigTestCounters,
+    });
+  }
+} catch (_error) {}
 // ---- src/014-note-stamp-twin.js ----
 // Shared note-stamp grammar (bob-note-stamp-twin-v1). Byte-identical copies
 // live in bob-navigation-hotkeys and block-id-prompt. Port of bob-cli
@@ -1354,6 +1824,460 @@ class BlockIdsInUse {
     }
     return first;
   }
+}
+// ---- src/014e-task-agent-ids-twin.js ----
+// Shared agent-ID index and ranker (bob-task-agent-ids-twin-v1). Byte-identical
+// copies live in block-id-prompt and bob-navigation-hotkeys, after the
+// agent-link stripper twin whose helpers it uses.
+// Port of bob-cli `src/native/task_agent_ids.rs`. The contract is "Find a task
+// by its agent" in bob-cli's `docs/agents.md`, pinned by
+// `scripts/fixtures/task_agent_ids/vectors.json`.
+// An agent ID is a bead, agent name, note stem, or the bead a run was launched
+// for. A task's IDs come from the agent links on its own line, then from the
+// agent notes whose `task:` names it. Nothing here throws into a picker.
+
+const TASK_AGENT_ID_GLYPH = "🤖";
+// The weakest ID score that outranks every ordinary match.
+const TASK_AGENT_ID_STRONG = 4;
+
+// ---- Rank ----
+
+// Where an ID's number starts: 0 for an ID that is only a number.
+function taskAgentIdNumberStart(lowerId) {
+  const ends = [lowerId.indexOf("."), lowerId.indexOf("--")].filter((at) => at !== -1);
+  const head = ends.length > 0 ? lowerId.slice(0, Math.min(...ends)) : lowerId;
+  return head.lastIndexOf("-") + 1;
+}
+
+// How well one typed term names an ID, or 0 for a miss: 6 is the ID, 5 the ID
+// plus a child or role suffix, 4 a start that reaches the number, 3 the
+// number, 2 its start, and 1 a start of the project part.
+function taskAgentIdScore(id, term) {
+  const own = String(id || "").toLowerCase();
+  const typed = String(term || "").toLowerCase();
+  if (!typed || !own) return 0;
+  if (typed === own) return 6;
+  if (typed.startsWith(own)) {
+    const rest = typed.slice(own.length);
+    if (rest.startsWith(".") || rest.startsWith("--") || rest === "-") return 5;
+  }
+  const numberStart = taskAgentIdNumberStart(own);
+  if (numberStart > 0 && typed.length > numberStart && own.startsWith(typed)) return 4;
+  const number = own.slice(numberStart);
+  if (number === typed) return 3;
+  if (number.startsWith(typed)) return 2;
+  return own.slice(0, numberStart).startsWith(typed) ? 1 : 0;
+}
+
+// The part of the ID a row highlights for a term of that score. A term longer
+// than the ID (5) highlights all of it.
+function taskAgentIdHit(id, term, score) {
+  const start = score === 3 || score === 2 ? taskAgentIdNumberStart(id.toLowerCase()) : 0;
+  const end = score >= 5 ? id.length : Math.min(id.length, start + term.length);
+  return { id, start, end };
+}
+
+// A query's lowercase terms. A lone robot is dropped, so a pasted
+// `🤖 sase-281` searches for `sase-281`.
+function taskAgentIdTerms(query) {
+  return String(query === null || query === undefined ? "" : query)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((term) => term !== "" && term !== TASK_AGENT_ID_GLYPH);
+}
+
+function bestTaskAgentId(ids, term) {
+  let best = null;
+  for (let index = 0; index < ids.length; index += 1) {
+    const score = taskAgentIdScore(ids[index], term);
+    if (score > 0 && (best === null || score > best.score)) best = { index, score };
+  }
+  return best;
+}
+
+// The ID a row shows: the strongest that won a term, earlier IDs on a tie.
+function strongerTaskAgentId(shown, best, ids, term) {
+  if (shown && (shown.score > best.score || (shown.score === best.score && shown.index <= best.index))) {
+    return shown;
+  }
+  return { ...best, hit: taskAgentIdHit(ids[best.index], term, best.score) };
+}
+
+// Match a picker that scores each term and adds the scores up. `fieldScore`
+// gives a term's best ordinary score, higher better, and a negative number or
+// null for a miss. Null when a term matches nothing, else `{ strong, total,
+// agent }`: `strong` is the best ID score of 4 to 6 (or 0) and sorts ahead of
+// `total`; `agent` is the ID to show, or null.
+function matchTaskAgentTerms(ids, terms, fieldScore) {
+  let strong = 0;
+  let total = 0;
+  let shown = null;
+  for (const term of terms) {
+    const best = bestTaskAgentId(ids, term);
+    const field = fieldScore(term);
+    const fieldValue = typeof field === "number" && field >= 0 ? field : -1;
+    const idValue = best ? best.score : -1;
+    if (fieldValue < 0 && idValue < 0) return null;
+    total += Math.max(fieldValue, idValue);
+    if (idValue >= TASK_AGENT_ID_STRONG) strong = Math.max(strong, idValue);
+    if (idValue > fieldValue) shown = strongerTaskAgentId(shown, best, ids, term);
+  }
+  return { strong, total, agent: shown ? shown.hit : null };
+}
+
+// Match a picker that compares its whole query with each field. `fieldRank`
+// ranks a lowercase text, 0 best and null for a miss; `weakRank` places an ID
+// score of 1 to 3 on that scale. A query that names an ID is read term by term
+// and every term must match; other queries keep the picker's own answer. Null
+// for a miss, else `{ strong, rank, agent }` for `compareTaskAgentMatches`.
+function matchTaskAgentQuery(ids, query, fieldRank, weakRank = () => 0) {
+  const lower = String(query === null || query === undefined ? "" : query).toLowerCase();
+  const terms = taskAgentIdTerms(lower);
+  const rankOf = (text) => {
+    const rank = fieldRank(text);
+    return typeof rank === "number" ? rank : null;
+  };
+  const plainRank = rankOf(lower.includes(TASK_AGENT_ID_GLYPH) ? terms.join(" ") : lower);
+  const plain = plainRank === null ? null : { strong: 0, rank: plainRank, agent: null };
+  if (!ids || ids.length === 0) return plain;
+  let strong = 0;
+  let rank = 0;
+  let namesId = false;
+  let shown = null;
+  for (const term of terms) {
+    const best = bestTaskAgentId(ids, term);
+    const field = rankOf(term);
+    if (!best && field === null) return plain;
+    const idRank = best ? weakRank(Math.min(best.score, 3)) : null;
+    if (best) {
+      namesId = true;
+      if (best.score >= TASK_AGENT_ID_STRONG) strong = Math.max(strong, best.score);
+      if (best.score >= TASK_AGENT_ID_STRONG || field === null || idRank < field) {
+        shown = strongerTaskAgentId(shown, best, ids, term);
+      }
+    }
+    rank = Math.max(rank, Math.min(...[idRank, field].filter((value) => value !== null)));
+  }
+  if (!namesId) return plain;
+  const byId = { strong, rank, agent: shown ? shown.hit : null };
+  return plain && compareTaskAgentMatches(plain, byId) <= 0 ? plain : byId;
+}
+
+function compareTaskAgentMatches(left, right) {
+  return right.strong - left.strong || left.rank - right.rank;
+}
+
+// The ID cut around its highlight, for a renderer.
+function taskAgentIdParts(agent) {
+  return [
+    { text: agent.id.slice(0, agent.start), match: false },
+    { text: agent.id.slice(agent.start, agent.end), match: true },
+    { text: agent.id.slice(agent.end), match: false },
+  ].filter((part) => part.text !== "");
+}
+
+// ---- Facts ----
+
+function taskAgentWithoutExtension(path) {
+  return path.endsWith(".md") ? path.slice(0, -3) : path;
+}
+
+function taskAgentStem(path) {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+// The agent links on a task line as `{ path, name }`, in line order.
+function taskAgentLineLinks(line, folder) {
+  const text = String(line || "");
+  const prefix = `${folder}/`;
+  const links = [];
+  // Cheap, and false for almost every task line.
+  if (!text.includes(prefix)) return links;
+  const masked = agentLinkStripMaskCode(text);
+  for (let open = masked.indexOf("[["); open !== -1;) {
+    const close = masked.indexOf("]]", open + 2);
+    if (close === -1) break;
+    const inner = text.slice(open + 2, close);
+    const target = agentLinkStripTarget(inner);
+    if (text[open - 1] !== "!" && target.startsWith(prefix)) {
+      const pipe = inner.indexOf("|");
+      const alias = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
+      const name = alias.startsWith(TASK_AGENT_ID_GLYPH) ? alias.slice(TASK_AGENT_ID_GLYPH.length).trim() : alias;
+      links.push({ path: taskAgentWithoutExtension(target), name });
+    }
+    open = masked.indexOf("[[", close + 2);
+  }
+  return links;
+}
+
+function taskAgentScalar(frontmatter, key) {
+  const value = frontmatter[key];
+  if (typeof value === "string") return value.trim();
+  return Number.isInteger(value) ? String(value) : "";
+}
+
+// What one agent note's frontmatter says about the task it works on.
+function taskAgentNoteFact(path, frontmatter) {
+  const link = /^\[\[([^|]*?)#\^([^|]*?)(?:\|.*)?\]\]$/.exec(taskAgentScalar(frontmatter, "task"));
+  const note = link ? taskAgentWithoutExtension(link[1].trim()) : "";
+  const blockId = link ? link[2].trim() : "";
+  const since = taskAgentScalar(frontmatter, "state_since");
+  const instant = /^\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)$/.test(since)
+    ? Date.parse(since)
+    : NaN;
+  return {
+    path,
+    agent: taskAgentScalar(frontmatter, "agent"),
+    bead: taskAgentScalar(frontmatter, "bead"),
+    forBead: taskAgentScalar(frontmatter, "for_bead"),
+    task: note && blockId ? { note, blockId } : null,
+    since: Number.isNaN(instant) ? null : instant,
+  };
+}
+
+function compareTaskAgentFacts(left, right) {
+  if (left.since !== right.since) {
+    if (left.since === null) return 1;
+    if (right.since === null) return -1;
+    return right.since - left.since;
+  }
+  return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+}
+
+// The configured `agents.folder`. A config bob would refuse means the default.
+function taskAgentFolder(options = {}) {
+  try {
+    const snapshot = sharedConfigSnapshot(options);
+    const agents = snapshot && snapshot.status === "ok" && snapshot.parsed && snapshot.parsed.agents;
+    const folder = agents && typeof agents.folder === "string" ? agents.folder.trim().replace(/\/+$/, "") : "";
+    return folder || AGENT_LINK_STRIP_DEFAULT_FOLDER;
+  } catch (_error) {
+    return AGENT_LINK_STRIP_DEFAULT_FOLDER;
+  }
+}
+
+// ---- Index ----
+
+// Every agent note's facts from Obsidian's metadata cache. A picker calls
+// `refresh` as it opens; `attach` keeps the facts current after that, and
+// `subscribe` tells an open picker when a task's IDs may have changed.
+class TaskAgentIdIndex {
+  constructor(app, readFolder = taskAgentFolder) {
+    this.app = app || null;
+    this.readFolder = readFolder;
+    this.folder = AGENT_LINK_STRIP_DEFAULT_FOLDER;
+    // Agent note path without `.md` -> fact.
+    this.facts = new Map();
+    this.byBlockId = null;
+    this.bareNames = null;
+    this.subscribers = new Set();
+    this.attached = false;
+  }
+
+  // `<folder>/<YYYY>/<stem>.md`, as `bob agents` files its notes.
+  isAgentNote(path) {
+    const prefix = `${this.folder}/`;
+    return typeof path === "string" && path.startsWith(prefix) &&
+      /^\d{4}\/[^/.][^/]*\.md$/.test(path.slice(prefix.length));
+  }
+
+  markdownFiles() {
+    try {
+      return this.app.vault.getMarkdownFiles() || [];
+    } catch (_error) {
+      return [];
+    }
+  }
+
+  readFact(file, cache) {
+    let known = cache || null;
+    try {
+      if (!known) known = this.app.metadataCache.getFileCache(file);
+      const frontmatter = known && known.frontmatter;
+      return frontmatter && typeof frontmatter === "object"
+        ? taskAgentNoteFact(taskAgentWithoutExtension(file.path), frontmatter)
+        : null;
+    } catch (_error) {
+      // A note nobody can read only costs its own facts.
+      return null;
+    }
+  }
+
+  refresh() {
+    try {
+      this.folder = this.readFolder() || AGENT_LINK_STRIP_DEFAULT_FOLDER;
+    } catch (_error) {
+      this.folder = AGENT_LINK_STRIP_DEFAULT_FOLDER;
+    }
+    this.facts = new Map();
+    this.byBlockId = null;
+    this.bareNames = null;
+    for (const file of this.markdownFiles()) {
+      if (!file || !this.isAgentNote(file.path)) continue;
+      const fact = this.readFact(file, null);
+      if (fact) this.facts.set(fact.path, fact);
+    }
+    return this;
+  }
+
+  // Set or drop one note's fact. True when that changed anything.
+  store(path, fact) {
+    const key = taskAgentWithoutExtension(path);
+    const before = this.facts.get(key) || null;
+    if (JSON.stringify(before) === JSON.stringify(fact)) return false;
+    if (fact) this.facts.set(key, fact);
+    else this.facts.delete(key);
+    this.byBlockId = null;
+    this.bareNames = null;
+    return true;
+  }
+
+  factsForBlockId(blockId) {
+    if (!this.byBlockId) {
+      this.byBlockId = new Map();
+      for (const fact of this.facts.values()) {
+        if (!fact.task) continue;
+        const named = this.byBlockId.get(fact.task.blockId);
+        if (named) named.push(fact);
+        else this.byBlockId.set(fact.task.blockId, [fact]);
+      }
+      for (const named of this.byBlockId.values()) named.sort(compareTaskAgentFacts);
+    }
+    return this.byBlockId.get(blockId) || [];
+  }
+
+  // Bare `task:` name in lowercase -> the vault notes that share it.
+  bareNamedNotes() {
+    if (!this.bareNames) {
+      this.bareNames = new Map();
+      for (const fact of this.facts.values()) {
+        if (fact.task && !fact.task.note.includes("/")) this.bareNames.set(fact.task.note.toLowerCase(), []);
+      }
+      if (this.bareNames.size > 0) {
+        for (const file of this.markdownFiles()) {
+          const note = file && typeof file.path === "string" ? taskAgentWithoutExtension(file.path) : "";
+          const paths = this.bareNames.get(taskAgentStem(note).toLowerCase());
+          if (paths) paths.push(note);
+        }
+      }
+    }
+    return this.bareNames;
+  }
+
+  // A path names exactly that note. A bare name resolves as a vault link does,
+  // and one that several notes share names none of them.
+  namesNote(target, note) {
+    if (target === note) return true;
+    const name = target.toLowerCase();
+    if (target.includes("/") || name !== taskAgentStem(note).toLowerCase()) return false;
+    const paths = this.bareNamedNotes().get(name) || [];
+    return paths.length === 1 && paths[0] === note;
+  }
+
+  // One task's agent IDs, best first, without repeats that differ only in case.
+  agentIdsForTask({ path, blockId, rawLine } = {}) {
+    const ids = [];
+    try {
+      const links = taskAgentLineLinks(rawLine, this.folder);
+      const named = blockId ? this.factsForBlockId(blockId) : [];
+      if (links.length === 0 && named.length === 0) return ids;
+      const seen = new Set();
+      const push = (id) => {
+        const key = id ? id.toLowerCase() : "";
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        ids.push(id);
+      };
+      for (const link of links) {
+        const fact = this.facts.get(link.path);
+        push(fact && fact.bead);
+        push(link.name);
+        push(taskAgentStem(link.path));
+        push(fact && fact.forBead);
+      }
+      const note = taskAgentWithoutExtension(String(path || ""));
+      for (const fact of named) {
+        if (!this.namesNote(fact.task.note, note)) continue;
+        push(fact.bead);
+        push(fact.agent);
+        push(taskAgentStem(fact.path));
+        push(fact.forBead);
+      }
+    } catch (_error) {
+      return ids;
+    }
+    return ids;
+  }
+
+  // A task title as a search reads it: without the agent links.
+  searchText(text) {
+    return stripAgentLinks(text, this.folder);
+  }
+
+  subscribe(listener) {
+    if (typeof listener !== "function") return () => {};
+    this.subscribers.add(listener);
+    return () => this.subscribers.delete(listener);
+  }
+
+  emit() {
+    for (const listener of [...this.subscribers]) {
+      try {
+        listener();
+      } catch (_error) {
+        // One picker's repaint must not stop another's.
+      }
+    }
+  }
+
+  onNoteChanged(file, cache) {
+    if (file && this.isAgentNote(file.path) && this.store(file.path, this.readFact(file, cache))) this.emit();
+  }
+
+  // A note was created, renamed (`oldPath`), or deleted (`gone`). Any of these
+  // can also change which note a bare `task:` name means.
+  onNoteMoved(file, { oldPath = null, gone = false } = {}) {
+    const path = file && typeof file.path === "string" ? file.path : "";
+    const bare = this.bareNamedNotes();
+    let changed = [path, oldPath].some((moved) =>
+      typeof moved === "string" && bare.has(taskAgentStem(taskAgentWithoutExtension(moved)).toLowerCase()));
+    if (changed) this.bareNames = null;
+    if (oldPath && this.isAgentNote(oldPath)) changed = this.store(oldPath, null) || changed;
+    if (this.isAgentNote(path)) changed = this.store(path, gone ? null : this.readFact(file, null)) || changed;
+    if (changed) this.emit();
+  }
+
+  // Watch the vault for as long as `host` (the plugin) lives.
+  attach(host) {
+    if (this.attached || !host || typeof host.registerEvent !== "function") return this;
+    this.attached = true;
+    const watch = (source, name, handler) => {
+      try {
+        host.registerEvent(source.on(name, (...args) => {
+          try {
+            handler(...args);
+          } catch (_error) {
+            // The next open reads everything again.
+          }
+        }));
+      } catch (_error) {
+        // Without this event a picker is current as of its open.
+      }
+    };
+    const { metadataCache, vault } = this.app || {};
+    watch(metadataCache, "changed", (file, _data, cache) => this.onNoteChanged(file, cache));
+    watch(vault, "create", (file) => this.onNoteMoved(file));
+    watch(vault, "rename", (file, oldPath) => this.onNoteMoved(file, { oldPath }));
+    watch(vault, "delete", (file) => this.onNoteMoved(file, { gone: true }));
+    return this;
+  }
+}
+
+// The plugin's one index, freshly read for a picker that is opening.
+function openTaskAgentIdIndex(plugin) {
+  if (!plugin) return new TaskAgentIdIndex(null);
+  if (!plugin.taskAgentIdIndex) plugin.taskAgentIdIndex = new TaskAgentIdIndex(plugin.app);
+  return plugin.taskAgentIdIndex.attach(plugin).refresh();
 }
 // ---- src/015-prompt-block-id-naming.js ----
 // Prompt block-ID naming contract (plan 202610/task_block_id_prefill.md).
@@ -4223,14 +5147,15 @@ function groupForWikilinkTask(row, ownerPath) {
 
 // Raw searchable fields for a parsed task row, in bob's order:
 // `locator:block-id` and the block ID (identified rows only), the
-// search text, the locator, the full note path, and the section.
+// search text without its agent links, the locator, the full note path,
+// and the section. An agent link is found through the row's agent IDs.
 function taskWikilinkSearchFields(row) {
   const fields = [];
   if (row.blockId) {
     fields.push(`${row.locator}:${row.blockId}`);
     fields.push(row.blockId);
   }
-  fields.push(row.searchText);
+  fields.push(stripAgentLinks(row.searchText));
   fields.push(row.locator);
   fields.push(row.notePath);
   if (row.section) {
@@ -4323,12 +5248,12 @@ function taskWikilinkIsSubsequence(field, term) {
 // soon tier 3 ends the term. Snapshot rows from `TaskWikilinkIndex`
 // carry this array precomputed as `loweredSearchFields` so every
 // per-keystroke rank reuses it; any other row computes it on demand.
-function loweredTaskWikilinkSearchFields(row) {
+function loweredTaskWikilinkSearchFields(row, agentFolder) {
   if (row && Array.isArray(row.loweredSearchFields)) {
     return row.loweredSearchFields;
   }
   const lower = (value) => String(value).toLowerCase();
-  const fields = [lower(row.searchText)];
+  const fields = [lower(stripAgentLinks(row.searchText, agentFolder))];
   if (row.blockId) {
     fields.push(lower(row.blockId));
     fields.push(lower(`${row.locator}:${row.blockId}`));
@@ -4431,6 +5356,27 @@ function matchScoreWikilinkTasks(rawFields, query) {
   );
 }
 
+// One row's place among a query's matches, or null for a miss: the term
+// total, the strongest agent-ID score of 4 to 6 (`strong`, which sorts
+// first), and the agent ID that won a term. `terms` come from
+// `taskAgentIdTerms`. Few rows have agent IDs, so the rest keep the hot
+// loop above.
+function matchWikilinkTask(row, terms) {
+  const fields = loweredTaskWikilinkSearchFields(row);
+  if (row.agentIds && row.agentIds.length > 0) {
+    return matchTaskAgentTerms(row.agentIds, terms, (term) => taskLinksTermTier(fields, term));
+  }
+  const total = scoreLoweredFieldsWithTerms(fields, terms);
+  return total === null ? null : { strong: 0, total, agent: null };
+}
+
+// The agent ID a listed row shows for a query, or null.
+function taskWikilinkMatchedAgent(row, query) {
+  if (!row || !row.agentIds || row.agentIds.length === 0) return null;
+  const match = matchWikilinkTask(row, taskAgentIdTerms(query));
+  return match ? match.agent : null;
+}
+
 // Stable picker group rank for a task: same-note open tasks first,
 // then In Progress, Next, other open tasks, then completed history.
 function canonicalKeyWikilinkTask(row, ownerPath) {
@@ -4464,22 +5410,19 @@ function compareCanonicalWikilinkKeys(left, right) {
   return left[3] - right[3];
 }
 
-// Order parsed rows for the picker: query matches by score, ties
-// keeping canonical order, or the plain canonical order for an empty
+// Order parsed rows for the picker: a strong agent-ID match first, then
+// query matches by score, ties keeping canonical order, or the plain canonical order for an empty
 // query. Completed history ranks by score like any other match, so a
 // closed task that matches best leads; open rows lead only at equal
 // score, through the canonical section (completed history is 4). The
 // sort is stable, so full ties keep catalog (path/line) order.
 function orderForWikilinkPicker(rows, query, ownerPath) {
   // Terms parse once per keystroke, not once per row.
-  const terms = splitWikilinkQueryTerms(query);
+  const terms = taskAgentIdTerms(query);
   const scored = [];
   for (const row of rows) {
-    const score = scoreLoweredFieldsWithTerms(
-      loweredTaskWikilinkSearchFields(row),
-      terms,
-    );
-    if (score !== null) {
+    const match = matchWikilinkTask(row, terms);
+    if (match !== null) {
       // Store the canonical key's parts once per row without allocating
       // a second array for every selectable task.
       let section;
@@ -4496,7 +5439,8 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
       }
       scored.push({
         row,
-        score,
+        strong: match.strong,
+        score: match.total,
         section,
         hidden: row.hidden ? 1 : 0,
         note: section === 0 ? "" : row.notePath,
@@ -4505,6 +5449,9 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
     }
   }
   scored.sort((left, right) => {
+    if (right.strong !== left.strong) {
+      return right.strong - left.strong;
+    }
     if (right.score !== left.score) {
       return right.score - left.score;
     }
@@ -4523,17 +5470,19 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
 }
 
 // Closed-only counterpart used by the `((` modal and shared-vector model.
-// Scores lead exactly as in bob-cli; the twin comparator supplies the
+// Strong agent-ID matches, then scores, lead exactly as in bob-cli; the twin comparator supplies the
 // hide/date/minute/path/line tie order.
 function orderClosedTaskWikilinks(rows, query) {
+  const terms = taskAgentIdTerms(query);
   const scored = [];
   for (const row of rows || []) {
     if (!isClosedOrArchivedTask(row)) continue;
-    const score = matchScoreWikilinkTasks(loweredTaskWikilinkSearchFields(row), query);
-    if (score !== null) scored.push({ row, score });
+    const match = matchWikilinkTask(row, terms);
+    if (match !== null) scored.push({ row, match });
   }
   scored.sort((left, right) =>
-    right.score - left.score || compareClosedTasksNewestFirst(left.row, right.row));
+    right.match.strong - left.match.strong || right.match.total - left.match.total ||
+    compareClosedTasksNewestFirst(left.row, right.row));
   return scored.map((entry) => entry.row);
 }
 
@@ -4771,6 +5720,17 @@ class TaskWikilinkIndex {
     this.queuedPaths = new Set();
     this.emitThrottleMs = TASK_WIKILINK_INDEX_REPAINT_MS;
     this.lastEmitAt = 0;
+    this.agentIds = null;
+  }
+
+  // The agent-ID index (014e) that names each row's agents. A change to an
+  // agent note alone repaints an open picker like a change to a task does.
+  setAgentIds(agentIds) {
+    if (this.agentIds === agentIds) {
+      return;
+    }
+    this.agentIds = agentIds;
+    agentIds.subscribe(() => this.emitForced());
   }
 
   setSettings(settings) {
@@ -5042,8 +6002,9 @@ class TaskWikilinkIndex {
   }
 
   decorateRow(row) {
+    const agentFolder = this.agentIds ? this.agentIds.folder : AGENT_LINK_STRIP_DEFAULT_FOLDER;
     const cached = this.decoratedRows.get(row);
-    if (cached && cached.basename === this.basename) {
+    if (cached && cached.basename === this.basename && cached.agentFolder === agentFolder) {
       // Reopening a prompt need not rebuild unchanged search fields. Keep
       // each snapshot's row and field array independent of its consumers.
       return Object.assign({}, cached.row, { loweredSearchFields: cached.row.loweredSearchFields.slice() });
@@ -5054,10 +6015,11 @@ class TaskWikilinkIndex {
     // search-text-first fields before installing the cache so the
     // helper does not return a copied array, and so per-keystroke
     // scoring can exit on the first field.
-    const decorated = Object.assign({}, row, { locator, linkTarget });
-    decorated.loweredSearchFields = loweredTaskWikilinkSearchFields(decorated);
+    const decorated = Object.assign({}, row, { locator, linkTarget, agentIds: null });
+    decorated.loweredSearchFields = loweredTaskWikilinkSearchFields(decorated, agentFolder);
     this.decoratedRows.set(row, {
       basename: this.basename,
+      agentFolder,
       row: Object.assign({}, decorated, { loweredSearchFields: decorated.loweredSearchFields.slice() }),
     });
     return decorated;
@@ -5089,6 +6051,15 @@ class TaskWikilinkIndex {
       }
       for (const row of entry.rows) {
         rows.push(this.decorateRow(row));
+      }
+    }
+    if (this.agentIds) {
+      for (const row of rows) {
+        row.agentIds = this.agentIds.agentIdsForTask({
+          path: row.notePath,
+          blockId: row.blockId,
+          rawLine: row.rawLine,
+        });
       }
     }
     return orderForWikilinkPicker(rows, "", ownerPath);
@@ -11451,6 +12422,21 @@ function appendHighlighted(el, text, query) {
   }
 }
 
+// The agent ID that matched a search, right after a row's title: a robot
+// (drawn by the stylesheet), then the ID with its matched part highlighted.
+function appendPickerAgentId(parentEl, agent) {
+  if (!agent) {
+    return;
+  }
+  const el = parentEl.createSpan({
+    cls: "bid-tlp-agent",
+    attr: { role: "img", "aria-label": `agent ${agent.id}` },
+  });
+  for (const part of taskAgentIdParts(agent)) {
+    el.createSpan({ cls: part.match ? "bid-tlp-hl" : "", text: part.text });
+  }
+}
+
 function taskStatusLabel(status) {
   return `[${status || " "}]`;
 }
@@ -11594,6 +12580,10 @@ class TaskLinkPickerModal extends Modal {
     this.inputEl = null;
     this.subtitleEl = null;
     this.resultsEl = null;
+    this.agentIds = null;
+    this.unsubscribe = null;
+    // Task -> its match for the current query.
+    this.matches = new Map();
   }
 
   onOpen() {
@@ -11637,6 +12627,9 @@ class TaskLinkPickerModal extends Modal {
       },
     });
 
+    this.agentIds = openTaskAgentIdIndex(this.plugin);
+    this.unsubscribe = this.agentIds.subscribe(() => this.refreshAgentIds());
+
     this.renderFooter(contentEl);
     this.renderResults();
 
@@ -11658,7 +12651,23 @@ class TaskLinkPickerModal extends Modal {
     });
   }
 
+  // An agent note changed while the picker is open. The selection stays on
+  // its task.
+  refreshAgentIds() {
+    const selected = this.visibleTasks[this.selectedIndex];
+    this.renderResults();
+    const index = this.visibleTasks.indexOf(selected);
+    if (index !== -1 && index !== this.selectedIndex) {
+      this.selectedIndex = index;
+      this.renderResults();
+    }
+  }
+
   onClose() {
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = null;
+    }
     this.modalEl.removeClass("bid-tlp-modal");
     this.contentEl.empty();
 
@@ -11709,13 +12718,43 @@ class TaskLinkPickerModal extends Modal {
 
   getFilteredTasks() {
     const query = this.getQuery();
+    this.matches = new Map();
     if (!query) {
       return this.tasks;
     }
 
-    return this.tasks.filter((task) =>
-      fuzzyIncludes(task.displayText, query),
-    );
+    return this.tasks.filter((task) => {
+      const match = this.matchTask(task, query);
+      if (match) {
+        this.matches.set(task, match);
+      }
+      return match !== null;
+    });
+  }
+
+  matchTask(task, query) {
+    const rawLine = task.rawLine || "";
+    const ids = this.agentIds
+      ? this.agentIds.agentIdsForTask({
+          path: this.targetFile && this.targetFile.path,
+          blockId: task.existingId,
+          rawLine,
+        })
+      : [];
+    const title = this.agentIds && rawLine
+      ? cleanTaskDisplayText(this.agentIds.searchText(rawLine))
+      : task.displayText;
+    return matchTaskAgentQuery(ids, query, (text) => (fuzzyIncludes(title, text) ? 0 : null));
+  }
+
+  // Tasks that an agent ID names strongly lead, best first, ahead of the
+  // Unblocked and Blocked groups.
+  groupTasks(tasks) {
+    const strong = (task) => (this.matches.get(task) || { strong: 0 }).strong;
+    return {
+      agent: tasks.filter((task) => strong(task) > 0).sort((left, right) => strong(right) - strong(left)),
+      ...partitionTaskPickerItems(tasks.filter((task) => strong(task) === 0)),
+    };
   }
 
   renderResults() {
@@ -11723,8 +12762,8 @@ class TaskLinkPickerModal extends Modal {
       return;
     }
 
-    const groups = partitionTaskPickerItems(this.getFilteredTasks());
-    this.visibleTasks = groups.unblocked.concat(groups.blocked);
+    const groups = this.groupTasks(this.getFilteredTasks());
+    this.visibleTasks = groups.agent.concat(groups.unblocked, groups.blocked);
     this.selectedIndex = this.clampSelectedIndex(
       this.selectedIndex,
       this.visibleTasks.length,
@@ -11741,10 +12780,13 @@ class TaskLinkPickerModal extends Modal {
       groups.unblocked.length > 0 && groups.blocked.length > 0;
     const query = this.getQuery();
     this.visibleTasks.forEach((task, index) => {
-      if (showGroupHeaders && index === 0) {
+      if (showGroupHeaders && index === 0 && groups.agent.length > 0) {
+        this.renderGroupHeader("Agent", groups.agent.length, "agent");
+      }
+      if (showGroupHeaders && index === groups.agent.length) {
         this.renderGroupHeader("Unblocked", groups.unblocked.length, "unblocked");
       }
-      if (showGroupHeaders && index === groups.unblocked.length) {
+      if (showGroupHeaders && index === groups.agent.length + groups.unblocked.length) {
         this.renderGroupHeader("Blocked", groups.blocked.length, "blocked");
       }
 
@@ -11789,8 +12831,11 @@ class TaskLinkPickerModal extends Modal {
     });
 
     const textEl = rowEl.createDiv({ cls: "bid-tlp-row-text" });
-    const titleEl = textEl.createDiv({ cls: "bid-tlp-row-title" });
+    const agent = (this.matches.get(task) || { agent: null }).agent;
+    const lineEl = agent ? textEl.createDiv({ cls: "bid-tlp-title-line" }) : textEl;
+    const titleEl = lineEl.createDiv({ cls: "bid-tlp-row-title" });
     appendHighlighted(titleEl, task.displayText, query);
+    appendPickerAgentId(lineEl, agent);
 
     const metaEl = textEl.createDiv({ cls: "bid-tlp-row-meta" });
     metaEl.createSpan({ text: `Line ${task.line + 1}` });
@@ -14215,6 +15260,7 @@ function buildTaskWikilinkRowItem(row, context) {
       name: taskWikilinkStatusName(row.status),
     },
     titleParts: taskWikilinkHighlightedTitleParts(row.displayText, context.query),
+    agent: taskWikilinkMatchedAgent(row, context.query),
     badges: {
       blocked: row.status === BLOCKED_OBSIDIAN_TASK_STATUS,
       waits: pomodoroDetail && pomodoroDetail.waitingOn > 0
@@ -14412,9 +15458,12 @@ function renderTaskWikilinkRow(el, item, options) {
     cls: `bid-tlp-status-pill bid-twl-status-pill is-${item.status.className}`,
     text: item.status.glyph,
   });
-  const textEl = rowEl.createDiv({ cls: "bid-tlp-row-text bid-twl-row-text" });
+  const textEl = rowEl.createDiv({
+    cls: `bid-tlp-row-text bid-twl-row-text${item.agent ? " bid-tlp-title-line" : ""}`,
+  });
   const titleEl = textEl.createDiv({ cls: "bid-tlp-row-title bid-twl-row-title" });
   appendTaskWikilinkTitle(titleEl, item.titleParts);
+  appendPickerAgentId(textEl, item.agent);
   const badgesEl = textEl.createDiv({ cls: "bid-twl-badges" });
   if (item.badges.blocked) {
     const chip = badgesEl.createSpan({ cls: "bid-tlp-blocked-chip bid-twl-blocked" });
@@ -14667,7 +15716,9 @@ function buildTaskWikilinkPickerPlan(input) {
       count: indexing
         ? indexing.text
         : `${formatTaskWikilinkCount(selectable.length)} of ${formatTaskWikilinkCount(totalVaultRows)} ${pomodoroMode ? "open " : ""}tasks`,
-      selected: selected ? selected.displayText : "",
+      selected: selected
+        ? `${selected.displayText}${selected.agent ? `, agent ${selected.agent.id}` : ""}`
+        : "",
     },
     banner: options.pomodoroRaised ? options.pomodoroRaised.banner || null : null,
     selected,
@@ -20261,7 +21312,7 @@ class BlockIdPromptTaskWikilinksMixin {
     if (this.promptOpen) {
       return;
     }
-    this.ensureTaskWikilinkIndex();
+    this.ensureTaskWikilinkIndex().setAgentIds(openTaskAgentIdIndex(this));
     const key = sourceKey(source);
     this.lastPromptKey = key;
     this.promptOpen = true;
@@ -22035,6 +23086,7 @@ function createTaskLinksSession(plugin, request) {
   if (!index || typeof index.snapshot !== "function") {
     return taskLinksEmptySession();
   }
+  if (typeof index.setAgentIds === "function") index.setAgentIds(openTaskAgentIdIndex(plugin));
   const sourcePath = typeof request.sourcePath === "string" && request.sourcePath
     ? request.sourcePath
     : null;
@@ -22064,6 +23116,7 @@ function createTaskLinksSession(plugin, request) {
   let lastRankQuery = null;
   let lastRankScope = null;
   let lastRanked = null;
+  let lastAgents = null;
   let lastPublicRows = null;
   let lastPublicCounts = null;
   let lastPublicGuardSignature = null;
@@ -22113,6 +23166,7 @@ function createTaskLinksSession(plugin, request) {
     lastRankQuery = null;
     lastRankScope = null;
     lastRanked = null;
+    lastAgents = null;
     lastPublicRows = null;
     lastPublicCounts = null;
     lastPublicGuardSignature = null;
@@ -22344,11 +23398,13 @@ function createTaskLinksSession(plugin, request) {
       }
       let terms = null;
       try {
-        terms = splitWikilinkQueryTerms(queryText);
+        terms = taskAgentIdTerms(queryText);
       } catch (_error) {
         terms = String(queryText).split(/\s+/).filter(Boolean).map((term) => term.toLowerCase());
       }
       let ranked = snapshotRows;
+      // Row -> the agent ID it shows for this query.
+      let agents = null;
       let openCount = 0;
       let closedCount = 0;
       const scopedRankKey = `${requestedScope}\u0000${queryText}`;
@@ -22357,50 +23413,66 @@ function createTaskLinksSession(plugin, request) {
         scopedRankCache.delete(scopedRankKey);
         scopedRankCache.set(scopedRankKey, scopedRankHit);
         ranked = scopedRankHit.ranked;
+        agents = scopedRankHit.agents;
         openCount = scopedRankHit.openCount;
         closedCount = scopedRankHit.closedCount;
       } else if (queryText === lastRankQuery && requestedScope === lastRankScope && lastRanked) {
         // Repaints can ask for the same query. Reuse only the immutable
         // candidate order; public rows and changing subject guards stay fresh.
         ranked = lastRanked;
+        agents = lastAgents;
         openCount = lastPublicCounts ? lastPublicCounts.openCount : 0;
         closedCount = lastPublicCounts ? lastPublicCounts.closedCount : 0;
       } else {
         const termTiers = terms.map((term) => taskLinksTermTiers(termTiersCache, snapshotRows, term));
         const buckets = [];
+        // Rows that an agent ID names strongly, by that score. They lead.
+        const strongBuckets = [];
+        agents = new Map();
         for (let i = 0; i < snapshotRows.length; i += 1) {
           const row = snapshotRows[i];
           const rowClosed = isClosedOrArchivedTask(row);
           let score = 0;
-          for (let t = 0; t < termTiers.length; t += 1) {
-            const tier = termTiers[t][i];
-            if (tier === -1) {
-              score = -1;
-              break;
+          let target = buckets;
+          if (row.agentIds && row.agentIds.length > 0 && terms.length > 0) {
+            const match = matchTaskAgentTerms(row.agentIds, terms, (term) => termTiers[terms.indexOf(term)][i]);
+            score = match ? match.total : -1;
+            if (match && match.strong) target = strongBuckets[match.strong] ||= [];
+            if (match && match.agent) agents.set(row, match.agent);
+          } else {
+            for (let t = 0; t < termTiers.length; t += 1) {
+              const tier = termTiers[t][i];
+              if (tier === -1) {
+                score = -1;
+                break;
+              }
+              score += tier;
             }
-            score += tier;
           }
           if (score === -1) continue;
           if (rowClosed) closedCount += 1;
           else openCount += 1;
           if (requestedScope === "open" && rowClosed) continue;
           if (requestedScope === "closed" && !rowClosed) continue;
-          (buckets[score] ||= []).push(row);
+          (target[score] ||= []).push(row);
         }
         ranked = [];
-        for (let score = buckets.length - 1; score >= 0; score -= 1) {
-          if (buckets[score]) {
-            if (requestedScope === "closed") buckets[score].sort(compareClosedTasksNewestFirst);
-            for (const row of buckets[score]) ranked.push(row);
+        for (const group of [...strongBuckets.reverse(), buckets]) {
+          if (!group) continue;
+          for (let score = group.length - 1; score >= 0; score -= 1) {
+            if (!group[score]) continue;
+            if (requestedScope === "closed") group[score].sort(compareClosedTasksNewestFirst);
+            for (const row of group[score]) ranked.push(row);
           }
         }
       }
       lastRankQuery = queryText;
       lastRankScope = requestedScope;
       lastRanked = ranked;
+      lastAgents = agents;
       if (!scopedRankHit) {
         if (scopedRankCache.size >= 64) scopedRankCache.delete(scopedRankCache.keys().next().value);
-        scopedRankCache.set(scopedRankKey, { ranked, openCount, closedCount });
+        scopedRankCache.set(scopedRankKey, { ranked, agents, openCount, closedCount });
       }
       const titleCache = titleCacheFor(queryText);
       const renderTitle = (base) => taskLinksTitlePartsFast(base, titleCache, terms);
@@ -22426,6 +23498,11 @@ function createTaskLinksSession(plugin, request) {
           suggestedId: base.suggestedId,
           disabled: taskLinksGuardFor(base, row, previousDailyPath, resolvedSubjects),
         }, "titleParts", taskLinksTitlePartsDescriptor);
+        const agent = agents && agents.get(row);
+        if (agent) {
+          rows[i].agentId = agent.id;
+          rows[i].agentIdMatch = { start: agent.start, end: agent.end };
+        }
         taskLinksLazyTitleStates.set(rows[i], { base, render: renderTitle });
       }
       // A repaint of an unchanged query reuses its snapshot rows. Retain only
@@ -26018,5 +27095,20 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
   Object.assign(module.exports.helpers, {
     stripAgentLinks,
     cleanTaskDisplayText,
+  });
+}
+// ---- src/177-task-agent-ids-exports.js ----
+// Agent-ID index and ranker exports for tests (bob-task-agent-ids-twin-v1).
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    TaskAgentIdIndex,
+    openTaskAgentIdIndex,
+    taskAgentFolder,
+    taskAgentIdScore,
+    taskAgentIdTerms,
+    taskAgentIdParts,
+    matchTaskAgentTerms,
+    matchTaskAgentQuery,
+    compareTaskAgentMatches,
   });
 }

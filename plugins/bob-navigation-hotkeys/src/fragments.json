@@ -8,6 +8,7 @@
   "014b-req-instants-twin.js",
   "014c-task-fences-twin.js",
   "014d-block-ids-in-use-twin.js",
+  "014e-task-agent-ids-twin.js",
   "015-prompt-block-id-naming.js",
   "016-task-close-fields-twin.js",
   "016a-task-picker-scope-twin.js",
@@ -94,6 +95,7 @@
   "189d-prose-task-band.js",
   "189e-prose-task-mode.js",
   "190-summary-modals.js",
+  "191-picker-agent-ids.js",
   "192-freshness-refresh-summary-modal.js",
   "195-rotten-keep.js",
   "197-freshness-refresh-prompt-plan.js",
@@ -476,5 +478,6 @@
   "766-review-answer-jump-exports.js",
   "767-review-lane-exports.js",
   "768-send-task-exports.js",
-  "769-task-card-agent-recipe-exports.js"
+  "769-task-card-agent-recipe-exports.js",
+  "770-task-agent-ids-exports.js"
 ]

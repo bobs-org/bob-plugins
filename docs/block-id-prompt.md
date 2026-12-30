@@ -12,7 +12,7 @@ Block ID Prompt helps create and manage stable block identifiers and task links 
 | --- | --- |
 | Name | Block ID Prompt |
 | ID | `block-id-prompt` |
-| Version | 1.50.1 |
+| Version | 1.51.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Prompt for custom block IDs and complete wiki block links to open tasks, with a plan-budget suffix. Ctrl+Shift+Enter on a requirement line or carried stub refuses without linking or unlinking. Typing (( opens the Task Wikilink Picker to insert a [[note#^id]] link to any vault task. Ctrl+Shift+Enter refuses Depends-On ⛓️ **DEPENDS ON:** dependency lines. On inbox notes, a Ctrl+Shift+Enter link asks where the task goes first, and Link to today then suggests the destination's type; an unlink asks right before writing, then moves it with the toggle applied (nav inboxRoute v1). Unlinking an In Progress task with no live link left today offers configured starts-after successors through task-status-cycler api v4. Ctrl+Shift+Enter asks which of today's Pomodoros to link into (↵ = suggested, else current/next, type to filter or name a new one). Project Schedule comes from the ^prj task; a future-scheduled ^prj link is refused only when its date is the sole remaining reason, dependency reasons are reported first, and a direct link raises a Ready ^prj to Next. A tagged #prj_is_blocked ^prj is refused as blocked by its parent project without raising prerequisites. Ctrl+Shift+Enter refuses LINKS with the relation notice and LINKED FROM with the generated-line notice; Pomodoro cleanup skips both. Link to today also offers recent task types with component swatches and near-duplicate hints; Ctrl+D hides or restores Recent suggestions only. The block ID prompt also suggests an ID for a plain note bullet (a notebook note), ignoring its [created::] stamp. Other plugins can ask the user to name a line's block ID through the versioned api.blockIdNaming v1 prompt. |
@@ -139,6 +139,14 @@ Highlighted filter text keeps the native Cut action. The scope stays selected
 when **Add ID & link** returns to the picker. The Pomodoro `((` picker remains
 open-only. The [Task picker scope](https://bobs-org.github.io/capture/#task-picker-scope)
 contract covers every Bob picker.
+
+Type a bead or an agent's name to find [that agent's task](https://bobs-org.github.io/agents/#find-task):
+`((sase-281` finds the task whose line reads `🤖 sase-281`. The row shows the matched
+ID, robot first, right after the title. A long title is cut short before the ID is.
+Closed tasks keep their agent IDs, so an open-scope miss still counts them. The list
+updates while it is open when an agent note changes.
+`[[note#^^` and the Pomodoro picker follow the same rules.
+
 `^^` stays the per-note picker that completes a `[[note#` marker. Until a
 task has a block ID, Enter opens **Name this task to link it**. The prompt
 prefills and selects a suggested ID, shows the resulting block link, and checks
@@ -196,6 +204,8 @@ resets to Open. Disabled rows (the prompt's own subject tasks,
 duplicates, archived or read-only IDs) stay selectable but never insert; zero rows
 close the band and insert nothing. Never submits while open, in either stage. Against
 an old block-id-prompt the band shows no toggle and keeps today's mixed ranking.
+A bead or an agent's name finds [that agent's task](https://bobs-org.github.io/agents/#find-task) here
+too, and the row names the ID it matched.
 
 Enter on an ID-less row opens the in-band **NAME stage** (focus never leaves the
 field): the pinned task, a `^` ID line prefilled with the first suggestion and
@@ -357,7 +367,9 @@ Bob prose-field prompts for detection, ranked rows, and safe block-ID naming.
 `session.rank(query, { scope: "open" | "closed" })` ranks one partition and
 returns `rows`, `total`, matching `openCount` / `closedCount`, `scope`, and
 `indexing`. Omitting options keeps the v1 mixed ranking for callers that have
-not adopted scope yet.
+not adopted scope yet. A row that [an agent ID](https://bobs-org.github.io/agents/#find-task) won also
+carries `agentId` and `agentIdMatch` (`{ start, end }`, the characters to highlight).
+Both are absent on every other row.
 
 ## Settings
 

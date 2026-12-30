@@ -469,6 +469,7 @@ class BobNavigationHotkeysDependencyStageMixin {
       files,
       index,
       cacheReady,
+      agentIds: this.taskAgentIdIndex || null,
       dependent: Object.freeze({
         path: ownerPath,
         line: primary,
@@ -645,6 +646,7 @@ class BobNavigationHotkeysDependencyStageMixin {
       files,
       index,
       cacheReady,
+      agentIds: this.taskAgentIdIndex || null,
       dependent: Object.freeze({
         path: ownerPath,
         line: primary,

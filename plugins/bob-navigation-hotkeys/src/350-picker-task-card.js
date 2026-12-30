@@ -801,6 +801,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
     this.clearTaskCardAgentStage();
     this.clearRelationLabelSubscriptions();
+    closePickerAgentIds(this);
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;
     }

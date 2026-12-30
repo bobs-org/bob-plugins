@@ -118,6 +118,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
     });
     this.model = normalized;
     this.retargetEnabled = retargetEnabled;
+    this.agentIdPlugin = (options && options.plugin) || null;
     this.onSettle = typeof onSettle === "function" ? onSettle : () => {};
     this.now = typeof options.now === "function" ? options.now : () => Date.now();
     this.openedAt = null;
@@ -195,6 +196,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
         // The card renders without verdict keys rather than throwing.
       }
       this.openedAt = this.currentTime();
+      openPickerAgentIds(this, this.agentIdPlugin, () => this.renderResults());
       super.onOpen();
       addSuccessorPickerClasses(this.contentEl, "bob-cnp-successor");
       if (this.model && this.model.keepMovingOnly) {
@@ -215,6 +217,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
       return;
     }
     this.onCloseSettled = true;
+    closePickerAgentIds(this);
     try {
       this.disposeReasonRecall();
       if (typeof successorDropParkedReasonEditor === "function") successorDropParkedReasonEditor(this);
@@ -527,20 +530,47 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
       !this.expandedGroups.has(groupIndex);
   }
 
+  // A group's rows for a query, each with the agent ID to show. A strong
+  // agent-ID match leads; the rest keep the group's order.
   matchingRows(group, query) {
     if (!query) {
-      return group.rows.map((row, index) => ({ row, index }));
+      return group.rows.map((row, index) => ({ row, index, strong: 0, agent: null }));
     }
     const context = [group.header, group.caption, group.tag, group.project, group.foldText, group.label, group.event,
       group.copy && group.copy.title, group.copy && group.copy.scope, group.copy && group.copy.why,
       group.copy && group.copy.history, group.owner && group.owner.text, successorPickerGroupTitle(group)]
       .join(" ").toLowerCase();
-    if (context.includes(query)) {
-      return group.rows.map((row, index) => ({ row, index }));
-    }
-    return group.rows.map((row, index) => ({ row, index })).filter(({ row }) =>
-      [row.text, row.notePath, row.status, row.lane, row.destinationLabel, row.mutedReason, row.suffix, row.reason].join(" ").toLowerCase().includes(query),
-    );
+    const wholeGroup = context.includes(query);
+    return group.rows
+      .map((row, index) => ({ row, index, ...this.matchOffer(row, query, wholeGroup) }))
+      .filter(({ rank }) => rank !== null)
+      .sort(compareTaskAgentMatches);
+  }
+
+  // A row of a group whose own words match is listed whatever it says.
+  matchOffer(row, query, wholeGroup) {
+    const title = this.agentIds ? this.agentIds.searchText(row.text) : row.text;
+    const text = [title, row.notePath, row.status, row.lane, row.destinationLabel, row.mutedReason, row.suffix, row.reason]
+      .join(" ").toLowerCase();
+    const ids = this.agentIds && row.rawLine
+      ? this.agentIds.agentIdsForTask({
+          path: row.task ? row.task.path : row.notePath,
+          blockId: row.blockId,
+          rawLine: row.rawLine,
+        })
+      : [];
+    return matchTaskAgentQuery(ids, query, (typed) => (text.includes(typed) ? 0 : null)) ||
+      { strong: 0, rank: wholeGroup ? 0 : null, agent: null };
+  }
+
+  // The groups in display order, by index: requirements, then a query's
+  // strongest agent-ID match, then the model's order.
+  orderedGroups(query) {
+    const strongest = ({ matches }) => Math.max(0, ...matches.map(({ strong }) => strong));
+    const isTasks = ({ group }) => Number(group.group !== "requirements");
+    return this.model.groups
+      .map((group, groupIndex) => ({ group, groupIndex, matches: this.matchingRows(group, query) }))
+      .sort((left, right) => isTasks(left) - isTasks(right) || strongest(right) - strongest(left));
   }
 
   prospectiveKeys() {
@@ -626,9 +656,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
     if (typeof successorParkReasonEditor === "function") successorParkReasonEditor(this);
     this.disposeReasonRecall();
     this.resultsEl.empty();
-    for (let groupIndex = 0; groupIndex < this.model.groups.length; groupIndex += 1) {
-      const group = this.model.groups[groupIndex];
-      const matches = this.matchingRows(group, query);
+    for (const { group, groupIndex, matches } of this.orderedGroups(query)) {
       if (query && matches.length === 0) {
         continue;
       }
@@ -655,7 +683,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
       }
       const collapsed = this.isCollapsed(groupIndex, group, query);
       const shown = collapsed ? matches.slice(0, SUCCESSOR_PICKER_PREVIEW_ROWS) : matches;
-      for (const { row, index: rowIndex } of shown) {
+      for (const { row, index: rowIndex, agent } of shown) {
         const item = { kind: "offer", groupIndex, rowIndex, row };
         const navIndex = navigation.push(item) - 1;
         const selected = navIndex === this.selectedIndex || (this.highlightKeyAfterRender && this.highlightKeyAfterRender === row.key);
@@ -689,7 +717,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
             "aria-selected": selected ? "true" : "false",
             "aria-checked": this.markedKeys.has(row.key) ? "true" : "false",
             "aria-disabled": row.selectable ? "false" : "true",
-            ...(ariaSuffix ? { "aria-label": `${row.text} — ${ariaSuffix}` } : {}),
+            ...(ariaSuffix ? { "aria-label": `${row.text}${agent ? `, agent ${agent.id}` : ""} — ${ariaSuffix}` } : {}),
             ...(verdict ? { "data-successor-verdict": verdict.outcome } : {}),
             "data-successor-key": row.key,
           },
@@ -712,7 +740,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
         }
         const content = rowEl.createDiv({ cls: "bob-successor-row-content" });
         const titleCls = verdict ? "bob-successor-row-text is-verdict" : "bob-successor-row-text";
-        content.createDiv({ cls: titleCls, text: row.text });
+        createPickerTitle(content, titleCls, agent).setText(row.text);
         if (this.reasonEditKey === row.key && verdict && verdict.outcome === SUCCESSOR_VERDICT_CANCELLED) {
           successorRenderReasonEditor(this, content, row, verdict.reason || "");
         } else {

@@ -593,6 +593,7 @@ function buildTaskWikilinkRowItem(row, context) {
       name: taskWikilinkStatusName(row.status),
     },
     titleParts: taskWikilinkHighlightedTitleParts(row.displayText, context.query),
+    agent: taskWikilinkMatchedAgent(row, context.query),
     badges: {
       blocked: row.status === BLOCKED_OBSIDIAN_TASK_STATUS,
       waits: pomodoroDetail && pomodoroDetail.waitingOn > 0
@@ -790,9 +791,12 @@ function renderTaskWikilinkRow(el, item, options) {
     cls: `bid-tlp-status-pill bid-twl-status-pill is-${item.status.className}`,
     text: item.status.glyph,
   });
-  const textEl = rowEl.createDiv({ cls: "bid-tlp-row-text bid-twl-row-text" });
+  const textEl = rowEl.createDiv({
+    cls: `bid-tlp-row-text bid-twl-row-text${item.agent ? " bid-tlp-title-line" : ""}`,
+  });
   const titleEl = textEl.createDiv({ cls: "bid-tlp-row-title bid-twl-row-title" });
   appendTaskWikilinkTitle(titleEl, item.titleParts);
+  appendPickerAgentId(textEl, item.agent);
   const badgesEl = textEl.createDiv({ cls: "bid-twl-badges" });
   if (item.badges.blocked) {
     const chip = badgesEl.createSpan({ cls: "bid-tlp-blocked-chip bid-twl-blocked" });

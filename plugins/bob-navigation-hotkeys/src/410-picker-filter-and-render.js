@@ -11,6 +11,9 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         return super.getFilteredItems();
       }
     }
+    if (this.isLocalTaskStage() && this.getQuery()) {
+      return filterLocalTaskItems(this, this.getQuery());
+    }
     if (
       this.stage === "value" &&
       this.taskCardThemeStageProjection &&
@@ -459,7 +462,7 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
     }
 
     const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text bob-cnp-dep-text" });
-    const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
+    const titleEl = createPickerTitle(textEl, "bob-cnp-row-title", matchedTaskStageAgent(this, item, query));
     appendHighlighted(titleEl, item.displayText, query);
 
     // §19: a mention row's excerpt subtitle quotes the source task's words.

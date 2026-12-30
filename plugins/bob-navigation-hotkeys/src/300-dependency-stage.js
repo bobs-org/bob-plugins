@@ -100,6 +100,7 @@ function planDependencyStageView(args = {}) {
     (left, right) =>
       Number(Boolean(left.blocked)) - Number(Boolean(right.blocked)) ||
       compareDependencyStageCanonical(left, right, dependentPath),
+    args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
@@ -406,10 +407,13 @@ function normalizeStageCacheTask(entry) {
   }
   const rawLine =
     typeof task.originalMarkdown === "string" ? task.originalMarkdown : null;
-  const text =
-    (typeof task.description === "string" && task.description) ||
-    (typeof task.text === "string" && task.text) ||
-    (rawLine ? cleanTaskDisplayText(rawLine) : "(untitled task)");
+  // The raw line gives the title that the note scan gives, so a note reads the
+  // same open and closed. A Tasks description keeps the agent link.
+  const text = rawLine
+    ? cleanTaskDisplayText(rawLine)
+    : (typeof task.description === "string" && task.description) ||
+      (typeof task.text === "string" && task.text) ||
+      "(untitled task)";
   const trailingId =
     (typeof task.blockId === "string" && task.blockId) ||
     (rawLine ? getTrailingBlockId(rawLine) : null) ||

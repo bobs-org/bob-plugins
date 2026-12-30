@@ -285,6 +285,7 @@ function createTaskLinksSession(plugin, request) {
   if (!index || typeof index.snapshot !== "function") {
     return taskLinksEmptySession();
   }
+  if (typeof index.setAgentIds === "function") index.setAgentIds(openTaskAgentIdIndex(plugin));
   const sourcePath = typeof request.sourcePath === "string" && request.sourcePath
     ? request.sourcePath
     : null;
@@ -314,6 +315,7 @@ function createTaskLinksSession(plugin, request) {
   let lastRankQuery = null;
   let lastRankScope = null;
   let lastRanked = null;
+  let lastAgents = null;
   let lastPublicRows = null;
   let lastPublicCounts = null;
   let lastPublicGuardSignature = null;
@@ -363,6 +365,7 @@ function createTaskLinksSession(plugin, request) {
     lastRankQuery = null;
     lastRankScope = null;
     lastRanked = null;
+    lastAgents = null;
     lastPublicRows = null;
     lastPublicCounts = null;
     lastPublicGuardSignature = null;
@@ -594,11 +597,13 @@ function createTaskLinksSession(plugin, request) {
       }
       let terms = null;
       try {
-        terms = splitWikilinkQueryTerms(queryText);
+        terms = taskAgentIdTerms(queryText);
       } catch (_error) {
         terms = String(queryText).split(/\s+/).filter(Boolean).map((term) => term.toLowerCase());
       }
       let ranked = snapshotRows;
+      // Row -> the agent ID it shows for this query.
+      let agents = null;
       let openCount = 0;
       let closedCount = 0;
       const scopedRankKey = `${requestedScope}\u0000${queryText}`;
@@ -607,50 +612,66 @@ function createTaskLinksSession(plugin, request) {
         scopedRankCache.delete(scopedRankKey);
         scopedRankCache.set(scopedRankKey, scopedRankHit);
         ranked = scopedRankHit.ranked;
+        agents = scopedRankHit.agents;
         openCount = scopedRankHit.openCount;
         closedCount = scopedRankHit.closedCount;
       } else if (queryText === lastRankQuery && requestedScope === lastRankScope && lastRanked) {
         // Repaints can ask for the same query. Reuse only the immutable
         // candidate order; public rows and changing subject guards stay fresh.
         ranked = lastRanked;
+        agents = lastAgents;
         openCount = lastPublicCounts ? lastPublicCounts.openCount : 0;
         closedCount = lastPublicCounts ? lastPublicCounts.closedCount : 0;
       } else {
         const termTiers = terms.map((term) => taskLinksTermTiers(termTiersCache, snapshotRows, term));
         const buckets = [];
+        // Rows that an agent ID names strongly, by that score. They lead.
+        const strongBuckets = [];
+        agents = new Map();
         for (let i = 0; i < snapshotRows.length; i += 1) {
           const row = snapshotRows[i];
           const rowClosed = isClosedOrArchivedTask(row);
           let score = 0;
-          for (let t = 0; t < termTiers.length; t += 1) {
-            const tier = termTiers[t][i];
-            if (tier === -1) {
-              score = -1;
-              break;
+          let target = buckets;
+          if (row.agentIds && row.agentIds.length > 0 && terms.length > 0) {
+            const match = matchTaskAgentTerms(row.agentIds, terms, (term) => termTiers[terms.indexOf(term)][i]);
+            score = match ? match.total : -1;
+            if (match && match.strong) target = strongBuckets[match.strong] ||= [];
+            if (match && match.agent) agents.set(row, match.agent);
+          } else {
+            for (let t = 0; t < termTiers.length; t += 1) {
+              const tier = termTiers[t][i];
+              if (tier === -1) {
+                score = -1;
+                break;
+              }
+              score += tier;
             }
-            score += tier;
           }
           if (score === -1) continue;
           if (rowClosed) closedCount += 1;
           else openCount += 1;
           if (requestedScope === "open" && rowClosed) continue;
           if (requestedScope === "closed" && !rowClosed) continue;
-          (buckets[score] ||= []).push(row);
+          (target[score] ||= []).push(row);
         }
         ranked = [];
-        for (let score = buckets.length - 1; score >= 0; score -= 1) {
-          if (buckets[score]) {
-            if (requestedScope === "closed") buckets[score].sort(compareClosedTasksNewestFirst);
-            for (const row of buckets[score]) ranked.push(row);
+        for (const group of [...strongBuckets.reverse(), buckets]) {
+          if (!group) continue;
+          for (let score = group.length - 1; score >= 0; score -= 1) {
+            if (!group[score]) continue;
+            if (requestedScope === "closed") group[score].sort(compareClosedTasksNewestFirst);
+            for (const row of group[score]) ranked.push(row);
           }
         }
       }
       lastRankQuery = queryText;
       lastRankScope = requestedScope;
       lastRanked = ranked;
+      lastAgents = agents;
       if (!scopedRankHit) {
         if (scopedRankCache.size >= 64) scopedRankCache.delete(scopedRankCache.keys().next().value);
-        scopedRankCache.set(scopedRankKey, { ranked, openCount, closedCount });
+        scopedRankCache.set(scopedRankKey, { ranked, agents, openCount, closedCount });
       }
       const titleCache = titleCacheFor(queryText);
       const renderTitle = (base) => taskLinksTitlePartsFast(base, titleCache, terms);
@@ -676,6 +697,11 @@ function createTaskLinksSession(plugin, request) {
           suggestedId: base.suggestedId,
           disabled: taskLinksGuardFor(base, row, previousDailyPath, resolvedSubjects),
         }, "titleParts", taskLinksTitlePartsDescriptor);
+        const agent = agents && agents.get(row);
+        if (agent) {
+          rows[i].agentId = agent.id;
+          rows[i].agentIdMatch = { start: agent.start, end: agent.end };
+        }
         taskLinksLazyTitleStates.set(rows[i], { base, render: renderTitle });
       }
       // A repaint of an unchanged query reuses its snapshot rows. Retain only

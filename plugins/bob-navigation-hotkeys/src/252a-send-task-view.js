@@ -62,9 +62,9 @@ function appendSendTaskOutcome(rowEl, group, text) {
   rowEl.createDiv({ cls: `bob-cnp-send-outcome is-${group}`, text });
 }
 
-function appendSendTaskText(rowEl, title, path, query) {
+function appendSendTaskText(rowEl, title, path, query, agent = null) {
   const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-  appendHighlighted(textEl.createDiv({ cls: "bob-cnp-row-title" }), title, query);
+  appendHighlighted(createPickerTitle(textEl, "bob-cnp-row-title", agent), title, query);
   if (path) {
     appendHighlighted(textEl.createDiv({ cls: "bob-cnp-row-path" }), path, query);
   }
@@ -90,7 +90,7 @@ function renderSendTaskNoteRow(row, rowEl, query) {
 function renderSendTaskPlaceRow(row, rowEl, query) {
   const iconEl = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
   applyIcon(iconEl, row.creates ? "plus" : row.icon || "heading-2");
-  appendSendTaskText(rowEl, row.title, row.reason || row.detail, query);
+  appendSendTaskText(rowEl, row.title, row.reason || row.detail, query, row.agent);
   appendSendTaskOutcome(rowEl, "note", row.outcome);
 }
 

@@ -10,14 +10,15 @@
 
 // Raw searchable fields for a parsed task row, in bob's order:
 // `locator:block-id` and the block ID (identified rows only), the
-// search text, the locator, the full note path, and the section.
+// search text without its agent links, the locator, the full note path,
+// and the section. An agent link is found through the row's agent IDs.
 function taskWikilinkSearchFields(row) {
   const fields = [];
   if (row.blockId) {
     fields.push(`${row.locator}:${row.blockId}`);
     fields.push(row.blockId);
   }
-  fields.push(row.searchText);
+  fields.push(stripAgentLinks(row.searchText));
   fields.push(row.locator);
   fields.push(row.notePath);
   if (row.section) {
@@ -110,12 +111,12 @@ function taskWikilinkIsSubsequence(field, term) {
 // soon tier 3 ends the term. Snapshot rows from `TaskWikilinkIndex`
 // carry this array precomputed as `loweredSearchFields` so every
 // per-keystroke rank reuses it; any other row computes it on demand.
-function loweredTaskWikilinkSearchFields(row) {
+function loweredTaskWikilinkSearchFields(row, agentFolder) {
   if (row && Array.isArray(row.loweredSearchFields)) {
     return row.loweredSearchFields;
   }
   const lower = (value) => String(value).toLowerCase();
-  const fields = [lower(row.searchText)];
+  const fields = [lower(stripAgentLinks(row.searchText, agentFolder))];
   if (row.blockId) {
     fields.push(lower(row.blockId));
     fields.push(lower(`${row.locator}:${row.blockId}`));
@@ -218,6 +219,27 @@ function matchScoreWikilinkTasks(rawFields, query) {
   );
 }
 
+// One row's place among a query's matches, or null for a miss: the term
+// total, the strongest agent-ID score of 4 to 6 (`strong`, which sorts
+// first), and the agent ID that won a term. `terms` come from
+// `taskAgentIdTerms`. Few rows have agent IDs, so the rest keep the hot
+// loop above.
+function matchWikilinkTask(row, terms) {
+  const fields = loweredTaskWikilinkSearchFields(row);
+  if (row.agentIds && row.agentIds.length > 0) {
+    return matchTaskAgentTerms(row.agentIds, terms, (term) => taskLinksTermTier(fields, term));
+  }
+  const total = scoreLoweredFieldsWithTerms(fields, terms);
+  return total === null ? null : { strong: 0, total, agent: null };
+}
+
+// The agent ID a listed row shows for a query, or null.
+function taskWikilinkMatchedAgent(row, query) {
+  if (!row || !row.agentIds || row.agentIds.length === 0) return null;
+  const match = matchWikilinkTask(row, taskAgentIdTerms(query));
+  return match ? match.agent : null;
+}
+
 // Stable picker group rank for a task: same-note open tasks first,
 // then In Progress, Next, other open tasks, then completed history.
 function canonicalKeyWikilinkTask(row, ownerPath) {
@@ -251,22 +273,19 @@ function compareCanonicalWikilinkKeys(left, right) {
   return left[3] - right[3];
 }
 
-// Order parsed rows for the picker: query matches by score, ties
-// keeping canonical order, or the plain canonical order for an empty
+// Order parsed rows for the picker: a strong agent-ID match first, then
+// query matches by score, ties keeping canonical order, or the plain canonical order for an empty
 // query. Completed history ranks by score like any other match, so a
 // closed task that matches best leads; open rows lead only at equal
 // score, through the canonical section (completed history is 4). The
 // sort is stable, so full ties keep catalog (path/line) order.
 function orderForWikilinkPicker(rows, query, ownerPath) {
   // Terms parse once per keystroke, not once per row.
-  const terms = splitWikilinkQueryTerms(query);
+  const terms = taskAgentIdTerms(query);
   const scored = [];
   for (const row of rows) {
-    const score = scoreLoweredFieldsWithTerms(
-      loweredTaskWikilinkSearchFields(row),
-      terms,
-    );
-    if (score !== null) {
+    const match = matchWikilinkTask(row, terms);
+    if (match !== null) {
       // Store the canonical key's parts once per row without allocating
       // a second array for every selectable task.
       let section;
@@ -283,7 +302,8 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
       }
       scored.push({
         row,
-        score,
+        strong: match.strong,
+        score: match.total,
         section,
         hidden: row.hidden ? 1 : 0,
         note: section === 0 ? "" : row.notePath,
@@ -292,6 +312,9 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
     }
   }
   scored.sort((left, right) => {
+    if (right.strong !== left.strong) {
+      return right.strong - left.strong;
+    }
     if (right.score !== left.score) {
       return right.score - left.score;
     }
@@ -310,17 +333,19 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
 }
 
 // Closed-only counterpart used by the `((` modal and shared-vector model.
-// Scores lead exactly as in bob-cli; the twin comparator supplies the
+// Strong agent-ID matches, then scores, lead exactly as in bob-cli; the twin comparator supplies the
 // hide/date/minute/path/line tie order.
 function orderClosedTaskWikilinks(rows, query) {
+  const terms = taskAgentIdTerms(query);
   const scored = [];
   for (const row of rows || []) {
     if (!isClosedOrArchivedTask(row)) continue;
-    const score = matchScoreWikilinkTasks(loweredTaskWikilinkSearchFields(row), query);
-    if (score !== null) scored.push({ row, score });
+    const match = matchWikilinkTask(row, terms);
+    if (match !== null) scored.push({ row, match });
   }
   scored.sort((left, right) =>
-    right.score - left.score || compareClosedTasksNewestFirst(left.row, right.row));
+    right.match.strong - left.match.strong || right.match.total - left.match.total ||
+    compareClosedTasksNewestFirst(left.row, right.row));
   return scored.map((entry) => entry.row);
 }
 

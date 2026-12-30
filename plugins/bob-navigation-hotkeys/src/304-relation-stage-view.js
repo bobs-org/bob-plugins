@@ -665,6 +665,7 @@ function planRelationStageView(args = {}) {
     scope === "closed"
       ? relationStageClosedCompare
       : (left, right) => compareRelationStageCanonical(left, right, sourcePath),
+    args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
@@ -765,7 +766,7 @@ function planRelationStageView(args = {}) {
     const empty = relationStageEmptyCopy(
       query,
       scope,
-      relationStageScopeMatchCount(otherSearchable, query),
+      relationStageScopeMatchCount(otherSearchable, query, args.agentIds),
     );
     out.push(Object.freeze({
       kind: "relation-scope-empty",
@@ -823,6 +824,7 @@ function planLinkedFromStageView(args = {}) {
     scoped,
     query,
     scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath),
+    args.agentIds,
   );
   const room = Math.max(0, maxRows - out.length);
   const picked = ordered.slice(0, room);
@@ -878,7 +880,7 @@ function planLinkedFromStageView(args = {}) {
     }));
   }
   if (ordered.length === 0) {
-    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query), "from");
+    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query, args.agentIds), "from");
     out.push(Object.freeze({
       kind: "relation-scope-empty",
       stageSection: "results",
@@ -929,6 +931,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null, scope = "o
       scope,
       linkedKeys: stage.linkedKeys,
       previousDailyPath: stage.previousDailyPath,
+      agentIds: stage.agentIds,
     });
     return planTieVisibilityItems(items, stage, "linked-from", query || "", plugin);
   }
@@ -942,6 +945,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null, scope = "o
     prerequisiteIds: stage.prerequisiteIds,
     todayMap: stage.todayMap,
     previousDailyPath: stage.previousDailyPath,
+    agentIds: stage.agentIds,
   });
   return planTieVisibilityItems(items, stage, "links", query || "", plugin);
 }

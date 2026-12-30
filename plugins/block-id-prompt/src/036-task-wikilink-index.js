@@ -102,6 +102,17 @@ class TaskWikilinkIndex {
     this.queuedPaths = new Set();
     this.emitThrottleMs = TASK_WIKILINK_INDEX_REPAINT_MS;
     this.lastEmitAt = 0;
+    this.agentIds = null;
+  }
+
+  // The agent-ID index (014e) that names each row's agents. A change to an
+  // agent note alone repaints an open picker like a change to a task does.
+  setAgentIds(agentIds) {
+    if (this.agentIds === agentIds) {
+      return;
+    }
+    this.agentIds = agentIds;
+    agentIds.subscribe(() => this.emitForced());
   }
 
   setSettings(settings) {
@@ -373,8 +384,9 @@ class TaskWikilinkIndex {
   }
 
   decorateRow(row) {
+    const agentFolder = this.agentIds ? this.agentIds.folder : AGENT_LINK_STRIP_DEFAULT_FOLDER;
     const cached = this.decoratedRows.get(row);
-    if (cached && cached.basename === this.basename) {
+    if (cached && cached.basename === this.basename && cached.agentFolder === agentFolder) {
       // Reopening a prompt need not rebuild unchanged search fields. Keep
       // each snapshot's row and field array independent of its consumers.
       return Object.assign({}, cached.row, { loweredSearchFields: cached.row.loweredSearchFields.slice() });
@@ -385,10 +397,11 @@ class TaskWikilinkIndex {
     // search-text-first fields before installing the cache so the
     // helper does not return a copied array, and so per-keystroke
     // scoring can exit on the first field.
-    const decorated = Object.assign({}, row, { locator, linkTarget });
-    decorated.loweredSearchFields = loweredTaskWikilinkSearchFields(decorated);
+    const decorated = Object.assign({}, row, { locator, linkTarget, agentIds: null });
+    decorated.loweredSearchFields = loweredTaskWikilinkSearchFields(decorated, agentFolder);
     this.decoratedRows.set(row, {
       basename: this.basename,
+      agentFolder,
       row: Object.assign({}, decorated, { loweredSearchFields: decorated.loweredSearchFields.slice() }),
     });
     return decorated;
@@ -420,6 +433,15 @@ class TaskWikilinkIndex {
       }
       for (const row of entry.rows) {
         rows.push(this.decorateRow(row));
+      }
+    }
+    if (this.agentIds) {
+      for (const row of rows) {
+        row.agentIds = this.agentIds.agentIdsForTask({
+          path: row.notePath,
+          blockId: row.blockId,
+          rawLine: row.rawLine,
+        });
       }
     }
     return orderForWikilinkPicker(rows, "", ownerPath);

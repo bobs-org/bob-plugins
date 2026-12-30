@@ -1,6 +1,7 @@
 // Shared config snapshot loader. Keep this fragment byte-identical in
-// bob-ledger-tools, bob-navigation-hotkeys, and task-status-cycler.
-// No cross-plugin imports: the three copies share one cache through a
+// block-id-prompt, bob-ledger-tools, bob-navigation-hotkeys, and
+// task-status-cycler.
+// No cross-plugin imports: the four copies share one cache through a
 // versioned renderer-local registry on globalThis. Injected test
 // filesystem/parser identities stay isolated through weak keys; only the
 // current snapshot per path is retained with bounded path retention.

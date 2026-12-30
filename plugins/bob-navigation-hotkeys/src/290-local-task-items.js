@@ -136,8 +136,9 @@ function dependencyStageFieldTier(field, term) {
 
 // A term's best tier over the searchable fields, or null when it matches
 // nothing: the cleaned description, `route:blockId`, the block id, the note
-// route, and the section heading (`docs/task-dependencies.md` §6.3).
-function dependencyStageTermTier(candidate, term) {
+// route, and the section heading (`docs/task-dependencies.md` §6.3). An agent
+// link in the description is found through the task's agent IDs instead.
+function dependencyStageTermTier(candidate, term, agentIds = null) {
   const needle = String(term || "").toLowerCase();
   if (!needle || !candidate) {
     return null;
@@ -147,7 +148,7 @@ function dependencyStageTermTier(candidate, term) {
     fields.push(`${candidate.route || ""}:${candidate.blockId}`);
     fields.push(candidate.blockId);
   }
-  fields.push(candidate.text || "");
+  fields.push(agentIds ? agentIds.searchText(candidate.text) : stripAgentLinks(candidate.text));
   fields.push(candidate.route || "");
   if (candidate.section) {
     fields.push(candidate.section);
@@ -165,53 +166,48 @@ function dependencyStageTermTier(candidate, term) {
   return best;
 }
 
-// Every candidate matching a query, paired with its summed tier score,
-// ported from `match_score` in `src/native/capture_link_tasks.rs`: every
-// whitespace-separated term must match, and the result keeps input order.
-// An empty query matches every candidate with score 0.
-function dependencyStageScoredMatches(candidates, query) {
+// Every candidate matching a query, paired with its summed term score and
+// its strong agent-ID score (`TaskScore` in bob-cli's
+// `src/native/task_agent_ids.rs`): every whitespace-separated term must
+// match, and the result keeps input order. An empty query matches every
+// candidate with score 0. `agentIds` is the picker's agent-ID index (014e).
+function dependencyStageScoredMatches(candidates, query, agentIds = null) {
   const list = Array.isArray(candidates) ? candidates : [];
-  const terms = String(query || "")
-    .split(/\s+/)
-    .map((term) => term.toLowerCase())
-    .filter(Boolean);
+  const terms = taskAgentIdTerms(query);
   const scored = [];
   for (const candidate of list) {
-    let score = 0;
-    let matched = true;
-    for (const term of terms) {
-      const tier = dependencyStageTermTier(candidate, term);
-      if (tier === null) {
-        matched = false;
-        break;
-      }
-      score += tier;
-    }
-    if (matched) {
-      scored.push({ candidate, score });
+    const ids = agentIds && candidate && terms.length > 0 ? agentIds.agentIdsForTask(candidate) : [];
+    const match = matchTaskAgentTerms(ids, terms, (term) => dependencyStageTermTier(candidate, term, agentIds));
+    if (match) {
+      scored.push({ candidate, score: match.total, strong: match.strong });
     }
   }
   return scored;
 }
 
+function compareDependencyStageScores(left, right) {
+  return right.strong - left.strong || right.score - left.score;
+}
+
 // Rank candidates for a query, ported from `rank` in
-// `src/native/capture_link_tasks.rs`: tasks order by the summed tiers
-// descending, and ties (and the empty query) keep the input order. The sort
+// `src/native/capture_link_tasks.rs`: tasks order by a strong agent-ID
+// match, then the summed scores descending, and ties (and the empty query) keep the input order. The sort
 // is stable, so callers pre-sort into canonical order first.
-function dependencyStageRank(candidates, query) {
-  return dependencyStageScoredMatches(candidates, query)
-    .sort((left, right) => right.score - left.score)
+function dependencyStageRank(candidates, query, agentIds = null) {
+  return dependencyStageScoredMatches(candidates, query, agentIds)
+    .sort(compareDependencyStageScores)
     .map((entry) => entry.candidate);
 }
 
-// A stage's matches in display order: match score always leads, and
+// A stage's matches in display order: a strong agent-ID match, then the
+// match score, always leads, and
 // `tieCompare` (status, then the stage's canonical order) only orders
 // candidates whose scores are equal, including every row of an empty query.
-function orderDependencyStageMatches(candidates, query, tieCompare) {
-  return dependencyStageScoredMatches(candidates, query)
+function orderDependencyStageMatches(candidates, query, tieCompare, agentIds = null) {
+  return dependencyStageScoredMatches(candidates, query, agentIds)
     .sort(
       (left, right) =>
-        right.score - left.score ||
+        compareDependencyStageScores(left, right) ||
         tieCompare(left.candidate, right.candidate),
     )
     .map((entry) => entry.candidate);

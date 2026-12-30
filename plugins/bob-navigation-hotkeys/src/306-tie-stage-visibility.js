@@ -616,6 +616,7 @@ function planDependencyStageItemsFromVault(stage, query = "", plugin = null) {
     edges: stage.edges,
     linkedKeys: stage.linkedKeys,
     sourceValueSets: stage.sourceValueSets,
+    agentIds: stage.agentIds,
   });
   return planTieVisibilityItems(items, stage, "depends", query, plugin);
 }

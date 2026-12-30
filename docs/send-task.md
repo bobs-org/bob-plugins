@@ -35,6 +35,10 @@ note. Enter merges your task into the highlighted one. It becomes a requirement 
 with its notes, and the original is canceled with a link to that task.
 [Task merge](https://bobs-org.github.io/task-merge/) describes the result.
 
+A bead or an agent's name after `+` finds [that agent's task](https://bobs-org.github.io/agents/#find-task),
+as in `sase+sase-281`. The row shows the ID it matched. A name that is exactly a task's
+block ID still picks that task first.
+
 To move a single task under the highlighted task with its block ID, press
 `Alt+Enter` (`Option+Return` on Mac). The preview shows
 **⌥↵ make it a requirement · keeps ^id** or Bob's reason for refusing.

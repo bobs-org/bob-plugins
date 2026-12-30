@@ -1003,8 +1003,9 @@ function validateBulletPropertyConfig(config, options = {}) {
 
 // ---- src/011-shared-config-snapshot-twin.js ----
 // Shared config snapshot loader. Keep this fragment byte-identical in
-// bob-ledger-tools, bob-navigation-hotkeys, and task-status-cycler.
-// No cross-plugin imports: the three copies share one cache through a
+// block-id-prompt, bob-ledger-tools, bob-navigation-hotkeys, and
+// task-status-cycler.
+// No cross-plugin imports: the four copies share one cache through a
 // versioned renderer-local registry on globalThis. Injected test
 // filesystem/parser identities stay isolated through weak keys; only the
 // current snapshot per path is retained with bounded path retention.
@@ -2655,6 +2656,460 @@ class BlockIdsInUse {
     }
     return first;
   }
+}
+// ---- src/014e-task-agent-ids-twin.js ----
+// Shared agent-ID index and ranker (bob-task-agent-ids-twin-v1). Byte-identical
+// copies live in block-id-prompt and bob-navigation-hotkeys, after the
+// agent-link stripper twin whose helpers it uses.
+// Port of bob-cli `src/native/task_agent_ids.rs`. The contract is "Find a task
+// by its agent" in bob-cli's `docs/agents.md`, pinned by
+// `scripts/fixtures/task_agent_ids/vectors.json`.
+// An agent ID is a bead, agent name, note stem, or the bead a run was launched
+// for. A task's IDs come from the agent links on its own line, then from the
+// agent notes whose `task:` names it. Nothing here throws into a picker.
+
+const TASK_AGENT_ID_GLYPH = "🤖";
+// The weakest ID score that outranks every ordinary match.
+const TASK_AGENT_ID_STRONG = 4;
+
+// ---- Rank ----
+
+// Where an ID's number starts: 0 for an ID that is only a number.
+function taskAgentIdNumberStart(lowerId) {
+  const ends = [lowerId.indexOf("."), lowerId.indexOf("--")].filter((at) => at !== -1);
+  const head = ends.length > 0 ? lowerId.slice(0, Math.min(...ends)) : lowerId;
+  return head.lastIndexOf("-") + 1;
+}
+
+// How well one typed term names an ID, or 0 for a miss: 6 is the ID, 5 the ID
+// plus a child or role suffix, 4 a start that reaches the number, 3 the
+// number, 2 its start, and 1 a start of the project part.
+function taskAgentIdScore(id, term) {
+  const own = String(id || "").toLowerCase();
+  const typed = String(term || "").toLowerCase();
+  if (!typed || !own) return 0;
+  if (typed === own) return 6;
+  if (typed.startsWith(own)) {
+    const rest = typed.slice(own.length);
+    if (rest.startsWith(".") || rest.startsWith("--") || rest === "-") return 5;
+  }
+  const numberStart = taskAgentIdNumberStart(own);
+  if (numberStart > 0 && typed.length > numberStart && own.startsWith(typed)) return 4;
+  const number = own.slice(numberStart);
+  if (number === typed) return 3;
+  if (number.startsWith(typed)) return 2;
+  return own.slice(0, numberStart).startsWith(typed) ? 1 : 0;
+}
+
+// The part of the ID a row highlights for a term of that score. A term longer
+// than the ID (5) highlights all of it.
+function taskAgentIdHit(id, term, score) {
+  const start = score === 3 || score === 2 ? taskAgentIdNumberStart(id.toLowerCase()) : 0;
+  const end = score >= 5 ? id.length : Math.min(id.length, start + term.length);
+  return { id, start, end };
+}
+
+// A query's lowercase terms. A lone robot is dropped, so a pasted
+// `🤖 sase-281` searches for `sase-281`.
+function taskAgentIdTerms(query) {
+  return String(query === null || query === undefined ? "" : query)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((term) => term !== "" && term !== TASK_AGENT_ID_GLYPH);
+}
+
+function bestTaskAgentId(ids, term) {
+  let best = null;
+  for (let index = 0; index < ids.length; index += 1) {
+    const score = taskAgentIdScore(ids[index], term);
+    if (score > 0 && (best === null || score > best.score)) best = { index, score };
+  }
+  return best;
+}
+
+// The ID a row shows: the strongest that won a term, earlier IDs on a tie.
+function strongerTaskAgentId(shown, best, ids, term) {
+  if (shown && (shown.score > best.score || (shown.score === best.score && shown.index <= best.index))) {
+    return shown;
+  }
+  return { ...best, hit: taskAgentIdHit(ids[best.index], term, best.score) };
+}
+
+// Match a picker that scores each term and adds the scores up. `fieldScore`
+// gives a term's best ordinary score, higher better, and a negative number or
+// null for a miss. Null when a term matches nothing, else `{ strong, total,
+// agent }`: `strong` is the best ID score of 4 to 6 (or 0) and sorts ahead of
+// `total`; `agent` is the ID to show, or null.
+function matchTaskAgentTerms(ids, terms, fieldScore) {
+  let strong = 0;
+  let total = 0;
+  let shown = null;
+  for (const term of terms) {
+    const best = bestTaskAgentId(ids, term);
+    const field = fieldScore(term);
+    const fieldValue = typeof field === "number" && field >= 0 ? field : -1;
+    const idValue = best ? best.score : -1;
+    if (fieldValue < 0 && idValue < 0) return null;
+    total += Math.max(fieldValue, idValue);
+    if (idValue >= TASK_AGENT_ID_STRONG) strong = Math.max(strong, idValue);
+    if (idValue > fieldValue) shown = strongerTaskAgentId(shown, best, ids, term);
+  }
+  return { strong, total, agent: shown ? shown.hit : null };
+}
+
+// Match a picker that compares its whole query with each field. `fieldRank`
+// ranks a lowercase text, 0 best and null for a miss; `weakRank` places an ID
+// score of 1 to 3 on that scale. A query that names an ID is read term by term
+// and every term must match; other queries keep the picker's own answer. Null
+// for a miss, else `{ strong, rank, agent }` for `compareTaskAgentMatches`.
+function matchTaskAgentQuery(ids, query, fieldRank, weakRank = () => 0) {
+  const lower = String(query === null || query === undefined ? "" : query).toLowerCase();
+  const terms = taskAgentIdTerms(lower);
+  const rankOf = (text) => {
+    const rank = fieldRank(text);
+    return typeof rank === "number" ? rank : null;
+  };
+  const plainRank = rankOf(lower.includes(TASK_AGENT_ID_GLYPH) ? terms.join(" ") : lower);
+  const plain = plainRank === null ? null : { strong: 0, rank: plainRank, agent: null };
+  if (!ids || ids.length === 0) return plain;
+  let strong = 0;
+  let rank = 0;
+  let namesId = false;
+  let shown = null;
+  for (const term of terms) {
+    const best = bestTaskAgentId(ids, term);
+    const field = rankOf(term);
+    if (!best && field === null) return plain;
+    const idRank = best ? weakRank(Math.min(best.score, 3)) : null;
+    if (best) {
+      namesId = true;
+      if (best.score >= TASK_AGENT_ID_STRONG) strong = Math.max(strong, best.score);
+      if (best.score >= TASK_AGENT_ID_STRONG || field === null || idRank < field) {
+        shown = strongerTaskAgentId(shown, best, ids, term);
+      }
+    }
+    rank = Math.max(rank, Math.min(...[idRank, field].filter((value) => value !== null)));
+  }
+  if (!namesId) return plain;
+  const byId = { strong, rank, agent: shown ? shown.hit : null };
+  return plain && compareTaskAgentMatches(plain, byId) <= 0 ? plain : byId;
+}
+
+function compareTaskAgentMatches(left, right) {
+  return right.strong - left.strong || left.rank - right.rank;
+}
+
+// The ID cut around its highlight, for a renderer.
+function taskAgentIdParts(agent) {
+  return [
+    { text: agent.id.slice(0, agent.start), match: false },
+    { text: agent.id.slice(agent.start, agent.end), match: true },
+    { text: agent.id.slice(agent.end), match: false },
+  ].filter((part) => part.text !== "");
+}
+
+// ---- Facts ----
+
+function taskAgentWithoutExtension(path) {
+  return path.endsWith(".md") ? path.slice(0, -3) : path;
+}
+
+function taskAgentStem(path) {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+// The agent links on a task line as `{ path, name }`, in line order.
+function taskAgentLineLinks(line, folder) {
+  const text = String(line || "");
+  const prefix = `${folder}/`;
+  const links = [];
+  // Cheap, and false for almost every task line.
+  if (!text.includes(prefix)) return links;
+  const masked = agentLinkStripMaskCode(text);
+  for (let open = masked.indexOf("[["); open !== -1;) {
+    const close = masked.indexOf("]]", open + 2);
+    if (close === -1) break;
+    const inner = text.slice(open + 2, close);
+    const target = agentLinkStripTarget(inner);
+    if (text[open - 1] !== "!" && target.startsWith(prefix)) {
+      const pipe = inner.indexOf("|");
+      const alias = pipe === -1 ? "" : inner.slice(pipe + 1).trim();
+      const name = alias.startsWith(TASK_AGENT_ID_GLYPH) ? alias.slice(TASK_AGENT_ID_GLYPH.length).trim() : alias;
+      links.push({ path: taskAgentWithoutExtension(target), name });
+    }
+    open = masked.indexOf("[[", close + 2);
+  }
+  return links;
+}
+
+function taskAgentScalar(frontmatter, key) {
+  const value = frontmatter[key];
+  if (typeof value === "string") return value.trim();
+  return Number.isInteger(value) ? String(value) : "";
+}
+
+// What one agent note's frontmatter says about the task it works on.
+function taskAgentNoteFact(path, frontmatter) {
+  const link = /^\[\[([^|]*?)#\^([^|]*?)(?:\|.*)?\]\]$/.exec(taskAgentScalar(frontmatter, "task"));
+  const note = link ? taskAgentWithoutExtension(link[1].trim()) : "";
+  const blockId = link ? link[2].trim() : "";
+  const since = taskAgentScalar(frontmatter, "state_since");
+  const instant = /^\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d:\d\d(?:\.\d+)?(?:[Zz]|[+-]\d\d:\d\d)$/.test(since)
+    ? Date.parse(since)
+    : NaN;
+  return {
+    path,
+    agent: taskAgentScalar(frontmatter, "agent"),
+    bead: taskAgentScalar(frontmatter, "bead"),
+    forBead: taskAgentScalar(frontmatter, "for_bead"),
+    task: note && blockId ? { note, blockId } : null,
+    since: Number.isNaN(instant) ? null : instant,
+  };
+}
+
+function compareTaskAgentFacts(left, right) {
+  if (left.since !== right.since) {
+    if (left.since === null) return 1;
+    if (right.since === null) return -1;
+    return right.since - left.since;
+  }
+  return left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
+}
+
+// The configured `agents.folder`. A config bob would refuse means the default.
+function taskAgentFolder(options = {}) {
+  try {
+    const snapshot = sharedConfigSnapshot(options);
+    const agents = snapshot && snapshot.status === "ok" && snapshot.parsed && snapshot.parsed.agents;
+    const folder = agents && typeof agents.folder === "string" ? agents.folder.trim().replace(/\/+$/, "") : "";
+    return folder || AGENT_LINK_STRIP_DEFAULT_FOLDER;
+  } catch (_error) {
+    return AGENT_LINK_STRIP_DEFAULT_FOLDER;
+  }
+}
+
+// ---- Index ----
+
+// Every agent note's facts from Obsidian's metadata cache. A picker calls
+// `refresh` as it opens; `attach` keeps the facts current after that, and
+// `subscribe` tells an open picker when a task's IDs may have changed.
+class TaskAgentIdIndex {
+  constructor(app, readFolder = taskAgentFolder) {
+    this.app = app || null;
+    this.readFolder = readFolder;
+    this.folder = AGENT_LINK_STRIP_DEFAULT_FOLDER;
+    // Agent note path without `.md` -> fact.
+    this.facts = new Map();
+    this.byBlockId = null;
+    this.bareNames = null;
+    this.subscribers = new Set();
+    this.attached = false;
+  }
+
+  // `<folder>/<YYYY>/<stem>.md`, as `bob agents` files its notes.
+  isAgentNote(path) {
+    const prefix = `${this.folder}/`;
+    return typeof path === "string" && path.startsWith(prefix) &&
+      /^\d{4}\/[^/.][^/]*\.md$/.test(path.slice(prefix.length));
+  }
+
+  markdownFiles() {
+    try {
+      return this.app.vault.getMarkdownFiles() || [];
+    } catch (_error) {
+      return [];
+    }
+  }
+
+  readFact(file, cache) {
+    let known = cache || null;
+    try {
+      if (!known) known = this.app.metadataCache.getFileCache(file);
+      const frontmatter = known && known.frontmatter;
+      return frontmatter && typeof frontmatter === "object"
+        ? taskAgentNoteFact(taskAgentWithoutExtension(file.path), frontmatter)
+        : null;
+    } catch (_error) {
+      // A note nobody can read only costs its own facts.
+      return null;
+    }
+  }
+
+  refresh() {
+    try {
+      this.folder = this.readFolder() || AGENT_LINK_STRIP_DEFAULT_FOLDER;
+    } catch (_error) {
+      this.folder = AGENT_LINK_STRIP_DEFAULT_FOLDER;
+    }
+    this.facts = new Map();
+    this.byBlockId = null;
+    this.bareNames = null;
+    for (const file of this.markdownFiles()) {
+      if (!file || !this.isAgentNote(file.path)) continue;
+      const fact = this.readFact(file, null);
+      if (fact) this.facts.set(fact.path, fact);
+    }
+    return this;
+  }
+
+  // Set or drop one note's fact. True when that changed anything.
+  store(path, fact) {
+    const key = taskAgentWithoutExtension(path);
+    const before = this.facts.get(key) || null;
+    if (JSON.stringify(before) === JSON.stringify(fact)) return false;
+    if (fact) this.facts.set(key, fact);
+    else this.facts.delete(key);
+    this.byBlockId = null;
+    this.bareNames = null;
+    return true;
+  }
+
+  factsForBlockId(blockId) {
+    if (!this.byBlockId) {
+      this.byBlockId = new Map();
+      for (const fact of this.facts.values()) {
+        if (!fact.task) continue;
+        const named = this.byBlockId.get(fact.task.blockId);
+        if (named) named.push(fact);
+        else this.byBlockId.set(fact.task.blockId, [fact]);
+      }
+      for (const named of this.byBlockId.values()) named.sort(compareTaskAgentFacts);
+    }
+    return this.byBlockId.get(blockId) || [];
+  }
+
+  // Bare `task:` name in lowercase -> the vault notes that share it.
+  bareNamedNotes() {
+    if (!this.bareNames) {
+      this.bareNames = new Map();
+      for (const fact of this.facts.values()) {
+        if (fact.task && !fact.task.note.includes("/")) this.bareNames.set(fact.task.note.toLowerCase(), []);
+      }
+      if (this.bareNames.size > 0) {
+        for (const file of this.markdownFiles()) {
+          const note = file && typeof file.path === "string" ? taskAgentWithoutExtension(file.path) : "";
+          const paths = this.bareNames.get(taskAgentStem(note).toLowerCase());
+          if (paths) paths.push(note);
+        }
+      }
+    }
+    return this.bareNames;
+  }
+
+  // A path names exactly that note. A bare name resolves as a vault link does,
+  // and one that several notes share names none of them.
+  namesNote(target, note) {
+    if (target === note) return true;
+    const name = target.toLowerCase();
+    if (target.includes("/") || name !== taskAgentStem(note).toLowerCase()) return false;
+    const paths = this.bareNamedNotes().get(name) || [];
+    return paths.length === 1 && paths[0] === note;
+  }
+
+  // One task's agent IDs, best first, without repeats that differ only in case.
+  agentIdsForTask({ path, blockId, rawLine } = {}) {
+    const ids = [];
+    try {
+      const links = taskAgentLineLinks(rawLine, this.folder);
+      const named = blockId ? this.factsForBlockId(blockId) : [];
+      if (links.length === 0 && named.length === 0) return ids;
+      const seen = new Set();
+      const push = (id) => {
+        const key = id ? id.toLowerCase() : "";
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        ids.push(id);
+      };
+      for (const link of links) {
+        const fact = this.facts.get(link.path);
+        push(fact && fact.bead);
+        push(link.name);
+        push(taskAgentStem(link.path));
+        push(fact && fact.forBead);
+      }
+      const note = taskAgentWithoutExtension(String(path || ""));
+      for (const fact of named) {
+        if (!this.namesNote(fact.task.note, note)) continue;
+        push(fact.bead);
+        push(fact.agent);
+        push(taskAgentStem(fact.path));
+        push(fact.forBead);
+      }
+    } catch (_error) {
+      return ids;
+    }
+    return ids;
+  }
+
+  // A task title as a search reads it: without the agent links.
+  searchText(text) {
+    return stripAgentLinks(text, this.folder);
+  }
+
+  subscribe(listener) {
+    if (typeof listener !== "function") return () => {};
+    this.subscribers.add(listener);
+    return () => this.subscribers.delete(listener);
+  }
+
+  emit() {
+    for (const listener of [...this.subscribers]) {
+      try {
+        listener();
+      } catch (_error) {
+        // One picker's repaint must not stop another's.
+      }
+    }
+  }
+
+  onNoteChanged(file, cache) {
+    if (file && this.isAgentNote(file.path) && this.store(file.path, this.readFact(file, cache))) this.emit();
+  }
+
+  // A note was created, renamed (`oldPath`), or deleted (`gone`). Any of these
+  // can also change which note a bare `task:` name means.
+  onNoteMoved(file, { oldPath = null, gone = false } = {}) {
+    const path = file && typeof file.path === "string" ? file.path : "";
+    const bare = this.bareNamedNotes();
+    let changed = [path, oldPath].some((moved) =>
+      typeof moved === "string" && bare.has(taskAgentStem(taskAgentWithoutExtension(moved)).toLowerCase()));
+    if (changed) this.bareNames = null;
+    if (oldPath && this.isAgentNote(oldPath)) changed = this.store(oldPath, null) || changed;
+    if (this.isAgentNote(path)) changed = this.store(path, gone ? null : this.readFact(file, null)) || changed;
+    if (changed) this.emit();
+  }
+
+  // Watch the vault for as long as `host` (the plugin) lives.
+  attach(host) {
+    if (this.attached || !host || typeof host.registerEvent !== "function") return this;
+    this.attached = true;
+    const watch = (source, name, handler) => {
+      try {
+        host.registerEvent(source.on(name, (...args) => {
+          try {
+            handler(...args);
+          } catch (_error) {
+            // The next open reads everything again.
+          }
+        }));
+      } catch (_error) {
+        // Without this event a picker is current as of its open.
+      }
+    };
+    const { metadataCache, vault } = this.app || {};
+    watch(metadataCache, "changed", (file, _data, cache) => this.onNoteChanged(file, cache));
+    watch(vault, "create", (file) => this.onNoteMoved(file));
+    watch(vault, "rename", (file, oldPath) => this.onNoteMoved(file, { oldPath }));
+    watch(vault, "delete", (file) => this.onNoteMoved(file, { gone: true }));
+    return this;
+  }
+}
+
+// The plugin's one index, freshly read for a picker that is opening.
+function openTaskAgentIdIndex(plugin) {
+  if (!plugin) return new TaskAgentIdIndex(null);
+  if (!plugin.taskAgentIdIndex) plugin.taskAgentIdIndex = new TaskAgentIdIndex(plugin.app);
+  return plugin.taskAgentIdIndex.attach(plugin).refresh();
 }
 // ---- src/015-prompt-block-id-naming.js ----
 // Prompt block-ID naming contract (plan 202610/task_block_id_prefill.md).
@@ -41019,6 +41474,22 @@ function proseTaskBandTitleParts(rowEl, row) {
   } catch (_error) {}
 }
 
+// The agent ID that matched the query, right after the title, as the pickers
+// draw it (191). `agentId` and `agentIdMatch` come from api.taskLinks.
+function proseTaskBandAgent(rowEl, row) {
+  try {
+    if (typeof row.agentId !== "string" || !row.agentId) return;
+    const range = row.agentIdMatch || { start: 0, end: 0 };
+    const agentEl = logRecallCreateElement(rowEl, "span", "bob-picker-agent");
+    logRecallSetAttr(agentEl, "role", "img");
+    logRecallSetAttr(agentEl, "aria-label", `agent ${row.agentId}`);
+    for (const part of taskAgentIdParts({ id: row.agentId, start: range.start, end: range.end })) {
+      logRecallCreateElement(agentEl, "span", part.match ? "bob-link-band-match" : "", part.text);
+    }
+    logRecallAddClass(rowEl, "has-agent", true);
+  } catch (_error) {}
+}
+
 function proseTaskBandRowLocator(metaEl, row) {
   try {
     const locator = String(proseTaskLocatorFor(row));
@@ -41086,6 +41557,7 @@ function proseTaskBandRenderList(root, view, slots) {
     }
     const primary = logRecallCreateElement(rowEl, "span", "bob-link-band-text bob-task-band-text");
     proseTaskBandTitleParts(primary, row);
+    proseTaskBandAgent(rowEl, row);
     const meta = logRecallCreateElement(rowEl, "span", "bob-link-band-meta bob-task-band-meta");
     const runCapsule = runs.get(row.key);
     if (runCapsule) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-group", runCapsule);
@@ -41425,7 +41897,7 @@ function createProseTaskMode(ctx) {
       detail = { left: "↵ closes this list · nothing is inserted", right: "esc close" };
       live = `${emptyCopy}. ${detail.left}`;
     } else if (selected) {
-      live = `Task ${safeIndex + 1} of ${total}: ${String(selected.displayText || selected.primary || "")}${selected.disabled ? `. ${selected.disabled.full}` : ""}`;
+      live = `Task ${safeIndex + 1} of ${total}: ${String(selected.displayText || selected.primary || "")}${selected.agentId ? `, agent ${selected.agentId}` : ""}${selected.disabled ? `. ${selected.disabled.full}` : ""}`;
     }
     if (stage === "list" && scopeAnnouncement) {
       live = scopeAnnouncement;
@@ -43080,6 +43552,99 @@ function formatSchedulingWorkLogDateSpan(dates) {
   return `scheduled → ${values[0]} → ${values[values.length - 1]}`;
 }
 
+// ---- src/191-picker-agent-ids.js ----
+// The agent ID that matched a search, in every picker of this plugin: one
+// index per open picker (014e), and one mark after a row's title.
+
+// Read the agent IDs as a picker opens and repaint it when they change. A
+// picker that moves between stages opens them once.
+function openPickerAgentIds(modal, plugin, repaint) {
+  if (modal.agentIds) return;
+  modal.agentIds = openTaskAgentIdIndex(plugin);
+  modal.closeAgentIds = modal.agentIds.subscribe(repaint);
+}
+
+function closePickerAgentIds(modal) {
+  if (modal.closeAgentIds) modal.closeAgentIds();
+  modal.closeAgentIds = null;
+  modal.agentIds = null;
+}
+
+// Repaint with the highlight kept on its row, wherever that row now is.
+function repaintPickerRows(modal, keyOf) {
+  if (!modal.resultsEl) return;
+  const selected = modal.visibleItems && modal.visibleItems[modal.selectedIndex];
+  const key = selected ? keyOf(selected) : null;
+  modal.renderResults();
+  const index = key === null ? -1 : modal.visibleItems.findIndex((item) => keyOf(item) === key);
+  if (index !== -1 && index !== modal.selectedIndex) {
+    modal.selectedIndex = index;
+    modal.renderResults();
+  }
+}
+
+// A row's title element. With a matched agent ID it shares its line with the
+// mark: a robot (drawn by the stylesheet), then the ID with its matched part
+// highlighted. Without one the row is as it always was.
+function createPickerTitle(parentEl, cls, agent) {
+  if (!agent) return parentEl.createDiv({ cls });
+  const lineEl = parentEl.createDiv({ cls: "bob-picker-title-line" });
+  const titleEl = lineEl.createDiv({ cls });
+  const agentEl = lineEl.createSpan({
+    cls: "bob-picker-agent",
+    attr: { role: "img", "aria-label": `agent ${agent.id}` },
+  });
+  for (const part of taskAgentIdParts(agent)) {
+    agentEl.createSpan({ cls: part.match ? "bob-cnp-hl" : "", text: part.text });
+  }
+  return titleEl;
+}
+
+// The rest is for the Task Card's task stages: Depends on, Blocks, Links to,
+// Linked from, and the current note's own list when the vault can't be read.
+
+function openTaskStageAgentIds(modal) {
+  openPickerAgentIds(modal, modal.plugin, () => {
+    if (modal.isLocalTaskStage()) repaintPickerRows(modal, bulletPropertyTaskMarkKey);
+  });
+}
+
+function taskStageItemAgentIds(modal, item) {
+  return modal.agentIds
+    ? modal.agentIds.agentIdsForTask({
+        path: item.path || modal.filePath,
+        blockId: item.blockId || item.existingBlockId,
+        rawLine: item.rawLine,
+      })
+    : [];
+}
+
+function matchLocalTaskItem(modal, item, query) {
+  const text = modal.agentIds ? modal.agentIds.searchText(item.searchText) : item.searchText;
+  return matchTaskAgentQuery(taskStageItemAgentIds(modal, item), query, (typed) =>
+    fuzzyMatchesText(text, typed) ? 0 : null);
+}
+
+// The current note's tasks for a query: a strong agent-ID match first, then
+// the note's order.
+function filterLocalTaskItems(modal, query) {
+  return modal.items
+    .map((item) => ({ item, match: matchLocalTaskItem(modal, item, query) }))
+    .filter(({ match }) => match !== null)
+    .sort((left, right) => compareTaskAgentMatches(left.match, right.match))
+    .map(({ item }) => item);
+}
+
+// The agent ID a listed row shows for the query, or null.
+function matchedTaskStageAgent(modal, item, query) {
+  const ids = query ? taskStageItemAgentIds(modal, item) : [];
+  if (ids.length === 0) return null;
+  const match = modal.vaultStage
+    ? matchTaskAgentTerms(ids, taskAgentIdTerms(query), (term) =>
+        dependencyStageTermTier(item, term, modal.agentIds))
+    : matchLocalTaskItem(modal, item, query);
+  return match ? match.agent : null;
+}
 // ---- src/192-freshness-refresh-summary-modal.js ----
 class FreshnessRefreshSummaryModal extends Modal {
   constructor(app, options = {}) {
@@ -47775,6 +48340,10 @@ function normalizeSuccessorPickerModel(model) {
         const suffix = successorPickerText(row.suffix);
         const reason = successorPickerText(row.reason);
         const close = closeSupported ? normalizeSuccessorCloseDescriptor(row.close) : null;
+        // The task's own line, for its agent IDs. A supplied preimage is that
+        // line as it was read.
+        const rawLine = task ? task.preimage : typeof row.rawLine === "string" ? row.rawLine : "";
+        const blockId = successorPickerText(row.blockId) || getTrailingBlockId(rawLine) || "";
         const normalized = Object.freeze({
           key,
           text,
@@ -47789,6 +48358,8 @@ function normalizeSuccessorPickerModel(model) {
           ...(suffix ? { suffix } : {}),
           ...(reason ? { reason } : {}),
           ...(task ? { task } : {}),
+          ...(blockId ? { blockId } : {}),
+          ...(rawLine ? { rawLine } : {}),
           ...(close ? { close } : {}),
         });
         seenKeys.add(key);
@@ -48792,6 +49363,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
     });
     this.model = normalized;
     this.retargetEnabled = retargetEnabled;
+    this.agentIdPlugin = (options && options.plugin) || null;
     this.onSettle = typeof onSettle === "function" ? onSettle : () => {};
     this.now = typeof options.now === "function" ? options.now : () => Date.now();
     this.openedAt = null;
@@ -48869,6 +49441,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
         // The card renders without verdict keys rather than throwing.
       }
       this.openedAt = this.currentTime();
+      openPickerAgentIds(this, this.agentIdPlugin, () => this.renderResults());
       super.onOpen();
       addSuccessorPickerClasses(this.contentEl, "bob-cnp-successor");
       if (this.model && this.model.keepMovingOnly) {
@@ -48889,6 +49462,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
       return;
     }
     this.onCloseSettled = true;
+    closePickerAgentIds(this);
     try {
       this.disposeReasonRecall();
       if (typeof successorDropParkedReasonEditor === "function") successorDropParkedReasonEditor(this);
@@ -49201,20 +49775,47 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
       !this.expandedGroups.has(groupIndex);
   }
 
+  // A group's rows for a query, each with the agent ID to show. A strong
+  // agent-ID match leads; the rest keep the group's order.
   matchingRows(group, query) {
     if (!query) {
-      return group.rows.map((row, index) => ({ row, index }));
+      return group.rows.map((row, index) => ({ row, index, strong: 0, agent: null }));
     }
     const context = [group.header, group.caption, group.tag, group.project, group.foldText, group.label, group.event,
       group.copy && group.copy.title, group.copy && group.copy.scope, group.copy && group.copy.why,
       group.copy && group.copy.history, group.owner && group.owner.text, successorPickerGroupTitle(group)]
       .join(" ").toLowerCase();
-    if (context.includes(query)) {
-      return group.rows.map((row, index) => ({ row, index }));
-    }
-    return group.rows.map((row, index) => ({ row, index })).filter(({ row }) =>
-      [row.text, row.notePath, row.status, row.lane, row.destinationLabel, row.mutedReason, row.suffix, row.reason].join(" ").toLowerCase().includes(query),
-    );
+    const wholeGroup = context.includes(query);
+    return group.rows
+      .map((row, index) => ({ row, index, ...this.matchOffer(row, query, wholeGroup) }))
+      .filter(({ rank }) => rank !== null)
+      .sort(compareTaskAgentMatches);
+  }
+
+  // A row of a group whose own words match is listed whatever it says.
+  matchOffer(row, query, wholeGroup) {
+    const title = this.agentIds ? this.agentIds.searchText(row.text) : row.text;
+    const text = [title, row.notePath, row.status, row.lane, row.destinationLabel, row.mutedReason, row.suffix, row.reason]
+      .join(" ").toLowerCase();
+    const ids = this.agentIds && row.rawLine
+      ? this.agentIds.agentIdsForTask({
+          path: row.task ? row.task.path : row.notePath,
+          blockId: row.blockId,
+          rawLine: row.rawLine,
+        })
+      : [];
+    return matchTaskAgentQuery(ids, query, (typed) => (text.includes(typed) ? 0 : null)) ||
+      { strong: 0, rank: wholeGroup ? 0 : null, agent: null };
+  }
+
+  // The groups in display order, by index: requirements, then a query's
+  // strongest agent-ID match, then the model's order.
+  orderedGroups(query) {
+    const strongest = ({ matches }) => Math.max(0, ...matches.map(({ strong }) => strong));
+    const isTasks = ({ group }) => Number(group.group !== "requirements");
+    return this.model.groups
+      .map((group, groupIndex) => ({ group, groupIndex, matches: this.matchingRows(group, query) }))
+      .sort((left, right) => isTasks(left) - isTasks(right) || strongest(right) - strongest(left));
   }
 
   prospectiveKeys() {
@@ -49300,9 +49901,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
     if (typeof successorParkReasonEditor === "function") successorParkReasonEditor(this);
     this.disposeReasonRecall();
     this.resultsEl.empty();
-    for (let groupIndex = 0; groupIndex < this.model.groups.length; groupIndex += 1) {
-      const group = this.model.groups[groupIndex];
-      const matches = this.matchingRows(group, query);
+    for (const { group, groupIndex, matches } of this.orderedGroups(query)) {
       if (query && matches.length === 0) {
         continue;
       }
@@ -49329,7 +49928,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
       }
       const collapsed = this.isCollapsed(groupIndex, group, query);
       const shown = collapsed ? matches.slice(0, SUCCESSOR_PICKER_PREVIEW_ROWS) : matches;
-      for (const { row, index: rowIndex } of shown) {
+      for (const { row, index: rowIndex, agent } of shown) {
         const item = { kind: "offer", groupIndex, rowIndex, row };
         const navIndex = navigation.push(item) - 1;
         const selected = navIndex === this.selectedIndex || (this.highlightKeyAfterRender && this.highlightKeyAfterRender === row.key);
@@ -49363,7 +49962,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
             "aria-selected": selected ? "true" : "false",
             "aria-checked": this.markedKeys.has(row.key) ? "true" : "false",
             "aria-disabled": row.selectable ? "false" : "true",
-            ...(ariaSuffix ? { "aria-label": `${row.text} — ${ariaSuffix}` } : {}),
+            ...(ariaSuffix ? { "aria-label": `${row.text}${agent ? `, agent ${agent.id}` : ""} — ${ariaSuffix}` } : {}),
             ...(verdict ? { "data-successor-verdict": verdict.outcome } : {}),
             "data-successor-key": row.key,
           },
@@ -49386,7 +49985,7 @@ class SuccessorOfferPickerModal extends FilteredPickerModal {
         }
         const content = rowEl.createDiv({ cls: "bob-successor-row-content" });
         const titleCls = verdict ? "bob-successor-row-text is-verdict" : "bob-successor-row-text";
-        content.createDiv({ cls: titleCls, text: row.text });
+        createPickerTitle(content, titleCls, agent).setText(row.text);
         if (this.reasonEditKey === row.key && verdict && verdict.outcome === SUCCESSOR_VERDICT_CANCELLED) {
           successorRenderReasonEditor(this, content, row, verdict.reason || "");
         } else {
@@ -51445,7 +52044,7 @@ class BobNavigationHotkeysSuccessorPickerMixin {
             this.app,
             model,
             settle,
-            { now: () => this.successorPickerNow(), retarget: retargetEnabled },
+            { now: () => this.successorPickerNow(), retarget: retargetEnabled, plugin: this },
           );
           this.activeSuccessorPicker = modal;
           modal.open();
@@ -67281,9 +67880,9 @@ function appendSendTaskOutcome(rowEl, group, text) {
   rowEl.createDiv({ cls: `bob-cnp-send-outcome is-${group}`, text });
 }
 
-function appendSendTaskText(rowEl, title, path, query) {
+function appendSendTaskText(rowEl, title, path, query, agent = null) {
   const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text" });
-  appendHighlighted(textEl.createDiv({ cls: "bob-cnp-row-title" }), title, query);
+  appendHighlighted(createPickerTitle(textEl, "bob-cnp-row-title", agent), title, query);
   if (path) {
     appendHighlighted(textEl.createDiv({ cls: "bob-cnp-row-path" }), path, query);
   }
@@ -67309,7 +67908,7 @@ function renderSendTaskNoteRow(row, rowEl, query) {
 function renderSendTaskPlaceRow(row, rowEl, query) {
   const iconEl = rowEl.createDiv({ cls: "bob-cnp-row-icon" });
   applyIcon(iconEl, row.creates ? "plus" : row.icon || "heading-2");
-  appendSendTaskText(rowEl, row.title, row.reason || row.detail, query);
+  appendSendTaskText(rowEl, row.title, row.reason || row.detail, query, row.agent);
   appendSendTaskOutcome(rowEl, "note", row.outcome);
 }
 
@@ -67795,6 +68394,8 @@ function sendTaskTaskRow(candidate) {
   return Object.freeze({
     id: `task:${candidate.ref}`,
     action: "file",
+    // Bob's own reading of the task's agents, best first.
+    agentIds: Array.isArray(candidate.agent_ids) ? candidate.agent_ids.filter((id) => typeof id === "string") : [],
     title: sendTaskPlainText(String(candidate.text || "")
       .replace(PROJECT_LIFECYCLE_TAG_GLOBAL_RE, "$1").trim()),
     icon: isNote ? "minus" : "square",
@@ -67810,17 +68411,24 @@ function sendTaskTaskRow(candidate) {
   });
 }
 
-// 0 for the ID that was typed, 1 for a start, 2 for any other match, or null.
+// How a row matches the typed text, or null: `{ exact, strong, rank, agent }`.
+// The block ID that was typed comes first, then a strong agent-ID match, then
+// a start (1) and any other match (2). A weaker agent ID joins the starts.
 function sendTaskTaskMatch(row, query) {
   const [id, title] = [row.blockId.toLowerCase(), row.title.toLowerCase()];
   if (id && id === query) {
-    return 0;
-  }
-  if (id.startsWith(query) || title.startsWith(query)) {
-    return 1;
+    return { exact: true, strong: 0, rank: 0, agent: null };
   }
   const text = `${title} ${row.detail.toLowerCase()}`;
-  return query.split(/\s+/).every((word) => text.includes(word)) ? 2 : null;
+  const match = matchTaskAgentQuery(row.agentIds, query, (typed) => {
+    if (id.startsWith(typed) || title.startsWith(typed)) return 1;
+    return typed.split(/\s+/).every((word) => text.includes(word)) ? 2 : null;
+  }, () => 1);
+  return match ? { exact: false, ...match } : null;
+}
+
+function compareSendTaskMatches(left, right) {
+  return Number(right.exact) - Number(left.exact) || compareTaskAgentMatches(left, right);
 }
 
 // The tasks of `place.note` for the typed text, in bob's order. `reply` is
@@ -67840,10 +68448,10 @@ function buildSendTaskTaskRows(options = {}) {
     .filter((row) => !sources.some((source) =>
       source.blockId || row.blockId ? source.blockId === row.blockId : source.line === row.line));
   const rows = all
-    .map((row, index) => ({ row, index, match: query ? sendTaskTaskMatch(row, query) : 0 }))
-    .filter(({ match }) => match !== null)
-    .sort((left, right) => left.match - right.match || left.index - right.index)
-    .map(({ row }) => row);
+    .map((row) => ({ row, match: query ? sendTaskTaskMatch(row, query) : null }))
+    .filter(({ match }) => !query || match !== null)
+    .sort((left, right) => (query ? compareSendTaskMatches(left.match, right.match) : 0))
+    .map(({ row, match }) => (match && match.agent ? Object.freeze({ ...row, agent: match.agent }) : row));
   return sendTaskScreen(rows, all.length > 0
     ? `No ${words.one} matches “${String(options.query).trim()}”`
     : words.one === "note" ? `${note.name} has no notes to file under`
@@ -78538,8 +79146,9 @@ function dependencyStageFieldTier(field, term) {
 
 // A term's best tier over the searchable fields, or null when it matches
 // nothing: the cleaned description, `route:blockId`, the block id, the note
-// route, and the section heading (`docs/task-dependencies.md` §6.3).
-function dependencyStageTermTier(candidate, term) {
+// route, and the section heading (`docs/task-dependencies.md` §6.3). An agent
+// link in the description is found through the task's agent IDs instead.
+function dependencyStageTermTier(candidate, term, agentIds = null) {
   const needle = String(term || "").toLowerCase();
   if (!needle || !candidate) {
     return null;
@@ -78549,7 +79158,7 @@ function dependencyStageTermTier(candidate, term) {
     fields.push(`${candidate.route || ""}:${candidate.blockId}`);
     fields.push(candidate.blockId);
   }
-  fields.push(candidate.text || "");
+  fields.push(agentIds ? agentIds.searchText(candidate.text) : stripAgentLinks(candidate.text));
   fields.push(candidate.route || "");
   if (candidate.section) {
     fields.push(candidate.section);
@@ -78567,53 +79176,48 @@ function dependencyStageTermTier(candidate, term) {
   return best;
 }
 
-// Every candidate matching a query, paired with its summed tier score,
-// ported from `match_score` in `src/native/capture_link_tasks.rs`: every
-// whitespace-separated term must match, and the result keeps input order.
-// An empty query matches every candidate with score 0.
-function dependencyStageScoredMatches(candidates, query) {
+// Every candidate matching a query, paired with its summed term score and
+// its strong agent-ID score (`TaskScore` in bob-cli's
+// `src/native/task_agent_ids.rs`): every whitespace-separated term must
+// match, and the result keeps input order. An empty query matches every
+// candidate with score 0. `agentIds` is the picker's agent-ID index (014e).
+function dependencyStageScoredMatches(candidates, query, agentIds = null) {
   const list = Array.isArray(candidates) ? candidates : [];
-  const terms = String(query || "")
-    .split(/\s+/)
-    .map((term) => term.toLowerCase())
-    .filter(Boolean);
+  const terms = taskAgentIdTerms(query);
   const scored = [];
   for (const candidate of list) {
-    let score = 0;
-    let matched = true;
-    for (const term of terms) {
-      const tier = dependencyStageTermTier(candidate, term);
-      if (tier === null) {
-        matched = false;
-        break;
-      }
-      score += tier;
-    }
-    if (matched) {
-      scored.push({ candidate, score });
+    const ids = agentIds && candidate && terms.length > 0 ? agentIds.agentIdsForTask(candidate) : [];
+    const match = matchTaskAgentTerms(ids, terms, (term) => dependencyStageTermTier(candidate, term, agentIds));
+    if (match) {
+      scored.push({ candidate, score: match.total, strong: match.strong });
     }
   }
   return scored;
 }
 
+function compareDependencyStageScores(left, right) {
+  return right.strong - left.strong || right.score - left.score;
+}
+
 // Rank candidates for a query, ported from `rank` in
-// `src/native/capture_link_tasks.rs`: tasks order by the summed tiers
-// descending, and ties (and the empty query) keep the input order. The sort
+// `src/native/capture_link_tasks.rs`: tasks order by a strong agent-ID
+// match, then the summed scores descending, and ties (and the empty query) keep the input order. The sort
 // is stable, so callers pre-sort into canonical order first.
-function dependencyStageRank(candidates, query) {
-  return dependencyStageScoredMatches(candidates, query)
-    .sort((left, right) => right.score - left.score)
+function dependencyStageRank(candidates, query, agentIds = null) {
+  return dependencyStageScoredMatches(candidates, query, agentIds)
+    .sort(compareDependencyStageScores)
     .map((entry) => entry.candidate);
 }
 
-// A stage's matches in display order: match score always leads, and
+// A stage's matches in display order: a strong agent-ID match, then the
+// match score, always leads, and
 // `tieCompare` (status, then the stage's canonical order) only orders
 // candidates whose scores are equal, including every row of an empty query.
-function orderDependencyStageMatches(candidates, query, tieCompare) {
-  return dependencyStageScoredMatches(candidates, query)
+function orderDependencyStageMatches(candidates, query, tieCompare, agentIds = null) {
+  return dependencyStageScoredMatches(candidates, query, agentIds)
     .sort(
       (left, right) =>
-        right.score - left.score ||
+        compareDependencyStageScores(left, right) ||
         tieCompare(left.candidate, right.candidate),
     )
     .map((entry) => entry.candidate);
@@ -79252,6 +79856,7 @@ function planDependencyStageView(args = {}) {
     (left, right) =>
       Number(Boolean(left.blocked)) - Number(Boolean(right.blocked)) ||
       compareDependencyStageCanonical(left, right, dependentPath),
+    args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
@@ -79558,10 +80163,13 @@ function normalizeStageCacheTask(entry) {
   }
   const rawLine =
     typeof task.originalMarkdown === "string" ? task.originalMarkdown : null;
-  const text =
-    (typeof task.description === "string" && task.description) ||
-    (typeof task.text === "string" && task.text) ||
-    (rawLine ? cleanTaskDisplayText(rawLine) : "(untitled task)");
+  // The raw line gives the title that the note scan gives, so a note reads the
+  // same open and closed. A Tasks description keeps the agent link.
+  const text = rawLine
+    ? cleanTaskDisplayText(rawLine)
+    : (typeof task.description === "string" && task.description) ||
+      (typeof task.text === "string" && task.text) ||
+      "(untitled task)";
   const trailingId =
     (typeof task.blockId === "string" && task.blockId) ||
     (rawLine ? getTrailingBlockId(rawLine) : null) ||
@@ -80798,6 +81406,7 @@ function planBlocksStageView(args = {}) {
     (left, right) =>
       Number(isBlockedRow(left)) - Number(isBlockedRow(right)) ||
       compareBlocksStageResults(left, right, sourcePath, todayMap),
+    args.agentIds,
   ).map((candidate) => entryByCandidate.get(candidate));
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
@@ -80986,6 +81595,7 @@ function planBlocksStageItemsFromVault(stage, query) {
     edges: stage.edges,
     files: stage.files,
     todayLinks: stage.todayLinks,
+    agentIds: stage.agentIds,
   });
   return planTieVisibilityItems(items, stage, "blocks", query || "");
 }
@@ -82297,6 +82907,7 @@ function planRelationStageView(args = {}) {
     scope === "closed"
       ? relationStageClosedCompare
       : (left, right) => compareRelationStageCanonical(left, right, sourcePath),
+    args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
@@ -82397,7 +83008,7 @@ function planRelationStageView(args = {}) {
     const empty = relationStageEmptyCopy(
       query,
       scope,
-      relationStageScopeMatchCount(otherSearchable, query),
+      relationStageScopeMatchCount(otherSearchable, query, args.agentIds),
     );
     out.push(Object.freeze({
       kind: "relation-scope-empty",
@@ -82455,6 +83066,7 @@ function planLinkedFromStageView(args = {}) {
     scoped,
     query,
     scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath),
+    args.agentIds,
   );
   const room = Math.max(0, maxRows - out.length);
   const picked = ordered.slice(0, room);
@@ -82510,7 +83122,7 @@ function planLinkedFromStageView(args = {}) {
     }));
   }
   if (ordered.length === 0) {
-    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query), "from");
+    const empty = relationStageEmptyCopy(query, scope, relationStageScopeMatchCount(otherScoped, query, args.agentIds), "from");
     out.push(Object.freeze({
       kind: "relation-scope-empty",
       stageSection: "results",
@@ -82561,6 +83173,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null, scope = "o
       scope,
       linkedKeys: stage.linkedKeys,
       previousDailyPath: stage.previousDailyPath,
+      agentIds: stage.agentIds,
     });
     return planTieVisibilityItems(items, stage, "linked-from", query || "", plugin);
   }
@@ -82574,6 +83187,7 @@ function planRelationStageItemsFromVault(stage, query, plugin = null, scope = "o
     prerequisiteIds: stage.prerequisiteIds,
     todayMap: stage.todayMap,
     previousDailyPath: stage.previousDailyPath,
+    agentIds: stage.agentIds,
   });
   return planTieVisibilityItems(items, stage, "links", query || "", plugin);
 }
@@ -83054,8 +83668,8 @@ function relationStageScopeCandidates(candidates, scope, direction, previousDail
   });
 }
 
-function relationStageScopeMatchCount(candidates, query) {
-  return orderDependencyStageMatches(candidates, query, () => 0).length;
+function relationStageScopeMatchCount(candidates, query, agentIds = null) {
+  return orderDependencyStageMatches(candidates, query, () => 0, agentIds).length;
 }
 
 function relationStageEmptyCopy(query, scope, otherCount, direction = "to") {
@@ -84366,6 +84980,7 @@ function planDependencyStageItemsFromVault(stage, query = "", plugin = null) {
     edges: stage.edges,
     linkedKeys: stage.linkedKeys,
     sourceValueSets: stage.sourceValueSets,
+    agentIds: stage.agentIds,
   });
   return planTieVisibilityItems(items, stage, "depends", query, plugin);
 }
@@ -94702,6 +95317,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
     this.clearTaskCardAgentStage();
     this.clearRelationLabelSubscriptions();
+    closePickerAgentIds(this);
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;
     }
@@ -104114,6 +104730,7 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
     const parentLines = this.isCountedSession()
       ? this.taskSession.targets.map((target) => target.line)
       : [this.cursor.line];
+    openTaskStageAgentIds(this);
     // The vault pool is best-effort: anything unexpected falls back to the
     // current-note stage rather than refusing to open.
     let stage = null;
@@ -104922,6 +105539,9 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
         return super.getFilteredItems();
       }
     }
+    if (this.isLocalTaskStage() && this.getQuery()) {
+      return filterLocalTaskItems(this, this.getQuery());
+    }
     if (
       this.stage === "value" &&
       this.taskCardThemeStageProjection &&
@@ -105370,7 +105990,7 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
     }
 
     const textEl = rowEl.createDiv({ cls: "bob-cnp-row-text bob-cnp-dep-text" });
-    const titleEl = textEl.createDiv({ cls: "bob-cnp-row-title" });
+    const titleEl = createPickerTitle(textEl, "bob-cnp-row-title", matchedTaskStageAgent(this, item, query));
     appendHighlighted(titleEl, item.displayText, query);
 
     // §19: a mention row's excerpt subtitle quotes the source task's words.
@@ -106857,6 +107477,7 @@ class BulletPropertyPickerBlocksStageMixin extends FilteredPickerModal {
     this.clearPendingBatch();
     this.selectedIndex = 0;
     const parentLines = this.blocksStageParentLines();
+    openTaskStageAgentIds(this);
     let stage = null;
     try {
       stage =
@@ -107415,6 +108036,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const initialQuery =
       keepQuery && typeof this.getQuery === "function" ? this.getQuery() : "";
     const parentLines = this.relationStageSourceLines();
+    openTaskStageAgentIds(this);
     let stage = null;
     try {
       stage =
@@ -109078,6 +109700,7 @@ class BobNavigationHotkeysRelationStageMixin {
       files,
       index,
       cacheReady,
+      agentIds: this.taskAgentIdIndex || null,
       prerequisiteIds,
       todayMap: new Map(),
       previousDailyPath,
@@ -109371,6 +109994,7 @@ class BobNavigationHotkeysRelationStageMixin {
       files,
       index,
       cacheReady,
+      agentIds: this.taskAgentIdIndex || null,
       prerequisiteIds,
       todayMap: new Map(),
       previousDailyPath: snapshotPreviousDailyPath,
@@ -145802,6 +146426,7 @@ class BobNavigationHotkeysDependencyStageMixin {
       files,
       index,
       cacheReady,
+      agentIds: this.taskAgentIdIndex || null,
       dependent: Object.freeze({
         path: ownerPath,
         line: primary,
@@ -145978,6 +146603,7 @@ class BobNavigationHotkeysDependencyStageMixin {
       files,
       index,
       cacheReady,
+      agentIds: this.taskAgentIdIndex || null,
       dependent: Object.freeze({
         path: ownerPath,
         line: primary,
@@ -190822,3 +191448,20 @@ try {
     });
   }
 } catch (_error) {}
+// ---- src/770-task-agent-ids-exports.js ----
+// Agent-ID index and ranker exports for tests (bob-task-agent-ids-twin-v1).
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    TaskAgentIdIndex,
+    openTaskAgentIdIndex,
+    taskAgentFolder,
+    taskAgentIdScore,
+    taskAgentIdTerms,
+    taskAgentIdParts,
+    matchTaskAgentTerms,
+    matchTaskAgentQuery,
+    compareTaskAgentMatches,
+    renderSendTaskRow,
+    openTaskStageAgentIds,
+  });
+}

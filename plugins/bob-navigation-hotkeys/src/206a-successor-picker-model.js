@@ -444,6 +444,10 @@ function normalizeSuccessorPickerModel(model) {
         const suffix = successorPickerText(row.suffix);
         const reason = successorPickerText(row.reason);
         const close = closeSupported ? normalizeSuccessorCloseDescriptor(row.close) : null;
+        // The task's own line, for its agent IDs. A supplied preimage is that
+        // line as it was read.
+        const rawLine = task ? task.preimage : typeof row.rawLine === "string" ? row.rawLine : "";
+        const blockId = successorPickerText(row.blockId) || getTrailingBlockId(rawLine) || "";
         const normalized = Object.freeze({
           key,
           text,
@@ -458,6 +462,8 @@ function normalizeSuccessorPickerModel(model) {
           ...(suffix ? { suffix } : {}),
           ...(reason ? { reason } : {}),
           ...(task ? { task } : {}),
+          ...(blockId ? { blockId } : {}),
+          ...(rawLine ? { rawLine } : {}),
           ...(close ? { close } : {}),
         });
         seenKeys.add(key);

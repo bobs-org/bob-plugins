@@ -212,7 +212,9 @@ function buildTaskWikilinkPickerPlan(input) {
       count: indexing
         ? indexing.text
         : `${formatTaskWikilinkCount(selectable.length)} of ${formatTaskWikilinkCount(totalVaultRows)} ${pomodoroMode ? "open " : ""}tasks`,
-      selected: selected ? selected.displayText : "",
+      selected: selected
+        ? `${selected.displayText}${selected.agent ? `, agent ${selected.agent.id}` : ""}`
+        : "",
     },
     banner: options.pomodoroRaised ? options.pomodoroRaised.banner || null : null,
     selected,

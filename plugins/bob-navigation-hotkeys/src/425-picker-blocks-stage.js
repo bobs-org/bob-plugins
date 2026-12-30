@@ -52,6 +52,7 @@ class BulletPropertyPickerBlocksStageMixin extends FilteredPickerModal {
     this.clearPendingBatch();
     this.selectedIndex = 0;
     const parentLines = this.blocksStageParentLines();
+    openTaskStageAgentIds(this);
     let stage = null;
     try {
       stage =

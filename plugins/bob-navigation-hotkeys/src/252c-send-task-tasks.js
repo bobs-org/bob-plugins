@@ -55,6 +55,8 @@ function sendTaskTaskRow(candidate) {
   return Object.freeze({
     id: `task:${candidate.ref}`,
     action: "file",
+    // Bob's own reading of the task's agents, best first.
+    agentIds: Array.isArray(candidate.agent_ids) ? candidate.agent_ids.filter((id) => typeof id === "string") : [],
     title: sendTaskPlainText(String(candidate.text || "")
       .replace(PROJECT_LIFECYCLE_TAG_GLOBAL_RE, "$1").trim()),
     icon: isNote ? "minus" : "square",
@@ -70,17 +72,24 @@ function sendTaskTaskRow(candidate) {
   });
 }
 
-// 0 for the ID that was typed, 1 for a start, 2 for any other match, or null.
+// How a row matches the typed text, or null: `{ exact, strong, rank, agent }`.
+// The block ID that was typed comes first, then a strong agent-ID match, then
+// a start (1) and any other match (2). A weaker agent ID joins the starts.
 function sendTaskTaskMatch(row, query) {
   const [id, title] = [row.blockId.toLowerCase(), row.title.toLowerCase()];
   if (id && id === query) {
-    return 0;
-  }
-  if (id.startsWith(query) || title.startsWith(query)) {
-    return 1;
+    return { exact: true, strong: 0, rank: 0, agent: null };
   }
   const text = `${title} ${row.detail.toLowerCase()}`;
-  return query.split(/\s+/).every((word) => text.includes(word)) ? 2 : null;
+  const match = matchTaskAgentQuery(row.agentIds, query, (typed) => {
+    if (id.startsWith(typed) || title.startsWith(typed)) return 1;
+    return typed.split(/\s+/).every((word) => text.includes(word)) ? 2 : null;
+  }, () => 1);
+  return match ? { exact: false, ...match } : null;
+}
+
+function compareSendTaskMatches(left, right) {
+  return Number(right.exact) - Number(left.exact) || compareTaskAgentMatches(left, right);
 }
 
 // The tasks of `place.note` for the typed text, in bob's order. `reply` is
@@ -100,10 +109,10 @@ function buildSendTaskTaskRows(options = {}) {
     .filter((row) => !sources.some((source) =>
       source.blockId || row.blockId ? source.blockId === row.blockId : source.line === row.line));
   const rows = all
-    .map((row, index) => ({ row, index, match: query ? sendTaskTaskMatch(row, query) : 0 }))
-    .filter(({ match }) => match !== null)
-    .sort((left, right) => left.match - right.match || left.index - right.index)
-    .map(({ row }) => row);
+    .map((row) => ({ row, match: query ? sendTaskTaskMatch(row, query) : null }))
+    .filter(({ match }) => !query || match !== null)
+    .sort((left, right) => (query ? compareSendTaskMatches(left.match, right.match) : 0))
+    .map(({ row, match }) => (match && match.agent ? Object.freeze({ ...row, agent: match.agent }) : row));
   return sendTaskScreen(rows, all.length > 0
     ? `No ${words.one} matches “${String(options.query).trim()}”`
     : words.one === "note" ? `${note.name} has no notes to file under`

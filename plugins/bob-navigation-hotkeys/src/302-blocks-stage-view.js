@@ -713,6 +713,7 @@ function planBlocksStageView(args = {}) {
     (left, right) =>
       Number(isBlockedRow(left)) - Number(isBlockedRow(right)) ||
       compareBlocksStageResults(left, right, sourcePath, todayMap),
+    args.agentIds,
   ).map((candidate) => entryByCandidate.get(candidate));
   const room = Math.max(0, maxRows - markedCurrent.length);
   const picked = ordered.slice(0, room);
@@ -901,6 +902,7 @@ function planBlocksStageItemsFromVault(stage, query) {
     edges: stage.edges,
     files: stage.files,
     todayLinks: stage.todayLinks,
+    agentIds: stage.agentIds,
   });
   return planTieVisibilityItems(items, stage, "blocks", query || "");
 }

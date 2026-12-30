@@ -185,7 +185,9 @@ says `No tasks match “q”`. A Linked from Closed miss instead reads
 and offers no toggle; an empty filter drops `match “q”`. The message also shows
 below CURRENT rows. The stages never merge history on a miss. See the
 [Task picker scope](https://bobs-org.github.io/capture/#task-picker-scope)
-contract. `↵` links (or
+contract. All four stages also find a task by [its agent](https://bobs-org.github.io/agents/#find-task):
+type a bead or an agent's name, such as `sase-281`, and the row shows the ID it matched
+after the title. A strong ID match ranks above title matches. `↵` links (or
 unlinks on CURRENT), `⌃↵` opens the relation field (or relabels on CURRENT),
 `⇥` marks several, and id-less targets run the block-ID prompt once on apply.
 An Event Task in the previous daily note links with no mirror, plus the suffix

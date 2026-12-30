@@ -225,7 +225,7 @@ class BobNavigationHotkeysSuccessorPickerMixin {
             this.app,
             model,
             settle,
-            { now: () => this.successorPickerNow(), retarget: retargetEnabled },
+            { now: () => this.successorPickerNow(), retarget: retargetEnabled, plugin: this },
           );
           this.activeSuccessorPicker = modal;
           modal.open();

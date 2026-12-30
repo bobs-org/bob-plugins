@@ -287,6 +287,7 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
     const parentLines = this.isCountedSession()
       ? this.taskSession.targets.map((target) => target.line)
       : [this.cursor.line];
+    openTaskStageAgentIds(this);
     // The vault pool is best-effort: anything unexpected falls back to the
     // current-note stage rather than refusing to open.
     let stage = null;

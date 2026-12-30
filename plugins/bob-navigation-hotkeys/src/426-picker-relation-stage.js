@@ -52,6 +52,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const initialQuery =
       keepQuery && typeof this.getQuery === "function" ? this.getQuery() : "";
     const parentLines = this.relationStageSourceLines();
+    openTaskStageAgentIds(this);
     let stage = null;
     try {
       stage =

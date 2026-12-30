@@ -3,6 +3,7 @@ const {
   Modal,
   Notice,
   normalizePath,
+  parseYaml,
   Plugin,
   Setting,
   setIcon,

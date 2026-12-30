@@ -48,6 +48,22 @@ function proseTaskBandTitleParts(rowEl, row) {
   } catch (_error) {}
 }
 
+// The agent ID that matched the query, right after the title, as the pickers
+// draw it (191). `agentId` and `agentIdMatch` come from api.taskLinks.
+function proseTaskBandAgent(rowEl, row) {
+  try {
+    if (typeof row.agentId !== "string" || !row.agentId) return;
+    const range = row.agentIdMatch || { start: 0, end: 0 };
+    const agentEl = logRecallCreateElement(rowEl, "span", "bob-picker-agent");
+    logRecallSetAttr(agentEl, "role", "img");
+    logRecallSetAttr(agentEl, "aria-label", `agent ${row.agentId}`);
+    for (const part of taskAgentIdParts({ id: row.agentId, start: range.start, end: range.end })) {
+      logRecallCreateElement(agentEl, "span", part.match ? "bob-link-band-match" : "", part.text);
+    }
+    logRecallAddClass(rowEl, "has-agent", true);
+  } catch (_error) {}
+}
+
 function proseTaskBandRowLocator(metaEl, row) {
   try {
     const locator = String(proseTaskLocatorFor(row));
@@ -115,6 +131,7 @@ function proseTaskBandRenderList(root, view, slots) {
     }
     const primary = logRecallCreateElement(rowEl, "span", "bob-link-band-text bob-task-band-text");
     proseTaskBandTitleParts(primary, row);
+    proseTaskBandAgent(rowEl, row);
     const meta = logRecallCreateElement(rowEl, "span", "bob-link-band-meta bob-task-band-meta");
     const runCapsule = runs.get(row.key);
     if (runCapsule) logRecallCreateElement(meta, "span", "bob-task-band-capsule is-group", runCapsule);

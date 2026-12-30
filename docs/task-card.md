@@ -112,6 +112,8 @@ Counted sessions identify their N+1-item scope and mixed values. Task Links
 show `via Task Link` and name their target notes. Each priority level shows
 its exact ISO date; batches show a date span and per-target details.
 
+The task lists here also find a task by [its agent](https://bobs-org.github.io/agents/#find-task).
+
 The lane chip reads READY, NEXT, PENDING, or BLOCKED. An In Progress task whose
 agent waits on you reads REVIEW, in the blue of its
 [badge](agent-walk.md#the-review-lane). Without a Bob Ledger Tools that has that

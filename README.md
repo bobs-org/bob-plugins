@@ -26,6 +26,7 @@ it retires stamped leftovers listed in `retired-plugins.json`.
 - [Get started](https://bobs-org.github.io/start/obsidian/)
 - [Reference](https://bobs-org.github.io/reference/plugins/)
 - [Develop](https://bobs-org.github.io/develop/plugins/)
+- Public background: [why you can review an agent's plan inside its card](https://github.com/bugyi-life/dev--research/blob/main/202612/public_repositories.md#bobs-orgbob-plugins)
 
 Source navigation is available on GitHub even when the site is unavailable:
 

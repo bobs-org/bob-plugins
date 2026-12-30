@@ -7,7 +7,7 @@ description: "Reference for the Cmd+Y Copy card: keys, task and bullet rows, cop
 Copy card: a compact, filter-less card where every row copies with one key.
 `P` stays the `↵` default. The file group offers an `L` Note link row, and
 the cursor's task — or the task a Task Link bullet at the cursor points to —
-contributes an `I` Block ID row plus a `K` Task link row. A list item with a
+contributes an `I` Block ID row, a `K` Task link row and a desktop `D` Capture draft row. A list item with a
 block ID adds a `B` Bullet link row, including bank rows, notebook notes, and
 requirements under tasks. On a note bullet or an open or dropped requirement
 without an ID, press `B` to name the row and `↵` to save and copy its link.
@@ -29,6 +29,7 @@ in the Block ID prompt does.
 | `L` | Note link | `[[bob]]` |
 | `I` | Block ID (task group) | `bank-records` |
 | `K` | Task link (task group) | `[[bob#^bank-records]]` |
+| `D` | [Capture draft](#capture-draft) (task group) | Task text with notes, requirements and drawers |
 | `B` | Bullet link (BULLET group) | `[[2026-12#^bank-8b06d52a]]` |
 | `C` | Chip (CHIP group; needs Bob Chips) | the payload of the copy chip at the cursor, or the only chip in the cursor's task |
 | `key:` or `1`–`9` | Each `copy.templates` entry | `the ^bank-records task in the ~/bob/bob.md file` |
@@ -38,13 +39,13 @@ format with the linked task's note path. To add tasks, use [Bob Chips](bob-chips
 
 A copy format like `^{block_id}` copies the caret form for anyone who wants it.
 
-`P F N L I K B C` are reserved even when their row is hidden, and `q` is reserved
+`P F N L I K D B C` are reserved even when their row is hidden, and `q` is reserved
 for closing, so a key never changes meaning. `Esc`, `q`, and `Ctrl+[` close
 the card without copying; `Shift+Q` closes like `q`. Other `Shift+letter`
 keys are ignored.
 Row order is fixed: file builtins (Path, File name, Note name, Note link),
 file-only formats, the diagnostic row, the `TASK` or `LINKED TASK` group
-(Block ID, Task link, copy formats for the task), the `BULLET` group, then the `CHIP` group. Formats keep the order
+(Block ID, Task link, copy formats for the task, Capture draft), the `BULLET` group, then the `CHIP` group. Formats keep the order
 they have in `copy.templates`. The highlight starts on Path, or on the
 first copyable row when Path is unavailable. `↵` copies the highlighted
 row. `↑` / `↓` and `Ctrl+P` / `Ctrl+N` move the highlight among copyable
@@ -56,6 +57,26 @@ Pressing the key of a dimmed row moves the highlight there, nudges the
 row, and announces the reason instead of copying. Keyboard selection and
 refused keys scroll the row nearest into view, and a failed clipboard
 write keeps its status visible above an overflowing list.
+
+## Capture draft
+
+Press `Cmd+Y` then `D` on a task or a Task Link. Paste into Capture, add any
+route, type, tags or schedule, then check the preview before submitting.
+The source can be closed or have no ID. This uses the editor text as it was
+when the card opened, including unsaved edits.
+
+Bob keeps notes, requirements and drawers. It removes note timestamps and
+signers, IDs, task metadata and managed history. Requirements start open.
+The card shows up to four clipboard lines. Hover for the whole draft.
+A caption reports extra lines, skipped work and bullets moved up to fit.
+The caption and the copy notice stay off the clipboard.
+
+Press `D` while the preview loads to copy once when ready. Clicking the row,
+or pressing `↵` or `Cmd+Y` with the row highlighted, works too. Moving away,
+choosing another action or closing the card cancels the queued copy.
+If Bob cannot preserve the task, the dimmed row explains why and the
+clipboard stays unchanged. The row needs Bob Ledger Tools with the desktop
+`captureDraft` API and a resolved task. An unresolved link keeps its reason on `I`.
 
 ## Which bullet
 
@@ -213,7 +234,7 @@ the card, never on the clipboard: unknown variables (with a
 empty or non-string templates (`quote the template`), blank labels
 (`add a label`), non-mapping entries (`expected label and template`),
 missing values (`needs a block ID`, `needs an absolute vault path`), and
-collisions (`key p is Path's`, `key l is Note link's`, `key k is Task link's`, `key b is Bullet link's`, `key c is Chip's`, `key q closes the card`)
+collisions (`key p is Path's`, `key l is Note link's`, `key k is Task link's`, `key d is Capture draft's`, `key b is Bullet link's`, `key c is Chip's`, `key q closes the card`)
 which stay copyable by `↑↓ ↵` or click.
 An explicit `key:` must be one letter or digit after lowercasing, with no
 trimming: blank, whitespace, padded, and null keys are invalid. Only an

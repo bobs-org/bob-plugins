@@ -8381,3 +8381,41 @@ body.bob-tab-numbers-lit .workspace-tabs.mod-active .workspace-tab-header.is-act
   min-height: 24px;
   background: var(--background-primary);
 }
+
+.bob-copy-card-row.bob-copy-card-draft {
+  align-items: start;
+  flex-shrink: 0;
+  line-height: 24px;
+}
+
+.bob-copy-card-draft-line,
+.bob-copy-card-draft-caption {
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bob-copy-card-draft-line + .bob-copy-card-draft-line {
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.bob-copy-card-draft-caption {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font: var(--font-ui-smaller) var(--font-interface);
+  line-height: 1.5;
+}
+
+.bob-copy-card-draft.is-unavailable .bob-copy-card-value {
+  opacity: 1;
+}
+
+.bob-copy-card-draft .bob-copy-card-reason-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--text-muted);
+  line-height: 1.5;
+}

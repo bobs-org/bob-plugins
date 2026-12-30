@@ -155,9 +155,9 @@ function loadTemplates(parsed, extras = {}) {
 test("builtin row table and reserved keys", () => {
   assert.deepEqual(
     COPY_CARD_BUILTIN_ROWS.map((entry) => entry.id),
-    ["path", "file", "note", "note-link", "block-id", "task-link", "bullet-link", "chip"],
+    ["path", "file", "note", "note-link", "block-id", "task-link", "capture-draft", "bullet-link", "chip"],
   );
-  assert.deepEqual(COPY_CARD_RESERVED_KEYS, ["p", "f", "n", "l", "i", "k", "b", "c"]);
+  assert.deepEqual(COPY_CARD_RESERVED_KEYS, ["p", "f", "n", "l", "i", "k", "d", "b", "c"]);
   assert.equal(COPY_CARD_BUILTIN_ROWS[0].label, "Path");
   assert.equal(COPY_CARD_BUILTIN_ROWS[4].variable, "block_id");
   assert.equal(

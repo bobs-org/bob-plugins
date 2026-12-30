@@ -1704,3 +1704,167 @@ test("openCopyCard and yank-block-id reject a fenced nested example", async () =
   assert.equal(writes.length, 0);
   delete global.navigator.clipboard;
 });
+
+const draftReport = {
+  ok: true, text: "Fix parser\n- [ ] CRLF\n- **Test Ideas**\n  - first\n  - second",
+  left_out: [{ kind: "subtask", count: 1 }], raised: 1,
+};
+
+function draftHarness(t, overrides = {}, version = 1) {
+  const old = global.Platform;
+  global.Platform = { isDesktopApp: true };
+  t.after(() => { global.Platform = old; });
+  const requests = [];
+  const writes = [];
+  const api = { version, render: (snapshot) => new Promise((resolve) => {
+    requests.push({ snapshot, resolve });
+  }) };
+  const text = "- [x] #task First\r\n- [ ] #task Next ^next";
+  const { plugin } = makePluginForGuards({
+    editor: singleCursorEditor(text, [{ head: { line: 0, ch: 4 } }]),
+    plugins: { "bob-ledger-tools": { api: { captureDraft: api } } },
+    ...overrides,
+  });
+  plugin.copyCardRow = async (row) => { writes.push(row.value); return { ok: true }; };
+  return { plugin, text, requests, writes };
+}
+
+test("Capture draft comes last in TASK, reserves d when hidden and preserves the preview snapshot", async (t) => {
+  const template = { label: "Custom", key: "d", template: "Task {block_id}" };
+  for (const captureDraft of [false, true]) {
+    const model = bryanModel({ captureDraft, templates: [template] });
+    const collision = model.rows.find((row) => row.label === "Custom");
+    assert.equal(collision.key, null);
+    assert.equal(collision.reason, "key d is Capture draft's");
+    assert.equal(resolveCopyCardKey(model, keyEvent("Enter"), { highlightId: collision.id }).type, "copy");
+    assert.equal(resolveCopyCardKey(model, keyEvent("d")).type, captureDraft ? "queue-draft" : "consume");
+    if (captureDraft) assert.equal(model.rows.at(-1).id, "capture-draft");
+  }
+  const { plugin, requests, text, writes } = draftHarness(t);
+  plugin.openCopyCard();
+  const modal = openedModals.at(-1);
+  const before = modal.copyCardModel;
+  assert.equal(before.task.state, "no-id");
+  assert.equal(before.rows.find((r) => r.id === "block-id").state, "unavailable");
+  assert.equal(modal.highlightId, "path");
+  assert.equal(modal.rowEls.get("capture-draft").attributes["aria-busy"], "true");
+  assert.deepEqual(requests[0].snapshot, { text, line: 0, path: "bob.md" });
+  modal.rowsEl.scrollTop = 7;
+  requests[0].resolve(draftReport);
+  await nextTurn();
+  const row = modal.rowEls.get("capture-draft");
+  assert.equal(modal.rowsEl.scrollTop, 7);
+  assert.equal(modal.highlightId, "path");
+  assert.deepEqual(writes, []);
+  assert.equal(modal.copyCardModel.rows[0], before.rows[0]);
+  assert.ok(Object.isFrozen(modal.copyCardModel.rows));
+  assert.match(row.attributes["aria-label"], /Fix parser · 5 lines/);
+  assert.equal(byClass(row, "bob-copy-card-value")[0].attributes.title, draftReport.text);
+  assert.deepEqual(byClass(row, "bob-copy-card-draft-line").map((el) => el.textContent),
+    draftReport.text.split("\n").slice(0, 4));
+  assert.match(flattenText(row), /\+1 line · leaves out 1 subtask · 1 bullet moved up/);
+  modal.handleCopyCardKey(keyEvent("d"));
+  await nextTurn();
+  assert.deepEqual(writes, [draftReport.text]);
+  assert.equal(notices.at(-1), "Copied capture draft · 5 lines · left out 1 subtask · 1 bullet moved up");
+});
+
+test("one early D, click, Enter or second Cmd+Y copies exactly once on success", async (t) => {
+  const { plugin, requests, writes } = draftHarness(t);
+  for (const action of ["d", "click", "Enter", "y"]) {
+    writes.length = 0;
+    plugin.openCopyCard();
+    const modal = openedModals.at(-1);
+    modal.copyCardPlatform = "darwin";
+    modal.handleCopyCardKey(keyEvent("ArrowUp"));
+    assert.equal(modal.highlightId, "capture-draft");
+    if (action === "click") click(modal.rowEls.get("capture-draft"));
+    else modal.handleCopyCardKey(keyEvent(action, { metaKey: action === "y" }));
+    assert.equal(modal.draftQueued, true);
+    assert.equal(modal.busy, false);
+    modal.handleCopyCardKey(keyEvent("d"));
+    assert.deepEqual(writes, []);
+    requests.at(-1).resolve(draftReport);
+    await nextTurn();
+    assert.deepEqual(writes, [draftReport.text]);
+    assert.equal(modal.isOpen, false);
+  }
+});
+
+test("draft activation cancels on another action, moving away, any close or a stale open", async (t) => {
+  const { plugin, requests, writes } = draftHarness(t);
+  for (const action of ["p", "ArrowDown", "Escape", "q", "[", "close", "reopen"]) {
+    writes.length = 0;
+    plugin.openCopyCard();
+    const request = requests.at(-1);
+    const modal = openedModals.at(-1);
+    modal.handleCopyCardKey(keyEvent("d"));
+    if (action === "reopen") plugin.openCopyCard();
+    else if (action === "close") modal.close();
+    else modal.handleCopyCardKey(keyEvent(action, { ctrlKey: action === "[" }));
+    request.resolve(draftReport);
+    await nextTurn();
+    if (action === "p") assert.deepEqual(writes, [modal.copyCardModel.rows[0].value]);
+    else assert.deepEqual(writes, [], action);
+    if (action === "reopen") assert.equal(openedModals.at(-1).copyCardModel.rows.at(-1).state, "pending");
+    if (modal.isOpen) modal.close();
+    if (openedModals.at(-1).isOpen) openedModals.at(-1).close();
+  }
+});
+
+test("queued draft refusals dim the row and explain why without touching the clipboard", async (t) => {
+  const { plugin, requests, writes } = draftHarness(t);
+  for (const reason of ["not a task", "no task text", "would change this note", "update bob to copy a capture draft", "timed out"]) {
+    plugin.openCopyCard();
+    const modal = openedModals.at(-1);
+    modal.handleCopyCardKey(keyEvent("d"));
+    requests.at(-1).resolve({ ok: false, message: reason });
+    await nextTurn();
+    assert.equal(modal.highlightId, "capture-draft");
+    assert.equal(modal.rowEls.get("capture-draft").attributes["aria-disabled"], "true");
+    assert.equal(modal.liveEl.textContent, reason);
+    assert.equal(modal.isOpen, true);
+    modal.close();
+  }
+  assert.deepEqual(writes, []);
+});
+
+test("linked drafts reuse exactly the resolved target buffer and never run on an unresolved link", async (t) => {
+  let reads = 0;
+  let content = "- [ ] #task First\n- [x] #task Closed ^target";
+  const { plugin, requests } = draftHarness(t, {
+    editor: singleCursorEditor("- [[work#^target|Task]]", [{ head: { line: 0, ch: 3 } }]),
+    resolveLinkTargetFile: () => ({ path: "work.md", extension: "md" }),
+    readLinkPickerNoteContent: async () => { reads++; return content; },
+  });
+  await plugin.openCopyCard();
+  assert.equal(reads, 1);
+  assert.deepEqual(requests[0].snapshot, { text: content, line: 1, path: "work.md" });
+  openedModals.at(-1).close();
+  content = "";
+  await plugin.openCopyCard();
+  const model = openedModals.at(-1).copyCardModel;
+  assert.equal(requests.length, 1);
+  assert.equal(model.task.state, "unresolved");
+  assert.equal(model.rows.some((r) => r.id === "capture-draft"), false);
+  openedModals.at(-1).close();
+});
+
+test("no draft request or row without desktop and the v1 API", (t) => {
+  const { plugin, requests } = draftHarness(t, {}, 2);
+  for (const mode of ["version", "mobile", "missing"]) {
+    const plugins = plugin.app.plugins.plugins;
+    if (mode === "mobile") {
+      plugins["bob-ledger-tools"].api.captureDraft.version = 1;
+      global.Platform.isDesktopApp = false;
+    }
+    if (mode === "missing") {
+      global.Platform.isDesktopApp = true;
+      delete plugins["bob-ledger-tools"];
+    }
+    plugin.openCopyCard();
+    assert.equal(openedModals.at(-1).rowEls.has("capture-draft"), false);
+    openedModals.at(-1).close();
+  }
+  assert.deepEqual(requests, []);
+});

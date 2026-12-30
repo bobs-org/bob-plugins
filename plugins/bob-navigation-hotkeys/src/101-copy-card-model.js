@@ -66,6 +66,12 @@ const COPY_CARD_BUILTIN_ROWS = Object.freeze([
     needs: Object.freeze([]),
   }),
   Object.freeze({
+    id: "capture-draft",
+    key: "d",
+    label: "Capture draft",
+    needs: Object.freeze([]),
+  }),
+  Object.freeze({
     id: "bullet-link",
     key: "b",
     label: "Bullet link",
@@ -916,6 +922,7 @@ function buildCopyCardModel(input) {
     ...diagnosticRow,
     ...taskBuiltins,
     ...taskTemplates,
+    ...(options.captureDraft && ["ready", "no-id"].includes(taskState) ? [copyCardDraftRow()] : []),
     ...bulletBuiltins,
     ...(chipRow ? [chipRow] : []),
   ];

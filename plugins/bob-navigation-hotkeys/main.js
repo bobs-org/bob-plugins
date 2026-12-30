@@ -22056,6 +22056,12 @@ const COPY_CARD_BUILTIN_ROWS = Object.freeze([
     needs: Object.freeze([]),
   }),
   Object.freeze({
+    id: "capture-draft",
+    key: "d",
+    label: "Capture draft",
+    needs: Object.freeze([]),
+  }),
+  Object.freeze({
     id: "bullet-link",
     key: "b",
     label: "Bullet link",
@@ -22906,6 +22912,7 @@ function buildCopyCardModel(input) {
     ...diagnosticRow,
     ...taskBuiltins,
     ...taskTemplates,
+    ...(options.captureDraft && ["ready", "no-id"].includes(taskState) ? [copyCardDraftRow()] : []),
     ...bulletBuiltins,
     ...(chipRow ? [chipRow] : []),
   ];
@@ -23033,6 +23040,9 @@ function stepCopyCardHighlight(model, highlightId, direction) {
 function resolveCopyCardCopyAction(model, row) {
   if (!row) {
     return null;
+  }
+  if (row.state === "pending") {
+    return copyCardKeyAction("queue-draft", { rowId: row.id });
   }
   if (row.action === "name-then-copy") {
     return copyCardKeyAction("name", { rowId: row.id });
@@ -23297,6 +23307,7 @@ function copyCardTemplateUsesBlockId(template) {
 
 function isCopyableCopyCardRow(row) {
   return Boolean(row) && (
+    row.state === "pending" ||
     row.state === "ready" ||
     row.state === "collision" ||
     row.action === "name-then-copy"
@@ -23579,6 +23590,7 @@ function buildCopyCardBuiltinRowLists(args) {
   const bulletBuiltins = [];
   let chipRow = null;
   for (const spec of COPY_CARD_BUILTIN_ROWS) {
+    if (spec.id === "capture-draft") continue; // Follows the task formats.
     if (spec.id === "chip") {
       chipRow = buildCopyCardChipRow(spec, input.copyChip);
       continue;
@@ -23859,6 +23871,78 @@ function resolveCopyCardBullet(lines, selections) {
     return COPY_CARD_NONE_BULLET;
   }
 }
+// ---- src/101f-copy-card-draft.js ----
+// The draft is a snapshot of the same task as I and K. Only bob knows how
+// to turn it back into capture text.
+function copyCardDraftApi(app, task) {
+  if (!task || !["ready", "no-id"].includes(task.state) ||
+      !Number.isInteger(task.line) || task.line < 0) return null;
+  const platform = typeof Platform !== "undefined" ? Platform : obsidian.Platform;
+  if (platform?.isDesktopApp !== true) return null;
+  const api = app?.plugins?.plugins?.["bob-ledger-tools"]?.api?.captureDraft;
+  return api?.version === 1 && typeof api.render === "function" ? api : null;
+}
+
+const COPY_CARD_DRAFT_NOUN = Object.freeze({
+  subtask: "subtask",
+  dropped_req: "dropped requirement",
+  carried_req: "carried requirement",
+  code_block: "code block",
+  empty_drawer: "empty drawer",
+});
+
+function copyCardDraftCount(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function copyCardDraftRow(result) {
+  const spec = COPY_CARD_BUILTIN_ROWS.find((row) => row.id === "capture-draft");
+  const base = { ...spec, group: "task", value: null, reason: null };
+  if (result === undefined) {
+    return freezeCopyCardValue({ ...base, state: "pending", preview: "Preparing draft…" });
+  }
+  if (result?.ok !== true || typeof result.text !== "string" || !result.text.trim()) {
+    const reason = result?.message || "could not prepare a capture draft";
+    return freezeCopyCardValue({ ...base, state: "unavailable", reason, preview: reason });
+  }
+  const lines = result.text.split("\n");
+  const count = copyCardDraftCount(lines.length, "line");
+  const omissions = (result.left_out || []).map(({ kind, count }) =>
+    copyCardDraftCount(count, COPY_CARD_DRAFT_NOUN[kind])).join(", ");
+  const moved = result.raised ? `${copyCardDraftCount(result.raised, "bullet")} moved up` : "";
+  const caption = [
+    lines.length > 4 && `+${copyCardDraftCount(lines.length - 4, "line")}`,
+    omissions && `leaves out ${omissions}`,
+    moved,
+  ].filter(Boolean).join(" · ");
+  const notice = [
+    `Copied capture draft · ${count}`,
+    omissions && `left out ${omissions}`,
+    moved,
+  ].filter(Boolean).join(" · ");
+  return freezeCopyCardValue({
+    ...base, state: "ready", value: result.text, preview: lines.slice(0, 4),
+    ariaLabel: `Capture draft · ${lines[0]} · ${count}`, notice, caption,
+  });
+}
+
+function renderCopyCardDraft(valueEl, row) {
+  for (const line of row.preview) {
+    valueEl.createDiv({ cls: "bob-copy-card-draft-line", text: line });
+  }
+  if (row.caption) valueEl.createDiv({ cls: "bob-copy-card-draft-caption", text: row.caption });
+}
+
+async function requestCopyCardDraft(api, snapshot, modal, isCurrent) {
+  let result;
+  try {
+    result = await api.render(snapshot);
+  } catch {
+    result = null;
+  }
+  if (modal.settled || !isCurrent()) return;
+  modal.settleDraft(copyCardDraftRow(result || null));
+}
 // ---- src/102-copy-card-config.js ----
 // Copy card `copy.templates` loader. Reads ~/.config/bob/config.yml through
 // the same XDG-aware path and mtime/size cache as loadBlocksLinesEnabled.
@@ -24087,6 +24171,8 @@ function copyCardRowAriaLabel(row) {
   if (!row) {
     return label;
   }
+  if (row.ariaLabel) return row.ariaLabel;
+  if (row.state === "pending") return `${label} · preparing`;
   if (row.action === "name-then-copy") {
     return "Bullet link: names a block ID first, then copies";
   }
@@ -24115,6 +24201,7 @@ class CopyCardModal extends Modal {
         : null;
     this.busy = false;
     this.settled = false;
+    this.draftQueued = false;
     this.failure = null;
     this.scopeHandler = null;
     this.rowEls = new Map();
@@ -24282,6 +24369,7 @@ class CopyCardModal extends Modal {
       }
       const selected = row.id === this.highlightId;
       const classes = ["bob-copy-card-row", "bob-key-card-row"];
+      if (row.id === "capture-draft") classes.push("bob-copy-card-draft");
       if (selected) {
         classes.push("is-selected");
       }
@@ -24299,6 +24387,7 @@ class CopyCardModal extends Modal {
       }
       const rowEl = this.rowsEl.createDiv({ cls: classes.join(" ") });
       rowEl.setAttribute("role", "option");
+      if (row.state === "pending") rowEl.setAttribute("aria-busy", "true");
       rowEl.setAttribute("id", copyCardRowDomId(row.id));
       rowEl.setAttribute("aria-selected", selected ? "true" : "false");
       if (row.key) {
@@ -24322,7 +24411,9 @@ class CopyCardModal extends Modal {
       } else if (typeof row.preview === "string" && row.preview) {
         valueEl.setAttribute("title", String(row.preview));
       }
-      if (row.isPath && row.previewParts && typeof row.value === "string" && row.value) {
+      if (row.id === "capture-draft" && row.state === "ready") {
+        renderCopyCardDraft(valueEl, row);
+      } else if (row.isPath && row.previewParts && typeof row.value === "string" && row.value) {
         const pathEl = valueEl.createDiv({ cls: "bob-copy-card-path" });
         pathEl.createDiv({
           cls: "bob-copy-card-path-head",
@@ -24469,7 +24560,29 @@ class CopyCardModal extends Modal {
     }
   }
 
+  queueDraft() {
+    this.setHighlight("capture-draft");
+    this.draftQueued = true;
+    this.announce("Will copy when the draft is ready");
+  }
+
+  settleDraft(row) {
+    if (this.settled) return;
+    const queued = this.draftQueued;
+    this.draftQueued = false;
+    const model = this.copyCardModel;
+    this.copyCardModel = freezeCopyCardValue({
+      ...model,
+      rows: model.rows.map((previous) => previous.id === row.id ? row : previous),
+    });
+    const scrollTop = this.rowsEl.scrollTop;
+    this.renderRows();
+    this.rowsEl.scrollTop = scrollTop;
+    if (queued) void this.clickCopyCardRow(row);
+  }
+
   setHighlight(rowId) {
+    if (rowId !== "capture-draft") this.draftQueued = false;
     this.highlightId = rowId;
     this.failure = null;
     this.renderRows();
@@ -24532,6 +24645,11 @@ class CopyCardModal extends Modal {
     if (!action || typeof action !== "object") {
       return false;
     }
+    if (action.type === "queue-draft") {
+      this.queueDraft();
+      return false;
+    }
+    if (action.type !== "move") this.draftQueued = false;
     if (action.type === "close") {
       this.settled = true;
       this.close();
@@ -24568,9 +24686,12 @@ class CopyCardModal extends Modal {
   }
 
   async clickCopyCardRow(row) {
-    if (!row || this.settled) {
+    if (!row || this.settled || this.busy) return;
+    if (row.state === "pending") {
+      this.queueDraft();
       return;
     }
+    this.draftQueued = false;
     if (row.state === "unavailable") {
       this.setHighlight(row.id);
       this.announce(row.reason);
@@ -24642,6 +24763,8 @@ class CopyCardModal extends Modal {
   }
 
   onClose() {
+    this.settled = true;
+    this.draftQueued = false;
     try {
       if (
         this.scopeHandler &&
@@ -158929,7 +159052,7 @@ class BobNavigationHotkeysCopyCardMixin {
       ? resolveCopyCardTaskLink(lines, singleSelection)
       : null;
     if (!link) {
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: editorText });
       return;
     }
 
@@ -158947,7 +159070,7 @@ class BobNavigationHotkeysCopyCardMixin {
         link,
         error: `linked note not found · ${link.target || file.path}`,
       });
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: editorText });
       return;
     }
 
@@ -158959,7 +159082,7 @@ class BobNavigationHotkeysCopyCardMixin {
         path: targetPath,
         content: editorText,
       });
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: editorText });
       return;
     }
 
@@ -158980,7 +159103,7 @@ class BobNavigationHotkeysCopyCardMixin {
             error: `could not read ${targetPath}`,
           })
         : buildCopyCardLinkedTask({ link, path: targetPath, content });
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: content });
     })();
   }
 
@@ -159003,7 +159126,8 @@ class BobNavigationHotkeysCopyCardMixin {
     }
   }
 
-  openCopyCardSnapshot({ file, view, editor, lines, selections, task }) {
+  openCopyCardSnapshot({ file, view, editor, lines, selections, task, text }) {
+    const draftApi = copyCardDraftApi(this.app, task);
     const bullet = resolveCopyCardBullet(lines, selections);
     const copyChipsApi = getCopyCardCopyChipsApi(this.app);
     const blockIdNamingApi = getCopyCardBlockIdNamingApi(this.app);
@@ -159053,6 +159177,7 @@ class BobNavigationHotkeysCopyCardMixin {
     }
     const model = buildCopyCardModel({
       filePath: relativePath,
+      captureDraft: Boolean(draftApi),
       basePath,
       homePath,
       task,
@@ -159071,7 +159196,7 @@ class BobNavigationHotkeysCopyCardMixin {
       model,
       onCopy: (row) => this.copyCardRow(row, { copyChipsApi, editorView }),
       onSuccess: (row) => {
-        new Notice(formatCopiedNotice(row.value));
+        new Notice(row.notice || formatCopiedNotice(row.value));
       },
       onName: async () => {
         if (!blockIdNamingApi || !editor || !file || this.copyCardOpenToken !== openToken) {
@@ -159113,6 +159238,14 @@ class BobNavigationHotkeysCopyCardMixin {
       },
     });
     modal.open();
+    if (draftApi) {
+      void requestCopyCardDraft(
+        draftApi,
+        { text, line: task.line, path: task.linked ? task.path : relativePath },
+        modal,
+        () => this.copyCardOpenToken === openToken,
+      );
+    }
   }
 
   async copyCardRow(row, context) {

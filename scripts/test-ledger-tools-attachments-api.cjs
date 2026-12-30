@@ -133,3 +133,55 @@ test("attachment API refuses mobile calls and never rejects", async () => {
   assert.equal((await api.origin("img/x.png")).code, "failed");
   assert.equal((await api.import("/tmp/x.png")).code, "failed");
 });
+
+test("captureDraft v1 uses the unsaved buffer, the current vault and a one-based line", async () => {
+  const plugin = makePlugin();
+  plugin.apiStatsBobPath = () => ({ path: "/test/bob" });
+  plugin.statsVaultBasePath = () => "/vault";
+  const good = {
+    schema_version: 1, ok: true, grammar: 65, line: 1, text: "First",
+    left_out: [{ kind: "subtask", count: 1 }], raised: 0,
+  };
+  const snapshot = { text: "- [ ] #task First\r\n- [ ] #task Next", path: "my note.md", line: 0 };
+  let response = good;
+  let error = null;
+  const calls = [];
+  plugin.captureDraftExecFile = (bin, args, options, done) => {
+    const call = { bin, args, dir: options.env.BOB_DIR, timeout: options.timeout };
+    calls.push(call);
+    return { stdin: {
+      on() {},
+      write(text) { call.text = text; },
+      end() { done(error, typeof response === "string" ? response : JSON.stringify(response), ""); },
+    } };
+  };
+  const api = plugin.captureDraftApi();
+  assert.equal(api.version, 1);
+  assert.deepEqual(await api.render(snapshot), good);
+  assert.deepEqual(calls[0], {
+    bin: "/test/bob", dir: "/vault", timeout: 3000, text: snapshot.text,
+    args: ["capture-draft", "-f", "json", "-l", "1", "-n", snapshot.path],
+  });
+  response = { ...good, line: 2, text: "Next" };
+  assert.equal((await api.render({ ...snapshot, line: 1 })).text, "Next");
+  for (const invalid of [
+    { schema_version: 2 }, { line: 0 }, { ok: null }, { text: " " }, { raised: -1 },
+    { raised: 0.1 }, { left_out: undefined }, { left_out: [null] },
+    { left_out: [{ kind: "code_block", count: 0 }] },
+    { left_out: [{ kind: "bogus", count: 1 }] },
+  ]) {
+    response = { ...good, ...invalid };
+    assert.equal((await api.render(snapshot)).ok, false);
+  }
+  error = { code: 1 };
+  response = good;
+  assert.equal((await api.render(snapshot)).ok, false);
+  for (const code of ["not_a_task", "task_has_no_text", "draft_not_exact"]) {
+    response = { ok: false, code, message: "Bob refused " + code };
+    assert.equal((await api.render(snapshot)).message, response.message);
+  }
+  response = "";
+  assert.equal((await api.render(snapshot)).message, "update bob to copy a capture draft");
+  error = { killed: true };
+  assert.equal((await api.render(snapshot)).code, "timeout");
+});

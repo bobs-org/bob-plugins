@@ -189,6 +189,7 @@ function buildCopyCardBuiltinRowLists(args) {
   const bulletBuiltins = [];
   let chipRow = null;
   for (const spec of COPY_CARD_BUILTIN_ROWS) {
+    if (spec.id === "capture-draft") continue; // Follows the task formats.
     if (spec.id === "chip") {
       chipRow = buildCopyCardChipRow(spec, input.copyChip);
       continue;

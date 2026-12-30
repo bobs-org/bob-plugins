@@ -15,12 +15,12 @@ const fixture = require("./obsidian-copy-card-e2e-lib.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
 const OVERALL_TIMEOUT_MS = 240_000;
-const TEMP_ROOT = "/tmp";
+const TEMP_ROOT = os.tmpdir();
 const HELP = [
   "Usage: node scripts/obsidian-copy-card-e2e.cjs [OPTIONS]",
   "",
   "Drive Cmd+Y in an isolated scratch vault over CDP; never opens the live vault.",
-  "Run under xvfb-run -a on Linux.",
+  "Run under xvfb-run -a on Linux. Set BOB_BIN to the bob build under test.",
   "",
   "Options:",
   "  -e, --executable PATH   Obsidian executable (default: /snap/bin/obsidian)",
@@ -107,6 +107,11 @@ function makeFixture(runRoot) {
   const vaultDir = path.join(homeDir, "bob");
   const configHome = path.join(runRoot, "xdg");
   const profileDir = path.join(runRoot, "profile");
+  if (process.env.BOB_BIN) {
+    const binDir = path.join(homeDir, ".cargo", "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.symlinkSync(fs.realpathSync(process.env.BOB_BIN), path.join(binDir, "bob"));
+  }
   const pluginDir = path.join(vaultDir, ".obsidian", "plugins", "bob-navigation-hotkeys");
   fs.mkdirSync(vaultDir, { recursive: true });
   fs.mkdirSync(profileDir, { recursive: true });
@@ -124,6 +129,10 @@ function makeFixture(runRoot) {
   const configPath = writeConfig(configHome, fixture.baseConfigYaml());
   copyPlugin(path.join(repoRoot, "plugins", "bob-navigation-hotkeys"), pluginDir);
   copyPlugin(
+    path.join(repoRoot, "plugins", "bob-ledger-tools"),
+    path.join(vaultDir, ".obsidian", "plugins", "bob-ledger-tools"),
+  );
+  copyPlugin(
     path.join(repoRoot, "plugins", "bob-chips"),
     path.join(vaultDir, ".obsidian", "plugins", "bob-chips"),
   );
@@ -133,7 +142,7 @@ function makeFixture(runRoot) {
   );
   fs.writeFileSync(
     path.join(vaultDir, ".obsidian", "community-plugins.json"),
-    JSON.stringify(["bob-navigation-hotkeys", "bob-chips", "block-id-prompt"], null, 2),
+    JSON.stringify(["bob-ledger-tools", "bob-navigation-hotkeys", "bob-chips", "block-id-prompt"], null, 2),
   );
   fs.writeFileSync(
     path.join(vaultDir, ".obsidian", "app.json"),
@@ -572,6 +581,8 @@ async function runE2e(args) {
       HOME: scratch.homeDir,
       BOB_DIR: scratch.vaultRealPath,
       XDG_CONFIG_HOME: scratch.configHome,
+      BOB_CONFIG_FILE: scratch.configPath,
+      // Chromium needs a short Unix socket path. The profile stays in runRoot.
       TMPDIR: "/tmp",
     },
     stdio: "ignore",
@@ -597,11 +608,51 @@ async function runE2e(args) {
       30_000,
     );
     record("plugin-loaded", plugin === true);
+    await waitFor(client,
+      "window.app.plugins.plugins['bob-ledger-tools']?.api?.captureDraft?.version",
+      (version) => version === 1, "captureDraft v1", 30000);
 
     const opened = await openNote(client, fixture.notePath());
     record("scratch-note-open", Boolean(opened && opened.ok), JSON.stringify(opened));
     await sleep(300);
     const expected = fixture.expectedValues(scratch.vaultDir, scratch.homeDir);
+
+    // Check the literal clipboard, including the part below the four preview lines.
+    const draftText = [
+      "Draft test with enough words to overflow the first preview line without wrapping or changing the clipboard",
+      "- [ ] Read the document",
+      "- **Test Ideas**",
+      "  - Keep this very long line in the draft even when the preview runs out of space",
+      "  - Last entry",
+    ].join("\n");
+    for (const [needle, slug, text] of [
+      [fixture.TASKS.noId.title, "draft-short", fixture.TASKS.noId.title],
+      ["Draft test with enough words", "draft-long", draftText],
+      ["^refuse-draft", "draft-refused", null],
+    ]) {
+      const sentinel = "clipboard-" + slug;
+      const seeded = await writeClipboard(client, sentinel);
+      await openCardAt(client, needle, true);
+      const draft = await waitFor(client, cardProbeExpression(), (state) => {
+        const row = state.rows?.find((r) => r.id === "capture-draft");
+        return row && (row.disabled || !row.value.includes("Preparing"));
+      }, slug);
+      const row = draft.rows.find((r) => r.id === "capture-draft");
+      record(slug + "-preview", row.key === "d" && row.disabled === !text, row.value);
+      await scrollCopyCardRowsToBottom(client);
+      await capturePair(client, outDir, slug, report);
+      await dispatchKey(client, { key: "d" });
+      if (text) {
+        const copied = await waitForClipboard(client, text);
+        record(slug + "-clipboard", seeded.ok && copied?.value === text, copied?.value);
+        await waitFor(client, cardProbeExpression(), (state) => !state.open, "closed after D");
+      } else {
+        await waitFor(client, cardProbeExpression(), (state) => state.open && state.live, "draft refusal");
+        const unchanged = await readClipboard(client);
+        record("draft-refusal-kept-clipboard", seeded.ok && unchanged?.value === sentinel);
+        await closeCard(client);
+      }
+    }
 
     // Clean config yields the prose and identified-task states without diagnostics.
     let card = await openCardAt(client, "Plain prose for the file-only", true);

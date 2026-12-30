@@ -153,7 +153,7 @@ class BobNavigationHotkeysCopyCardMixin {
       ? resolveCopyCardTaskLink(lines, singleSelection)
       : null;
     if (!link) {
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: editorText });
       return;
     }
 
@@ -171,7 +171,7 @@ class BobNavigationHotkeysCopyCardMixin {
         link,
         error: `linked note not found · ${link.target || file.path}`,
       });
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: editorText });
       return;
     }
 
@@ -183,7 +183,7 @@ class BobNavigationHotkeysCopyCardMixin {
         path: targetPath,
         content: editorText,
       });
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: editorText });
       return;
     }
 
@@ -204,7 +204,7 @@ class BobNavigationHotkeysCopyCardMixin {
             error: `could not read ${targetPath}`,
           })
         : buildCopyCardLinkedTask({ link, path: targetPath, content });
-      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task });
+      this.openCopyCardSnapshot({ file, view, editor, lines, selections, task, text: content });
     })();
   }
 
@@ -227,7 +227,8 @@ class BobNavigationHotkeysCopyCardMixin {
     }
   }
 
-  openCopyCardSnapshot({ file, view, editor, lines, selections, task }) {
+  openCopyCardSnapshot({ file, view, editor, lines, selections, task, text }) {
+    const draftApi = copyCardDraftApi(this.app, task);
     const bullet = resolveCopyCardBullet(lines, selections);
     const copyChipsApi = getCopyCardCopyChipsApi(this.app);
     const blockIdNamingApi = getCopyCardBlockIdNamingApi(this.app);
@@ -277,6 +278,7 @@ class BobNavigationHotkeysCopyCardMixin {
     }
     const model = buildCopyCardModel({
       filePath: relativePath,
+      captureDraft: Boolean(draftApi),
       basePath,
       homePath,
       task,
@@ -295,7 +297,7 @@ class BobNavigationHotkeysCopyCardMixin {
       model,
       onCopy: (row) => this.copyCardRow(row, { copyChipsApi, editorView }),
       onSuccess: (row) => {
-        new Notice(formatCopiedNotice(row.value));
+        new Notice(row.notice || formatCopiedNotice(row.value));
       },
       onName: async () => {
         if (!blockIdNamingApi || !editor || !file || this.copyCardOpenToken !== openToken) {
@@ -337,6 +339,14 @@ class BobNavigationHotkeysCopyCardMixin {
       },
     });
     modal.open();
+    if (draftApi) {
+      void requestCopyCardDraft(
+        draftApi,
+        { text, line: task.line, path: task.linked ? task.path : relativePath },
+        modal,
+        () => this.copyCardOpenToken === openToken,
+      );
+    }
   }
 
   async copyCardRow(row, context) {

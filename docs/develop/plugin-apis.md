@@ -148,6 +148,7 @@ now Notice, with the destination-name segment omitted.
 | `taskMerge` | 1 | Merge tasks into a task, or file them as notes, through `bob task merge`, and list the places inside a note: [`taskMerge` v1](#taskmerge-v1). |
 | `taskRecur` | 1 | Share the recurrence rule and date engine, occurrence-ID mint, pure close and reopen planners, guarded `commitClose` / `commitReopenReversal` writers, archive-ID reader, and `recur.auto_link` reader. |
 | `projectLifecycle` | 1 | Cancel, reopen, and settle projects through bob. A `reopen(path)` that bob refuses until someone confirms its TODOs carries the report as `agentTodo`: ask with [`confirmReport`](#agenttodoguard-v2), then call `reopen(path, { agentTodos: digest })`. |
+| `captureDraft` | 1 | Render the selected task as a verified capture draft for the Copy card. |
 | `attachments` | 1 | Look up recorded image origins and delegate image imports to bob. |
 | `refReparent` | 1 | Reparent references: [Reference reparent v1](ref-reparent.md). |
 | `bank` | 2 | Fetch cached `bob bank list` / `report` JSON, subscribe mounts, and run guarded acknowledgment and Category card actions. |
@@ -167,6 +168,19 @@ A `reason` names failures and skips: `invalid-request`, `invalid-line`,
 `supported()` probes `bob gaps` once per session; dismissed keys re-prompt
 after a full threshold of growth. Saves validate with `bob gaps note -d`,
 write twin-guarded, and call `api.logs.noteUsed("gap", text)`.
+
+### `captureDraft` v1
+
+On desktop, `api.captureDraft.render({ text, line, path })` takes the complete
+editor buffer, the **zero-based** task line and the vault-relative note path.
+It runs `bob capture-draft -f json -l LINE -n NOTE` in the current vault with
+the buffer on stdin, a one-based line and a three-second timeout.
+
+The promise resolves to Bob's successful schema 1 report with `text`, the
+one-based `line`, `grammar`, `left_out` counts and `raised`, or to
+`{ ok: false, code, message }`. A mismatched line, empty text, invalid counts
+or an unsupported schema cannot supply clipboard content. The caller owns
+the clipboard write and must discard replies for a closed or superseded card.
 
 ### Took card v1
 

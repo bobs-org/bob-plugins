@@ -187,6 +187,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsTaskSettlePendingMixin,
   BobLedgerToolsNotebooksMixin,
   BobLedgerToolsAttachmentsMixin,
+  BobLedgerToolsCaptureDraftMixin,
   BobLedgerToolsRelationIndexMixin,
   BobLedgerToolsRelationModelMixin,
   BobLedgerToolsBlocksModelMixin,

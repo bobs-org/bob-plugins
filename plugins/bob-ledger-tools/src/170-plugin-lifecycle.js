@@ -546,6 +546,7 @@ class BobLedgerToolsPlugin extends Plugin {
       projectLifecycle: this.projectLifecycleApi(), // v1: bob-owned project lifecycle
       notebooks: this.notebooksApi(), // v1: bob notebooks create
       attachments: this.attachmentsApi(),
+      captureDraft: this.captureDraftApi(),
       snapshots: this.snapshotServiceApi(), // v1: shared SnapshotService (`bob snapshots`)
       landingHold: this.landingHoldApi(), // v1: refresh lanes wait while a walk lands
     });

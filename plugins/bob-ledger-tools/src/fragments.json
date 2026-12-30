@@ -140,6 +140,7 @@
   "171-relation-index-lifecycle.js",
   "172-plugin-relation-labels.js",
   "173-plugin-attachments-api.js",
+  "173a-plugin-capture-draft-api.js",
   "174-plugin-task-merge-api.js",
   "174b-plugin-task-relate-api.js",
   "174c-plugin-close-after-api.js",

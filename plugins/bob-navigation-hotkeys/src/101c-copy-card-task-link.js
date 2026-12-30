@@ -47,6 +47,7 @@ function copyCardTemplateUsesBlockId(template) {
 
 function isCopyableCopyCardRow(row) {
   return Boolean(row) && (
+    row.state === "pending" ||
     row.state === "ready" ||
     row.state === "collision" ||
     row.action === "name-then-copy"

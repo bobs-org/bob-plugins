@@ -27,6 +27,8 @@ function copyCardRowAriaLabel(row) {
   if (!row) {
     return label;
   }
+  if (row.ariaLabel) return row.ariaLabel;
+  if (row.state === "pending") return `${label} · preparing`;
   if (row.action === "name-then-copy") {
     return "Bullet link: names a block ID first, then copies";
   }
@@ -55,6 +57,7 @@ class CopyCardModal extends Modal {
         : null;
     this.busy = false;
     this.settled = false;
+    this.draftQueued = false;
     this.failure = null;
     this.scopeHandler = null;
     this.rowEls = new Map();
@@ -222,6 +225,7 @@ class CopyCardModal extends Modal {
       }
       const selected = row.id === this.highlightId;
       const classes = ["bob-copy-card-row", "bob-key-card-row"];
+      if (row.id === "capture-draft") classes.push("bob-copy-card-draft");
       if (selected) {
         classes.push("is-selected");
       }
@@ -239,6 +243,7 @@ class CopyCardModal extends Modal {
       }
       const rowEl = this.rowsEl.createDiv({ cls: classes.join(" ") });
       rowEl.setAttribute("role", "option");
+      if (row.state === "pending") rowEl.setAttribute("aria-busy", "true");
       rowEl.setAttribute("id", copyCardRowDomId(row.id));
       rowEl.setAttribute("aria-selected", selected ? "true" : "false");
       if (row.key) {
@@ -262,7 +267,9 @@ class CopyCardModal extends Modal {
       } else if (typeof row.preview === "string" && row.preview) {
         valueEl.setAttribute("title", String(row.preview));
       }
-      if (row.isPath && row.previewParts && typeof row.value === "string" && row.value) {
+      if (row.id === "capture-draft" && row.state === "ready") {
+        renderCopyCardDraft(valueEl, row);
+      } else if (row.isPath && row.previewParts && typeof row.value === "string" && row.value) {
         const pathEl = valueEl.createDiv({ cls: "bob-copy-card-path" });
         pathEl.createDiv({
           cls: "bob-copy-card-path-head",
@@ -409,7 +416,29 @@ class CopyCardModal extends Modal {
     }
   }
 
+  queueDraft() {
+    this.setHighlight("capture-draft");
+    this.draftQueued = true;
+    this.announce("Will copy when the draft is ready");
+  }
+
+  settleDraft(row) {
+    if (this.settled) return;
+    const queued = this.draftQueued;
+    this.draftQueued = false;
+    const model = this.copyCardModel;
+    this.copyCardModel = freezeCopyCardValue({
+      ...model,
+      rows: model.rows.map((previous) => previous.id === row.id ? row : previous),
+    });
+    const scrollTop = this.rowsEl.scrollTop;
+    this.renderRows();
+    this.rowsEl.scrollTop = scrollTop;
+    if (queued) void this.clickCopyCardRow(row);
+  }
+
   setHighlight(rowId) {
+    if (rowId !== "capture-draft") this.draftQueued = false;
     this.highlightId = rowId;
     this.failure = null;
     this.renderRows();
@@ -472,6 +501,11 @@ class CopyCardModal extends Modal {
     if (!action || typeof action !== "object") {
       return false;
     }
+    if (action.type === "queue-draft") {
+      this.queueDraft();
+      return false;
+    }
+    if (action.type !== "move") this.draftQueued = false;
     if (action.type === "close") {
       this.settled = true;
       this.close();
@@ -508,9 +542,12 @@ class CopyCardModal extends Modal {
   }
 
   async clickCopyCardRow(row) {
-    if (!row || this.settled) {
+    if (!row || this.settled || this.busy) return;
+    if (row.state === "pending") {
+      this.queueDraft();
       return;
     }
+    this.draftQueued = false;
     if (row.state === "unavailable") {
       this.setHighlight(row.id);
       this.announce(row.reason);
@@ -582,6 +619,8 @@ class CopyCardModal extends Modal {
   }
 
   onClose() {
+    this.settled = true;
+    this.draftQueued = false;
     try {
       if (
         this.scopeHandler &&

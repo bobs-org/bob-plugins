@@ -89,6 +89,9 @@ function resolveCopyCardCopyAction(model, row) {
   if (!row) {
     return null;
   }
+  if (row.state === "pending") {
+    return copyCardKeyAction("queue-draft", { rowId: row.id });
+  }
   if (row.action === "name-then-copy") {
     return copyCardKeyAction("name", { rowId: row.id });
   }

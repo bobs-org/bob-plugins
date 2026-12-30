@@ -332,8 +332,8 @@ under 100ms cold, and in under 25ms on a scroll or keystroke.
 ### Deferred
 
 - Managed Depends-On and BLOCKS chips, and link chips whose label holds no agent.
-- Task Card, nav picker, and Mac Capture candidates, until those surfaces expose a
-  source-path-aware link renderer.
+- Task Card and nav picker (no source-path-aware link renderer yet); Mac Capture draws
+  [capture panel marks](https://bobs-org.github.io/task-link-marks/#capture-panel).
 - A state-change swap animation, while agent visuals remain non-animated.
 
 ### Conformance vectors

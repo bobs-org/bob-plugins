@@ -652,10 +652,18 @@ class BobNavigationHotkeysRelationStageMixin {
         try {
           const editor = this.findRelationEditOpenEditor(path);
           if (editor) {
-            setEditorCursor(editor, {
+            const at = {
               line: Math.max(0, Math.floor(numericOrDefault(first.line, 1)) - 1),
               ch: Math.max(0, Math.floor(numericOrDefault(first.ch, 0))),
-            });
+            };
+            if (isEditorTaskLine(editor, at.line)) {
+              setEditorCursorWithoutScroll(editor, at);
+              holdTaskHeadlineAtTop(this, editor, at.line);
+            } else {
+              // The link landed on the task; the mention is in a child bullet.
+              cancelTaskHeadlineHold(this, editor);
+              setEditorCursor(editor, at);
+            }
           }
         } catch (_cursorError) {
           // The note already opened; the cursor move stays best-effort.

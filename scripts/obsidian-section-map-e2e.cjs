@@ -1285,6 +1285,7 @@ async function main() {
 module.exports = {
   MAIN_BODY, MAIN_HEADINGS, WIND_BODY, WRAP_BODY, SINGLE_BODY, EMPTY_BODY,
   rowLine, chipDirections, gapCount, parseArgs, buildFixture, fixtureHashes, selfTest,
+  Cdp, dismissTrust, freePort, key, probeExecutable, selectTarget, sleep, waitFor,
 };
 
 if (require.main === module) {

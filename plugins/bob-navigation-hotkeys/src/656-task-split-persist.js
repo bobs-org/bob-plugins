@@ -425,6 +425,7 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
       try {
         if (editor && typeof editor.setCursor === "function") {
           editor.setCursor(landingLine, 0);
+          holdTaskHeadlineIfTask(this, editor, landingLine);
         }
       } catch (_cursorError) {
         // Landing the cursor is a nicety; the write already landed.
@@ -481,6 +482,7 @@ class BobNavigationHotkeysTaskSplitPersistMixin {
           typeof destinationEditor.setCursor === "function"
         ) {
           destinationEditor.setCursor(landingLine, 0);
+          holdTaskHeadlineIfTask(this, destinationEditor, landingLine);
         }
       } catch (_cursorError) {
         // The task landed; placing the cursor is a nicety after opening.

@@ -140,10 +140,9 @@ class BobNavigationHotkeysWalkLandingMixin {
       return { ok: false, stale: true, settled: Promise.resolve(false) };
     }
     if (sameNote) {
-      if (!setEditorCursor(activeEditor, { line, ch })) {
+      if (!landEditorOnLine(this, activeEditor, { line, ch })) {
         return { ok: false, stale: false, settled: Promise.resolve(false) };
       }
-      scheduleOpenTaskJumpCenter(this, activeEditor, line, ch);
       if (jumpOrigin) {
         try {
           const jumpContext =

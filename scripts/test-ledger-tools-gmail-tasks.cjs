@@ -427,6 +427,8 @@ test("clicks go to the first task, cycle and wrap; the command covers both lists
   assert.equal(await pill.command("go-to-next-gmail-task"), rows[0]);
   for (let index = 0; index < 4; index += 1) await pill.command("go-to-next-gmail-task");
   assert.match(pill.vault.landed, /Chase/);
+  const { view } = pill.vault.active;
+  assert.deepEqual(view.states.at(-1), { line: view.cursor.line }, "it opens like a link");
   assert.deepEqual(notices, []);
 });
 

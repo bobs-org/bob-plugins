@@ -899,7 +899,7 @@ class BobNavigationHotkeysMoveCommitMixin {
       this.vimJumpSuppressNativeMirror = true;
     }
     try {
-      if (!setEditorCursor(view.editor, { line: resolved.line, ch })) {
+      if (!landEditorOnLine(this, view.editor, { line: resolved.line, ch })) {
         return false;
       }
     } finally {
@@ -908,7 +908,6 @@ class BobNavigationHotkeysMoveCommitMixin {
       }
     }
 
-    scheduleOpenTaskJumpCenter(this, view.editor, resolved.line, ch);
     return true;
   }
 

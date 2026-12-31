@@ -47,10 +47,30 @@ Without `ref`, steps 1 and 3 are skipped. A clamped landing
 without `ref` shows no notice. If multiple lines have the digest,
 step 3 does not apply.
 
-The caret lands at column 0, the line is centered, and the editor receives
-focus. If a Markdown editor was active, the handler records a `<C-o>`
+The caret lands at column 0 and the editor receives focus. A task's headline
+goes to the top of the pane; any other line, such as a Pomodoro, is centered.
+See [Where a jump lands](#where-a-jump-lands). If a Markdown editor was active, the handler records a `<C-o>`
 jump from that cursor. It reuses a leaf already showing the note and switches
 a Reading-view leaf to editing before landing.
+
+## Where a jump lands
+
+Every jump to a task puts its headline at the top of the pane, like Vim's `zt`. A
+wrapped headline shows from its first row. This covers Bob's own jumps
+(Control-F search, the bracket walks, `Ctrl+Shift+J/K`, moves, splits) and
+Obsidian's links, whether you press `Enter` or click.
+
+- A jump to any other line, such as a Pomodoro, bank row, or heading, scrolls as
+  before. `<C-o>` and `<C-i>` return to a place, so they do not change either.
+- Cards above the task can redraw after the jump. For one second Bob puts the
+  headline back if it moved. A key, click, touch, or scroll in the note ends that.
+- A task near the end of a note needs blank space below it to reach the top. Bob
+  adds a pane's height of space when a jump needs it, and removes it when the tab
+  shows another note.
+- In Reading view, Obsidian places the task. One near the end can stop short of
+  the top.
+
+## Notices
 
 | Notice | When |
 | --- | --- |

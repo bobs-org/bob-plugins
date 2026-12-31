@@ -446,7 +446,10 @@ class BobNavigationHotkeysOpenNotesUriMixin {
       editor
     ) {
       setEditorCursorWithoutScroll(editor, { line, ch: 0 });
-      scrollEditorLineToCenter(editor, line, 0);
+      if (!holdTaskHeadlineIfTask(this, editor, line)) {
+        cancelTaskHeadlineHold(this, editor);
+        scrollEditorLineToCenter(editor, line, 0);
+      }
     }
 
     return Object.freeze({ leaf, file });

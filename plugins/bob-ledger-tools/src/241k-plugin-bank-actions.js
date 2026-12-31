@@ -705,6 +705,10 @@ class BobLedgerToolsBankActionsMixin {
       if (typeof editor.setCursor === "function") {
         editor.setCursor({ line: zeroBased, ch: Number.isInteger(column) && column > 0 ? column : 0 });
       }
+      // Bob Navigation Hotkeys puts a task opened this way at the top.
+      if (opts.task === true && openedView && typeof openedView.setEphemeralState === "function") {
+        openedView.setEphemeralState({ line: zeroBased });
+      }
       if (typeof editor.focus === "function") {
         editor.focus();
       }

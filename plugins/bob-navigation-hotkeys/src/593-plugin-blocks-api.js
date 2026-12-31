@@ -37,6 +37,7 @@ class BobNavigationHotkeysBlocksApiMixin {
       const line = Math.floor(numericOrDefault(target.line, Number.NaN));
       if (Number.isFinite(line)) {
         setEditorCursorSafely(view.editor, line, 0);
+        holdTaskHeadlineIfTask(this, view.editor, line);
       }
       const rowOptions = {
         "depends-on": { initialProperty: "dependsOn" },

@@ -721,10 +721,16 @@ class BobLedgerToolsKeepInboxMixin {
       const editor = view && view.editor;
       if (editor && typeof editor.setCursor === "function") {
         editor.setCursor({ line, ch: 0 });
+        // Bob Navigation Hotkeys puts a task opened this way at the top.
+        const placed = typeof view.setEphemeralState === "function" &&
+          typeof editor.getLine === "function" && agentWalkHasTaskTag(editor.getLine(line));
+        if (placed) {
+          view.setEphemeralState({ line });
+        }
         if (typeof editor.focus === "function") {
           editor.focus();
         }
-        if (typeof editor.scrollIntoView === "function") {
+        if (!placed && typeof editor.scrollIntoView === "function") {
           editor.scrollIntoView({ line, ch: 0 });
         }
       }

@@ -137,6 +137,7 @@ class BulletPropertyPickerTaskCardAgentTargetMixin extends FilteredPickerModal {
   async showTaskCardAgentRecipe({ target }, { updated, cursor }) {
     let { editor } = this;
     let at = cursor;
+    let onTask = false;
     if (this.isLinkSession() && normalizeVaultRelativePath(this.filePath) !== target.path) {
       const file = this.taskCardAgentFile(target);
       const failed = `Could not open ${target.path}`;
@@ -152,10 +153,12 @@ class BulletPropertyPickerTaskCardAgentTargetMixin extends FilteredPickerModal {
         const task = taskCardAgentRelocate(now, target);
         if (!task) return;
         at = { line: task.line, ch: 0 };
+        onTask = true;
       }
     }
     if (editor.focus) editor.focus();
     setEditorCursorSafely(editor, at.line, at.ch);
+    if (onTask && holdTaskHeadlineIfTask(this.plugin, editor, at.line)) return;
     if (editor !== this.editor && editor.scrollIntoView) editor.scrollIntoView({ from: at, to: at }, true);
   }
 }

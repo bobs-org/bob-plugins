@@ -1,6 +1,7 @@
 class BobNavigationHotkeysPlugin extends Plugin {
   onload() {
     this.installSafeAppReloadHook();
+    this.installLinkLandingScrollHook();
     this.taskCardPluginUnloading = false;
     this.activeImageZoomModal = null;
     this.reviewJournalPending = [];
@@ -816,6 +817,7 @@ class BobNavigationHotkeysPlugin extends Plugin {
   onunload() {
     this.commandChipDispatch = 0;
     this.restoreSafeAppReloadHook();
+    this.restoreLinkLandingScrollHook();
     this.taskCardPluginUnloading = true;
     try {
       if (typeof this.unloadNavigationWarmReader === "function") {

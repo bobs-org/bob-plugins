@@ -117097,6 +117097,10 @@ class BobLedgerToolsBankActionsMixin {
       if (typeof editor.setCursor === "function") {
         editor.setCursor({ line: zeroBased, ch: Number.isInteger(column) && column > 0 ? column : 0 });
       }
+      // Bob Navigation Hotkeys puts a task opened this way at the top.
+      if (opts.task === true && openedView && typeof openedView.setEphemeralState === "function") {
+        openedView.setEphemeralState({ line: zeroBased });
+      }
       if (typeof editor.focus === "function") {
         editor.focus();
       }
@@ -125817,6 +125821,7 @@ function bankFlagCommitWrites(writeImages, preimages) {
     }
     const opened = await this.bankOpenMonthPathAtLine(targetPath, resolvedLine, 0, {
       newLeaf,
+      task: true,
       skipPendingSave: options.skipPendingSave === true,
     });
     if (opened && !newLeaf && originLocation && typeof this.bankCategoryRecordJump === "function") {
@@ -313894,10 +313899,16 @@ class BobLedgerToolsKeepInboxMixin {
       const editor = view && view.editor;
       if (editor && typeof editor.setCursor === "function") {
         editor.setCursor({ line, ch: 0 });
+        // Bob Navigation Hotkeys puts a task opened this way at the top.
+        const placed = typeof view.setEphemeralState === "function" &&
+          typeof editor.getLine === "function" && agentWalkHasTaskTag(editor.getLine(line));
+        if (placed) {
+          view.setEphemeralState({ line });
+        }
         if (typeof editor.focus === "function") {
           editor.focus();
         }
-        if (typeof editor.scrollIntoView === "function") {
+        if (!placed && typeof editor.scrollIntoView === "function") {
           editor.scrollIntoView({ line, ch: 0 });
         }
       }
@@ -315279,8 +315290,8 @@ class BobLedgerToolsGmailTasksActionsMixin {
     const line = this.gmailTasksLiveLine(editor.getValue(), item);
     if (line === -1) return GMAIL_TASKS_STALE_NOTICE;
     editor.setCursor({ line, ch: 0 });
-    if (typeof view.getMode === "function" && view.getMode() === "preview" &&
-        typeof view.setEphemeralState === "function") {
+    // Bob Navigation Hotkeys puts a task opened this way at the top.
+    if (typeof view.setEphemeralState === "function") {
       view.setEphemeralState({ line });
     } else if (!centerEditorViewOnPosition(getEditorViewFromEditor(editor), line, 0)) {
       scrollEditorIntoView(editor, line, 0);

@@ -769,6 +769,7 @@ class BobNavigationHotkeysTaskSplitMixin {
     if (typeof editor.setCursor === "function") {
       try {
         editor.setCursor(finalLandingLine, 0);
+        holdTaskHeadlineIfTask(this, editor, finalLandingLine);
       } catch (_cursorError) {
         // Focus is best-effort after the write.
       }
@@ -885,12 +886,11 @@ class BobNavigationHotkeysTaskSplitMixin {
             ? destinationView.editor
             : null;
         if (destinationEditor && typeof destinationEditor.setCursor === "function") {
-          destinationEditor.setCursor(
-            Math.max(0, (persisted.anchor && persisted.anchor.line
-              ? persisted.anchor.line
-              : plan.cursor.line || 1) - 1),
-            0,
-          );
+          const landingLine = Math.max(0, (persisted.anchor && persisted.anchor.line
+            ? persisted.anchor.line
+            : plan.cursor.line || 1) - 1);
+          destinationEditor.setCursor(landingLine, 0);
+          holdTaskHeadlineIfTask(this, destinationEditor, landingLine);
         }
       } catch (_error) {
         // The task landed; placing the cursor is a nicety after opening.

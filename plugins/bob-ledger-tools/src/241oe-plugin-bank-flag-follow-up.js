@@ -123,6 +123,7 @@ function bankFlagCommitWrites(writeImages, preimages) {
     }
     const opened = await this.bankOpenMonthPathAtLine(targetPath, resolvedLine, 0, {
       newLeaf,
+      task: true,
       skipPendingSave: options.skipPendingSave === true,
     });
     if (opened && !newLeaf && originLocation && typeof this.bankCategoryRecordJump === "function") {

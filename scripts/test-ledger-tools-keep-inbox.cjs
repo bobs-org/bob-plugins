@@ -1256,3 +1256,31 @@ test("verified transition to auth shows one sign-in notice per session", () => {
   });
   assert.deepEqual(notices, ["Google Keep sign-in expired · run bob gkeep login in a terminal"]);
 });
+
+test("the Keep item opens like a link when it is a task, and scrolls as before when not", async () => {
+  for (const [row, viaState] of [["- [ ] #task Buy milk", true], ["- [ ] Buy milk", false]]) {
+    const calls = [];
+    const plugin = makeActionPlugin();
+    const contents = `# Keep\n\n${row}\n`;
+    plugin.app.vault.getAbstractFileByPath = (path) => ({ path });
+    plugin.app.vault.read = async () => contents;
+    plugin.app.workspace = {
+      getLeaf: () => ({
+        openFile: async () => {},
+        view: {
+          setEphemeralState: (state) => calls.push(["state", state]),
+          editor: {
+            getLine: (line) => contents.split("\n")[line],
+            setCursor: (position) => calls.push(["cursor", position]),
+            scrollIntoView: () => calls.push(["scroll"]),
+            focus: () => calls.push(["focus"]),
+          },
+        },
+      }),
+    };
+    assert.equal(await plugin.openKeepInboxNote("gkeep_inbox.md"), true);
+    assert.deepEqual(calls, viaState
+      ? [["cursor", { line: 2, ch: 0 }], ["state", { line: 2 }], ["focus"]]
+      : [["cursor", { line: 2, ch: 0 }], ["focus"], ["scroll"]]);
+  }
+});

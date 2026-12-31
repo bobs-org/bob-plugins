@@ -127,8 +127,8 @@ class BobLedgerToolsGmailTasksActionsMixin {
     const line = this.gmailTasksLiveLine(editor.getValue(), item);
     if (line === -1) return GMAIL_TASKS_STALE_NOTICE;
     editor.setCursor({ line, ch: 0 });
-    if (typeof view.getMode === "function" && view.getMode() === "preview" &&
-        typeof view.setEphemeralState === "function") {
+    // Bob Navigation Hotkeys puts a task opened this way at the top.
+    if (typeof view.setEphemeralState === "function") {
       view.setEphemeralState({ line });
     } else if (!centerEditorViewOnPosition(getEditorViewFromEditor(editor), line, 0)) {
       scrollEditorIntoView(editor, line, 0);

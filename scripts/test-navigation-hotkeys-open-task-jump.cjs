@@ -329,7 +329,10 @@ test("counted jumpToOpenObsidianTask still jumps off non-movable cursor contexts
     ch: 0,
   });
   assert.equal(pastPomodoroEditor.getValue(), lines.join("\n"));
-  assert.ok(plugin.pendingOpenTaskJumpCenterDeferred);
+  assert.equal(
+    Boolean(plugin.pendingOpenTaskJumpCenterDeferred),
+    !lines[expectedFromPast].includes("#task"),
+  );
 
   const subBulletEditor = new TransactionEditor(
     lines.join("\n"),
@@ -346,7 +349,10 @@ test("counted jumpToOpenObsidianTask still jumps off non-movable cursor contexts
     line: expectedFromSubBullet,
     ch: 0,
   });
-  assert.ok(subBulletPlugin.pendingOpenTaskJumpCenterDeferred);
+  assert.equal(
+    Boolean(subBulletPlugin.pendingOpenTaskJumpCenterDeferred),
+    !lines[expectedFromSubBullet].includes("#task"),
+  );
 
   const taskLines = [
     "- [ ] #task A",
@@ -365,7 +371,7 @@ test("counted jumpToOpenObsidianTask still jumps off non-movable cursor contexts
   assert.equal(taskPlugin.jumpToOpenObsidianTask(taskEditor, 1, 3), true);
   assert.equal(taskEditor.transactions.length, 0);
   assert.deepEqual(taskEditor.getCursor(), { line: expectedFromTask, ch: 0 });
-  assert.ok(taskPlugin.pendingOpenTaskJumpCenterDeferred);
+  assert.ok(!taskPlugin.pendingOpenTaskJumpCenterDeferred, "a task goes to the top");
 
   const plainLines = ["plain", "- [ ] #task A", "- [ ] #task B", "- [ ] #task C"];
   const plainEditor = new TransactionEditor(plainLines.join("\n"), {
@@ -384,7 +390,7 @@ test("counted jumpToOpenObsidianTask still jumps off non-movable cursor contexts
   assert.equal(plainPlugin.jumpToOpenObsidianTask(plainEditor, 1, 3), true);
   assert.equal(plainEditor.transactions.length, 0);
   assert.deepEqual(plainEditor.getCursor(), { line: expectedFromPlain, ch: 0 });
-  assert.ok(plainPlugin.pendingOpenTaskJumpCenterDeferred);
+  assert.ok(!plainPlugin.pendingOpenTaskJumpCenterDeferred);
 });
 
 test("counted open-task jump on a sole current target keeps the existing notice", () => {

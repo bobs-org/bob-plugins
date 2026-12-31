@@ -970,6 +970,33 @@ test("badge modifier navigation opens a new leaf without saving a bank note", as
   plugin.teardownBankData();
 });
 
+test("a flag task opens like a link; other bank jumps keep their column and scroll", async () => {
+  const { plugin, app } = makeHarness({ paths: ["cash.md", "bank/2026-11.md"] });
+  delete plugin.bankOpenMonthPathAtLine;
+  const calls = [];
+  const leaf = {
+    view: null,
+    async openFile(file) {
+      this.view = {
+        file,
+        setEphemeralState: (state) => calls.push(["state", state]),
+        editor: {
+          getValue: () => "text",
+          setCursor: (position) => calls.push(["cursor", position]),
+          focus: () => calls.push(["focus"]),
+        },
+      };
+    },
+  };
+  app.workspace.getLeaf = () => leaf;
+  app.workspace.getLeavesOfType = () => [];
+  assert.equal(await plugin.bankFlagOpenTaskLocation({ path: "cash.md", line: 7 }), true);
+  assert.deepEqual(calls.splice(0), [["cursor", { line: 6, ch: 0 }], ["state", { line: 6 }], ["focus"]]);
+  assert.equal(await plugin.bankOpenMonthPathAtLine("bank/2026-11.md", 5, 3), true);
+  assert.deepEqual(calls, [["cursor", { line: 4, ch: 3 }], ["focus"]]);
+  plugin.teardownBankData();
+});
+
 // Waits until the service has read every shown command again after a write.
 // Its timer is a real one, so no fixed number of turns is sure to outlast it:
 // wait for 20 turns in a row with no timer and no read.

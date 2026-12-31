@@ -104,6 +104,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysGoToTaskUriMixin,
   BobNavigationHotkeysOpenNotesUriMixin,
   BobNavigationHotkeysTaskLandingMixin,
+  BobNavigationHotkeysLinkLandingScrollMixin,
   BobNavigationHotkeysRefPdfOpenMixin,
   BobNavigationHotkeysRefPdfTargetResolverMixin,
   BobNavigationHotkeysBobRefUriMixin,

@@ -8487,3 +8487,9 @@ body.bob-tab-numbers-lit .workspace-tabs.mod-active .workspace-tab-header.is-act
   color: var(--text-muted);
   line-height: 1.5;
 }
+
+/* A task near the end of a note needs a pane of blank space below it to reach
+   the top. Set by a landing that needs it (170a-task-headline-scroll.js). */
+.markdown-source-view.mod-cm6 .cm-sizer.bob-nav-headline-room {
+  --editor-bottom-space: var(--bob-nav-headline-room) !important;
+}

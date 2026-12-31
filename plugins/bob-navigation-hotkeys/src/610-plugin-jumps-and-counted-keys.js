@@ -284,15 +284,10 @@ class BobNavigationHotkeysJumpKeyMixin {
       return false;
     }
 
-    if (!setEditorCursor(editor, { line: targetLine, ch: 0 })) {
+    if (!landEditorOnLine(this, editor, { line: targetLine, ch: 0 })) {
       new Notice("No active markdown editor");
       return false;
     }
-
-    // Vim `zz`-style: center the jumped-to task line instead of top-aligning it.
-    // Deferred one frame so it survives any trailing Vim cursor-visibility
-    // scroll in the same keydown turn.
-    scheduleOpenTaskJumpCenter(this, editor, targetLine, 0);
     return true;
   }
 

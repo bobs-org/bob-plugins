@@ -223,6 +223,8 @@ class Vault {
     view.file = this.file(path);
     view.text = this.notes.get(path);
     view.cursor = null;
+    view.states = [];
+    view.setEphemeralState = (state) => { view.states.push(state); };
     view.editor = {
       getValue: () => view.text,
       setCursor: (position) => { view.cursor = position; },

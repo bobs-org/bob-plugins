@@ -769,8 +769,10 @@ function scheduleOpenTaskJumpCenter(plugin, editor, line, ch = 0) {
   }
 
   cancelDeferred(plugin.pendingOpenTaskJumpCenterDeferred);
+  plugin.pendingOpenTaskJumpCenterEditor = editor;
   plugin.pendingOpenTaskJumpCenterDeferred = deferToNextFrame(() => {
     plugin.pendingOpenTaskJumpCenterDeferred = null;
+    plugin.pendingOpenTaskJumpCenterEditor = null;
 
     if (scrollEditorLineToCenter(editor, line, ch)) {
       return;

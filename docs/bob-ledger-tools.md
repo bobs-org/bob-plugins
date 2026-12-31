@@ -236,8 +236,8 @@ touching or overlapping follower on its clock. The occupied span adds
 `[buffer::]` lead-in and lead-out for candidates, sort, clustering, written
 range, early start, and far-run warning. `+15` after Standup 1000-1030 bridges
 to a 1045 1:1; `se` at 11:25 for lunch with `-30 +15` writes `(**1130-1315**)`.
-A run never bridges clocks; a late join starts where the latest closed session
-ended. A run starting more than 25 minutes away still writes its future start;
+A run never bridges clocks; a late join starts where the latest nonzero closed
+session ended. A run starting more than 25 minutes away still writes its future start;
 a `pomodoro_event_run_later` Notice names the `se5` escape hatch and any
 first-event buffer.
 In `<X>`, `+` starts later like `-` starts earlier (bare sign: one unit); `se+0` and two signs never expand, counted spans stay explicit, and fit drafts keep the sign.

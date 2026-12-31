@@ -1,8 +1,8 @@
 # MEET event-run and default-fit vectors
 
 `vectors.json` was copied byte-for-byte from bob-cli commit
-`c0f1db2aeff1bedad2b0754dd607fd7822201ed0` (`feat(capture)!: fit
-default-length Pomodoros before events`), at
+`e013df267b0ff8bc5c2fdcd30b4cbed289a0af43` (`feat(capture): record
+zero-length past Pomodoros with x=name0`), at
 `tests/fixtures/meet_event_run/vectors.json`. bob-cli is the source of truth.
 This plugin drives each `=`, `=meet`, and `=5#meet` case as an `se<X>` + Tab
 inside the target `()` (a restart replaces the running range with `(se)`); the

@@ -4176,7 +4176,8 @@ function computeMeetEventRun(lines, entryIndex, nowMinutes, rows = eventRunEvent
   return { startMin: first.bufferedStartMin, endMin, offClock: first.offClock, events };
 }
 
-// End, on the day's timeline, of today's latest closed timed session.
+// End, on the day's timeline, of today's latest closed timed session. A session
+// with equal endpoints took no time, so it is no place for a late join to start.
 function eventRunLatestClosedEnd(lines) {
   const section = findPomodorosSection(lines);
   if (!section) return null;
@@ -4185,6 +4186,7 @@ function eventRunLatestClosedEnd(lines) {
     const entry = parseLedgerLine(String(lines[line] || ""));
     if (!entry || !entry.completed || !entry.range) continue;
     let end = entry.range.endMinutes;
+    if (end === entry.range.startMinutes) continue;
     if (end < entry.range.startMinutes) end += EVENT_RUN_DAY_MINUTES;
     if (best === null || end > best) best = end;
   }

@@ -1379,3 +1379,26 @@ test("AC-card-16: card shows non-direct mode, progress, and inert report_artifac
   assert.equal(hostBox.querySelector("img"), null, "report_artifact renders strictly as text");
   assert.ok(hostBox.textContent.includes("report file:explicit:plan-<img onerror=alert(1)> [[other]]"));
 });
+
+test("AC-card-17: Host-attested names a swarm of two or more agents, and nothing else", () => {
+  const swarm = cardFor({ ...DISPATCH, agent_count: 7 });
+  assert.equal(swarm.host.text, "✓ completed · 2 commits · 1 artifact · 7 agents · ended 2026-12-14 19:05");
+  assert.equal(swarm.host.items.find((item) => item.key === "agentCount").text, "7 agents");
+
+  const pair = cardFor({ ...DISPATCH, agent_count: "2" });
+  assert.match(pair.host.text, /1 artifact · 2 agents · ended/, "a count written as text reads the same");
+
+  const doc = makeDom();
+  const el = h.buildAgentCardElement(doc, swarm);
+  const hostBox = el.querySelector(`[${h.AGENT_CARD_SOURCE_ATTR}="host"]`);
+  assert.equal(hostBox.textContent, "Host-attested✓ completed · 2 commits · 1 artifact · 7 agents · ended 2026-12-14 19:05");
+
+  // One agent, a missing value, and anything that is not a whole count add nothing.
+  const plain = cardFor(DISPATCH).host.text;
+  assert.equal(plain, "✓ completed · 2 commits · 1 artifact · ended 2026-12-14 19:05");
+  for (const agent_count of [1, 0, -3, 2.5, "many", null, undefined]) {
+    const card = cardFor({ ...DISPATCH, agent_count });
+    assert.equal(card.host.text, plain, `agent_count ${JSON.stringify(agent_count)} is not shown`);
+    assert.equal(card.host.items.some((item) => item.key === "agentCount"), false);
+  }
+});

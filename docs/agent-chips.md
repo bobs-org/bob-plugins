@@ -474,11 +474,11 @@ From top to bottom:
 5. **Bead**, when the recipe [names one](agent-for-bead.md#card), such as
    `Also closed sase-lk`.
 6. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
-   `host_artifacts`, immutable `report_artifact` (`report file:explicit:…` as
-   plain text, never a link), and, on a dispatch note, `ended_at`.
-   **Agent says**, the agent's `outcome` and evidence count, sits apart in a
-   dashed box. The two never mix. Nothing an agent wrote is ever a link
-   or an action.
+   `host_artifacts`, `agent_count` (`7 agents`, two or more), immutable
+   `report_artifact` (`report file:explicit:…` as plain text, never a link),
+   and, on a dispatch note, `ended_at`. **Agent says**, the agent's `outcome`
+   and evidence count, sits in a dashed box. They never mix. Agent text is
+   never a link or an action.
 7. **Open note** (`o`) or **Close** (`Esc`, `q`, Ctrl+[). Enable eligible
    dispatch actions with `agent_card.actions: true` in `~/.config/bob/config.yml`.
    They default off. Each appears only in its allowed state. Manual binds

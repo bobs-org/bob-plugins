@@ -25,7 +25,7 @@ const AGENT_CARD_TIMELINE_RE = /^\s*[-*+]\s+\*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\*\
 
 // Host-attested facts (bob-cli `docs/agents.md`: what the host's own records
 // say) and the agent's claims. A card section only ever reads its own list.
-const AGENT_CARD_HOST_KEYS = Object.freeze(["hostOutcome", "hostCommits", "hostArtifacts", "reportArtifact", "endedAt"]);
+const AGENT_CARD_HOST_KEYS = Object.freeze(["hostOutcome", "hostCommits", "hostArtifacts", "agentCount", "reportArtifact", "endedAt"]);
 const AGENT_CARD_AGENT_KEYS = Object.freeze(["summary", "verify", "outcome", "evidence"]);
 const AGENT_CARD_MODE_LABELS = Object.freeze({
   plan: "Plan",
@@ -69,6 +69,9 @@ function agentCardFactsFromFrontmatter(frontmatter) {
       verify: agentChipString(frontmatter.verify),
       launchedAt: agentChipString(frontmatter.launched_at),
       endedAt: agentChipString(frontmatter.ended_at),
+      // The swarm's size, written on the agent page (bob-cli). Sparse: null
+      // when the field is missing or unreadable.
+      agentCount: agentChipCount(frontmatter.agent_count),
       forBead: agentForBeadFromFrontmatter(frontmatter),
     });
   } catch (error) {
@@ -196,6 +199,10 @@ function agentCardHostFacts(facts) {
       }
       if (facts.hostArtifacts !== null && facts.hostArtifacts !== undefined) {
         items.push(Object.freeze({ key: "hostArtifacts", text: agentCardPlural(facts.hostArtifacts, "artifact", "artifacts") }));
+      }
+      // A swarm of one is the usual case, so only a larger one is named.
+      if (Number.isInteger(facts.agentCount) && facts.agentCount >= 2) {
+        items.push(Object.freeze({ key: "agentCount", text: agentCardPlural(facts.agentCount, "agent", "agents") }));
       }
       const reportArtifact = agentChipTrim(facts.reportArtifact, AGENT_CARD_REPORT_ARTIFACT_MAX);
       if (reportArtifact) items.push(Object.freeze({ key: "reportArtifact", text: "report " + reportArtifact }));

@@ -28,7 +28,7 @@ npm run profile:obsidian -- \
 ```
 
 Public options (`-h` for the full list, alphabetical with short aliases):
-`-g/--background-only`, `-b/--bob-binary`, `-e/--executable`,
+`-g/--background-only`, `-B/--big-note` (see below), `-b/--bob-binary`, `-e/--executable`,
 `-f/--fixture-date`, `-h/--help`, `-i/--idle-ms` (default 1000 ms, finite positive
 values up to 300000 ms), `-l/--lane-trace` and `-n/--landings` (see below), `-o/--output`,
 `-p/--plugin-root` (install managed builds from another bob-plugins checkout;
@@ -250,8 +250,29 @@ cost left: one vault-wide freshness rebuild, about 0.14 s of each landing. The o
 note's card and its Ready headings ask for counts, and that forces the rebuild before the
 note shows.
 
-Offline coverage is `node --test scripts/test-obsidian-perf.cjs` and
-`scripts/test-obsidian-perf-landings.cjs` (both part of `test:unit`). Repeat-driver checks are in
+`--big-note NOTE` times the keys that a large note slows down. `NOTE` is a path in the
+vault, such as `sase.md`. It runs only the `all-enabled` scenario, twice: once with the
+note as it is, and once with its parked tasks moved to a second note. A parked task is
+Blocked with one priority. `^prj`, recurring, `#agent`, and `#ref` tasks stay.
+
+- Both copies get the same rows ahead of the first task under `## Tasks`: one to type in,
+  and one overdue P2 row for each roll. In the split copy, block links to the moved tasks
+  point at the second note.
+- Each round types 12 characters 0.1 s apart, saves one more with Ctrl+S, and rolls one
+  row with Alt+P. `-r` and `-w` set the measured and warmup rounds.
+- "Key to screen" ends once the frame that shows the edit is drawn. "Editor updates" is
+  the time the shown editor spent applying changes, which is where every plugin's editor
+  extensions run. Obsidian writes a roll 2 seconds after it, so "key to written" is mostly
+  that wait.
+
+The report gives the note's size but never its name. A run with `-r 8 -w 2` takes about 15
+minutes. Compare two builds the way `--landings` does, and start them together so they
+share the same machine load. The numbers for `sase` and `bob` are in
+[Big notes, whole and split](editor-performance.md#big-notes-whole-and-split).
+
+Offline coverage is `node --test scripts/test-obsidian-perf.cjs`,
+`scripts/test-obsidian-perf-landings.cjs`, and `scripts/test-obsidian-perf-big-note.cjs`
+(all part of `test:unit`). Repeat-driver checks are in
 `scripts/test-obsidian-perf-repeat.cjs` (`test:unit`). The synthetic-vault smoke
 (`node scripts/test-obsidian-perf-smoke.cjs`) is a real Obsidian run
 with `--runs 1 --warmups 0`; it is not the live-vault baseline.

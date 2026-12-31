@@ -10,8 +10,7 @@ function tsSourceLines(contents) {
   const lines = [];
   let start = 0;
   let index = 0;
-  for (let offset = 0; offset < text.length; offset += 1) {
-    if (text[offset] !== "\n") continue;
+  for (let offset = text.indexOf("\n"); offset !== -1; offset = text.indexOf("\n", start)) {
     const end = offset + 1;
     const raw = text.slice(start, end);
     const [content, ending] = tsSplitLineEnding(raw);
@@ -106,7 +105,7 @@ function tsDiscoverHeadings(lines, mask) {
       previousPlain = null;
       continue;
     }
-    if (tsParseListItem(line.content)) {
+    if (tsLineItem(line)) {
       previousPlain = null;
       continue;
     }
@@ -198,9 +197,8 @@ function tsParseListMarker(rest) {
 
 function tsParseCheckbox(rest) {
   if (!rest.startsWith("[")) return null;
-  const chars = Array.from(rest.slice(1));
-  if (chars.length === 0) return null;
-  const symbol = chars[0];
+  if (rest.length === 1) return null;
+  const symbol = String.fromCodePoint(rest.codePointAt(1));
   const afterSymbol = rest.slice(1 + symbol.length);
   if (!afterSymbol.startsWith("]")) return null;
   const afterClose = afterSymbol.slice(1);
@@ -222,6 +220,13 @@ function tsParseListItem(content) {
     checkbox: checkbox ? checkbox.symbol : null,
     body: checkbox ? checkbox.body : marker.after.replace(/^\s+/, ""),
   };
+}
+
+// `tsParseListItem` for one of `tsSourceLines`, parsed once per settle. Callers
+// share the item, so none may change it.
+function tsLineItem(line) {
+  if (line.item === undefined) line.item = tsParseListItem(line.content);
+  return line.item;
 }
 
 // --- Subtrees ---------------------------------------------------------------
@@ -264,7 +269,7 @@ function tsCollectSubtree(lines, start, limit, indent) {
     if (
       tsAtxHeading(content) ||
       tsSetextUnderline(content) != null ||
-      tsParseListItem(content) ||
+      tsLineItem(lines[index]) ||
       tsIsBlockquoteLine(content) ||
       tsFenceMarker(content)
     ) {
@@ -368,7 +373,7 @@ function tsMatchingTask(item, classification) {
 
 function tsWarnNestedTasks(lines, start, end, classification, container, warnings) {
   for (let index = start; index < end; index += 1) {
-    const item = tsParseListItem(lines[index].content);
+    const item = tsLineItem(lines[index]);
     if (!item || item.checkbox == null) continue;
     if (!tsMatchesFilter(classification, item.body)) continue;
     warnings.push({
@@ -419,7 +424,7 @@ function tsParseDirectPieces(ctx, spanStart, spanEnd, container, warnings, failO
       index += 1;
       continue;
     }
-    const item = tsParseListItem(line.content);
+    const item = tsLineItem(line);
     if (item) {
       const subtree = tsCollectSubtree(lines, index, lineRange.end, item.indent);
       if (subtree.error) {

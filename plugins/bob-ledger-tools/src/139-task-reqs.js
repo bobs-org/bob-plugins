@@ -8,9 +8,16 @@ const TASK_REQ_GLOBAL_FILTER = "#task";
 const TASK_REQ_TEACHING_COPY =
   "Met when this task closes. Drop it or make it a task if the scope changes.";
 
+// The first offset at or after `from` that is not a space or tab.
+function taskReqBlanksEnd(text, from) {
+  let at = from;
+  while (text[at] === " " || text[at] === "\t") at += 1;
+  return at;
+}
+
 function taskReqIndent(line) {
   try {
-    return (String(line || "").match(/^[ \t]*/) || [""])[0].length;
+    return taskReqBlanksEnd(String(line || ""), 0);
   } catch (error) {
     return 0;
   }
@@ -21,20 +28,13 @@ function taskReqListItem(line) {
   try {
     const text = String(line || "");
     const indent = taskReqIndent(text);
-    const afterIndent = text.slice(indent);
-    let markerLength = 0;
-    if (/^[-*+]/.test(afterIndent)) {
-      markerLength = 1;
-    } else {
-      const ordered = /^(\d+)[.)]/.exec(afterIndent);
-      if (!ordered) return null;
-      markerLength = ordered[0].length;
+    let marker = indent;
+    if (text[marker] !== "-" && text[marker] !== "*" && text[marker] !== "+") {
+      while (text[marker] >= "0" && text[marker] <= "9") marker += 1;
+      if (marker === indent || (text[marker] !== "." && text[marker] !== ")")) return null;
     }
-    if (markerLength <= 0) return null;
-    let cursor = indent + markerLength;
-    const gap = (text.slice(cursor).match(/^[ \t]+/) || [""])[0].length;
-    if (gap === 0) return null;
-    cursor += gap;
+    const cursor = taskReqBlanksEnd(text, marker + 1);
+    if (cursor === marker + 1) return null;
     return { body: text.slice(cursor), bodyFrom: cursor, indent };
   } catch (error) {
     return null;
@@ -46,8 +46,8 @@ function taskReqParseCheckbox(body) {
     const text = String(body || "");
     if (!text.startsWith("[")) return null;
     const afterOpen = text.slice(1);
-    const mark = Array.from(afterOpen)[0];
-    if (!mark) return null;
+    if (afterOpen === "") return null;
+    const mark = String.fromCodePoint(afterOpen.codePointAt(0));
     const afterMark = afterOpen.slice(mark.length);
     if (!afterMark.startsWith("]")) return null;
     const afterClose = afterMark.slice(1);
@@ -198,7 +198,7 @@ function taskReqForestRows(contents, preparedIndex) {
             ? "cancelled"
             : "open",
         text: lines[index],
-        name: taskReqOwnerName(lines[index]),
+        name: null,
       });
       continue;
     }
@@ -222,6 +222,7 @@ function taskReqForestRows(contents, preparedIndex) {
         }
       }
     }
+    if (owner.name === null) owner.name = taskReqOwnerName(owner.text);
     const cleaned = taskReqCleanText(checkbox.rest);
     const req = {
       line: index + 1,

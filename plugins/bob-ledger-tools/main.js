@@ -30689,9 +30689,16 @@ const TASK_REQ_GLOBAL_FILTER = "#task";
 const TASK_REQ_TEACHING_COPY =
   "Met when this task closes. Drop it or make it a task if the scope changes.";
 
+// The first offset at or after `from` that is not a space or tab.
+function taskReqBlanksEnd(text, from) {
+  let at = from;
+  while (text[at] === " " || text[at] === "\t") at += 1;
+  return at;
+}
+
 function taskReqIndent(line) {
   try {
-    return (String(line || "").match(/^[ \t]*/) || [""])[0].length;
+    return taskReqBlanksEnd(String(line || ""), 0);
   } catch (error) {
     return 0;
   }
@@ -30702,20 +30709,13 @@ function taskReqListItem(line) {
   try {
     const text = String(line || "");
     const indent = taskReqIndent(text);
-    const afterIndent = text.slice(indent);
-    let markerLength = 0;
-    if (/^[-*+]/.test(afterIndent)) {
-      markerLength = 1;
-    } else {
-      const ordered = /^(\d+)[.)]/.exec(afterIndent);
-      if (!ordered) return null;
-      markerLength = ordered[0].length;
+    let marker = indent;
+    if (text[marker] !== "-" && text[marker] !== "*" && text[marker] !== "+") {
+      while (text[marker] >= "0" && text[marker] <= "9") marker += 1;
+      if (marker === indent || (text[marker] !== "." && text[marker] !== ")")) return null;
     }
-    if (markerLength <= 0) return null;
-    let cursor = indent + markerLength;
-    const gap = (text.slice(cursor).match(/^[ \t]+/) || [""])[0].length;
-    if (gap === 0) return null;
-    cursor += gap;
+    const cursor = taskReqBlanksEnd(text, marker + 1);
+    if (cursor === marker + 1) return null;
     return { body: text.slice(cursor), bodyFrom: cursor, indent };
   } catch (error) {
     return null;
@@ -30727,8 +30727,8 @@ function taskReqParseCheckbox(body) {
     const text = String(body || "");
     if (!text.startsWith("[")) return null;
     const afterOpen = text.slice(1);
-    const mark = Array.from(afterOpen)[0];
-    if (!mark) return null;
+    if (afterOpen === "") return null;
+    const mark = String.fromCodePoint(afterOpen.codePointAt(0));
     const afterMark = afterOpen.slice(mark.length);
     if (!afterMark.startsWith("]")) return null;
     const afterClose = afterMark.slice(1);
@@ -30879,7 +30879,7 @@ function taskReqForestRows(contents, preparedIndex) {
             ? "cancelled"
             : "open",
         text: lines[index],
-        name: taskReqOwnerName(lines[index]),
+        name: null,
       });
       continue;
     }
@@ -30903,6 +30903,7 @@ function taskReqForestRows(contents, preparedIndex) {
         }
       }
     }
+    if (owner.name === null) owner.name = taskReqOwnerName(owner.text);
     const cleaned = taskReqCleanText(checkbox.rest);
     const req = {
       line: index + 1,
@@ -31146,6 +31147,7 @@ function tsIsOpenStatus(classification, symbol) {
 
 function tsMatchesTaskFilter(classification, body) {
   if (classification.globalFilter === "") return true;
+  if (!String(body).includes(classification.globalFilter)) return false;
   return String(body)
     .split(/\s+/)
     .some((token) => token === classification.globalFilter);
@@ -31309,7 +31311,8 @@ function tsIsBadgeChip(chip, emoji, label) {
 
 // The layout whose generated count row `line` is, or null.
 function tsBadgeRowLayout(line) {
-  const trimmed = String(line).replace(/[\s\uFEFF\xA0]+$/, "");
+  const trimmed = String(line).trimEnd();
+  if (!trimmed.includes(" \u00B7 ")) return null;
   const found = trimmed.split(" \u00B7 ");
   for (const layout of ["joined", "split"]) {
     const chips = TS_LAYOUT_CHIPS[layout];
@@ -31466,11 +31469,11 @@ function tsParseTaskDate(value) {
 }
 
 function tsTrailingDataviewField(state) {
-  let end = state.replace(/[\s\uFEFF\xA0]+$/, "").length;
+  let end = state.trimEnd().length;
   let trimmedEnd = state.slice(0, end);
   if (trimmedEnd.endsWith(",")) {
     end -= 1;
-    end = state.slice(0, end).replace(/[\s\uFEFF\xA0]+$/, "").length;
+    end = state.slice(0, end).trimEnd().length;
     trimmedEnd = state.slice(0, end);
   }
   if (end === 0) return null;
@@ -31492,7 +31495,7 @@ function tsTrailingDataviewField(state) {
 }
 
 function tsTrailingTaskTagStart(state) {
-  const trimmed = state.replace(/[\s\uFEFF\xA0]+$/, "");
+  const trimmed = state.trimEnd();
   let start = 0;
   const match = /\s[^\s]*$/.exec(trimmed);
   if (match) start = match.index + 1;
@@ -31509,9 +31512,9 @@ function tsTaskMetadata(body, blockId) {
   let state = body;
   if (blockId != null) {
     const suffix = `^${blockId}`;
-    const trimmed = state.replace(/[\s\uFEFF\xA0]+$/, "");
+    const trimmed = state.trimEnd();
     if (trimmed.endsWith(suffix)) {
-      state = trimmed.slice(0, -suffix.length).replace(/[\s\uFEFF\xA0]+$/, "");
+      state = trimmed.slice(0, -suffix.length).trimEnd();
     }
   }
   for (let round = 0; round < 20; round += 1) {
@@ -31546,12 +31549,12 @@ function tsTaskMetadata(body, blockId) {
         recognized = field.value !== "" && /^[A-Za-z]+$/.test(field.value);
       }
       if (!recognized) break;
-      state = state.slice(0, field.start).replace(/[\s\uFEFF\xA0]+$/, "");
+      state = state.slice(0, field.start).trimEnd();
       continue;
     }
     const tagStart = tsTrailingTaskTagStart(state);
     if (tagStart != null) {
-      state = state.slice(0, tagStart).replace(/[\s\uFEFF\xA0]+$/, "");
+      state = state.slice(0, tagStart).trimEnd();
       continue;
     }
     break;
@@ -31598,6 +31601,7 @@ function tsRemoveNamedField(text, key) {
 }
 
 function tsPruneUnblocked(line, today) {
+  if (!line.includes("unblocked") || !line.includes("fresh")) return null;
   const read = tsReadFreshness(line, today);
   if (read.fresh != null && read.unblocked != null && read.fresh > read.unblocked) {
     return tsRemoveNamedField(line, "unblocked");
@@ -31773,11 +31777,9 @@ function tsSplitSegments(contents) {
   if (text === "") return [""];
   const out = [];
   let start = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    if (text[index] === "\n") {
-      out.push(text.slice(start, index + 1));
-      start = index + 1;
-    }
+  for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+    out.push(text.slice(start, end + 1));
+    start = end + 1;
   }
   if (start < text.length) out.push(text.slice(start));
   return out;
@@ -31795,8 +31797,7 @@ function tsSourceLines(contents) {
   const lines = [];
   let start = 0;
   let index = 0;
-  for (let offset = 0; offset < text.length; offset += 1) {
-    if (text[offset] !== "\n") continue;
+  for (let offset = text.indexOf("\n"); offset !== -1; offset = text.indexOf("\n", start)) {
     const end = offset + 1;
     const raw = text.slice(start, end);
     const [content, ending] = tsSplitLineEnding(raw);
@@ -31891,7 +31892,7 @@ function tsDiscoverHeadings(lines, mask) {
       previousPlain = null;
       continue;
     }
-    if (tsParseListItem(line.content)) {
+    if (tsLineItem(line)) {
       previousPlain = null;
       continue;
     }
@@ -31983,9 +31984,8 @@ function tsParseListMarker(rest) {
 
 function tsParseCheckbox(rest) {
   if (!rest.startsWith("[")) return null;
-  const chars = Array.from(rest.slice(1));
-  if (chars.length === 0) return null;
-  const symbol = chars[0];
+  if (rest.length === 1) return null;
+  const symbol = String.fromCodePoint(rest.codePointAt(1));
   const afterSymbol = rest.slice(1 + symbol.length);
   if (!afterSymbol.startsWith("]")) return null;
   const afterClose = afterSymbol.slice(1);
@@ -32007,6 +32007,13 @@ function tsParseListItem(content) {
     checkbox: checkbox ? checkbox.symbol : null,
     body: checkbox ? checkbox.body : marker.after.replace(/^\s+/, ""),
   };
+}
+
+// `tsParseListItem` for one of `tsSourceLines`, parsed once per settle. Callers
+// share the item, so none may change it.
+function tsLineItem(line) {
+  if (line.item === undefined) line.item = tsParseListItem(line.content);
+  return line.item;
 }
 
 // --- Subtrees ---------------------------------------------------------------
@@ -32049,7 +32056,7 @@ function tsCollectSubtree(lines, start, limit, indent) {
     if (
       tsAtxHeading(content) ||
       tsSetextUnderline(content) != null ||
-      tsParseListItem(content) ||
+      tsLineItem(lines[index]) ||
       tsIsBlockquoteLine(content) ||
       tsFenceMarker(content)
     ) {
@@ -32153,7 +32160,7 @@ function tsMatchingTask(item, classification) {
 
 function tsWarnNestedTasks(lines, start, end, classification, container, warnings) {
   for (let index = start; index < end; index += 1) {
-    const item = tsParseListItem(lines[index].content);
+    const item = tsLineItem(lines[index]);
     if (!item || item.checkbox == null) continue;
     if (!tsMatchesFilter(classification, item.body)) continue;
     warnings.push({
@@ -32204,7 +32211,7 @@ function tsParseDirectPieces(ctx, spanStart, spanEnd, container, warnings, failO
       index += 1;
       continue;
     }
-    const item = tsParseListItem(line.content);
+    const item = tsLineItem(line);
     if (item) {
       const subtree = tsCollectSubtree(lines, index, lineRange.end, item.indent);
       if (subtree.error) {
@@ -32524,60 +32531,19 @@ function tsEmitGroup(level, kind, plan, newline) {
   return holder.value;
 }
 
-function tsSplitPreservedLines(value) {
-  const out = [];
-  let start = 0;
-  for (let offset = 0; offset < value.length; offset += 1) {
-    if (value[offset] !== "\n") continue;
-    const end = offset + 1;
-    const raw = value.slice(start, end);
-    out.push(tsSplitLineEnding(raw));
-    start = end;
-  }
-  if (start < value.length) out.push(tsSplitLineEnding(value.slice(start)));
-  return out;
-}
-
-function tsTrailingWhitespaceRun(section) {
-  const lines = tsSplitPreservedLines(section);
-  const raws = [];
-  let cursor = 0;
-  for (const [content, ending] of lines) {
-    const length = content.length + ending.length;
-    raws.push(section.slice(cursor, cursor + length));
-    cursor += length;
-  }
-  let start = section.length;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (lines[index][0].trim() !== "") break;
-    start -= raws[index].length;
-  }
-  return section.slice(start);
-}
-
-function tsStripTrailingWhitespaceLines(emitted) {
-  const lines = tsSplitPreservedLines(emitted);
-  if (lines.length === 0) return emitted;
-  const raws = [];
-  let cursor = 0;
-  for (const [content, ending] of lines) {
-    const length = content.length + ending.length;
-    raws.push(emitted.slice(cursor, cursor + length));
-    cursor += length;
-  }
-  let end = emitted.length;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (lines[index][0].trim() !== "") break;
-    end -= raws[index].length;
-  }
-  return emitted.slice(0, end);
+// Where the run of blank lines at the end of `text` starts.
+function tsTrailingBlankLinesStart(text) {
+  const used = text.trimEnd().length;
+  if (used === 0) return 0;
+  const newline = text.indexOf("\n", used);
+  return newline === -1 ? text.length : newline + 1;
 }
 
 function tsApplySectionEndRule(emitted, original) {
-  const run = tsTrailingWhitespaceRun(original);
+  const run = original.slice(tsTrailingBlankLinesStart(original));
   const newlineIndex = run.indexOf("\n");
   const trailing = newlineIndex === -1 ? run : run.slice(0, newlineIndex + 1);
-  return tsStripTrailingWhitespaceLines(emitted) + trailing;
+  return emitted.slice(0, tsTrailingBlankLinesStart(emitted)) + trailing;
 }
 
 function tsSectionNewline(node, lines) {
@@ -33052,6 +33018,7 @@ function tsMyersEqualRuns(before, after) {
 
 function tsMapSurvivingLines(beforeText, afterText, classification) {
   const before = taskSettleLogicalLines(beforeText);
+  if (beforeText === afterText) return Object.fromEntries(before.map((_line, index) => [index, index]));
   const after = taskSettleLogicalLines(afterText);
   const mapped = new Map();
   const used = new Set();
@@ -33141,6 +33108,8 @@ function taskSettleLocalSchedules(contents, today, classification) {
     const afterCheckbox = line.slice(close + 1);
     if (afterCheckbox !== "" && !/^\s/.test(afterCheckbox)) continue;
     const body = afterCheckbox.replace(/^\s+/, "");
+    // A schedule is read only from a `scheduled::` field.
+    if (!body.includes("scheduled::")) continue;
     if (!tsMatchesTaskFilter(classification, body)) continue;
     const blockId = tsTrailingBlockId(body);
     const metadata = tsTaskMetadata(body, blockId);
@@ -227943,12 +227912,7 @@ function taskAnatomyCheckboxMarkWithoutFilter(line, globalFilter) {
   if (!item) return null;
   const parsed = taskReqParseCheckbox(item.body);
   if (!parsed) return null;
-  if (
-    globalFilter !== "" &&
-    taskAnatomySplitWhitespace(parsed.rest).includes(globalFilter)
-  ) {
-    return null;
-  }
+  if (taskAnatomyHasFilter(parsed.rest, globalFilter)) return null;
   return parsed.mark;
 }
 
@@ -227969,58 +227933,72 @@ function taskAnatomyWarningKind(line) {
   return found ? found[0] : null;
 }
 
+function taskAnatomyHasFilter(text, globalFilter) {
+  return (
+    globalFilter !== "" &&
+    text.includes(globalFilter) &&
+    taskAnatomySplitWhitespace(text).includes(globalFilter)
+  );
+}
+
+// The rows Bob writes under a task, told by their label or emoji, or null.
+function taskAnatomyClassifyManagedRow(text) {
+  if (taskAnatomyIsSubprojectsLine(text)) {
+    return { type: "managed-link", link: "subprojects" };
+  }
+  if (taskAnatomyIsManagedLinkLine(text)) {
+    const link = taskAnatomyIsDependencyLine(text)
+      ? "depends-on"
+      : taskAnatomyIsBlocksLine(text)
+        ? "blocks"
+        : taskAnatomyIsMovedLine(text)
+          ? "moved"
+          : taskAnatomyIsLinksLine(text)
+            ? "links"
+            : "linked-from";
+    return { type: "managed-link", link };
+  }
+  if (taskAnatomyIsCancelLog(text)) {
+    return { type: "managed-log", log: "cancel" };
+  }
+  const log = taskAnatomyManagedLogKind(text);
+  if (log !== null) return { type: "managed-log", log };
+  if (taskAnatomyAnswerRange(text)) return { type: "answer" };
+  const warning = taskAnatomyWarningKind(text);
+  if (warning !== null) return { type: "warning", warning };
+  return null;
+}
+
 // `task_children::classify_task_child_with_filter_and_gmail_folder`.
 // The index already identified nested task boundaries.
 function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
   try {
     const text = String(line == null ? "" : line);
-    if (taskAnatomyIsSubprojectsLine(text)) {
-      return { type: "managed-link", link: "subprojects" };
+    const item = taskReqListItem(text);
+    if (item === null) return { type: "authored" };
+    // Every row Bob writes starts with its emoji or `**LABEL**`, or names the
+    // sub-projects. Plain text, which most lines are, needs none of those tests.
+    const first = item.body.charCodeAt(0);
+    const plain = first < 128 && first !== 42 && !item.body.includes("**Sub-projects");
+    if (!plain) {
+      const managed = taskAnatomyClassifyManagedRow(text);
+      if (managed) return managed;
     }
-    if (taskAnatomyIsManagedLinkLine(text)) {
-      const link = taskAnatomyIsDependencyLine(text)
-        ? "depends-on"
-        : taskAnatomyIsBlocksLine(text)
-          ? "blocks"
-          : taskAnatomyIsMovedLine(text)
-            ? "moved"
-            : taskAnatomyIsLinksLine(text)
-              ? "links"
-              : "linked-from";
-      return { type: "managed-link", link };
-    }
-    if (taskAnatomyIsCancelLog(text)) {
-      return { type: "managed-log", log: "cancel" };
-    }
-    const log = taskAnatomyManagedLogKind(text);
-    if (log !== null) return { type: "managed-log", log };
-    if (taskAnatomyAnswerRange(text)) return { type: "answer" };
-    const warning = taskAnatomyWarningKind(text);
-    if (warning !== null) return { type: "warning", warning };
     if (taskAnatomyIsGmailWireBullet(text, gmailFolder)) {
       return { type: "wire" };
     }
-    const item = taskReqListItem(text);
-    if (
-      item !== null &&
-      globalFilter !== "" &&
-      taskAnatomySplitWhitespace(item.body).includes(globalFilter)
-    ) {
-      return { type: "authored" };
-    }
+    if (taskAnatomyHasFilter(item.body, globalFilter)) return { type: "authored" };
     if (taskAnatomyCheckboxMarkWithoutFilter(text, globalFilter) !== null) {
       return { type: "requirement" };
     }
-    if (item !== null) {
-      const titled = drawer_body_title(item.body);
-      if (titled) {
-        const key = drawer_key(titled.title);
-        if (
-          !drawer_is_reserved_key(key) &&
-          !drawer_is_structural_h2_key(key)
-        ) {
-          return { type: "drawer", title: titled.title };
-        }
+    const titled = drawer_body_title(item.body);
+    if (titled) {
+      const key = drawer_key(titled.title);
+      if (
+        !drawer_is_reserved_key(key) &&
+        !drawer_is_structural_h2_key(key)
+      ) {
+        return { type: "drawer", title: titled.title };
       }
     }
     return { type: "authored" };
@@ -228036,10 +228014,19 @@ function taskAnatomyLinkOrigin(link) {
   return "legacy";
 }
 
+// One line's kind, read once per note: every row below a line asks for it.
+function taskAnatomyChildKind(doc, lineIndex) {
+  const { texts, kinds, globalFilter, gmailFolder } = doc;
+  if (!kinds.has(lineIndex)) {
+    kinds.set(lineIndex, taskAnatomyClassifyChild(texts[lineIndex], globalFilter, gmailFolder));
+  }
+  return kinds.get(lineIndex);
+}
+
 // Walk only indexed parents. A bullet inside a fence can never become
 // the owner of the next live line, even when its indentation is shallower.
 function taskAnatomyClassifyLine(doc, lineIndex, fence) {
-  const { texts, markdown, reqLines, globalFilter, gmailFolder } = doc;
+  const { texts, markdown, reqLines } = doc;
   const { parents, tasks } = markdown;
   let ownerLine = parents[lineIndex];
   let depth = 1;
@@ -228066,7 +228053,7 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
   if (tasks.has(lineIndex)) return make("subtask");
   const text = texts[lineIndex];
   if (depth === 1) {
-    const kind = taskAnatomyClassifyChild(text, globalFilter, gmailFolder);
+    const kind = taskAnatomyChildKind(doc, lineIndex);
     if (kind.type === "requirement") return make("req");
     if (kind.type === "drawer") return make("drawer");
     if (kind.type === "answer") return make("answer");
@@ -228080,12 +228067,12 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
   }
   if (reqLines.has(lineIndex)) return make("req");
   for (let i = lineIndex; i !== ownerLine; i = parents[i]) {
-    const kind = taskAnatomyClassifyChild(texts[i], globalFilter, gmailFolder);
+    const kind = taskAnatomyChildKind(doc, i);
     if (kind.type === "managed-log") {
       return make(i === lineIndex ? "log-header" : "log-entry", kind.log);
     }
   }
-  if (taskAnatomyCheckboxMarkWithoutFilter(text, globalFilter) !== null) {
+  if (taskAnatomyCheckboxMarkWithoutFilter(text, doc.globalFilter) !== null) {
     return make("checklist");
   }
   return make("note");
@@ -228117,7 +228104,7 @@ function taskAnatomyNoteModel(contents, options) {
   }
   const reqs = taskReqForestRows(source, markdown);
   const reqLines = new Set(reqs.map((node) => node.lineIndex));
-  const doc = { texts, markdown, reqLines, globalFilter, gmailFolder };
+  const doc = { texts, markdown, reqLines, kinds: new Map(), globalFilter, gmailFolder };
   const rows = [];
   for (let i = 0; i < texts.length; i += 1) {
     // The opener itself is masked, and the bare form has no list marker.

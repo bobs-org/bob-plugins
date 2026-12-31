@@ -299,12 +299,7 @@ function taskAnatomyCheckboxMarkWithoutFilter(line, globalFilter) {
   if (!item) return null;
   const parsed = taskReqParseCheckbox(item.body);
   if (!parsed) return null;
-  if (
-    globalFilter !== "" &&
-    taskAnatomySplitWhitespace(parsed.rest).includes(globalFilter)
-  ) {
-    return null;
-  }
+  if (taskAnatomyHasFilter(parsed.rest, globalFilter)) return null;
   return parsed.mark;
 }
 
@@ -325,58 +320,72 @@ function taskAnatomyWarningKind(line) {
   return found ? found[0] : null;
 }
 
+function taskAnatomyHasFilter(text, globalFilter) {
+  return (
+    globalFilter !== "" &&
+    text.includes(globalFilter) &&
+    taskAnatomySplitWhitespace(text).includes(globalFilter)
+  );
+}
+
+// The rows Bob writes under a task, told by their label or emoji, or null.
+function taskAnatomyClassifyManagedRow(text) {
+  if (taskAnatomyIsSubprojectsLine(text)) {
+    return { type: "managed-link", link: "subprojects" };
+  }
+  if (taskAnatomyIsManagedLinkLine(text)) {
+    const link = taskAnatomyIsDependencyLine(text)
+      ? "depends-on"
+      : taskAnatomyIsBlocksLine(text)
+        ? "blocks"
+        : taskAnatomyIsMovedLine(text)
+          ? "moved"
+          : taskAnatomyIsLinksLine(text)
+            ? "links"
+            : "linked-from";
+    return { type: "managed-link", link };
+  }
+  if (taskAnatomyIsCancelLog(text)) {
+    return { type: "managed-log", log: "cancel" };
+  }
+  const log = taskAnatomyManagedLogKind(text);
+  if (log !== null) return { type: "managed-log", log };
+  if (taskAnatomyAnswerRange(text)) return { type: "answer" };
+  const warning = taskAnatomyWarningKind(text);
+  if (warning !== null) return { type: "warning", warning };
+  return null;
+}
+
 // `task_children::classify_task_child_with_filter_and_gmail_folder`.
 // The index already identified nested task boundaries.
 function taskAnatomyClassifyChild(line, globalFilter, gmailFolder) {
   try {
     const text = String(line == null ? "" : line);
-    if (taskAnatomyIsSubprojectsLine(text)) {
-      return { type: "managed-link", link: "subprojects" };
+    const item = taskReqListItem(text);
+    if (item === null) return { type: "authored" };
+    // Every row Bob writes starts with its emoji or `**LABEL**`, or names the
+    // sub-projects. Plain text, which most lines are, needs none of those tests.
+    const first = item.body.charCodeAt(0);
+    const plain = first < 128 && first !== 42 && !item.body.includes("**Sub-projects");
+    if (!plain) {
+      const managed = taskAnatomyClassifyManagedRow(text);
+      if (managed) return managed;
     }
-    if (taskAnatomyIsManagedLinkLine(text)) {
-      const link = taskAnatomyIsDependencyLine(text)
-        ? "depends-on"
-        : taskAnatomyIsBlocksLine(text)
-          ? "blocks"
-          : taskAnatomyIsMovedLine(text)
-            ? "moved"
-            : taskAnatomyIsLinksLine(text)
-              ? "links"
-              : "linked-from";
-      return { type: "managed-link", link };
-    }
-    if (taskAnatomyIsCancelLog(text)) {
-      return { type: "managed-log", log: "cancel" };
-    }
-    const log = taskAnatomyManagedLogKind(text);
-    if (log !== null) return { type: "managed-log", log };
-    if (taskAnatomyAnswerRange(text)) return { type: "answer" };
-    const warning = taskAnatomyWarningKind(text);
-    if (warning !== null) return { type: "warning", warning };
     if (taskAnatomyIsGmailWireBullet(text, gmailFolder)) {
       return { type: "wire" };
     }
-    const item = taskReqListItem(text);
-    if (
-      item !== null &&
-      globalFilter !== "" &&
-      taskAnatomySplitWhitespace(item.body).includes(globalFilter)
-    ) {
-      return { type: "authored" };
-    }
+    if (taskAnatomyHasFilter(item.body, globalFilter)) return { type: "authored" };
     if (taskAnatomyCheckboxMarkWithoutFilter(text, globalFilter) !== null) {
       return { type: "requirement" };
     }
-    if (item !== null) {
-      const titled = drawer_body_title(item.body);
-      if (titled) {
-        const key = drawer_key(titled.title);
-        if (
-          !drawer_is_reserved_key(key) &&
-          !drawer_is_structural_h2_key(key)
-        ) {
-          return { type: "drawer", title: titled.title };
-        }
+    const titled = drawer_body_title(item.body);
+    if (titled) {
+      const key = drawer_key(titled.title);
+      if (
+        !drawer_is_reserved_key(key) &&
+        !drawer_is_structural_h2_key(key)
+      ) {
+        return { type: "drawer", title: titled.title };
       }
     }
     return { type: "authored" };
@@ -392,10 +401,19 @@ function taskAnatomyLinkOrigin(link) {
   return "legacy";
 }
 
+// One line's kind, read once per note: every row below a line asks for it.
+function taskAnatomyChildKind(doc, lineIndex) {
+  const { texts, kinds, globalFilter, gmailFolder } = doc;
+  if (!kinds.has(lineIndex)) {
+    kinds.set(lineIndex, taskAnatomyClassifyChild(texts[lineIndex], globalFilter, gmailFolder));
+  }
+  return kinds.get(lineIndex);
+}
+
 // Walk only indexed parents. A bullet inside a fence can never become
 // the owner of the next live line, even when its indentation is shallower.
 function taskAnatomyClassifyLine(doc, lineIndex, fence) {
-  const { texts, markdown, reqLines, globalFilter, gmailFolder } = doc;
+  const { texts, markdown, reqLines } = doc;
   const { parents, tasks } = markdown;
   let ownerLine = parents[lineIndex];
   let depth = 1;
@@ -422,7 +440,7 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
   if (tasks.has(lineIndex)) return make("subtask");
   const text = texts[lineIndex];
   if (depth === 1) {
-    const kind = taskAnatomyClassifyChild(text, globalFilter, gmailFolder);
+    const kind = taskAnatomyChildKind(doc, lineIndex);
     if (kind.type === "requirement") return make("req");
     if (kind.type === "drawer") return make("drawer");
     if (kind.type === "answer") return make("answer");
@@ -436,12 +454,12 @@ function taskAnatomyClassifyLine(doc, lineIndex, fence) {
   }
   if (reqLines.has(lineIndex)) return make("req");
   for (let i = lineIndex; i !== ownerLine; i = parents[i]) {
-    const kind = taskAnatomyClassifyChild(texts[i], globalFilter, gmailFolder);
+    const kind = taskAnatomyChildKind(doc, i);
     if (kind.type === "managed-log") {
       return make(i === lineIndex ? "log-header" : "log-entry", kind.log);
     }
   }
-  if (taskAnatomyCheckboxMarkWithoutFilter(text, globalFilter) !== null) {
+  if (taskAnatomyCheckboxMarkWithoutFilter(text, doc.globalFilter) !== null) {
     return make("checklist");
   }
   return make("note");
@@ -473,7 +491,7 @@ function taskAnatomyNoteModel(contents, options) {
   }
   const reqs = taskReqForestRows(source, markdown);
   const reqLines = new Set(reqs.map((node) => node.lineIndex));
-  const doc = { texts, markdown, reqLines, globalFilter, gmailFolder };
+  const doc = { texts, markdown, reqLines, kinds: new Map(), globalFilter, gmailFolder };
   const rows = [];
   for (let i = 0; i < texts.length; i += 1) {
     // The opener itself is masked, and the bare form has no list marker.

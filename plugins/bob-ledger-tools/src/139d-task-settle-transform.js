@@ -234,6 +234,7 @@ function tsMyersEqualRuns(before, after) {
 
 function tsMapSurvivingLines(beforeText, afterText, classification) {
   const before = taskSettleLogicalLines(beforeText);
+  if (beforeText === afterText) return Object.fromEntries(before.map((_line, index) => [index, index]));
   const after = taskSettleLogicalLines(afterText);
   const mapped = new Map();
   const used = new Set();
@@ -323,6 +324,8 @@ function taskSettleLocalSchedules(contents, today, classification) {
     const afterCheckbox = line.slice(close + 1);
     if (afterCheckbox !== "" && !/^\s/.test(afterCheckbox)) continue;
     const body = afterCheckbox.replace(/^\s+/, "");
+    // A schedule is read only from a `scheduled::` field.
+    if (!body.includes("scheduled::")) continue;
     if (!tsMatchesTaskFilter(classification, body)) continue;
     const blockId = tsTrailingBlockId(body);
     const metadata = tsTaskMetadata(body, blockId);

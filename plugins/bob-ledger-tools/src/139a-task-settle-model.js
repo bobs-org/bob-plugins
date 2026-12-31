@@ -202,6 +202,7 @@ function tsIsOpenStatus(classification, symbol) {
 
 function tsMatchesTaskFilter(classification, body) {
   if (classification.globalFilter === "") return true;
+  if (!String(body).includes(classification.globalFilter)) return false;
   return String(body)
     .split(/\s+/)
     .some((token) => token === classification.globalFilter);
@@ -365,7 +366,8 @@ function tsIsBadgeChip(chip, emoji, label) {
 
 // The layout whose generated count row `line` is, or null.
 function tsBadgeRowLayout(line) {
-  const trimmed = String(line).replace(/[\s\uFEFF\xA0]+$/, "");
+  const trimmed = String(line).trimEnd();
+  if (!trimmed.includes(" \u00B7 ")) return null;
   const found = trimmed.split(" \u00B7 ");
   for (const layout of ["joined", "split"]) {
     const chips = TS_LAYOUT_CHIPS[layout];
@@ -522,11 +524,11 @@ function tsParseTaskDate(value) {
 }
 
 function tsTrailingDataviewField(state) {
-  let end = state.replace(/[\s\uFEFF\xA0]+$/, "").length;
+  let end = state.trimEnd().length;
   let trimmedEnd = state.slice(0, end);
   if (trimmedEnd.endsWith(",")) {
     end -= 1;
-    end = state.slice(0, end).replace(/[\s\uFEFF\xA0]+$/, "").length;
+    end = state.slice(0, end).trimEnd().length;
     trimmedEnd = state.slice(0, end);
   }
   if (end === 0) return null;
@@ -548,7 +550,7 @@ function tsTrailingDataviewField(state) {
 }
 
 function tsTrailingTaskTagStart(state) {
-  const trimmed = state.replace(/[\s\uFEFF\xA0]+$/, "");
+  const trimmed = state.trimEnd();
   let start = 0;
   const match = /\s[^\s]*$/.exec(trimmed);
   if (match) start = match.index + 1;
@@ -565,9 +567,9 @@ function tsTaskMetadata(body, blockId) {
   let state = body;
   if (blockId != null) {
     const suffix = `^${blockId}`;
-    const trimmed = state.replace(/[\s\uFEFF\xA0]+$/, "");
+    const trimmed = state.trimEnd();
     if (trimmed.endsWith(suffix)) {
-      state = trimmed.slice(0, -suffix.length).replace(/[\s\uFEFF\xA0]+$/, "");
+      state = trimmed.slice(0, -suffix.length).trimEnd();
     }
   }
   for (let round = 0; round < 20; round += 1) {
@@ -602,12 +604,12 @@ function tsTaskMetadata(body, blockId) {
         recognized = field.value !== "" && /^[A-Za-z]+$/.test(field.value);
       }
       if (!recognized) break;
-      state = state.slice(0, field.start).replace(/[\s\uFEFF\xA0]+$/, "");
+      state = state.slice(0, field.start).trimEnd();
       continue;
     }
     const tagStart = tsTrailingTaskTagStart(state);
     if (tagStart != null) {
-      state = state.slice(0, tagStart).replace(/[\s\uFEFF\xA0]+$/, "");
+      state = state.slice(0, tagStart).trimEnd();
       continue;
     }
     break;
@@ -654,6 +656,7 @@ function tsRemoveNamedField(text, key) {
 }
 
 function tsPruneUnblocked(line, today) {
+  if (!line.includes("unblocked") || !line.includes("fresh")) return null;
   const read = tsReadFreshness(line, today);
   if (read.fresh != null && read.unblocked != null && read.fresh > read.unblocked) {
     return tsRemoveNamedField(line, "unblocked");
@@ -829,11 +832,9 @@ function tsSplitSegments(contents) {
   if (text === "") return [""];
   const out = [];
   let start = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    if (text[index] === "\n") {
-      out.push(text.slice(start, index + 1));
-      start = index + 1;
-    }
+  for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+    out.push(text.slice(start, end + 1));
+    start = end + 1;
   }
   if (start < text.length) out.push(text.slice(start));
   return out;

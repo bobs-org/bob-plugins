@@ -10,6 +10,7 @@ const { CdpClient, freePort, seedProfileVault } = require("./obsidian-startup-sm
 const support = require("./obsidian-perf-support.cjs");
 const { earlyInjectionScript, indexMilestoneCollectScript, indexMilestoneInstallScript, laneTraceCollectScript, laneTraceInstallScript } = require("./obsidian-perf-instrumentation.cjs");
 const landingMode = require("./obsidian-perf-landings.cjs");
+const bigNoteMode = require("./obsidian-perf-big-note.cjs");
 
 const repoRoot = path.resolve(__dirname, "..");
 let activePluginRoot = repoRoot;
@@ -57,6 +58,7 @@ const HELP_TEXT = [
   "",
   "Options (alphabetical):",
   "  -g, --background-only       Measure startup, census reload, and idle; skip gestures",
+  "  -B, --big-note NOTE         Only time typing, saving, and Alt+P in NOTE, whole and with its parked tasks split off",
   "  -b, --bob-binary PATH       Bob executable (default: bob from PATH)",
   "  -e, --executable PATH       Obsidian Electron executable (default: /snap/bin/obsidian)",
   "  -f, --fixture-date DATE     Freeze the daily-note date (YYYY-MM-DD; default: today)",
@@ -95,7 +97,7 @@ function setActivePluginRoot(root) {
 }
 
 function parseArgs(argv) {
-  const args = { backgroundOnly: false, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, landings: 0, laneTrace: false, output: null, pluginRoot: null, runs: 10, scenario: null, vault: null, warmups: 3 };
+  const args = { backgroundOnly: false, bigNote: null, bobBinary: null, executable: null, fixtureDate: null, help: false, idleMs: IDLE_WINDOW_MS, landings: 0, laneTrace: false, output: null, pluginRoot: null, runs: 10, scenario: null, vault: null, warmups: 3 };
   const list = Array.isArray(argv) ? argv : [];
   for (let index = 0; index < list.length; index += 1) {
     const token = list[index];
@@ -105,6 +107,7 @@ function parseArgs(argv) {
       return value;
     };
     if (token === "-g" || token === "--background-only") args.backgroundOnly = true;
+    else if (token === "-B" || token === "--big-note") args.bigNote = readValue("--big-note");
     else if (token === "-b" || token === "--bob-binary") args.bobBinary = readValue("--bob-binary");
     else if (token === "-e" || token === "--executable") args.executable = readValue("--executable");
     else if (token === "-f" || token === "--fixture-date") args.fixtureDate = readValue("--fixture-date");
@@ -128,6 +131,8 @@ function parseArgs(argv) {
   if (args.backgroundOnly && args.scenario && args.scenario !== "all-enabled") throw new Error("--background-only only supports the all-enabled scenario");
   if (args.landings > landingMode.MAX_LANDINGS) throw new Error(`--landings must be ${landingMode.MAX_LANDINGS} or fewer`);
   if (args.landings && (args.backgroundOnly || args.laneTrace || (args.scenario && args.scenario !== "all-enabled"))) throw new Error("--landings runs alone, in the all-enabled scenario");
+  if (args.bigNote && (args.backgroundOnly || args.laneTrace || args.landings || (args.scenario && args.scenario !== "all-enabled"))) throw new Error("--big-note runs alone, in the all-enabled scenario");
+  if (args.bigNote && (!/\.md$/u.test(args.bigNote) || path.isAbsolute(args.bigNote) || args.bigNote.split("/").includes(".."))) throw new Error("--big-note must be a Markdown path inside the vault, such as area.md");
   if (args.fixtureDate && !isValidDateStamp(args.fixtureDate)) throw new Error("--fixture-date must be a real date in YYYY-MM-DD format");
   if (!args.help && !args.vault) throw new Error("--vault is required");
   return args;
@@ -2523,9 +2528,10 @@ function requestStop(signal) {
   }
 }
 
-async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false, backgroundOnly = false, idleMs = IDLE_WINDOW_MS, laneTrace = false, landings = 0) {
+async function launchScenario(scenarioId, sourceVault, root, managedPlugins, notes, effectiveDay, explicitFixtureDate = false, backgroundOnly = false, idleMs = IDLE_WINDOW_MS, laneTrace = false, landings = 0, bigNote = null) {
   assertEffectiveDay(effectiveDay, explicitFixtureDate ? new Date(`${effectiveDay}T12:00:00`) : new Date());
-  const scenarioRoot = path.join(root, "scenarios", scenarioDirName(scenarioId));
+  // Two characters, like the scenario names: Chrome's socket path has a length limit.
+  const scenarioRoot = path.join(root, "scenarios", bigNote ? bigNote.variant.slice(0, 2) : scenarioDirName(scenarioId));
   const vault = path.join(scenarioRoot, "vault");
   const profile = path.join(scenarioRoot, "profile");
   fs.mkdirSync(scenarioRoot, { recursive: true, mode: 0o700 });
@@ -2533,7 +2539,8 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
   fs.mkdirSync(path.join(vault, ".obsidian", "plugins"), { recursive: true, mode: 0o700 });
   const copiedNotes = support.copyMarkdownTree(sourceVault, vault);
-  const config = support.copyObsidianConfig(sourceVault, vault, { gestureFixtures: !backgroundOnly && !landings });
+  const bigNoteSize = bigNote ? bigNoteMode.prepareBigNote(vault, bigNote.note, bigNote.variant, bigNote.warmups + bigNote.runs) : null;
+  const config = support.copyObsidianConfig(sourceVault, vault, { gestureFixtures: !backgroundOnly && !landings && !bigNote });
   const { scenario, managed, managedIds } = readPluginScenario(vault, config, scenarioId);
   const fixture = support.fixtureSummary(vault);
   const installed = scenario.installedPlugins;
@@ -2547,7 +2554,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   fs.writeFileSync(configProbe, JSON.stringify(settings, null, 2), { mode: 0o600 });
   const profileVaultPath = fs.realpathSync(vault);
   seedProfileVault(profile, profileVaultPath);
-  const env = safeChildEnvironment(scenarioRoot, vault, landings ? landingMode.LANDING_BOB_CONFIG : backgroundOnly ? support.SCRATCH_BOB_CONFIG : support.SCRATCH_GESTURE_BOB_CONFIG);
+  const env = safeChildEnvironment(scenarioRoot, vault, landings || bigNote ? landingMode.LANDING_BOB_CONFIG : backgroundOnly ? support.SCRATCH_BOB_CONFIG : support.SCRATCH_GESTURE_BOB_CONFIG);
   const app = await startObsidian({ executable: process.env.BOB_OBSIDIAN_PERF_EXECUTABLE, vault: profileVaultPath, profile, env });
   let client = null;
   const profiles = [];
@@ -2585,6 +2592,7 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
     });
     profiles.push(startupProfile);
     if (landings) return await launchLandings(client, { id: scenario.id, notes, landings, coldProcessMs, loadedPluginIds });
+    if (bigNote) return await launchBigNote(client, { id: scenario.id, bigNote, size: bigNoteSize, coldProcessMs, loadedPluginIds });
 
     const injection = earlyInjectionScript([...new Set([...managedIds, ...scenario.expectedPluginIds])]);
     await client.call("Page.addScriptToEvaluateOnNewDocument", { source: injection }, CDP_TIMEOUT_MS);
@@ -2757,18 +2765,29 @@ async function launchScenario(scenarioId, sourceVault, root, managedPlugins, not
   }
 }
 
-// The landing run needs no census, so it skips the instrumented reload and
-// measures the first renderer once the vault is indexed.
-async function launchLandings(client, { id, notes, landings, coldProcessMs, loadedPluginIds }) {
+// The landing and big-note runs need no census, so they skip the instrumented
+// reload and measure the first renderer once the vault is indexed.
+async function waitForIndexedStart(client, coldProcessMs) {
   const obsidianVersion = await evaluate(client, `(() => { try { return window.app.getVersion ? window.app.getVersion() : window.app.version||null; } catch { return null; } })()`)
     || readInstalledObsidianVersion(process.env.BOB_OBSIDIAN_PERF_EXECUTABLE);
   const metadataIndexWaitMs = await waitForMetadataIndex(client);
   await waitForReviewQueue(client);
+  return { coldProcessLaunchMs: coldProcessMs, metadataIndexWaitMs, obsidianVersion };
+}
+
+async function launchLandings(client, { id, notes, landings, coldProcessMs, loadedPluginIds }) {
+  const startup = await waitForIndexedStart(client, coldProcessMs);
   const measured = await landingMode.measureLandings(client, {
     notes, landings, evaluate, waitFor, sendKey, modifiers,
     prepare: dismissOverlays,
   });
-  return { id, enablement: { loadedPluginIds }, startup: { coldProcessLaunchMs: coldProcessMs, metadataIndexWaitMs, obsidianVersion }, landings: measured };
+  return { id, enablement: { loadedPluginIds }, startup, landings: measured };
+}
+
+async function launchBigNote(client, { id, bigNote, size, coldProcessMs, loadedPluginIds }) {
+  const startup = await waitForIndexedStart(client, coldProcessMs);
+  const measured = await bigNoteMode.measureBigNote(client, { ...bigNote, evaluate, waitFor, sendKey, modifiers, openNote, inStep });
+  return { id, enablement: { loadedPluginIds }, startup, bigNote: { size, ...measured } };
 }
 
 function roundSum(values) { return Number((values || []).reduce((sum, value) => sum + value, 0).toFixed(3)); }
@@ -2827,8 +2846,10 @@ async function runProfile(args, root) {
   if (!dirtyProbe.ok) throw new Error("plugin source dirtiness could not be verified; refusing to start an unproven comparison");
   const started = Date.now();
   const scenarios = [];
-  const selected = args.backgroundOnly || args.landings ? ["all-enabled"] : (args.scenario ? [args.scenario] : support.SCENARIO_NAMES);
-  const frozen = prepareFrozenInput(sourceVault, root, effectiveDay, !args.backgroundOnly && !args.landings);
+  if (args.bigNote && !fs.existsSync(path.join(sourceVault, args.bigNote))) throw new Error("the --big-note note is not in the vault");
+  const bigNotes = args.bigNote ? bigNoteMode.VARIANTS.map((variant) => ({ note: args.bigNote, variant, warmups: args.warmups, runs: args.runs })) : [null];
+  const selected = args.backgroundOnly || args.landings || args.bigNote ? ["all-enabled"] : (args.scenario ? [args.scenario] : support.SCENARIO_NAMES);
+  const frozen = prepareFrozenInput(sourceVault, root, effectiveDay, !args.backgroundOnly && !args.landings && !args.bigNote);
   if (args.landings) {
     Object.assign(frozen.notes, landingMode.addLandingRows(frozen.vault, args.landings, effectiveDay), { rowsAdded: args.landings + 2 });
     frozen.fixture = support.fixtureSummary(frozen.vault);
@@ -2837,10 +2858,10 @@ async function runProfile(args, root) {
   process.env.BOB_OBSIDIAN_PERF_EXECUTABLE = executableFor(args.executable);
   process.env.BOB_OBSIDIAN_PERF_RUNS = String(args.runs);
   process.env.BOB_OBSIDIAN_PERF_WARMUPS = String(args.warmups);
-  for (const scenarioId of selected) {
+  for (const [scenarioId, bigNote] of selected.flatMap((id) => bigNotes.map((variant) => [id, variant]))) {
     assertProfileDay();
-    console.log(`Profiling scenario ${scenarioId}`);
-    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate, args.backgroundOnly, args.idleMs, args.laneTrace, args.landings);
+    console.log(`Profiling scenario ${scenarioId}${bigNote ? `, ${bigNote.variant} note` : ""}`);
+    const scenario = await launchScenario(scenarioId, frozen.vault, root, managed, frozen.notes, effectiveDay, explicitFixtureDate, args.backgroundOnly, args.idleMs, args.laneTrace, args.landings, bigNote);
     scenarios.push(scenario);
   }
   assertProfileDay();
@@ -2857,8 +2878,8 @@ async function runProfile(args, root) {
   const report = support.sanitizeReport({
     schemaVersion: 1,
     tool: "obsidian-perf",
-    profileMode: args.landings ? "landings" : args.backgroundOnly ? "background-only" : "full",
-    gestureCoverage: { requested: !args.backgroundOnly && !args.landings, status: args.backgroundOnly || args.landings ? "not-requested" : "completed" },
+    profileMode: args.bigNote ? "big-note" : args.landings ? "landings" : args.backgroundOnly ? "background-only" : "full",
+    gestureCoverage: { requested: !args.backgroundOnly && !args.landings && !args.bigNote, status: args.backgroundOnly || args.landings || args.bigNote ? "not-requested" : "completed" },
     generatedAt: new Date().toISOString(),
     provenance: {
       host: os.hostname(),
@@ -2871,7 +2892,7 @@ async function runProfile(args, root) {
       pluginSourceDirty: dirtyProbe.dirty,
       pluginCheckout: path.resolve(activePluginRoot) === path.resolve(repoRoot) ? "tool-repo" : "alternate-checkout",
       pluginSourceStatusProbe: "git status --porcelain with GIT_OPTIONAL_LOCKS=0 and the caller's git configuration, before sandbox entry",
-      toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs", "scripts/obsidian-perf-landings.cjs", "scripts/obsidian-startup-smoke.cjs", "scripts/run-obsidian-perf-repeat.cjs"].includes(relative)).sha256,
+      toolSourceSha256: support.hashFiles(repoRoot, (relative) => ["scripts/obsidian-perf.cjs", "scripts/obsidian-perf-support.cjs", "scripts/obsidian-perf-instrumentation.cjs", "scripts/obsidian-perf-landings.cjs", "scripts/obsidian-perf-big-note.cjs", "scripts/obsidian-startup-smoke.cjs", "scripts/run-obsidian-perf-repeat.cjs"].includes(relative)).sha256,
       managedBuildHashes: Object.fromEntries(managed.map((plugin) => [plugin.id, plugin.sourceHashes])),
     },
     input: {
@@ -2913,7 +2934,7 @@ async function runProfile(args, root) {
     elapsedMs: Date.now() - started,
     privacy: { noteTextIncluded: false, noteNamesIncluded: false, absolutePrivatePathsIncluded: false, rawProfilesIncluded: false, errorsIncluded: false },
   }, [root, sourceVault, os.homedir()]);
-  const markdown = args.landings ? landingMode.landingsMarkdown(report) : makeMarkdown(report);
+  const markdown = args.bigNote ? bigNoteMode.bigNoteMarkdown(report) : args.landings ? landingMode.landingsMarkdown(report) : makeMarkdown(report);
   fs.writeFileSync(process.env.BOB_OBSIDIAN_PERF_JSON_TMP, JSON.stringify(report, null, 2), { mode: 0o600 });
   fs.writeFileSync(process.env.BOB_OBSIDIAN_PERF_MARKDOWN_TMP, markdown, { mode: 0o600 });
   return report;

@@ -216,6 +216,61 @@ clock, task, or relation data.
 The [profiler guide](profiler.md) records the CPU measurement method and real-Obsidian
 acceptance commands.
 
+## Big notes, whole and split
+
+An idea note would hold a large note's parked tasks. The
+[profiler's `--big-note` mode](profiler.md) times what that saves. These runs were on
+athena on 2026-12-31 with 10,074 notes, Obsidian 1.16.2, and `-r 8 -w 2`. Each note's two
+builds ran at the same time, with a load of 22 to 32 on 64 CPUs. "Before" is `dca065f1`,
+and "after" adds the faster settle pass below. Values are medians in milliseconds.
+
+| `sase`: 1,261 lines, 80 parked; split 619 lines | Before, whole / split | After, whole / split |
+| --- | ---: | ---: |
+| Typing: key to screen | 118 / 88 | 108 / 78 |
+| Typing: editor updates per key | 114 / 82 | 103 / 72 |
+| Saving: key to written | 3 / 3 | 3 / 3 |
+| Saving: key to indexed | 338 / 256 | 335 / 257 |
+| Saving: long tasks in the 4 s after | 421 / 336 | 436 / 334 |
+| Alt+P: key to screen | 325 / 257 | 314 / 245 |
+| Alt+P: editor updates in the 4 s after | 716 / 504 | 705 / 495 |
+| Alt+P: long tasks in the 4 s after | 863 / 627 | 1,031 / 648 |
+
+| `bob`: 1,038 lines, 72 parked; split 436 lines | Before, whole / split | After, whole / split |
+| --- | ---: | ---: |
+| Typing: key to screen | 103 / 74 | 95 / 71 |
+| Typing: editor updates per key | 98 / 66 | 90 / 64 |
+| Saving: key to written | 3 / 2 | 3 / 3 |
+| Saving: key to indexed | 307 / 259 | 320 / 257 |
+| Saving: long tasks in the 4 s after | 358 / 363 | 354 / 353 |
+| Alt+P: key to screen | 289 / 231 | 270 / 228 |
+| Alt+P: editor updates in the 4 s after | 644 / 434 | 541 / 430 |
+| Alt+P: long tasks in the 4 s after | 682 / 580 | 629 / 593 |
+
+Splitting saves about 25 to 30 ms per typed key and 40 to 70 ms per roll. Writing the file
+takes 3 ms either way, but the note is indexed 50 to 80 ms sooner.
+
+**Some rolls freeze the whole note.** A few seconds of work follow every roll, and in about
+one roll in ten the page then stops for about 17 s on `sase` and 6 s on `bob`. Both builds
+do it. The worst split sample was 4 s. On `sase`, a CPU profile puts 17 of 20 busy seconds in
+`mirrorMentionHandEdit` in bob-navigation-hotkeys: `findTaskLineByTrailingBlockId` reads the
+whole note again for each of its lines. Medians hide this, so read the worst sample too.
+
+### The settle pass
+
+`taskSettleNote` and `taskAnatomyNoteModel` each read the whole note. On apollo with Node
+24.15.0, medians in milliseconds over three alternating runs of 40 calls:
+
+| Note | Settle, before → after | Anatomy, before → after | Together |
+| --- | ---: | ---: | ---: |
+| `sase` | 16.8 → 7.8 | 13.9 → 7.6 | 30.7 → 15.4 |
+| `bob` | 12.1 → 5.4 | 11.4 → 4.8 | 23.5 → 10.2 |
+
+A line is now parsed once per pass instead of once per reader, plain text skips the tests
+for rows Bob writes, and trailing blanks are trimmed without a backtracking pattern. Nothing
+is kept between passes. The two builds gave equal results for every vault note with tasks,
+for a fifth of the others, and for randomly edited copies: 4,869 texts, each in all three
+section layouts.
+
 ## Same-harness baseline comparison
 
 Run typing and cursor comparisons on one harness for both trees. Archive the pre-epic

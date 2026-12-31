@@ -168,60 +168,19 @@ function tsEmitGroup(level, kind, plan, newline) {
   return holder.value;
 }
 
-function tsSplitPreservedLines(value) {
-  const out = [];
-  let start = 0;
-  for (let offset = 0; offset < value.length; offset += 1) {
-    if (value[offset] !== "\n") continue;
-    const end = offset + 1;
-    const raw = value.slice(start, end);
-    out.push(tsSplitLineEnding(raw));
-    start = end;
-  }
-  if (start < value.length) out.push(tsSplitLineEnding(value.slice(start)));
-  return out;
-}
-
-function tsTrailingWhitespaceRun(section) {
-  const lines = tsSplitPreservedLines(section);
-  const raws = [];
-  let cursor = 0;
-  for (const [content, ending] of lines) {
-    const length = content.length + ending.length;
-    raws.push(section.slice(cursor, cursor + length));
-    cursor += length;
-  }
-  let start = section.length;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (lines[index][0].trim() !== "") break;
-    start -= raws[index].length;
-  }
-  return section.slice(start);
-}
-
-function tsStripTrailingWhitespaceLines(emitted) {
-  const lines = tsSplitPreservedLines(emitted);
-  if (lines.length === 0) return emitted;
-  const raws = [];
-  let cursor = 0;
-  for (const [content, ending] of lines) {
-    const length = content.length + ending.length;
-    raws.push(emitted.slice(cursor, cursor + length));
-    cursor += length;
-  }
-  let end = emitted.length;
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    if (lines[index][0].trim() !== "") break;
-    end -= raws[index].length;
-  }
-  return emitted.slice(0, end);
+// Where the run of blank lines at the end of `text` starts.
+function tsTrailingBlankLinesStart(text) {
+  const used = text.trimEnd().length;
+  if (used === 0) return 0;
+  const newline = text.indexOf("\n", used);
+  return newline === -1 ? text.length : newline + 1;
 }
 
 function tsApplySectionEndRule(emitted, original) {
-  const run = tsTrailingWhitespaceRun(original);
+  const run = original.slice(tsTrailingBlankLinesStart(original));
   const newlineIndex = run.indexOf("\n");
   const trailing = newlineIndex === -1 ? run : run.slice(0, newlineIndex + 1);
-  return tsStripTrailingWhitespaceLines(emitted) + trailing;
+  return emitted.slice(0, tsTrailingBlankLinesStart(emitted)) + trailing;
 }
 
 function tsSectionNewline(node, lines) {

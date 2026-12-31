@@ -113,11 +113,14 @@ function firstHighlightsHotkey(value) {
   };
 }
 
-// The first hotkey bound to `commandId`, custom before default, or null.
+// The first hotkey bound to `commandId`, custom before default, or null. An
+// empty custom list is a default that Bryan took off.
 function getCommandHotkey(app, commandId) {
   try {
     const manager = app && app.hotkeyManager;
     if (!manager) return null;
+    const own = manager.customKeys && manager.customKeys[commandId];
+    if (Array.isArray(own) && !own.length) return null;
     const custom =
       (typeof manager.getHotkeys === "function" && manager.getHotkeys(commandId)) ||
       (manager.customKeys && manager.customKeys[commandId]);

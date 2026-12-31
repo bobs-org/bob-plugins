@@ -5,6 +5,7 @@ description: "See how a task's agent is doing from the Task Card, what a launch 
 
 On a task with a 🤖 link, press `a` on the [Task Card](task-card.md#agent) to see how its
 agent is doing. The Agent row must be on (`agent_card.delegate: true`).
+[`Ctrl+Shift+A`](#agent-key) does it in one press.
 
 The row itself already says the most: `● Running · Epic 3/6 · @apollo`. With several
 agents it shows the most urgent one, and `+1` counts the others.
@@ -23,6 +24,32 @@ Fix login redirect
 
 The bar counts an epic's finished phases or a swarm's finished agents. The stage follows
 the agent while it is open.
+
+## Straight to the agent {#agent-key}
+
+`Ctrl+Shift+A` works from any line of a task: the headline, a note, a requirement, or
+a line of its recipe. It opens the view you need next:
+
+| The task's most urgent agent | `Ctrl+Shift+A` opens |
+| --- | --- |
+| Needs you, failed, declined, or is ready to review or accepted | Its [Agent Card](agent-chips.md#agent-card) |
+| Is queued, held, running or stopping, was dropped, or has your request for changes | The Agent stage |
+| There is none, or its note can't be read | The Agent stage |
+
+With `agent_card.delegate` off there is no stage, so any run that can be read opens its
+card. The key itself never writes to a note or launches anything.
+
+Some lines stand for something else than the task around them:
+
+- **A run in the [Agent Log](agent-log.md)**, or anything under it, opens the card of
+  that run.
+- **A Task Link** stands for the task it leads to. Outside a task, so do the notes under
+  it, as in today's note.
+- **A subtask** and its notes stand for the subtask.
+- **An agent link outside any task** opens that agent's card.
+
+For the stage, the cursor moves to the task's headline or the Task Link. `Esc` puts it
+back where it was.
 
 ## Keys
 

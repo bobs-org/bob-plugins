@@ -1,5 +1,5 @@
 // --- Agent Card: model, History parser, and DOM --------------------------------
-// The card reads cached facts and one cached note read for History. Optional
+// The card reads cached facts, and one cached note read for Evidence and History. Optional
 // dispatch actions are available only behind the shared-config switch; manual
 // bind cards remain view-only. Agent-authored strings are always text.
 
@@ -222,23 +222,20 @@ function agentCardHostFacts(facts) {
   }
 }
 
-// The agent's claims only: its verdict and its evidence count. Its summary
-// and `verify` are the outcome line and Check it, also marked as its words.
+// The agent's verdict. Its summary and `verify` are the outcome line and Check
+// it, and its evidence has a section of its own (`142z`), all marked as its words.
 function agentCardAgentFacts(facts) {
   try {
     const items = [];
     if (facts && !facts.damaged && !facts.unindexed) {
       const outcome = agentChipTrim(facts.outcome, 40);
       if (outcome) items.push(Object.freeze({ key: "outcome", text: agentChipTitleWord(outcome) }));
-      if (facts.evidence > 0) {
-        items.push(Object.freeze({ key: "evidence", text: agentCardPlural(facts.evidence, "evidence item", "evidence items") }));
-      }
     }
     return Object.freeze({
       source: "agent",
       label: "Agent says",
       items: Object.freeze(items),
-      text: items.map((item) => item.text).join(" · ") || "Nothing returned yet",
+      text: items.map((item) => item.text).join(" · ") || (facts && facts.evidence > 0 ? "No verdict given" : "Nothing returned yet"),
       empty: items.length === 0,
     });
   } catch (error) {
@@ -334,6 +331,7 @@ function agentCardModel(facts, context) {
         : visibility ? "→ Checking project" : "→ Checking visibility",
       feedbackReady: Boolean(project && visibility),
       outcome: Object.freeze({ source: "agent", text: outcome, checkIt }),
+      evidence: agentEvidenceFacts(facts),
       changes: agentTaskChangesRow(facts, now),
       forBead: agentForBeadRow(facts),
       host: agentCardHostFacts(facts),
@@ -370,19 +368,18 @@ function agentCardHistoryResult(state, entries, earlier) {
   return Object.freeze({ state, entries: Object.freeze(entries || []), earlier: earlier || 0 });
 }
 
-// The managed region's timeline from the agent note's text, oldest first,
-// capped to the newest AGENT_CARD_HISTORY_MAX entries. `state` is `ok`,
-// `empty` (a region with no entries), `none` (no region yet), `damaged`
-// (markers duplicated, out of order, or unknown, which bob refuses too), or
-// `unread` (no text). Markers inside a code fence do not count.
-function agentCardHistory(text) {
+// The managed region of an agent note's text, between its markers: `{ state,
+// lines }`. `state` is `ok`, `none` (no region yet), `damaged` (markers
+// duplicated, out of order, or unknown, which bob refuses too), or `unread` (no
+// text). Markers inside a code fence do not count.
+function agentCardRegion(text) {
+  const region = (state, lines = []) => Object.freeze({ state, lines });
   try {
-    if (typeof text !== "string") return agentCardHistoryResult("unread");
+    if (typeof text !== "string") return region("unread");
     const lines = text.split(/\r?\n/);
     let fence = null;
     let begin = -1;
     let end = -1;
-    let damaged = false;
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
       if (fence) {
@@ -398,14 +395,26 @@ function agentCardHistory(text) {
       const marker = line.trim();
       if (marker === AGENT_CARD_REGION_BEGIN && begin === -1 && end === -1) begin = index;
       else if (marker === AGENT_CARD_REGION_END && begin !== -1 && end === -1) end = index;
-      else damaged = true;
+      else return region("damaged");
     }
-    if (damaged || (begin === -1) !== (end === -1)) return agentCardHistoryResult("damaged");
-    if (begin === -1) return agentCardHistoryResult("none");
+    if ((begin === -1) !== (end === -1)) return region("damaged");
+    return begin === -1 ? region("none") : region("ok", lines.slice(begin + 1, end));
+  } catch (error) {
+    return region("unread");
+  }
+}
+
+// The region's timeline, oldest first, capped to the newest
+// AGENT_CARD_HISTORY_MAX entries. `state` is the region's, or `empty` for a
+// region with no entries.
+function agentCardHistory(text) {
+  try {
+    const region = agentCardRegion(text);
+    if (region.state !== "ok") return agentCardHistoryResult(region.state);
     const entries = [];
     let inTimeline = false;
-    fence = null;
-    for (const line of lines.slice(begin + 1, end)) {
+    let fence = null;
+    for (const line of region.lines) {
       if (fence) {
         if (planClosesFence(line, fence)) fence = null;
         continue;
@@ -504,7 +513,8 @@ function agentCardFactsSection(doc, facts, className) {
 // The card's DOM, top to bottom: name and pill, status, task, context,
 // outcome and Check it, Task changes when there were any, the other bead the
 // run works on, Host-attested apart from Agent says, actions, and a collapsed
-// History. Listener-free: the modal delegates clicks and keys.
+// History. The modal puts the Gate and Evidence sections in, and delegates
+// clicks and keys: this is listener-free.
 function buildAgentCardElement(doc, model) {
   try {
     if (!doc || typeof doc.createElement !== "function" || !model) return null;

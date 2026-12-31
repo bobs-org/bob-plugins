@@ -4,7 +4,7 @@
 const AGENT_WALK_API_REQUIRED_NOTICE = "Bob Ledger Tools agent walk api required";
 const AGENT_WALK_STALE_NOTICE = "Agents changed — try again";
 const AGENT_WALK_JUMP_FAILURE_NOTICE = "Could not jump to task";
-const AGENT_WALK_CARD_COMMAND_ID = "bob-ledger-tools:open-agent-card";
+const AGENT_WALK_CARD_COMMAND_ID = "bob-navigation-hotkeys:task-card-agent";
 const AGENT_WALK_NOTICE_TEXT_MAX = 160;
 
 function agentWalkNoticeTrim(text) {
@@ -49,7 +49,7 @@ function agentWalkAge(since, now) {
 }
 
 // One landing. `context` is `{ wrapped, now, cardKey, chipClickable }`: the
-// key bound to "Open agent card", and whether the landed line shows a chip
+// key bound to "Task card: Agent", and whether the landed line shows a chip
 // that opens it.
 function buildAgentWalkNoticeModel(entry, context = {}) {
   const group = AGENT_WALK_GROUPS.find((item) => item.key === entry.group);

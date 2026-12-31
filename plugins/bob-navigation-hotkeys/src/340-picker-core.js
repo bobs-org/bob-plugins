@@ -56,6 +56,7 @@ class BulletPropertyPickerModal extends FilteredPickerModal {
     this.initialProperty = context.initialProperty || null;
     this.initialTaskCardRow = context.initialTaskCardRow || null;
     this.initialTaskCardIntent = context.initialTaskCardIntent || null;
+    this.onClosed = context.onClosed || null;
     this.quickRollCardPending =
       this.initialTaskCardIntent === "apply-recommendation";
     if (this.quickRollCardPending) {

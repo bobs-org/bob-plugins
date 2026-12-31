@@ -177,6 +177,13 @@ function makeDom() {
         child.parentNode = this;
         return child;
       },
+      insertBefore(child, before) {
+        if (!before) return this.appendChild(child);
+        if (child.parentNode) child.parentNode.removeChild(child);
+        this.childNodes.splice(this.childNodes.indexOf(before), 0, child);
+        child.parentNode = this;
+        return child;
+      },
       removeChild(child) {
         this.childNodes = this.childNodes.filter((entry) => entry !== child);
         child.parentNode = null;
@@ -204,6 +211,7 @@ function makeDom() {
         return event;
       },
       focus() { doc.activeElement = this; },
+      click() { return this.dispatch("click"); },
       closest(selector) {
         let current = this;
         while (current && current.nodeType === 1) {
@@ -342,7 +350,8 @@ test("AC-card-1: every state builds a card whose pill uses the chip's words", ()
   assert.equal(finished.outcome.text, "Pictures copy into img/");
   assert.equal(finished.outcome.checkIt, "Run bob gkeep pull on a note with a picture");
   assert.equal(finished.host.text, "✓ completed · 2 commits · 1 artifact · ended 2026-12-14 19:05");
-  assert.equal(finished.agent.text, "Done · 3 evidence items");
+  assert.equal(finished.agent.text, "Done", "the evidence has a section of its own");
+  assert.equal(cardFor({ ...DISPATCH, outcome: null }).agent.text, "No verdict given");
   assert.equal(finished.status, "");
   assert.deepEqual(finished.actions.map((action) => [action.id, action.key, action.enabled]), [["open-note", "o", true], ["close", "esc", true]]);
 
@@ -490,7 +499,7 @@ test("AC-card-4: Host-attested and Agent says never merge", () => {
   for (const item of card.host.items) assert.ok(h.AGENT_CARD_HOST_KEYS.includes(item.key), `${item.key} is host-attested`);
   for (const item of card.agent.items) assert.ok(h.AGENT_CARD_AGENT_KEYS.includes(item.key), `${item.key} is an agent claim`);
   assert.deepEqual(card.host.items.map((item) => item.key), ["hostOutcome", "hostCommits", "hostArtifacts", "endedAt"]);
-  assert.deepEqual(card.agent.items.map((item) => item.key), ["outcome", "evidence"]);
+  assert.deepEqual(card.agent.items.map((item) => item.key), ["outcome"]);
 
   // An agent that claims the host's words still lands only under Agent says.
   const spoof = cardFor({ ...DISPATCH, host_outcome: "failed", host_commits: 0, outcome: "completed", summary: "✓ completed · 9 commits" });
@@ -1296,7 +1305,7 @@ test("AC-card-12: the command opens the card for the agent link under the caret"
 // --- Contracts -----------------------------------------------------------------
 
 test("AC-card-13: card mutations stay behind bob verbs, never write directly or poll", () => {
-  for (const name of ["142n-agent-card-model.js", "271l-plugin-agent-card.js", "142o-agent-gateway-model.js", "271m-plugin-agent-gateway.js"]) {
+  for (const name of ["142n-agent-card-model.js", "271l-plugin-agent-card.js", "142o-agent-gateway-model.js", "142z-agent-evidence-model.js", "271m-plugin-agent-gateway.js", "271u-plugin-agent-evidence.js"]) {
     const source = fs.readFileSync(path.join(ROOT, "src", name), "utf8");
     for (const forbidden of [
       "child_process", "execFile", "vault.modify", "vault.process", "vault.create",
@@ -1401,4 +1410,289 @@ test("AC-card-17: Host-attested names a swarm of two or more agents, and nothing
     assert.equal(card.host.text, plain, `agent_count ${JSON.stringify(agent_count)} is not shown`);
     assert.equal(card.host.items.some((item) => item.key === "agentCount"), false);
   }
+});
+
+// --- Evidence ----------------------------------------------------------------
+
+const SHA = "7c4c9e0d1f2a3b4c5d6e7f8091a2b3c4d5e6f708";
+const COMMIT_URL = `https://github.com/bobs-org/bob-cli/commit/${SHA}`;
+const FILE_REF = "file:explicit:70dc38d0a1b2c3d4e5f60718";
+const HOSTS = ["github.com"];
+
+// An agent note as Bob writes it, with `body` between the callout and the
+// timeline.
+function evidenceNote(...body) {
+  return [
+    "---", "agent: sase-1yx.9", "---",
+    "<!-- bob:agent:begin v1 -->",
+    "> [!success] ✓ Review · since 2026-12-14 19:05",
+    ...body,
+    "", "**Timeline**", "", "- *2026-12-14 19:05* — review",
+    "<!-- bob:agent:end -->", "", "## Notes", "- not evidence",
+  ].join("\n");
+}
+const listed = (...items) => evidenceNote("", `**Evidence (${items.length})**`, "", ...items.map((item) => `- ${item}`));
+const evidenceOf = (...items) => h.agentCardEvidence(listed(...items)).items;
+const rowOf = (item, context = { hosts: HOSTS }) => h.agentEvidenceRow(evidenceOf(item)[0], context);
+
+test("AC-evidence-1: every suffix form Bob writes is read, and nothing else is", () => {
+  const items = evidenceOf(
+    `${SHA} · [open ↗](${COMMIT_URL})`,
+    `${SHA} · [open in bob-cli ↗](${COMMIT_URL})`,
+    "plan:202612/a.md · [current ↗](https://github.com/o/r--plans/blob/main/202612/a.md)",
+    `${SHA} · [unverified ↗](${COMMIT_URL})`,
+    `${SHA} · \`not found\``,
+    "plain text",
+    "two · [open ↗](https://github.com/a) · [open ↗](https://github.com/b)",
+  );
+  assert.deepEqual(items.map(({ text, status, url, project }) => [text, status, url, project]), [
+    [SHA, "linked", COMMIT_URL, ""],
+    [SHA, "linked", COMMIT_URL, "bob-cli"],
+    ["plan:202612/a.md", "current", "https://github.com/o/r--plans/blob/main/202612/a.md", ""],
+    [SHA, "unverified", COMMIT_URL, ""],
+    [SHA, "missing", "", ""],
+    ["plain text", "", "", ""],
+    ["two · [open ↗](https://github.com/a)", "linked", "https://github.com/b", ""],
+  ], "only the last suffix comes off");
+  for (const body of [
+    `x · [Open ↗](${COMMIT_URL})`, `x · [open in a b ↗](${COMMIT_URL})`, `x · [open in  ↗](${COMMIT_URL})`,
+    "x · [open ↗](http://github.com/a)", "x · [open ↗]()", "x · [open ↗](https://github.com/a(b))", `x · [open ↗](${COMMIT_URL}) y`,
+  ]) {
+    assert.deepEqual([h.agentEvidenceItem(body).text, h.agentEvidenceItem(body).url], [body, ""], body);
+  }
+});
+
+test("AC-evidence-2: the suffix is matched before Bob's escapes are undone", () => {
+  // What Bob stores for an agent's own suffix-like text.
+  const forged = rowOf("foo · \\[open ↗\\](https://github.com/evil)");
+  assert.equal(forged.url, "");
+  assert.equal(forged.copy, "foo · [open ↗](https://github.com/evil)");
+  assert.equal(evidenceOf("foo · \\`not found\\`")[0].status, "");
+  assert.equal(evidenceOf("foo · \\`not found\\`")[0].text, "foo · `not found`");
+  const plain = [
+    ["\\[\\[link\\]\\] \\`code\\` \\#tag a\\:\\:b \\$1 \\$2", "[[link]] `code` #tag a::b $1 $2"],
+    ["&lt;b>&lt;\\% 50%&#37; &#127813;", "<b><% 50%% 🍅"],
+    ["a \\\\\\[ b", "a \\[ b"],
+    ["C:\\dir trailing \\", "C:\\dir trailing \\"],
+    ["1\\. first \\^id", "1. first ^id"],
+  ];
+  for (const [stored, raw] of plain) assert.equal(h.agentEvidencePlainText(stored), raw);
+});
+
+test("AC-evidence-3: none, unreported, unreadable, and rows that are not evidence", () => {
+  const read = (text) => { const { state, items, reason } = h.agentCardEvidence(text); return [state, items.length, reason]; };
+  assert.deepEqual(read(evidenceNote("", "**Evidence** — none: Vault sync commits \\[it\\]")), ["none", 0, "Vault sync commits [it]"]);
+  assert.deepEqual(read(evidenceNote("", "**Evidence** — none")), ["none", 0, ""]);
+  assert.deepEqual(read(evidenceNote()), ["unreported", 0, ""]);
+  assert.deepEqual(read(evidenceNote("", "**Evidence (2)**", "")), ["none", 0, ""], "as Bob reads an empty list");
+  for (const text of [undefined, null, "", "# No region", evidenceNote().replace("<!-- bob:agent:end -->", ""), listed("a") + "\n<!-- bob:agent:begin v2 -->"]) {
+    assert.deepEqual(read(text), ["unreadable", 0, ""]);
+  }
+
+  const fenced = h.agentCardEvidence(evidenceNote(
+    "", "**SASE block**", "", "````sase @apollo", "```", "**Evidence (1)**", "- fake from the recipe", "<!-- bob:agent:end -->", "````",
+    "", "**Evidence (2)**", "", "- one", "- two",
+    "", "> [!abstract]- Contributions (1)", "> **cdx** · gpt · 6m · x", "> - a ref",
+    "", "**Requested changes**", "", "- **id:** 1", "- **feedback:** more",
+  ));
+  assert.deepEqual(fenced.items.map(({ text }) => text), ["one", "two"]);
+  const crlf = h.agentCardEvidence(listed("one", "two").replace(/\n/g, "\r\n"));
+  assert.deepEqual(crlf.items.map(({ text }) => text), ["one", "two"]);
+});
+
+test("AC-evidence-4: an address opens only when Bob's own rules allow it, in a suffix and on its own", () => {
+  const custom = ["github.com", "docs.example.test"];
+  for (const url of [COMMIT_URL, "https://github.com/a%28b%29?q=1#L10", "https://GitHub.com/a", "https://docs.example.test"]) {
+    assert.equal(h.agentEvidenceUrl(url, custom), url);
+    assert.equal(rowOf(url, { hosts: custom }).url, url, `alone: ${url}`);
+    assert.equal(h.agentEvidenceRow(h.agentEvidenceItem(`x · [open ↗](${url})`), { hosts: custom }).url, url, `suffix: ${url}`);
+  }
+  const refused = [
+    "http://github.com/a", "HTTPS://github.com/a", "https://evil.example/a", "https://github.com.evil.example/a", "https://api.github.com/a",
+    "https://github.com:443/a", "https://github.com:8443/a", "https://user@github.com/a", "https://user:pw@github.com/a", "https://github.com@evil.example/",
+    "https://github.com\\@evil.example/", "https://github.com/a%zz", "https://github.com/a%2", "https://github.com/a b", "https://github.com/a\u202eb",
+    "https://github.com/a\u0007b", "https://github.com/a\u200fb", "https:///github.com/a", "https://gith%75b.com/a", "https://github.com./a", "https://",
+    `https://github.com/${"a".repeat(2048)}`, `https://github.com/${"é".repeat(1020)}`, "javascript:alert(1)", "obsidian://open?vault=x", "//github.com/a", "",
+  ];
+  for (const url of refused) {
+    assert.equal(h.agentEvidenceUrl(url, custom), "", JSON.stringify(url));
+    const alone = h.agentEvidenceRow({ text: url, status: "", url: "", project: "" }, { hosts: custom });
+    assert.deepEqual([alone.url, alone.copy], ["", url]);
+    const suffix = h.agentEvidenceRow({ text: "x", status: "current", url, project: "" }, { hosts: custom });
+    assert.deepEqual([suffix.url, suffix.copy, suffix.place], ["", "x", url ? "" : "latest version"]);
+  }
+  const blocked = h.agentEvidenceRow(h.agentEvidenceItem("x · [open ↗](https://evil.example/a)"), { hosts: HOSTS });
+  assert.match(blocked.tooltip, /^x\nhttps:\/\/evil\.example\/a\nThis address isn't allowed/);
+  assert.equal(rowOf(COMMIT_URL, { hosts: [] }).url, "", "an empty list allows none");
+
+  const hosts = (agents) => [...h.agentEvidenceHostsFromParsed({ agents })];
+  assert.deepEqual(hosts(undefined), HOSTS);
+  assert.deepEqual(hosts({ folder: "agents" }), HOSTS);
+  assert.deepEqual(hosts({ evidence_link_hosts: null }), HOSTS);
+  assert.deepEqual(hosts({ evidence_link_hosts: [] }), []);
+  assert.deepEqual(hosts({ evidence_link_hosts: [" Docs.Example.test "] }), ["docs.example.test"]);
+  for (const bad of ["github.com", [1], ["https://github.com"], ["github.com:443"], ["github.com", ""]]) {
+    assert.deepEqual(hosts({ evidence_link_hosts: bad }), [], "a list Bob refuses allows none");
+  }
+});
+
+test("AC-evidence-5: rows name what they are, where it is, and what they do", () => {
+  const row = (item, context) => { const { kind, title, place, url, copy } = rowOf(item, { hosts: HOSTS, ...context }); return [kind, title, place, url ? "opens" : copy]; };
+  const blob = (repo, file) => `https://github.com/o/${repo}/blob/main/${file}`;
+  assert.deepEqual(row(`${SHA} · [open ↗](${COMMIT_URL})`), ["Commit", "7c4c9e0", "bob-cli", "opens"]);
+  assert.deepEqual(row(COMMIT_URL), ["Commit", "7c4c9e0", "bob-cli", "opens"]);
+  assert.deepEqual(row(`${SHA} · [unverified ↗](${COMMIT_URL})`), ["Commit", "7c4c9e0", "bob-cli · not checked", "opens"]);
+  assert.deepEqual(row(`${SHA} · \`not found\``), ["Commit", "7c4c9e0", "not found", SHA]);
+  assert.deepEqual(row(SHA), ["Commit", "7c4c9e0", "", SHA]);
+  assert.deepEqual(row(`research:202612/queue/queue_capacity.md · [current ↗](${blob("r--research", "202612/queue/queue_capacity.md")})`), ["Research", "queue_capacity", "latest version", "opens"]);
+  assert.deepEqual(row(`plan:202612/a.md · [open in sase ↗](${blob("r--plans", "202612/a.md")})`), ["Plan", "a", "sase", "opens"]);
+  assert.deepEqual(row("research:202612/a.md"), ["Research", "a", "", "research:202612/a.md"]);
+  assert.deepEqual(row("bead:dev-4z"), ["Bead", "dev-4z", "", "bead:dev-4z"]);
+  assert.deepEqual(row("agent:dev-4z--review"), ["Agent", "dev-4z--review", "", "agent:dev-4z--review"]);
+  assert.deepEqual(row(blob("dev--beads", "pages/dev-4z/README.md")), ["Bead", "dev-4z", "", "opens"]);
+  assert.deepEqual(row("https://github.com/o/r/pull/12"), ["PR", "o/r#12", "", "opens"]);
+  assert.deepEqual(row("https://github.com/o/r/issues/7#issuecomment-1"), ["Issue", "o/r#7", "", "opens"]);
+  assert.deepEqual(row("https://github.com/o/r/actions/runs/5/"), ["Link", "github.com/o/r/actions/runs/5", "", "opens"]);
+  assert.deepEqual(row("All 40 tests pass"), ["Note", "All 40 tests pass", "", "All 40 tests pass"]);
+  assert.deepEqual(row("src/a/b.rs"), ["Note", "b.rs", "", "src/a/b.rs"]);
+  assert.deepEqual(row("constructor:x"), ["Note", "constructor:x", "", "constructor:x"]);
+
+  assert.deepEqual(row(FILE_REF), ["File", "70dc38d0", "", `sase artifact open ${FILE_REF}`]);
+  assert.deepEqual(row(FILE_REF, { host: "apollo" }), ["File", "70dc38d0", "run on apollo", `sase artifact open ${FILE_REF}`]);
+  for (const text of [`${FILE_REF}; rm -rf x`, `see ${FILE_REF}`, FILE_REF.toUpperCase(), `${FILE_REF}0`, FILE_REF.slice(0, -1), FILE_REF.replace("explicit", "other")]) {
+    assert.equal(rowOf(text, { hosts: HOSTS, host: "apollo" }).copy, text, "only a whole reference becomes a command");
+  }
+  const full = rowOf(`${SHA} · [unverified ↗](${COMMIT_URL})`);
+  assert.equal(full.tooltip, `${SHA}\n${COMMIT_URL}\nOpens in the browser`);
+  assert.ok(full.label.startsWith("Commit, 7c4c9e0, bob-cli · not checked. ") && full.label.includes(SHA) && full.label.includes(COMMIT_URL));
+});
+
+test("AC-evidence-6: the section says what is known, before and after the note is read", () => {
+  const view = (frontmatter, text) => h.agentEvidenceView(
+    h.agentCardFactsFromFrontmatter(frontmatter) && cardFor(frontmatter).evidence, text === undefined ? null : h.agentCardEvidence(text), { hosts: HOSTS });
+  assert.equal(view(CLAIMED), null, "nothing returned");
+  assert.equal(view(CLAIMED, evidenceNote()), null);
+  assert.equal(view({ ...DISPATCH, evidence: "x" }), null, "a damaged note has no section");
+  assert.deepEqual([view(DISPATCH).state, view(DISPATCH).waiting, view(DISPATCH).count], ["loading", 3, "3"]);
+  assert.equal(view({ ...DISPATCH, evidence: 9000000 }).waiting, 3, "an unchecked count never becomes rows");
+  assert.equal(view({ ...DISPATCH, evidence: 0 }).waiting, 1);
+
+  const short = view(DISPATCH, listed("a", "b"));
+  assert.deepEqual([short.rows.length, short.count, short.text, short.opensNote], [2, "2", "Showing 2 of 3 reported.", true]);
+  const many = view({ ...DISPATCH, evidence: 12 }, listed(...Array.from({ length: 12 }, (_, at) => `item ${at}`)));
+  assert.deepEqual([many.rows.length, many.text], [12, ""], "every item gets a row");
+  for (const text of ["", evidenceNote(), listed("a").replace("<!-- bob:agent:end -->", "")]) {
+    assert.deepEqual([view(DISPATCH, text).state, view(DISPATCH, text).text, view(DISPATCH, text).opensNote], ["unreadable", "Could not read the evidence.", true]);
+  }
+  const thin = { ...DISPATCH, state: "review_thin", evidence: 0 };
+  const none = view(thin, evidenceNote("", "**Evidence** — none: No repo changed"));
+  assert.deepEqual([none.state, none.text, none.thin], ["none", "None: No repo changed", true]);
+  assert.deepEqual([view(thin, evidenceNote("", "**Evidence** — none")).text, view({ ...DISPATCH, evidence: 0 }, evidenceNote()).thin], ["None", false]);
+});
+
+function openEvidenceCard(frontmatter, text, { actions = true } = {}) {
+  const doc = makeDom();
+  const copied = [];
+  doc.defaultView = { setTimeout: (work) => work(), navigator: { clipboard: { writeText: async (value) => { copied.push(value); } } } };
+  const app = fakeApp({ "agents/2026/sase-1yx.9.md": { frontmatter, text } }, doc);
+  const plugin = cardPlugin(app);
+  plugin.agentCardActionsEnabled = () => actions;
+  plugin.agentCardReadEmailTask = async () => false;
+  const ran = [];
+  plugin.agentCardRunAction = async (_modal, action) => { ran.push(action); };
+  plugin.agentRunLogFromCard = async () => { ran.push("log"); };
+  const open = LedgerToolsPlugin.prototype.openAgentCard;
+  const setUp = h.AgentCardModal.prototype.onOpen;
+  h.AgentCardModal.prototype.onOpen = function onOpen() {
+    this.contentEl = doc.createElement("div");
+    this.contentEl.empty = function empty() { this.childNodes = []; };
+    this.modalEl = doc.createElement("div");
+    setUp.call(this);
+  };
+  try {
+    const modal = open.call(plugin, { pathPart: "agents/2026/sase-1yx.9", stem: "sase-1yx.9", sourcePath: "work.md", lineText: LINE });
+    return { modal, app, plugin, copied, ran, rows: () => modal.cardEl.querySelectorAll(".bob-agent-evidence-row") };
+  } finally {
+    h.AgentCardModal.prototype.onOpen = setUp;
+  }
+}
+const THREE = listed(`${SHA} · [open ↗](${COMMIT_URL})`, "<b>bold</b> [x](y)", FILE_REF);
+
+test("AC-evidence-7: rows come from the card's one read, sit under Check it, and survive a repaint", async () => {
+  const { modal, app, rows } = openEvidenceCard(DISPATCH, THREE);
+  const order = () => modal.cardEl.children.map((child) => child.getAttribute("class").split(" ")[0]);
+  assert.deepEqual(order().slice(3, 6), ["bob-agent-card-outcome", "bob-agent-evidence", "bob-agent-card-facts"]);
+  assert.equal(modal.cardEl.querySelectorAll("li.bob-agent-evidence-waiting").length, 3);
+  assert.equal(modal.cardEl.querySelector(".bob-agent-card-hint").textContent, modal.model.hint, "no digits before there are rows");
+  await modal.historyRead;
+  assert.equal(rows().length, 3);
+  assert.equal(modal.cardEl.querySelector(".bob-agent-evidence").getAttribute(h.AGENT_CARD_SOURCE_ATTR), "agent");
+  assert.equal(modal.cardEl.querySelector(".bob-agent-card-hint").textContent, "1–3 evidence · " + modal.model.hint);
+  assert.deepEqual([rows()[0].tagName, rows()[0].getAttribute("href"), rows()[0].getAttribute("target"), rows()[0].getAttribute("rel")], ["A", COMMIT_URL, "_blank", "noopener noreferrer"]);
+  assert.equal(rows()[1].tagName, "BUTTON");
+  assert.equal(rows()[1].querySelector(".bob-agent-evidence-title").textContent, "<b>bold</b> [x](y)", "never Markdown or HTML");
+
+  modal.agentCardRefreshFromCache();
+  assert.equal(rows().length, 3, "a metadata repaint keeps the rows");
+  assert.deepEqual(order().slice(3, 6), ["bob-agent-card-outcome", "bob-agent-evidence", "bob-agent-card-facts"]);
+  modal.setEmailTask();
+  assert.match(modal.cardEl.querySelector(".bob-agent-card-hint").textContent, /^1–3 evidence · /);
+  assert.equal(app.calls.filter(([name]) => name === "cachedRead").length, 1);
+});
+
+test("AC-evidence-8: digits act on their row, and Enter on a row never accepts or confirms", async () => {
+  const { modal, copied, ran, rows, app } = openEvidenceCard(DISPATCH, THREE);
+  modal.cardEl.dispatch("keydown", { key: "1" });
+  await modal.historyRead;
+  let opened = 0;
+  rows()[0].addEventListener("click", () => { opened += 1; });
+  const press = (key, init = {}) => (init.target || modal.cardEl).dispatch("keydown", { key, ...init });
+  assert.equal(press("1").defaultPrevented, true);
+  assert.equal(opened, 1);
+  press("1", { ctrlKey: true });
+  press("1", { repeat: true });
+  assert.equal(press("7").defaultPrevented, false, "a digit without a row stays free");
+  assert.equal(opened, 1);
+  press("2");
+  press("3");
+  await Promise.resolve();
+  assert.deepEqual(copied, ["<b>bold</b> [x](y)", `sase artifact open ${FILE_REF}`]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(noticeCalls.slice(-2), ["Copied.", "Copied the command. Run it on athena."]);
+
+  // The browser turns this Enter into the row's click, so nothing here may.
+  const enter = press("Enter", { target: rows()[0] });
+  assert.equal(enter.defaultPrevented, false);
+  assert.equal(press("Enter", { target: rows()[0], repeat: true }).defaultPrevented, true, "a held Enter acts once");
+  assert.deepEqual(ran, []);
+  assert.equal(opened, 1);
+  press("Enter");
+  assert.deepEqual(ran, ["accept"], "Enter on the card itself still accepts");
+
+  // The plan reader has every key while it is open.
+  const read = [];
+  modal.planReader = { onKey: (event) => read.push(event.key) };
+  press("1");
+  modal.planReader = null;
+  assert.deepEqual([read, opened], [["1"], 1]);
+  const field = modal.cardEl.appendChild(app.document.createElement("textarea"));
+  press("1", { target: field });
+  assert.equal(opened, 1, "a digit in a text field is text");
+});
+
+test("AC-evidence-9: a stop question keeps the digits, and Enter on a row does not answer it", async () => {
+  const { modal, ran, rows } = openEvidenceCard(DISPATCH, THREE);
+  await modal.historyRead;
+  modal.model = { ...modal.model, logQuestion: { title: "Stop it?", detail: "It may still be working." } };
+  let opened = 0;
+  rows()[0].addEventListener("click", () => { opened += 1; });
+  assert.equal(modal.agentRunLogAsk(), true);
+  modal.cardEl.dispatch("keydown", { key: "1" });
+  modal.cardEl.dispatch("keydown", { key: "Enter", target: rows()[0] });
+  assert.ok(modal.logQuestionEl, "still asking");
+  assert.deepEqual([ran, opened], [[], 0]);
+  modal.agentEvidencePaint();
+  assert.equal(modal.cardEl.querySelector(".bob-agent-card-hint").textContent, "↵ stop and log · esc back");
+  modal.agentRunLogCancel();
+  assert.match(modal.cardEl.querySelector(".bob-agent-card-hint").textContent, /^1–3 evidence · /);
 });

@@ -226,6 +226,7 @@ class AgentCardModal extends AgentCardModalBase {
     this.cardActionsEnabled = Boolean(options.cardActionsEnabled);
     this.onCloseCallback = options.onClose;
     this.history = null;
+    this.evidence = null;
     this.cardEl = null;
     this.closed = false;
     this.agentCardActionPending = false;
@@ -280,7 +281,7 @@ class AgentCardModal extends AgentCardModalBase {
       this.cardEl = buildAgentCardElement(this.agentCardDoc(), this.model);
       if (contentEl && this.cardEl && typeof contentEl.appendChild === "function") contentEl.appendChild(this.cardEl);
       if (this.cardActionsEnabled) this.agentCardWatchMetadata();
-      if (this.history) this.setHistory(this.history);
+      this.agentCardPaintNote();
       this.agentCardClickListener = (event) => this.agentCardOnClick(event);
       this.agentCardKeyListener = (event) => this.agentCardOnKeyDown(event);
       if (contentEl && typeof contentEl.addEventListener === "function") {
@@ -348,7 +349,7 @@ class AgentCardModal extends AgentCardModalBase {
         this.planReader.onKey(event);
         return;
       }
-      if (bobCardTypesText(event, this.contentEl)) return;
+      if (bobCardTypesText(event, this.contentEl) || this.agentEvidenceKey(event)) return;
       if (this.logQuestionEl) {
         this.agentRunLogQuestionKey(event);
         return;
@@ -518,7 +519,7 @@ class AgentCardModal extends AgentCardModalBase {
       else if (content && typeof content.empty === "function") content.empty();
       this.cardEl = buildAgentCardElement(doc, this.model);
       if (content && this.cardEl && typeof content.appendChild === "function") content.appendChild(this.cardEl);
-      if (this.history) this.setHistory(this.history);
+      this.agentCardPaintNote();
       try {
         if (typeof this.agentGatewayMountSection === "function" && !this.closed) this.agentGatewayMountSection();
         if (this.planReader && !this.agentGatewaySectionEl()) {
@@ -556,7 +557,7 @@ class AgentCardModal extends AgentCardModalBase {
       this.model = agentCardEmailTaskModel(this.model);
       const button = this.cardEl.querySelector(`button[${AGENT_CARD_ACTION_ATTR}="accept"]`);
       if (button) button.querySelector(".bob-agent-card-action-label").textContent = AGENT_CARD_ACCEPT_EMAIL_LABEL;
-      this.cardEl.querySelector(".bob-agent-card-hint").textContent = this.model.hint;
+      this.agentCardPaintHint();
       return true;
     } catch (error) {
       return false;
@@ -804,7 +805,7 @@ class BobLedgerToolsAgentCardMixin {
   }
 
   // Open the card for one agent link. Reads the metadata cache now and the
-  // note text once (History); writes nothing. `request.onClose` runs once, when
+  // note text once (Evidence and History); writes nothing. `request.onClose` runs once, when
   // the card closes. Returns the modal.
   openAgentCard(request) {
     try {
@@ -967,17 +968,17 @@ class BobLedgerToolsAgentCardMixin {
     }
   }
 
-  // The one `cachedRead` per open; the card paints History when it lands.
+  // The one `cachedRead` per open; the card paints Evidence and History from it.
   agentCardReadHistory(modal, file) {
     try {
       const vault = this.app && this.app.vault;
       if (!file || !vault || typeof vault.cachedRead !== "function") {
-        modal.setHistory(agentCardHistory(null));
+        modal.agentCardSetNote(null);
         return Promise.resolve(false);
       }
       return Promise.resolve(vault.cachedRead(file)).then(
-        (text) => modal.setHistory(agentCardHistory(text)),
-        () => modal.setHistory(agentCardHistory(null)),
+        (text) => modal.agentCardSetNote(text),
+        () => modal.agentCardSetNote(null),
       );
     } catch (error) {
       return Promise.resolve(false);

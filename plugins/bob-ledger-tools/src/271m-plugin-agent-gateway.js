@@ -504,16 +504,10 @@ AgentCardModal.prototype.agentGatewayMountSection = function () {    const plugi
     if (!doc || typeof doc.createElement !== "function") return false;
     const section = agentCardEl(doc, "section", AGENT_GATEWAY_SECTION_CLASS);
     section.setAttribute("aria-live", "polite");
-    const actions = this.cardEl.querySelector("div.bob-agent-card-actions");
-    if (actions && typeof this.cardEl.insertBefore === "function") {
-      try {
-        this.cardEl.insertBefore(section, actions);
-      } catch (_error) {
-        this.cardEl.appendChild(section);
-      }
-    } else {
-      this.cardEl.appendChild(section);
-    }
+    // What needs an answer comes first, right under the task and its context.
+    const next = [".bob-agent-card-outcome", ".bob-agent-evidence", ".bob-agent-card-facts"]
+      .map((part) => this.cardEl.querySelector(part)).find(Boolean);
+    this.cardEl.insertBefore(section, next || null);
     if (mobile) {
       this.agentGatewayPaintView(agentGatewayMobileFallback({ reason: model.status, gateId: model.gateId }), "");
       return true;

@@ -78,6 +78,7 @@ installBobNavigationHotkeysMixins(BobNavigationHotkeysPlugin, [
   BobNavigationHotkeysDependencyMirrorMixin,
   BobNavigationHotkeysDependencyMirrorGuardMixin,
   BobNavigationHotkeysSpaceTaskCardMixin,
+  BobNavigationHotkeysTaskAgentKeyMixin,
   BobNavigationHotkeysJumpKeyMixin,
   BobNavigationHotkeysSectionMapControllerMixin,
   BobNavigationHotkeysSectionJumpMixin,

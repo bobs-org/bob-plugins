@@ -114,8 +114,33 @@ const OTHER = gateBody({
 });
 const PENDING = "pending";
 
+// A run that came back, with its evidence as Bob writes it on the agent note.
+const GITHUB = "https://github.com";
+const hex = (seed) => Array.from({ length: 40 }, (_, at) => ((seed * (at + 3) * 7919) % 16).toString(16)).join("");
+const commit = (repo, seed, label = "open ↗") => `${hex(seed)} · [${label}](${GITHUB}/bobs-org/${repo}/commit/${hex(seed)})`;
+const EVERY_KIND = [
+  commit("bob-cli", 11), commit("bob-plugins", 5, "unverified ↗"), `${hex(9)} · \`not found\``,
+  `research:202612/queue/queue_capacity.md · [current ↗](${GITHUB}/o/dev--research/blob/main/202612/queue/queue_capacity.md)`,
+  `plan:202612/imports_plan.md · [open in fleet ↗](${GITHUB}/o/fleet--plans/blob/main/202612/imports_plan.md)`,
+  `${GITHUB}/bobs-org/bob-plugins/pull/128`, `${GITHUB}/bobs-org/bob-mac-capture/actions/runs/52897569607`,
+  "file:explicit:70dc38d0a1b2c3d4e5f60718", "All 412 tests pass on the merged tree", LONG,
+  `research:202612/${"a_report_with_a_very_long_name_".repeat(4)}.md · [open in a-project-with-a-long-name ↗](${GITHUB}/o/r--research/blob/main/x.md)`,
+];
+function returned(items, facts = {}, reason = "") {
+  const list = items.length ? [`**Evidence (${items.length})**`, "", ...items.map((item) => `- ${item}`)] : [`**Evidence** — none${reason && `: ${reason}`}`];
+  return {
+    note: ["<!-- bob:agent:begin v1 -->", "> [!success] ✓ Review", "", ...list, "", "**Timeline**", "", "- *2026-12-23 09:00* — review", "<!-- bob:agent:end -->"].join("\n"),
+    facts: {
+      state: "review", reason: "", ended_at: "2026-12-23T09:00:00-05:00", outcome: "done", gate_id: "", host_outcome: "completed", host_commits: 2,
+      summary: "Parser now rejects empty rows and keeps the old dataset.", verify: "Import sample.csv twice. The second run reports no change.",
+      evidence: items.length, ...facts,
+    },
+  };
+}
+const NO_EVIDENCE = { state: "review_thin", evidence: 0 };
+
 // Name, the gateway's replies in order, and the steps taken: `read`, a key,
-// `click <label>`, `pick <question> <choice>`, `type <text>`, or `down <pixels>`.
+// `click <label>`, `focus <row>` (evidence, from 0), `pick <question> <choice>`, `type <text>`, or `down <pixels>`.
 const CASES = [
   ["card-two", two()],
   ["card-none", { gate: [gate(null)], plan: [plan(null)] }],
@@ -123,6 +148,14 @@ const CASES = [
   ["card-draft", two(), ["read", "type Please split this", "Escape", "Escape"]],
   ["card-failed", two({ plan: [refusal(500)] })],
   ["card-too-large", { gate: [gate(TWO, { attachments: [planFile({ byte_size: 1500000 })] })] }],
+  ["card-evidence", returned(EVERY_KIND.slice(0, 1).concat(EVERY_KIND.slice(3, 4), EVERY_KIND.slice(7, 8)))],
+  ["card-evidence-kinds", returned(EVERY_KIND)],
+  ["card-evidence-focus", returned(EVERY_KIND.slice(0, 3)), ["focus 1"]],
+  ["card-evidence-none", returned([], NO_EVIDENCE, "The only output is a frontmatter value, which vault sync commits.")],
+  ["card-evidence-loading", { ...returned(EVERY_KIND.slice(0, 3)), note: "pending" }],
+  ["card-evidence-short", returned(EVERY_KIND.slice(0, 2), { evidence: 3 })],
+  ["card-evidence-unreadable", { ...returned(EVERY_KIND.slice(0, 2)), note: "" }],
+  ["card-evidence-gate", two(returned(EVERY_KIND.slice(0, 2), { state: "needs_you", gate_id: NOTIFICATION, ended_at: null }))],
   ["card-other", { gate: [{ status: 200, json: OTHER }], plan: [{ status: 200, text: PROSE }] }],
   ["read-none", { gate: [gate(null)], plan: [plan(null)] }, ["read"]],
   ["read-two", two(), ["read"]],
@@ -202,11 +235,12 @@ window.show = async (script, steps) => {
     origin: "dispatch", state: "needs_you", state_since: "2026-12-23T09:00:00-05:00", host: "athena", launched_at: "2026-12-23T08:00:00-05:00",
     reason: "plan approval", request: "8d3f0c2a-6b1e-4f7a-9c55-2e7d1b0a4c19", observed_at: "2026-12-23T09:59:00-05:00", gate_id: ${JSON.stringify(NOTIFICATION)},
     model: "opus", ended_at: null, outcome: null, summary: null, verify: null, evidence: 0, bead: "imports-12", progress: "", report_artifact: "", content: "agent-authored",
+    ...script.facts,
   });
   const model = h.agentCardModel(facts, { stem: "imports-12", lineText, now: NOW, cardActionsEnabled: true });
   const card = new h.AgentCardModal(app, { plugin, model, file: { path: "agents/2026/imports-12.md" }, sourcePath: "work.md", stem: "imports-12", lineText, cardActionsEnabled: true });
   card.open();
-  card.setHistory(h.agentCardHistory(null));
+  if (script.note !== "pending") card.agentCardSetNote(script.note ?? null);
   await settle();
   const press = (key) => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   const shown = (selector) => Array.from(card.modalEl.querySelectorAll(selector)).filter((el) => el.getClientRects().length);
@@ -216,7 +250,11 @@ window.show = async (script, steps) => {
     if (verb === "read") press("p");
     else if (verb === "Escape") card.onEscapeKey({});
     else if (verb === "click") shown("button").find((button) => button.textContent.startsWith(what)).click();
-    else if (verb === "pick") shown("fieldset")[Number(words[0])].querySelectorAll("input")[Number(words[1])].click();
+    else if (verb === "focus") {
+      // A key first, so that the browser shows its focus ring.
+      press("Tab");
+      card.modalEl.querySelectorAll(".bob-agent-evidence-row")[Number(what)].focus({ focusVisible: true });
+    } else if (verb === "pick") shown("fieldset")[Number(words[0])].querySelectorAll("input")[Number(words[1])].click();
     else if (verb === "down") card.planReader.scroller().scrollTop = Number(what);
     else if (verb === "type") {
       const box = shown("textarea")[0];
@@ -238,6 +276,11 @@ window.columns = () => {
   }
   for (const el of document.querySelectorAll(".bob-agent-plan-side, .bob-agent-plan-side > *")) {
     if (getComputedStyle(el).overflowY === "visible" && el.scrollHeight > el.clientHeight + 1) problems.push("runs into the next part: " + el.className);
+  }
+  // Every number, kind, title and mark of the evidence starts at one edge.
+  for (const part of ["kind", "title", "mark"]) {
+    const starts = new Set(Array.from(document.querySelectorAll(".bob-agent-evidence-" + part), (el) => Math.round(el.getBoundingClientRect().left)));
+    if (starts.size > 1) problems.push("evidence does not line up: " + part);
   }
   const close = document.querySelector(".modal-close-button").getBoundingClientRect();
   const reader = document.querySelector(".bob-agent-plan-reader");

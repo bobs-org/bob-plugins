@@ -18,6 +18,8 @@
   path: agent-chips.md
 - title: Agent Log
   path: agent-log.md
+- title: Agent evidence
+  path: agent-evidence.md
 - title: Agent plan reader
   path: agent-plan-reader.md
 - title: Task agents on the Task Card

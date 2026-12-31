@@ -5,7 +5,7 @@
 // So is `bob agents today`, unless BOB_AGENT_TODAY_BOB=PATH names a real one, which
 // then runs with the scratch vault, config and state. `bob agents capacity` is
 // always a stand-in, so no machine is asked.
-// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|capacity|speed]
+// node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|key|today|todos|runs|linked|capacity|speed]
 // BOB_TODO_CARD_SHOTS=DIR also saves the TODO card in light, dark and forced colors.
 "use strict";
 
@@ -17,6 +17,7 @@ const base = require("./obsidian-task-reqs-e2e.cjs");
 const { captureShot } = require("./obsidian-task-anatomy-look-e2e.cjs");
 const { BLOCKED, capacityReport, machine } = require("./machine-capacity-fixture.cjs");
 const { CONFIG, MACHINES, agentNote, fence, previewReport, refuse, row } = require("./task-card-agent-harness.cjs");
+const { gateBody } = require("./agent-plan-harness.cjs");
 const { key, waitFor, readEditor } = base;
 const task = "- [ ] #task Compare parsers ^parser";
 const armed = task.replace(" ^", " #agent ^");
@@ -450,9 +451,9 @@ async function runTodos(client, entry) {
 }
 
 // Write the agent's note through Obsidian and wait until it is indexed.
-async function setAgent(client, state, note = {}) {
+async function setAgent(client, state, note = {}, body = "") {
   const lines = Object.entries(agentNote(state, note)).map(([name, value]) => `${name}: ${JSON.stringify(value)}`);
-  const contents = ["---", ...lines, "---", ""].join("\n");
+  const contents = ["---", ...lines, "---", body].join("\n");
   await client.evaluate(`(async () => {
     const { vault } = window.app;
     const file = vault.getAbstractFileByPath("agents/2026/abc-12.md");
@@ -509,6 +510,114 @@ async function runRuns(client, entry) {
 // not scrolled into view shows up. `open` gives it a tab of its own first.
 const TARGET = "linked/target.md";
 const LINK_LINE = "- [ ] 🍅 Morning\n\t- [[linked/target#^parser|Compare parsers]]";
+// Ctrl+Shift+A, the real chord, from a line under the task. `vim` is the mode the
+// editor is in, and `view` what opens. Escape gives the keys and the cursor back.
+const CHORD = { key: "A", modifiers: base.CTRL + base.SHIFT };
+const COMMIT = "https://github.com/bobs-org/bob-cli/commit/0123456789abcdef0123456789abcdef01234567";
+const EVIDENCE = [
+  "<!-- bob:agent:begin v1 -->", "> [!success] ✓ Review", "", "**Evidence (2)**", "",
+  `- 0123456 · [open ↗](${COMMIT})`, "- All 24 tests pass", "", "<!-- bob:agent:end -->", "",
+].join("\n");
+const child = "\n\t- Weigh speed\n\t- Weigh size";
+const keyCases = [
+  { name: "The key opens the stage from a child line in Vim normal mode", vim: "normal", input: task + child + req, view: "stage" },
+  { name: "The key opens the stage from a child line in Vim insert mode", vim: "insert", input: task + child + req, view: "stage" },
+  { name: "The key opens the stage without Vim", input: task + child + req, view: "stage" },
+  { name: "The key opens a waiting gate, with its answers on top", vim: "normal", input: bound + child + req, view: "gate" },
+  { name: "The key opens a finished run, and its evidence opens and copies", vim: "insert", input: bound + child + req, view: "evidence" },
+];
+
+// The gateway's answer, and every address or text that leaves the card.
+const stubCard = (client) => client.evaluate(`(() => {
+  const plugin = window.app.plugins.plugins["bob-ledger-tools"];
+  if (!window.cardStub) {
+    window.cardStub = { config: plugin.agentGatewayConfig, fetch: plugin.agentGatewayFetchDetail, open: window.open, copy: navigator.clipboard.writeText };
+    document.addEventListener("click", (event) => {
+      const link = event.target.closest?.("a.bob-agent-evidence-row");
+      if (!link) return;
+      event.preventDefault();
+      window.cardOut.push(["open", link.href]);
+    });
+  }
+  window.cardOut = [];
+  navigator.clipboard.writeText = async (text) => { window.cardOut.push(["copy", text]); };
+  plugin.agentGatewayConfig = (...args) => ({ ...window.cardStub.config.apply(plugin, args), answers: true });
+  plugin.agentGatewayFetchDetail = async () => ({ status: 200, body: ${JSON.stringify(gateBody({
+    notes: ["Which parser first?"], attachments: [], notification: { id: "gate-parser" }, identity: { notification_id: "gate-parser" },
+  }))} });
+})()`);
+const unstubCard = (client) => client.evaluate(`(() => {
+  const plugin = window.app.plugins.plugins["bob-ledger-tools"];
+  delete plugin.agentGatewayConfig;
+  delete plugin.agentGatewayFetchDetail;
+  navigator.clipboard.writeText = window.cardStub.copy;
+})()`);
+// Where the keys go: the editor's caret, its Vim mode, and what has the focus.
+const readKeys = (client) => client.evaluate(`(() => {
+  const { editor } = window.app.workspace.activeLeaf.view;
+  const { line, ch } = editor.getCursor();
+  return { at: [line, ch], insert: Boolean(editor.cm.cm?.state?.vim?.insertMode), editing: Boolean(document.activeElement?.closest(".cm-editor")) };
+})()`);
+
+async function runKey(client, entry) {
+  if (entry.view === "gate") await setAgent(client, "needs_you", { gate_id: "gate-parser", reason: "plan review" });
+  if (entry.view === "evidence") await setAgent(client, "review", { evidence: 2 }, EVIDENCE);
+  await start(client, entry);
+  await stubCard(client);
+  try {
+    if (entry.vim) await base.setMode(client, true, true);
+    await client.evaluate(`(() => {
+      const { editor } = window.app.workspace.activeLeaf.view;
+      editor.focus();
+      editor.setCursor({ line: 2, ch: 5 });
+    })()`);
+    if (entry.vim === "insert") await key(client, "i");
+    const was = await readKeys(client);
+    assert.deepEqual(was, { at: [2, 5], insert: entry.vim === "insert", editing: true });
+    await key(client, CHORD);
+
+    if (entry.view === "stage") {
+      await waitFor(client, 'document.querySelector(".bob-task-card-agent-state")?.textContent || ""',
+        (text) => /Ready|Macros unchecked/.test(text), "Agent stage");
+      await key(client, CHORD);
+      assert.equal(await client.evaluate('document.querySelectorAll(".modal").length'), 1, "a second press opens nothing more");
+      await key(client, "Escape");
+    } else {
+      await waitFor(client, `Boolean(document.querySelector("${agentCard}"))`, Boolean, "Agent Card");
+      assert.equal(await client.evaluate('document.querySelectorAll(".bob-task-card-agent").length'), 0, "no stage under the card");
+    }
+    if (entry.view === "gate") {
+      const seen = await waitFor(client, `(() => {
+        const card = document.querySelector("${agentCard}");
+        return { order: [...card.querySelectorAll(".bob-agent-gateway, .bob-agent-card-outcome, .bob-agent-evidence, .bob-agent-card-facts")]
+          .map((el) => el.className.split(" ")[0]), buttons: card.querySelectorAll(".bob-agent-gateway-button").length };
+      })()`, (found) => found?.buttons > 0, "the gate's answers");
+      assert.equal(seen.order[0], "bob-agent-gateway");
+    }
+    if (entry.view === "evidence") {
+      await waitFor(client, `document.querySelectorAll("${agentCard} .bob-agent-evidence-row").length`, (count) => count === 2, "two rows of evidence");
+      const spot = await client.evaluate(`(() => {
+        const box = document.querySelector("${agentCard} .bob-agent-evidence-row").getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      })()`);
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        await client.call("Input.dispatchMouseEvent", { type, ...spot, button: "left", clickCount: 1 });
+      }
+      await key(client, "1");
+      await key(client, "2");
+      const out = await waitFor(client, "window.cardOut", (found) => found?.length === 3, "one click and two digits");
+      assert.deepEqual(out, [["open", COMMIT], ["open", COMMIT], ["copy", "All 24 tests pass"]]);
+    }
+    for (let i = 0; i < 3 && await client.evaluate('Boolean(document.querySelector(".modal"))'); i += 1) await key(client, "Escape");
+    await base.waitForGone(client, ".modal", "the view");
+    assert.deepEqual(await readKeys(client), was, "Escape gives back the cursor, the mode and the keys");
+    assert.equal((await readEditor(client)).doc, entry.input, "Nothing was written");
+  } finally {
+    await unstubCard(client);
+    await base.setMode(client, false, true);
+  }
+}
+
 const before = Array.from({ length: 150 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n") + "\n\n";
 const linkedCases = [
   { name: "A linked task launches in its own note, which has no tab", input: task + req, keys: ["b", "Enter"],
@@ -768,13 +877,13 @@ async function runSpeed(client, entry) {
 
 async function main() {
   const args = base.parseArgs(process.argv.slice(2));
-  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|today|todos|runs|linked|capacity|speed]");
+  if (args.help) return console.log("Usage: node scripts/obsidian-task-card-agent-e2e.cjs [-e PATH] [-r REPORT] [--only agent|key|today|todos|runs|linked|capacity|speed]");
   if (args.selfTest) return base.selfTest();
   saseDir = installSase();
   try {
     await base.runE2e(args, {
-      defaultGroups: ["agent", "today", "todos", "runs", "linked", "capacity", "speed"],
-      groups: { agent: { cases, run }, today: { cases: todayCases, run: runToday }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns },
+      defaultGroups: ["agent", "key", "today", "todos", "runs", "linked", "capacity", "speed"],
+      groups: { agent: { cases, run }, key: { cases: keyCases, run: runKey }, today: { cases: todayCases, run: runToday }, todos: { cases: todoCases, run: runTodos }, runs: { cases: runCases, run: runRuns },
         linked: { cases: linkedCases, run: runLinked }, capacity: { cases: capacityCases, run: runCapacity }, speed: { cases: speedCases, run: runSpeed } },
       // JSON is YAML too, and one line each keeps the fixture's list form.
       configLines: [`agent_card: ${JSON.stringify(CONFIG)}`, `agents: ${JSON.stringify(MACHINES.agents)}`],

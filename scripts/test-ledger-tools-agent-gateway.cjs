@@ -1788,3 +1788,21 @@ test("GW-follow-19: with actions off, a handled gate follows the note once", asy
   assert.equal(refreshes, 2, "a new gate refreshes once, even if the change came before the reply");
   modal.close();
 });
+
+test("AC-gateway-first: the gate mounts right under the task and context, with and without an outcome", () => {
+  for (const [extra, next] of [
+    [{}, "bob-agent-card-facts"],
+    [{ evidence: 2 }, "bob-agent-evidence"],
+    [{ summary: "Half done", evidence: 2 }, "bob-agent-card-outcome"],
+  ]) {
+    const app = fakeApp(makeDom());
+    const plugin = gatewayPlugin(app, { agentGatewayFetchDetail: () => new Promise(() => {}) });
+    const modal = openGateModal(app, plugin, { ...DISPATCH, gate_id: "notif-abc123", ...extra });
+    const names = modal.cardEl.children.map((child) => child.getAttribute("class").split(" ")[0]);
+    const at = names.indexOf("bob-agent-gateway");
+    assert.deepEqual([names[at - 1], names[at + 1]], ["bob-agent-card-context", next]);
+    modal.agentCardSetNote("");
+    const after = modal.cardEl.children.map((child) => child.getAttribute("class").split(" ")[0]);
+    assert.equal(after.indexOf("bob-agent-gateway"), at, "reading the note moves nothing above it");
+  }
+});

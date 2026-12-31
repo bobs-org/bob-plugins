@@ -38,6 +38,8 @@ stage. See
 matching stage directly. On a Depends-On or BLOCKS line, the L chords open
 the owning task's Links or Linked-from stage.
 
+[`Ctrl+Shift+A`](task-card-agent-runs.md#agent-key) opens the task's agent.
+
 Each of the four stages shows the other relationship on eligible rows with
 trailing tie pills. On an empty filter, cross-tied rows move into a named band
 between CURRENT and RESULTS. A `⇄` row badge marks an Enter action that will

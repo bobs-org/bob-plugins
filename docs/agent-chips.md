@@ -450,7 +450,8 @@ part of the input. No machines are configured, except in TM, where `athena` (the
 
 A dispatch run's chip (its agent note has `origin: dispatch`) opens the
 **Agent Card**: click the chip, or focus it and press Enter or Space.
-The Task Card's [Agent stage](task-card-agent-runs.md) opens it too.
+The Task Card's [Agent stage](task-card-agent-runs.md) and
+[`Ctrl+Shift+A`](task-card-agent-runs.md#agent-key) open it too.
 **Open agent card** opens the card for the agent link under the caret, or
 the line's first one, and works for a manual bind too. On a line without one, it
 falls back to a [task-link agent mark](#task-link-agent-marks). A manual bind's chip
@@ -467,19 +468,20 @@ From top to bottom:
    manual binds), size, host, and duration: launch to end, or launch to now
    while it runs. A host other than the assigned machine reads `seen on
    <host>`. Missing values are omitted.
-3. The outcome, the agent's one-line `summary` (at most 160 characters), and
+3. The [**Gate**](#agent-card-gateway), while one waits.
+4. The outcome, the agent's one-line `summary` (at most 160 characters), and
    one **Check it** line from `verify` (at most 240).
-4. **Task changes**, only when [you changed the task during the
+5. [**Evidence**](agent-evidence.md).
+6. **Task changes**, only when [you changed the task during the
    run](agent-task-changes.md#card): `2 sent · last 10:19 · read 10:21`, then what to do.
-5. **Bead**, when the recipe [names one](agent-for-bead.md#card), such as
+7. **Bead**, when the recipe [names one](agent-for-bead.md#card), such as
    `Also closed sase-lk`.
-6. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
+8. **Host-attested** facts in a solid box: `host_outcome`, `host_commits`,
    `host_artifacts`, `agent_count` (`7 agents`, two or more), immutable
    `report_artifact` (`report file:explicit:…` as plain text, never a link),
-   and, on a dispatch note, `ended_at`. **Agent says**, the agent's `outcome`
-   and evidence count, sits in a dashed box. They never mix. Agent text is
-   never a link or an action.
-7. **Open note** (`o`) or **Close** (`Esc`, `q`, Ctrl+[). Enable eligible
+   and, on a dispatch note, `ended_at`. **Agent says**, the agent's `outcome`,
+   sits in a dashed box. Only [evidence](agent-evidence.md#addresses) can link.
+9. **Open note** (`o`) or **Close** (`Esc`, `q`, Ctrl+[). Enable eligible
    dispatch actions with `agent_card.actions: true` in `~/.config/bob/config.yml`.
    They default off. Each appears only in its allowed state. Manual binds
    stay view-only.
@@ -499,10 +501,10 @@ From top to bottom:
    [agents building on this work](agent-waits.md#redo) before sending feedback.
    Missing visibility keeps Send disabled with **Checking visibility**.
    **Drop** (`d`) drops the run. With the Agent Log on, it [files the run](agent-log.md#log-run).
-8. Collapsed **History** (`h`) lists the latest 30 managed events, oldest first.
+10. Collapsed **History** (`h`) lists the latest 30 managed events, oldest first.
 
 The card opens immediately from cached metadata and flags missing or damaged
-notes. History uses one `vault.cachedRead`. Accept reads the task note once
+notes. Evidence and History share one `vault.cachedRead`. Accept reads the task note once
 to detect email, defaulting to **Accept & close** if unreadable. Only a
 possible match or a loading index triggers `bob task close-after --dry-run`.
 Email tasks skip it. Actions call their `bob agents` verb and refresh from

@@ -792,10 +792,9 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     this.applyTaskCardChrome({ wide: Boolean(this.vaultStage) });
   }
 
-  // Dismissing the modal mid-prompt is a clean cancel: no writes happen until
-  // the final block ID is confirmed, so just drop the pending batch state.
-  // Invalidate any pending vault-stage refresh so it never paints into the
-  // closed modal.
+  // Dismissing the modal mid-prompt is a clean cancel: no writes happen until the
+  // final block ID is confirmed, so just drop the pending batch state. Invalidate
+  // any pending vault-stage refresh so it never paints into the closed modal.
   onClose() {
     if (typeof this.clearTaskCardThemeStage === "function") this.clearTaskCardThemeStage();
     if (typeof this.clearTaskCardTagsStage === "function") this.clearTaskCardTagsStage();
@@ -805,6 +804,7 @@ class BulletPropertyPickerTaskCardMixin extends FilteredPickerModal {
     if (this.plugin && this.plugin.activeBulletPropertyPicker === this) {
       this.plugin.activeBulletPropertyPicker = null;
     }
+    if (this.onClosed) this.onClosed();
     // Inbox routing lifetime: closing the Task Card while a route is
     // pending cancels that route immediately. The route picker settles
     // cancel, clears the shared destination-picker guard, and the gate's

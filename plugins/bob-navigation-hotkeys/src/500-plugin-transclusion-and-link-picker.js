@@ -360,7 +360,7 @@ class BobNavigationHotkeysTransclusionLinkMixin {
         linkResolving: true,
         initialTaskCardRow: options.initialTaskCardRow || null,
         initialTaskCardIntent: options.initialTaskCardIntent || null,
-        random: options.random, baseDate: options.baseDate,
+        random: options.random, baseDate: options.baseDate, onClosed: options.onClosed,
         now: options.now, workLogNow: options.workLogNow,
       },
     );

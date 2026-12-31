@@ -269,6 +269,14 @@ class BobNavigationHotkeysPlugin extends Plugin {
       editorCallback: (editor) => this.openLinkedFromStageAtCursor(editor),
     });
 
+    // Space then `a`, from any line of the task, or straight to the Agent Card.
+    this.addCommand({
+      id: "task-card-agent",
+      name: "Task card: Agent",
+      hotkeys: [{ modifiers: ["Ctrl", "Shift"], key: "A" }],
+      editorCallback: (editor) => this.openTaskAgentAtCursor(editor),
+    });
+
     // No default hotkey (Q6): the vault-wide Depends on stage for the task
     // under the cursor (`docs/task-dependencies.md` §6.1).
     this.addCommand({

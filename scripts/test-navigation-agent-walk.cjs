@@ -488,7 +488,7 @@ test("walk: a settling review answer blocks the keys and keeps the selector", as
 
 test("walk: the toast names the card key, and the chip only when a click opens it", async () => {
   const hotkeyManager = {
-    getHotkeys: (id) => (id === "bob-ledger-tools:open-agent-card" ? [{ modifiers: ["Alt"], key: "A" }] : null),
+    getHotkeys: (id) => (id === "bob-navigation-hotkeys:task-card-agent" ? [{ modifiers: ["Alt"], key: "A" }] : null),
     getDefaultHotkeys: () => null,
   };
   const chip = (label, rects = 1) => ({ getAttribute: () => label, getClientRects: () => Array(rects).fill({}) });

@@ -340,7 +340,7 @@ AgentCardModal.prototype.agentRunLogClose = function () {
   if (!el) return false;
   el.parentNode.removeChild(el);
   this.cardEl.querySelector(".bob-agent-card-actions").removeAttribute("hidden");
-  this.cardEl.querySelector(".bob-agent-card-hint").textContent = this.model.hint;
+  this.agentCardPaintHint();
   return true;
 };
 

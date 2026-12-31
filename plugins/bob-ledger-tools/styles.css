@@ -11781,6 +11781,125 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   font-weight: 600;
 }
 
+/* Agent card: Evidence. One grid for every row, so numbers, kinds, titles and
+   marks line up. The whole row is the target. */
+.bob-agent-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2em;
+}
+
+.bob-agent-evidence-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75em;
+}
+
+.bob-agent-card .bob-agent-evidence-heading {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.bob-agent-evidence-count,
+.bob-agent-evidence-text {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.bob-agent-evidence[data-bob-agent-evidence-tone="thin"] .bob-agent-evidence-text {
+  color: var(--text-warning);
+}
+
+.bob-agent-evidence-list {
+  display: grid;
+  grid-template-columns: max-content max-content minmax(0, 1fr) fit-content(45%) max-content;
+  column-gap: 0.75em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bob-agent-evidence-item {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  margin: 0;
+  padding: 0;
+}
+
+.bob-agent-evidence-waiting {
+  grid-column: 1 / -1;
+  height: 0.7em;
+  margin: 0.55em 0.5em;
+  border-radius: var(--radius-s);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+}
+
+.bob-agent-evidence-waiting:nth-child(even) {
+  margin-inline-end: 25%;
+}
+
+.bob-agent-card .bob-agent-evidence-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0.25em 0.5em;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  box-shadow: none;
+  color: var(--text-normal);
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bob-agent-card .bob-agent-evidence-row:hover {
+  background: var(--background-modifier-hover);
+  box-shadow: none;
+}
+
+.bob-agent-card .bob-agent-evidence-row:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.bob-agent-evidence-number {
+  color: var(--text-muted);
+  font-family: var(--font-monospace);
+  font-size: 0.85em;
+  text-align: end;
+}
+
+.bob-agent-evidence-kind,
+.bob-agent-evidence-place,
+.bob-agent-evidence-mark {
+  color: var(--text-muted);
+}
+
+.bob-agent-evidence-title,
+.bob-agent-evidence-place {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bob-agent-evidence-title.is-wide {
+  grid-column: 3 / -2;
+}
+
+.bob-agent-evidence-place {
+  text-align: end;
+}
+
 .bob-agent-card-facts {
   display: grid;
   gap: 0.5em;
@@ -12562,6 +12681,28 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
     grid-template-columns: 1fr;
     gap: 0.2em;
   }
+  .bob-agent-evidence-list {
+    grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+  }
+  .bob-agent-card .bob-agent-evidence-row {
+    min-height: 44px;
+    align-content: center;
+    row-gap: 0;
+  }
+  .bob-agent-evidence-title {
+    grid-column: 3;
+  }
+  .bob-agent-evidence-place {
+    grid-row: 2;
+    grid-column: 3;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .bob-agent-evidence-mark {
+    grid-row: 1;
+    grid-column: 4;
+  }
   .bob-agent-card-head {
     flex-wrap: wrap;
   }
@@ -12595,6 +12736,15 @@ body.bob-agent-chips .bob-agent-chip[data-bob-agent-card="true"] {
   }
   .bob-agent-card-modal button.mod-cta {
     border-width: 2px;
+  }
+  .bob-agent-card .bob-agent-evidence-row {
+    border: 1px solid ButtonText;
+  }
+  .bob-agent-card .bob-agent-evidence-row:focus-visible {
+    outline-color: Highlight;
+  }
+  .bob-agent-evidence-waiting {
+    border: 1px dashed CanvasText;
   }
   .bob-agent-plan-outline .bob-agent-plan-outline-item {
     border: 0;

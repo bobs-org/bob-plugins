@@ -48,10 +48,10 @@ Open agent card
 ```
 
 The toast names the group and both positions, the task, then the agent, its
-machine, how long it has waited, and why. The last line shows the key bound to
-**Open agent card**, and offers the chip when a click on it opens the card. The
-cursor lands where that command opens the agent the toast names, even on a line
-with several.
+machine, how long it has waited, and why. The last line shows the key of
+[**Task card: Agent**](task-card-agent-runs.md#agent-key), `Ctrl+Shift+A` unless you changed it,
+and offers the chip when a click on it opens the card. On a task with several
+agents, that key opens the most urgent one.
 
 `Agents clear` means every linked agent was read and none is waiting. While
 Tasks or agent notes are still indexing, or Bob refuses the `agents:` config,

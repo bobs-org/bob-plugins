@@ -35,11 +35,11 @@ function taskCardAgentFolder(options = {}) {
   }
 }
 
-// Every agent link on a task line, by the rule of `stripAgentLinks`: no
-// embeds, nothing in code, and one entry for a note linked twice.
-function taskCardAgentLinks(line, folder = AGENT_LINK_STRIP_DEFAULT_FOLDER) {
+// Every agent link on a line with its place, by the rule of `stripAgentLinks`:
+// no embeds and nothing in code.
+function taskCardAgentLinkTokens(line, folder = AGENT_LINK_STRIP_DEFAULT_FOLDER) {
   const text = String(line || "");
-  const links = new Map();
+  const links = [];
   if (!text.includes("[[")) return [];
   const masked = agentLinkStripMaskCode(text);
   const prefix = `${folder}/`.toLowerCase();
@@ -50,10 +50,17 @@ function taskCardAgentLinks(line, folder = AGENT_LINK_STRIP_DEFAULT_FOLDER) {
     const pathPart = agentLinkStripTarget(inner).replace(/\.md$/i, "");
     if (text[open - 1] !== "!" && pathPart.toLowerCase().startsWith(prefix)) {
       const alias = inner.includes("|") ? inner.slice(inner.indexOf("|") + 1).replace(/^\s*🤖\s*/u, "").trim() : "";
-      links.set(pathPart.toLowerCase(), { pathPart, name: alias || pathPart.split("/").pop() });
+      links.push({ pathPart, name: alias || pathPart.split("/").pop(), start: open, end: close + 2 });
     }
     open = masked.indexOf("[[", close + 2);
   }
+  return links;
+}
+
+// The agents a task line links, with one entry for a note linked twice.
+function taskCardAgentLinks(line, folder) {
+  const links = new Map();
+  for (const { pathPart, name } of taskCardAgentLinkTokens(line, folder)) links.set(pathPart.toLowerCase(), { pathPart, name });
   return [...links.values()];
 }
 
@@ -95,13 +102,18 @@ function taskCardAgentCan(entry, action) {
   return Boolean(entry && Array.isArray(entry.actions) && entry.actions.includes(action));
 }
 
+// A canceled task's run that has not ended, whatever its own state still says.
+function taskCardAgentIsStopping(entry) {
+  return /^◌ stopping\b/i.test(String(entry.text || ""));
+}
+
 // The state as `<shape> <word>`. The chip's own words are not enough: a hand
 // bound agent's chip is only `● 12m`.
 function taskCardAgentRunWord(entry) {
   if (!entry) return "⋯ No status";
   const text = String(entry.text || "");
   if (entry.redoPending) return "◌ Changes requested";
-  if (/^◌ stopping\b/i.test(text)) return "◌ Stopping";
+  if (taskCardAgentIsStopping(entry)) return "◌ Stopping";
   if (entry.tone === "checking") return "◌ Checking";
   const word = Object.hasOwn(TASK_CARD_AGENT_RUN_STATES, entry.state) ? TASK_CARD_AGENT_RUN_STATES[entry.state] : "";
   if (!word) return entry.readable ? "⋯ Unknown state" : "⋯ No status";

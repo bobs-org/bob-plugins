@@ -15,7 +15,12 @@ const shared = require("./obsidian-record-card-e2e.cjs");
 const { createScratch, finishScratch } = require("./e2e-scratch.cjs");
 const { stopGroup } = require("./e2e-process-group.cjs");
 
-const { values: options } = parseArgs({ options: { out: { type: "string" } } });
+const { values: options } = parseArgs({
+  options: {
+    out: { type: "string" }, part: { type: "string" }, plugins: { type: "string" }, notes: { type: "string" }, rounds: { type: "string" },
+    only: { type: "string" },
+  },
+});
 const CTRL = 2;
 const SHIFT = 8;
 const ANSWER = "Run the pair command on athena, then paste the code into settings.";
@@ -97,6 +102,9 @@ case "$1 $(cat '${mode}') $*" in
   *" busy-writes "*" --dry-run "*) ;;
   "questions busy"*) echo '{"ok":false,"schema_version":1,"error":{"code":"lock_busy","message":"another bob command holds the vault lock; try again in a moment"}}'; exit 1 ;;
   "questions slow"*) sleep 1.5 ;;
+  "questions late "*" --dry-run "* | "questions cut "*" --dry-run "*) ;;
+  "questions late "*) '${bob}' "$@"; code=$?; sleep 1; exit $code ;;
+  "questions cut "*) '${bob}' "$@" >/dev/null; echo '{"ok":false,"schema_version":1,"error":{"code":"io_error","message":"bob stopped"}}'; exit 1 ;;
   "questions no-decline"*) case "$*" in
     "questions decline"*) echo "error: unrecognized subcommand 'decline'" >&2; exit 2 ;;
   esac ;;
@@ -126,7 +134,7 @@ function fixture(dir, bob, { note, notes = {}, config: more = "", hotkeys = {}, 
   for (const id of plugins) {
     fs.mkdirSync(path.join(vault, ".obsidian/plugins", id), { recursive: true });
     for (const file of ["manifest.json", "main.js", "styles.css"]) {
-      fs.copyFileSync(path.join(__dirname, "../plugins", id, file), path.join(vault, ".obsidian/plugins", id, file));
+      fs.copyFileSync(path.join(options.plugins || path.join(__dirname, "../plugins"), id, file), path.join(vault, ".obsidian/plugins", id, file));
     }
   }
   json("community-plugins.json", plugins);
@@ -631,10 +639,12 @@ async function v3(client, { env, read, setMode }, { open, closed, shoot, pass })
 }
 
 // Opens a scratch vault, runs `scenarios` in it, and cleans up.
-async function run({ prefix, ready, scenarios, ...vault }) {
+// `needs` is the `bob questions` command they can't do without, and `minutes`
+// how long they may take.
+async function run({ prefix, ready, scenarios, needs = "decline", minutes = 3, ...vault }) {
   const bob = process.env.BOB_BIN;
-  assert.ok(bob && path.isAbsolute(bob), "set BOB_BIN to a bob with `bob questions decline`");
-  execFileSync(bob, ["questions", "decline", "--help"], { stdio: "ignore" });
+  assert.ok(bob && path.isAbsolute(bob), `set BOB_BIN to a bob with \`bob questions ${needs}\``);
+  execFileSync(bob, ["questions", needs, "--help"], { stdio: "ignore" });
   const scratch = createScratch({ prefix });
   const files = fixture(scratch.dir, bob, vault);
   let child;
@@ -673,7 +683,7 @@ async function run({ prefix, ready, scenarios, ...vault }) {
       await shared.waitFor(client, "activeWindow === window", Boolean, "the main window", 8000);
       await client.evaluate(`app.workspace.openLinkText(${JSON.stringify(NOTE)}, "")`);
     });
-    await stage("the scenarios", 180000, () => scenarios(client, files));
+    await stage("the scenarios", minutes * 60000, () => scenarios(client, files));
     assert.deepEqual(errors, []);
     console.log("PASS no renderer exceptions");
     success = true;

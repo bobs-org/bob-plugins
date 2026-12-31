@@ -140,7 +140,7 @@ now Notice, with the destination-name segment omitted.
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
 | `took` | 1 | Open the Took answer card from a provisional Today/ribbon model and merge Bob's `past_record` offer. Additive `snapshot()` returns today's daily path, day, and ledger text. |
-| `answers` | 3 | Tell whether a question's answer is filed or its record declined, confirm the answer on the Answer Card, and file it or close without a record: [Answer Card v3](#answer-card-v3). |
+| `answers` | 4 | Tell whether a question's answer is filed or its record declined, confirm the answer on the Answer Card, and file it or close without a record: [Answer Card v4](#answer-card-v4). |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog, what each label means, and the closest existing label; delegate hide, unhide, describe, and previewed rename writes to bob. |
 | `closeAfter` | 1 | Check the relation index and delegate preview and completion of waiting tasks to bob. |
@@ -233,12 +233,13 @@ A failed recording keeps the close and offers Bob's `manual` draft if present.
 After navigation settles, only a returned `gap_note.offer` triggers
 `api.gapNotes.open({ offer })`.
 
-### Answer Card v3
+### Answer Card v4
 
 `api.answers` confirms a question's answer, then files it or closes it without a record.
 The calls are separate so that a close can run its other cards between them. v2 added
 `question` and `finish`. v3 adds `applied`, `question().declined`, and the `text`, `line`,
-`decline`, and `leaveNote` options of `open`. A v2 caller gets what it got before.
+`decline`, and `leaveNote` options of `open`. v4 adds `settle`. An older caller gets what it
+got before.
 [Question tasks](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
 covers what the card shows and its keys.
 
@@ -300,6 +301,20 @@ answer is settled or the card is cancelled. It resolves like a successful `file`
 cancelled `open`. The second card can end in the other choice, so read `noteEdit` from the
 result.
 
+`settle(filing)` is `finish` that also changes the question's note, for a gesture that closes
+the task next. Open the card with `leaveNote: true`. It resolves `{ ok: true, action, question, note }`,
+or like a cancelled `open`. `note` is `{ path, text, line }`: the note as it is now, and the
+task's line in it, from 1. Lines were added, so go by these and not by what you read before.
+
+1. It saves `idEdit`, so that the record can link to the question.
+2. Bob files the answer, or plans the close without a record.
+3. The note gets `noteEdit`: in its editor, with an undo step, or through `vault.process` when
+   no pane shows it. The note is saved and read back.
+
+An edit elsewhere in the note doesn't matter. When the task's lines have moved or changed, it
+plans once more, and accepts the plan only if the root is the same and no record is left to
+write. It also does what `applied` does.
+
 `applied(filing)` drops the text typed into the card. Call it after you have made the
 `noteEdit`. Until then a card for that question opens with the text again. When bob writes the
 note, or there is no change to make, it is dropped for you.
@@ -310,7 +325,9 @@ a code of the shared process runner, or one of these:
 | Code | Meaning |
 | --- | --- |
 | `invalid_locator` | `open` got no locator |
-| `save-failed` | Obsidian could not save an open editor, so bob did not run |
+| `save-failed` | Obsidian could not save an open editor, so bob did not run. From `settle`, also when the note did not take the change |
+| `note_changed` | `settle`: the task changed again after the second plan. The card does not open again |
+| `panes_differ` | `settle`: two panes show different text for the note. The card does not open again |
 | `unsupported` | This bob lacks the command or option, or its form has no `roots` because it files by topic |
 | `bad-json`, `bad-shape` | The reply was not JSON, or not one this card can read |
 
@@ -1468,7 +1485,7 @@ A request describes one gesture:
 - `questionCloseRefusal(closes)` is for a writer that finishes tasks as a side effect,
   such as a relation. It takes the targets of `api.mailCloseGuard` with the note's `text`
   on each: `{ path, text, line, lineText, before, after }`, with `line` counted from 1. It
-  returns `null`, or a notice that names the questions whose answers must be filed first.
+  returns `null`, or a notice that names the questions that must be settled first.
   Write nothing in that case. Consumers feature-detect the method (v8).
 - `offerParkedSuccessors(identities, { slot, successorJumpTarget?, successorJumpBox? }?)`
   plans relation-only successor offers for Pending (`[/]`) tasks that have no

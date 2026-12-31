@@ -1,7 +1,8 @@
-// A question becomes Done only after its answer is filed (docs/question-tasks.md,
+// A question becomes Done only once it is settled (docs/question-tasks.md,
 // "Closing a question"). Every gesture that closes tasks runs here against the
-// real type rules of ledger-tools. The Answer Card and bob are stand-ins: like
-// bob, this one writes the file on disk, and the editor shows it a moment later.
+// real type rules and the real note edits of ledger-tools. The Answer Card and
+// bob are stand-ins: like bob, this one reads the file on disk, writes records
+// and returns the change to the question's note.
 // `scripts/obsidian-question-close-e2e.cjs` runs the real ones.
 "use strict";
 const assert = require("node:assert/strict");
@@ -20,9 +21,11 @@ const PORT = "- [/] #task Which port does it use? [type:: QUESTION]";
 const BUILD = "- [/] #task Build the gateway [type:: BUILD] ^build";
 const ANSWER = "\t- 🅰️ **ANSWER:** *2026-12-23 09:00* — Run the pair command.";
 const FILED = `${ANSWER} · [[question/pair|❓ record]]`;
+const NO_RECORD = `${ANSWER} · ❓ no record`;
 // One step before Done in the status cycle.
 const next = (task) => task.replace("[/]", "[*]");
 const YES = { filing: true };
+const DECLINE = { filing: true, declined: true };
 const ESC = { cancel: true, error: null };
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,7 +54,7 @@ function world(notes, {
   const { doneCommand, executed } = installTasksCloseCommand(plugin, editor);
   const at = {
     app, plugin, editor, file, view, executed, doneCommand, log: [], opened: [], filed: [], closed: [], walks: [],
-    records: new Set(records), card, bob, took: { status: "bypass" },
+    records: new Set(records), card, bob, whileFiling: null, tools: null, took: { status: "bypass" },
     disk: (path) => harness.getSource(path),
     row: (needle, text = editor.getValue()) => text.split("\n").find((entry) => entry.includes(needle)),
   };
@@ -60,36 +63,59 @@ function world(notes, {
   app.metadataCache.getFirstLinkpathDest = (link) => (at.records.has(link) ? { path: `${link}.md` } : find(link));
   const tools = makeQuestionPlugin(Object.fromEntries(Object.keys(notes).map((path) => [path, {}])));
   tools.app.metadataCache.getFirstLinkpathDest = app.metadataCache.getFirstLinkpathDest;
+  // Obsidian saves an editor's text; the gestures never wait for more.
+  view.save = async () => {
+    at.log.push("save");
+    await app.vault.modify(file, editor.getValue());
+  };
+  at.tools = tools;
+  tools.app.vault = app.vault;
+  tools.app.workspace.getLeavesOfType = () => at.panes;
+  at.panes = [{ view }];
+  tools.answerCardRun = async (request, dryRun, _notes, verb = "file") => {
+    if (at.disk(active) !== editor.getValue()) await view.save();
+    if (!dryRun) at.log.push("file");
+    if (at.bob) return at.bob;
+    const [, path, id] = /^(.*?\.md)(?:#\^(.+)|@[0-9a-f]{8}(?:~\d+)?)$/.exec(request.locator);
+    const rows = at.disk(path).split("\n");
+    const line = rows.findIndex((row) => (id ? row.endsWith(`^${id}`) : row.includes("Which port")));
+    const question = { note: path, line: line + 1, block_id: id || null, locator: request.locator, title: "" };
+    const before = rows.slice(line, line + 1 + (rows[line + 1]?.startsWith("\t- 🅰️") ? 1 : 0));
+    const edit = (...after) => ({ path, line: line + 1, before, after });
+    if (verb === "decline") {
+      const mark = edit(before[0], NO_RECORD);
+      return { ok: true, report: { question, note_edit: mark.after[1] === before[1] ? null : mark } };
+    }
+    const record = `question/${id}`;
+    if (!dryRun) {
+      assert.ok(id, "bob files only a question that has its block ID on disk");
+      at.filed.push([record, at.records.has(record) ? "updated" : "filed"]);
+      at.records.add(record);
+      await at.whileFiling?.(path);
+    }
+    return { ok: true, report: {
+      action: "filed", changed: true, question, form: { ready: true, files: [], root: null },
+      id_edit: id ? null : edit(`${before[0]} ^port`, ...before.slice(1)),
+      note_edit: id ? edit(before[0], `${ANSWER} · [[${record}|❓ record]]`) : null,
+    } };
+  };
   if (answers) {
     app.plugins.plugins["bob-ledger-tools"].api.answers = {
       ...tools.answerCardApi(),
       open: async (request) => {
         at.log.push("answer");
         at.opened.push(request);
-        return at.card.filing ? { filing: { locator: request.locator } } : at.card;
-      },
-      finish: async ({ locator }) => {
-        at.log.push("file");
-        if (at.bob) return at.bob;
-        const [, path, id] = /^(.*?\.md)(?:#\^(.+)|@[0-9a-f]{8}(?:~\d+)?)$/.exec(locator);
-        const rows = at.disk(path).split("\n");
-        const line = rows.findIndex((row) => (id ? row.endsWith(`^${id}`) : row.includes("Which port")));
-        const block = id || "port";
-        if (!id) rows[line] += ` ^${block}`;
-        const answer = rows[line + 1]?.startsWith("\t- 🅰️") ? line + 1 : 0;
-        const record = `question/${block}`;
-        rows.splice(line + 1, answer ? 1 : 0, `${ANSWER} · [[${record}|❓ record]]`);
-        at.filed.push([record, at.records.has(record) ? "updated" : "filed"]);
-        at.records.add(record);
-        await app.vault.modify(app.vault.getAbstractFileByPath(path), rows.join("\n"));
-        setTimeout(() => {
-          if (path !== active) return;
-          const last = editor.lastLine();
-          editor.replaceRange(rows.join("\n"), { line: 0, ch: 0 }, { line: last, ch: editor.getLine(last).length });
-        }, 30);
-        return { ok: true, question: { note: path, line: line + 1, block_id: block } };
+        if (!at.card.filing) return at.card;
+        const { locator } = request;
+        const { declined } = at.card;
+        const { report } = await tools.answerCardRun({ locator }, true, [], declined ? "decline" : "file");
+        const { question, form, note_edit: noteEdit, id_edit: idEdit } = report || { question: { note: request.note } };
+        const filing = { locator, request: { locator }, question, opened: { decline: true, leaveNote: true } };
+        return { filing: declined ? { ...filing, declined, noteEdit } : { ...filing, form: form || { files: [] }, idEdit } };
       },
     };
+    // A card that asks again after a failure is the same card.
+    tools.answerCardOpen = async (request) => (at.bob && !at.bob.ok ? { cancel: true, error: { message: request.error } } : { filing: null });
   }
 
   plugin.referenceMutationQueue = Promise.resolve();
@@ -122,9 +148,10 @@ function assertUntouched(at, notes) {
 test("Ctrl+Enter asks, takes the time, files, and then closes", async () => {
   const at = world({ [DEV]: ["# Dev", PAIR, ANSWER, BUILD] }, { line: 1 });
   assert.equal(await at.ctrlEnter(), true);
-  assert.deepEqual(at.log, ["answer", "took", "file", "successors"]);
+  assert.deepEqual(at.log, ["answer", "took", "file", "save", "successors"]);
   assert.deepEqual(at.opened[0], {
-    locator: "dev.md#^pair", title: "How do I pair the gateway?", note: DEV, openingKeys: ["Control", "Enter"],
+    locator: "dev.md#^pair", title: "How do I pair the gateway?", note: DEV, text: ["# Dev", PAIR, ANSWER, BUILD].join("\n"), line: 2,
+    decline: true, leaveNote: true, openingKeys: ["Control", "Enter"],
   });
   assert.deepEqual(at.editor.getValue().split("\n"), ["# Dev", PAIR.replace("[/]", "[x]"), FILED, BUILD]);
   assert.deepEqual(at.closed.map(({ path, blockId }) => [path, blockId]), [[DEV, "pair"]]);
@@ -171,29 +198,91 @@ test("a close that fails leaves the question open, and closing again keeps one r
 
 test("a filing that bob refuses keeps the question open and says why", async () => {
   const notes = { [DEV]: [PAIR] };
-  const at = world(notes, { bob: { cancel: true, error: { ok: false, code: "lock_busy", message: "The vault is locked." } } });
+  const at = world(notes, { bob: { ok: false, code: "lock_busy", message: "The vault is locked." } });
   assert.equal(await at.ctrlEnter(), false);
   assertUntouched(at, notes);
   assert.deepEqual(notices, ["❓ Not closed — The vault is locked."]);
 });
 
-test("a close stops when the note changes while bob files", async () => {
-  const at = world({ [DEV]: ["# Dev", PAIR] }, { line: 1 });
-  const { answers } = at.app.plugins.plugins["bob-ledger-tools"].api;
-  const { finish } = answers;
-  answers.finish = async (filing) => {
-    const done = await finish(filing);
-    const rows = at.disk(DEV).split("\n").map((row) => row.replace("- [/] #task How", "- [-] #task How"));
-    await at.app.vault.modify(at.file, rows.join("\n"));
-    setTimeout(() => {
-      const last = at.editor.lastLine();
-      at.editor.replaceRange(rows.join("\n"), { line: 0, ch: 0 }, { line: last, ch: at.editor.getLine(last).length });
-    }, 40);
-    return done;
+// What a sync or another pane does to the open note.
+const edit = (at, change) => {
+  const { editor } = at;
+  const last = editor.lastLine();
+  editor.replaceRange(change(editor.getValue()), { line: 0, ch: 0 }, { line: last, ch: editor.getLine(last).length });
+};
+
+test("a question closes without a record, and bob writes nothing", async () => {
+  const at = world({ [DEV]: ["# Dev", PAIR, ANSWER, BUILD] }, { line: 1, card: DECLINE });
+  assert.equal(await at.ctrlEnter(), true);
+  assert.deepEqual(at.log, ["answer", "took", "save", "successors"]);
+  assert.deepEqual(at.editor.getValue().split("\n"), ["# Dev", PAIR.replace("[/]", "[x]"), NO_RECORD, BUILD]);
+  assert.deepEqual([at.filed, notices], [[], []]);
+  // It needs no block ID, and none is made up.
+  const idless = world({ [DEV]: ["# Dev", PORT] }, { line: 1, card: DECLINE });
+  assert.equal(await idless.ctrlEnter(), true);
+  assert.deepEqual(idless.editor.getValue().split("\n"), ["# Dev", PORT.replace("[/]", "[x]"), NO_RECORD]);
+});
+
+test("a note that changed elsewhere is asked about once more", async () => {
+  for (const card of [YES, DECLINE]) {
+    const at = world({ [DEV]: ["# Dev", PAIR, ANSWER, BUILD] }, { line: 1, card });
+    let changes = 0;
+    const once = () => { if (!changes++) edit(at, (text) => text.replace("# Dev", "# Dev\n\nA new line.")); };
+    at.whileFiling = once;
+    // A declined record is planned before the Took card, which takes a while.
+    if (card === DECLINE) at.plugin.openTookCaptureBeforeClose = async () => { once(); return at.took; };
+    assert.equal(await at.ctrlEnter(), true);
+    assert.deepEqual(at.editor.getValue().split("\n"), [
+      "# Dev", "", "A new line.", PAIR.replace("[/]", "[x]"), card === DECLINE ? NO_RECORD : FILED, BUILD,
+    ]);
+    assert.equal(at.filed.length, card === DECLINE ? 0 : 1, "bob writes one record once");
+  }
+});
+
+test("a note that keeps changing leaves the question open", async () => {
+  const at = world({ [DEV]: ["# Dev", PAIR, ANSWER] }, { line: 1 });
+  let turn = 0;
+  at.whileFiling = () => edit(at, (text) => `${text}\n\t- Note ${turn += 1}.`);
+  const { answerCardPlanAgain } = at.tools;
+  at.tools.answerCardPlanAgain = async (filing) => {
+    const reply = await answerCardPlanAgain.call(at.tools, filing);
+    edit(at, (text) => `${text}\n\t- Note ${turn += 1}.`);
+    return reply;
   };
   assert.equal(await at.ctrlEnter(), false);
+  assert.deepEqual(at.editor.getValue().split("\n"), ["# Dev", PAIR, ANSWER, "\t- Note 1.", "\t- Note 2."]);
+  assert.deepEqual(notices, ["❓ Not closed — The question's note changed at the same time. Close the question again."]);
+});
+
+test("a question that was cancelled meanwhile is not closed", async () => {
+  const at = world({ [DEV]: ["# Dev", PAIR] }, { line: 1 });
+  at.whileFiling = () => edit(at, (text) => text.replace("- [/] #task How", "- [-] #task How"));
+  assert.equal(await at.ctrlEnter(), false);
   assert.match(at.row("How do I"), /^- \[-\]/);
-  assert.match(notices[0], /its note changed before the task could close/);
+  assert.match(notices[0], /note changed before the task could close/);
+});
+
+test("two panes with different text stop the close before bob writes", async () => {
+  const at = world({ [DEV]: ["# Dev", PAIR, ANSWER] }, { line: 1 });
+  at.panes.push({ view: { file: at.file, editor: createTextEditor("# Dev\nSomething else"), save: async () => {} } });
+  assert.equal(await at.ctrlEnter(), false);
+  assert.deepEqual(at.filed, []);
+  assert.deepEqual(at.editor.getValue().split("\n"), ["# Dev", PAIR, ANSWER]);
+  assert.match(notices[0], /^❓ Not closed — The question's note is open in two panes with different text\./);
+});
+
+test("the block ID is saved before bob writes a record that links to it", async () => {
+  const at = world({ [DEV]: ["# Dev", PORT] }, { line: 1 });
+  let onDisk = "";
+  at.whileFiling = (path) => { onDisk = at.disk(path); };
+  assert.equal(await at.ctrlEnter(), true);
+  assert.deepEqual(at.log, ["answer", "took", "save", "file", "save", "successors"]);
+  assert.equal(onDisk, ["# Dev", `${PORT} ^port`].join("\n"));
+
+  // Another task took that ID: bob is asked again, and the question stays open.
+  const taken = world({ [DEV]: ["# Dev", PORT, "- [ ] #task Other ^port"] }, { line: 1 });
+  assert.equal(await taken.ctrlEnter(), false);
+  assert.deepEqual([taken.filed, taken.row("Which port")], [[], PORT]);
 });
 
 // --- Every other gesture ----------------------------------------------------------
@@ -202,7 +291,7 @@ test("a review walk's completion files first", async () => {
   const at = world({ [DEV]: [PAIR, BUILD] });
   const result = await at.plugin.completeTaskAtCursor(at.editor);
   assert.equal(result.ok, true);
-  assert.deepEqual(at.log, ["answer", "file", "successors"]);
+  assert.deepEqual(at.log, ["answer", "file", "save", "successors"]);
   assert.match(at.row("How do I"), /^- \[x\]/);
 
   const kept = world({ [DEV]: [PAIR] }, { card: ESC });
@@ -235,7 +324,7 @@ test("cancelling a question asks nothing", async () => {
   ])).filing, null);
 });
 
-test("a cancelled question steps back to Done only when its answer is filed", async () => {
+test("a cancelled question steps back to Done only when it is settled", async () => {
   const cancelled = PAIR.replace("[/]", "[-]");
   for (const [active, rows] of [[DEV, ["# Dev", cancelled]], [DAY, ["# Day", "- ![[dev#^pair]]"]]]) {
     const at = world({ [DEV]: ["# Dev", cancelled], [active]: rows }, { active, line: 1 });
@@ -244,10 +333,12 @@ test("a cancelled question steps back to Done only when its answer is filed", as
     assert.match(notices[0], /reopen the question first/);
     assertUntouched(at, { [DEV]: ["# Dev", cancelled] });
   }
-  const filed = world({ [DEV]: ["# Dev", cancelled, FILED] }, { line: 1, records: ["question/pair"] });
-  filed.plugin.handleCycleCommand(false, filed.editor, filed.view, -1);
-  await until(() => /^- \[x\]/.test(filed.row("How do I")), "the step back");
-  assert.deepEqual([filed.opened, notices], [[], []]);
+  for (const answer of [FILED, NO_RECORD]) {
+    const settled = world({ [DEV]: ["# Dev", cancelled, answer] }, { line: 1, records: ["question/pair"] });
+    settled.plugin.handleCycleCommand(false, settled.editor, settled.view, -1);
+    await until(() => /^- \[x\]/.test(settled.row("How do I")), "the step back");
+    assert.deepEqual([settled.opened, notices], [[], []]);
+  }
 });
 
 for (const [shape, line, gesture] of [
@@ -264,6 +355,12 @@ for (const [shape, line, gesture] of [
     const kept = world(notes, { active: DAY, line: 1, card: ESC });
     assert.deepEqual(await gesture(kept), { resolved: true, changed: false });
     assertUntouched(kept, notes);
+
+    const declined = world(notes, { active: DAY, line: 1, card: DECLINE });
+    assert.deepEqual(await gesture(declined), { resolved: true, changed: true });
+    const [, task, mark, below] = declined.disk(DEV).split("\n");
+    assert.match(task, /^- \[x\] #task How do I .*\^pair$/);
+    assert.deepEqual([mark, below], [NO_RECORD, BUILD]);
   });
 }
 
@@ -368,16 +465,21 @@ test("a counted cycle that closes several tasks refuses an unfiled question", as
   assert.equal(await at.plugin.cycleTaskStatusRange(at.editor, at.file, 1, 1), false);
   assertUntouched(at, notes);
   assert.equal(at.editor.getValue(), notes[DEV].join("\n"));
-  assert.deepEqual(notices, ["❓ Nothing closed — file this answer first: “How do I pair the gateway?”"]);
+  assert.deepEqual(notices, ["❓ Nothing closed — close this question by itself first: “How do I pair the gateway?”"]);
 
   const both = world({ [DEV]: [PAIR, PORT].map(next) });
   await both.plugin.cycleTaskStatusRange(both.editor, both.file, 1, 1);
   assert.deepEqual(notices, [
-    "❓ Nothing closed — file these answers first: “How do I pair the gateway?”, “Which port does it use?”",
+    "❓ Nothing closed — close these questions one at a time first: “How do I pair the gateway?”, “Which port does it use?”",
   ]);
 });
 
-test("a group closes when every question in it is filed", async () => {
+test("a group closes when every question in it is settled", async () => {
+  const declined = world({ [DEV]: [next(PAIR), NO_RECORD, next(BUILD)] });
+  assert.equal(await declined.plugin.cycleTaskStatusRange(declined.editor, declined.file, 1, 2), true);
+  assert.deepEqual([declined.opened, notices], [[], []]);
+  assert.deepEqual(declined.editor.getValue().match(/^- \[.\]/gm), ["- [x]", "- [x]"]);
+
   const at = world({ [DEV]: [next(PAIR), FILED, next(BUILD)] }, { records: ["question/pair"] });
   assert.equal(await at.plugin.cycleTaskStatusRange(at.editor, at.file, 1, 2), true);
   assert.deepEqual([at.opened, notices], [[], []]);
@@ -477,7 +579,7 @@ for (const [shape, question, id] of [["with", PAIR, "pair"], ["without", PORT, "
     const group = setup();
     assert.deepEqual((await apply(group, [1, 2])).offer_closes, []);
     assertUntouched(group, { [DEV]: ["# Dev", question, BUILD] });
-    assert.match(notices[0], /^❓ Nothing closed — file this answer first/);
+    assert.match(notices[0], /^❓ Nothing closed — close this question by itself first/);
   });
 }
 
@@ -486,7 +588,7 @@ test("a writer that finishes a task as a side effect gets the reason to stop", (
   const close = (after, line = 1) => ({
     path: DEV, text: at.disk(DEV), line, lineText: at.disk(DEV).split("\n")[line - 1], before: "/", after,
   });
-  assert.match(at.plugin.questionCloseRefusal([close("x")]), /file this answer first: “How do I pair the gateway\?”/);
+  assert.match(at.plugin.questionCloseRefusal([close("x")]), /close this question by itself first: “How do I pair the gateway\?”/);
   assert.equal(at.plugin.questionCloseRefusal([close("-")]), null, "cancelling needs no answer");
   assert.equal(at.plugin.questionCloseRefusal([close("x", 2)]), null);
 });

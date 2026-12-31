@@ -882,6 +882,7 @@ class BobLedgerToolsAgentCardMixin {
       const verb = action === "request-changes" ? "redo" : action;
       result = await spawn(args, agentCardDecodeVerbResponse, {
         commandLabel: `bob agents ${verb}`,
+        resolveBobPath: () => this.apiStatsBobPath?.() || { path: "bob", source: "path" },
         getVaultPath: () => {
           return typeof this.statsVaultBasePath === "function" ? this.statsVaultBasePath() : null;
         },
@@ -895,14 +896,15 @@ class BobLedgerToolsAgentCardMixin {
     return result || { ok: false, code: "spawn-failed" };
   }
 
-  // bob accepts a question only after its answer is filed, so the Answer Card
-  // comes first. Resolves to whether bob may be asked to accept.
+  // bob accepts a question only after it is settled, so the Answer Card comes
+  // first, and the note has its change on disk. Resolves to whether bob may be
+  // asked to accept.
   async agentCardFileAnswer(file) {
-    const locator = await this.agentCardQuestionLocator(file);
-    if (!locator) return true;
-    const asked = await this.answerCardOpen({ locator, openingKeys: ["Enter"] });
-    const { ok, error } = asked.filing ? await this.answerCardFinish(asked.filing) : asked;
-    if (error) new Notice("Not accepted: this question's answer is not filed.");
+    const question = await this.agentCardQuestion(file);
+    if (!question) return true;
+    const asked = await this.answerCardOpen({ ...question, decline: true, leaveNote: true, openingKeys: ["Enter"] });
+    const { ok, error } = asked.filing ? await this.answerCardSettle(asked.filing) : asked;
+    if (error) new Notice(`Not accepted — ${error.message}`);
     return ok === true;
   }
 
@@ -933,12 +935,13 @@ class BobLedgerToolsAgentCardMixin {
     return { path: note.path, text, line, blockId };
   }
 
-  // The run's task when it is a question, or null. An unreadable task is left
-  // to bob, which refuses an unfiled question itself.
-  async agentCardQuestionLocator(file) {
+  // The run's task as the Answer Card opens it when it is a question, or null.
+  // An unreadable task is left to bob, which refuses an unsettled question itself.
+  async agentCardQuestion(file) {
     try {
       const { path, text, line, blockId } = await this.agentCardBoundTask(file);
-      return this.answerCardQuestion({ path, text, line }) ? `${path}#^${blockId}` : null;
+      const question = this.answerCardQuestion({ path, text, line });
+      return question && { locator: `${path}#^${blockId}`, title: question.title, note: path, text, line };
     } catch (_error) {
       return null;
     }

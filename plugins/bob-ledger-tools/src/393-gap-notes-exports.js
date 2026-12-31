@@ -55,4 +55,6 @@ Object.assign(module.exports.helpers, {
   answerCardNote,
   AnswerCardModal,
   BobLedgerToolsAnswerCardMixin,
+  BobLedgerToolsAnswerCardSettleMixin,
+  answerCardPlaceEdit,
 });

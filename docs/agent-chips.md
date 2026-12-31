@@ -485,7 +485,7 @@ From top to bottom:
    stay view-only.
 
    **Accept & close** (`↵`) settles Review runs,
-   [filing a question's answer](question-tasks.md#closing) first. It closes
+   [settling a question](question-tasks.md#closing) first. It closes
    embedded tasks too. An embedded email task blocks acceptance until you
    close it. For an [email task](https://bobs-org.github.io/agents/#accept-email)
    itself, **Accept** settles only the run. The notice reads

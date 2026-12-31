@@ -375,6 +375,7 @@
   "249zj-plugin-answer-card-modal.js",
   "249zk-plugin-answer-card-view.js",
   "249zl-plugin-answer-card-api.js",
+  "249zm-plugin-answer-card-settle.js",
   "249za-plugin-gap-note-prompts.js",
   "249za-plugin-root-card-model.js",
   "249zb-plugin-root-card-dom.js",

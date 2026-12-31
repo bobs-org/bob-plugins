@@ -1,7 +1,8 @@
 // --- Answer Card API --------------------------------------------------------
-// `api.answers` v3. `question` says what a task is, `open` asks, `file` and
-// `finish` write; the caller decides what runs between them (bob-plugins
-// `docs/develop/plugin-apis.md`, "Answer Card v3").
+// `api.answers` v4. `question` says what a task is, `open` asks, and `settle`
+// writes; the caller decides what runs between them. `file` and `finish` are
+// for a caller that changes the question's note itself (bob-plugins
+// `docs/develop/plugin-apis.md`, "Answer Card v4").
 
 // The link that filing leaves on an answer.
 const ANSWER_CARD_RECORD_LINK_RE = /\[\[([^\][|#]+)(?:#[^\][|]*)?\|❓ record\]\]/u;
@@ -20,9 +21,10 @@ function answerCardFilingLocator({ locator, idEdit }) {
 class BobLedgerToolsAnswerCardMixin {
   answerCardApi() {
     return Object.freeze({
-      version: 3,
+      version: 4,
       question: (request) => this.answerCardQuestion(request),
       open: (request) => this.answerCardOpen(request),
+      settle: (filing) => this.answerCardSettle(filing),
       file: (filing) => this.answerCardFile(filing),
       finish: (filing, options) => this.answerCardFinish(filing, options),
       applied: (filing) => this.answerCardApplied(filing),
@@ -156,6 +158,13 @@ class BobLedgerToolsAnswerCardMixin {
   async answerCardFinish(filing, options) {
     const reply = await this.answerCardFile(filing, options);
     if (reply.ok) return reply;
+    const asked = await this.answerCardAskAgain(filing, reply);
+    return asked.filing ? this.answerCardFinish(asked.filing) : asked;
+  }
+
+  // Opens the card once more, with why the last try failed, what was typed and
+  // the same choices.
+  answerCardAskAgain(filing, reply) {
     const { question: { title, note }, opened } = filing;
     const locator = answerCardFilingLocator(filing);
     const drafts = this.answerCardDrafts();
@@ -163,8 +172,7 @@ class BobLedgerToolsAnswerCardMixin {
       drafts.set(locator, drafts.get(filing.locator));
       drafts.delete(filing.locator);
     }
-    const asked = await this.answerCardOpen({ locator, title, note, error: reply.message, ...opened });
-    return asked.filing ? this.answerCardFinish(asked.filing) : asked;
+    return this.answerCardOpen({ locator, title, note, error: reply.message, ...opened });
   }
 
   // bob reads and writes files, so what an open editor still holds of `notes`

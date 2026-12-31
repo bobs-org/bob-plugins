@@ -1,6 +1,7 @@
 // What closing a question needs from ledger-tools (docs/question-tasks.md,
 // "Closing a question"): `api.answers` says what a question is and whether its
-// answer is filed, files until bob has it, and Accept & close files first.
+// answer is filed, files until bob has it, changes the question's note, and
+// Accept & close settles first.
 "use strict";
 const assert = require("node:assert/strict");
 const test = require("node:test");
@@ -27,7 +28,7 @@ function make() {
 test("a question is named and known to be filed", () => {
   const { answers } = make();
   const at = (rows, line = 1, path = DEV) => answers.question({ path, text: rows.join("\n"), line });
-  assert.equal(answers.version, 3);
+  assert.equal(answers.version, 4);
   assert.deepEqual(at([ASK]), { title: "Pair it?", filed: false, declined: false });
   assert.deepEqual(at(["# Dev", ASK, answer("question/pair")], 2), { title: "Pair it?", filed: true, declined: false });
   for (const [why, ...rows] of [
@@ -84,6 +85,7 @@ function script({ plugin }, { cards = [], replies = [] }) {
   const log = [];
   plugin.answerCardOpen = async (request) => {
     log.push(["card", request.locator, request.error]);
+    plugin.lastCard = request;
     return cards.shift();
   };
   plugin.answerCardFile = async () => {
@@ -114,7 +116,13 @@ test("finish asks again with the reason until the answer is filed", async () => 
 function accept(options, text = ASK) {
   const at = make();
   at.log = script(at, options);
-  at.plugin.app.vault.read = async () => text;
+  const { vault } = at.plugin.app;
+  let disk = text;
+  vault.read = async () => disk;
+  vault.process = async (_file, change) => {
+    disk = change(disk);
+    at.log.push(["note", disk.split("\n")[1]]);
+  };
   at.plugin.agentCardSpawnJson = async (args) => {
     at.log.push(["bob", ...args.slice(0, 2)]);
     return { ok: true, report: { changed: true } };
@@ -136,6 +144,168 @@ test("Accept & close files the answer, then accepts", async () => {
   const at = accept({ cards: [YES], replies: [FILED] });
   assert.equal((await at.run()).ok, true);
   assert.deepEqual(at.log, [["card", LOCATOR, undefined], ["file"], ["bob", "agents", "accept"], ["done", true]]);
+});
+
+test("Accept & close has the note's change on disk before bob accepts", async () => {
+  const text = [ASK, answer()].join("\n");
+  for (const [mark, filing, reply] of [
+    [`${answer()} · ❓ no record`, { declined: true }, { action: "declined" }],
+    [answer("question/pair"), {}, { action: "filed" }],
+  ]) {
+    const noteEdit = { path: DEV, line: 1, before: [ASK, answer()], after: [ASK, mark] };
+    const at = accept({ cards: [{ filing: { ...YES.filing, ...filing } }], replies: [{ ...FILED, ...reply, noteEdit }] }, text);
+    assert.equal((await at.run()).ok, true);
+    assert.deepEqual(at.log, [["card", LOCATOR, undefined], ["file"], ["note", mark], ["bob", "agents", "accept"], ["done", true]]);
+    assert.deepEqual(at.plugin.lastCard, {
+      locator: LOCATOR, title: "Pair it?", note: DEV, text, line: 1, decline: true, leaveNote: true, openingKeys: ["Enter"],
+    });
+  }
+});
+
+// --- The change to the note --------------------------------------------------------
+
+const change = (before, after, line = 1) => ({ path: DEV, line, before, after });
+const put = (text, edit) => {
+  const at = helpers.answerCardPlaceEdit(text, edit);
+  return at && text.slice(0, at.from) + at.insert + text.slice(at.to);
+};
+
+test("an edit goes only where the note holds exactly the lines bob read", () => {
+  const edit = change([ASK, answer()], [ASK, answer("question/pair")], 2);
+  const note = ["# Dev", ASK, answer(), "- [ ] #task Next", ""];
+  assert.equal(put(note.join("\n"), edit), ["# Dev", ASK, answer("question/pair"), "- [ ] #task Next", ""].join("\n"));
+  assert.equal(put(note.join("\r\n"), edit), ["# Dev", ASK, answer("question/pair"), "- [ ] #task Next", ""].join("\r\n"));
+  assert.equal(put(note.slice(0, 3).join("\n"), edit), ["# Dev", ASK, answer("question/pair")].join("\n"), "without a last newline");
+  assert.equal(put([...note.slice(0, 3), "", "\tSomething else"].join("\n"), edit)?.split("\n").length, 5);
+  for (const [why, ...rows] of [
+    ["a line above", "# Dev", "", ...note.slice(1)],
+    ["another answer", "# Dev", ASK, answer().replace("Run", "Walk"), ...note.slice(3)],
+    ["a status", "# Dev", ASK.replace("[/]", "[x]"), ...note.slice(2)],
+    ["a detail at the end", ...note.slice(0, 3), "\t\t- And more.", ...note.slice(3)],
+    ["a note at the end", ...note.slice(0, 3), "\t- A note.", ...note.slice(3)],
+    ["a missing answer", "# Dev", ASK],
+  ]) assert.equal(put(rows.join("\n"), edit), null, why);
+});
+
+test("only what differs is replaced, so a caret in the row stays", () => {
+  const text = [ASK, answer()].join("\n");
+  assert.deepEqual(helpers.answerCardPlaceEdit(text, change([ASK, answer()], [ASK, `${answer()} · ❓ no record`])), {
+    from: text.length, to: text.length, insert: " · ❓ no record",
+  });
+  assert.equal(put("- a\n- a", change(["- a"], ["- a", "- a"])), "- a\n- a\n- a", "a change that repeats what is there");
+});
+
+// The note in `panes` editors and on disk. Obsidian saves one when asked to.
+function open(texts, disk = texts[0]) {
+  const { plugin } = make();
+  const at = { plugin, disk, saves: 0, stuck: 0 };
+  const { vault, workspace } = plugin.app;
+  const view = (text) => {
+    const editor = {
+      getValue: () => text,
+      replaceRange: (insert, from, to) => {
+        const offset = ({ line, ch }) => text.split("\n").slice(0, line).reduce((sum, row) => sum + row.length + 1, ch);
+        text = text.slice(0, offset(from)) + insert + text.slice(offset(to));
+      },
+    };
+    const save = async () => {
+      at.saves += 1;
+      if (at.stuck-- <= 0) at.disk = text;
+    };
+    return { file: { path: DEV }, editor, save, getMode: () => at.mode || "source" };
+  };
+  at.views = texts.map(view);
+  workspace.getLeavesOfType = () => at.views.map((shown) => ({ view: shown }));
+  vault.read = async () => at.disk;
+  vault.process = async (_file, next) => { at.disk = next(at.disk); };
+  return at;
+}
+const MARKED = `${answer()} · ❓ no record`;
+const NOTE = [ASK, answer()].join("\n");
+const DONE = [ASK, MARKED].join("\n");
+const DECLINED = { locator: LOCATOR, request: { locator: LOCATOR }, declined: true, question: { ...YES.filing.question, line: 1 } };
+const declined = { ...DECLINED, noteEdit: change([ASK, answer()], [ASK, MARKED]) };
+
+test("the change is made in the editor and saved, or on disk for a closed note", async () => {
+  const shown = open([NOTE]);
+  const { drafts } = { drafts: shown.plugin.answerCardDrafts() };
+  drafts.set(LOCATOR, {});
+  const done = await shown.plugin.answerCardApi().settle(declined);
+  assert.deepEqual([done.ok, done.action, done.note], [true, "declined", { path: DEV, text: DONE, line: 1 }]);
+  assert.deepEqual([shown.views[0].editor.getValue(), shown.disk, shown.saves, drafts.size], [DONE, DONE, 1, 0]);
+
+  const closed = open([], NOTE);
+  assert.equal((await closed.plugin.answerCardSettle(declined)).note.text, DONE);
+  assert.equal(closed.disk, DONE);
+
+  // The editor behind Reading view lags, and Obsidian never saves it.
+  const reading = open(["old text"], NOTE);
+  reading.mode = "preview";
+  assert.equal((await reading.plugin.answerCardSettle(declined)).ok, true);
+  assert.deepEqual([reading.disk, reading.views[0].editor.getValue(), reading.saves], [DONE, "old text", 0]);
+
+  // Already declined: nothing to change, and the note is still handed back.
+  const same = open([DONE]);
+  const kept = await same.plugin.answerCardSettle({ ...DECLINED, noteEdit: null });
+  assert.deepEqual([kept.ok, kept.action, kept.note, same.saves], [true, "unchanged", { path: DEV, text: DONE, line: 1 }, 0]);
+});
+
+test("a save that Obsidian skips is asked for again", async () => {
+  const at = open([NOTE]);
+  at.stuck = 1;
+  assert.equal((await at.plugin.answerCardSettle(declined)).ok, true);
+  assert.deepEqual([at.disk, at.saves], [DONE, 2]);
+
+  const never = open([NOTE]);
+  never.stuck = 9;
+  never.plugin.answerCardOpen = async (request) => ({ cancel: true, error: null, said: request.error });
+  assert.equal((await never.plugin.answerCardSettle(declined)).said, "Obsidian could not save the question's note.");
+});
+
+test("two panes get a moment to agree, and are never guessed between", async () => {
+  const late = open([NOTE, "old text"]);
+  setTimeout(() => { late.views.pop(); }, 60);
+  assert.equal((await late.plugin.answerCardSettle(declined)).ok, true);
+
+  const split = open([NOTE, "old text"]);
+  const { cancel, error } = await split.plugin.answerCardSettle(declined);
+  assert.deepEqual([cancel, error.code], [true, "panes_differ"]);
+  assert.equal(split.disk, NOTE);
+});
+
+test("a changed answer comes back to the card", async () => {
+  const at = open([NOTE.replace("Run it.", "Walk it.")]);
+  const asked = [];
+  at.plugin.answerCardRun = async () => ({ ok: false, code: "digest_mismatch", message: "The answer changed." });
+  at.plugin.answerCardOpen = async (request) => { asked.push(request.error); return NO; };
+  assert.equal(await at.plugin.answerCardSettle(declined), NO);
+  assert.deepEqual(asked, ["The answer changed."]);
+});
+
+test("a retry never writes a second time, and stops at another root", async () => {
+  const edit = (text) => change([text, answer()], [text, answer("question/pair")]);
+  const renamed = ASK.replace("Pair it?", "Pair them?");
+  for (const [form, ok] of [
+    [{ ready: true, files: [], root: { link: "[[dev]]" } }, true],
+    [{ ready: true, files: [], root: { link: "[[home]]" } }, false],
+    [{ ready: true, files: [{ path: "question/pair.md" }], root: { link: "[[dev]]" } }, false],
+  ]) {
+    const at = open([[renamed, answer()].join("\n")]);
+    const runs = [];
+    at.plugin.answerCardRun = async (request, dryRun) => {
+      runs.push([dryRun, request.guard]);
+      const question = { note: DEV, line: 1 };
+      return { ok: true, report: { action: "filed", changed: true, question, form, note_edit: edit(dryRun ? renamed : ASK) } };
+    };
+    at.plugin.answerCardOpen = async (request) => ({ cancel: true, error: null, said: request.error });
+    const done = await at.plugin.answerCardSettle({
+      locator: LOCATOR, request: { locator: LOCATOR, guard: "g" }, question: YES.filing.question, opened: { decline: true, leaveNote: true },
+      form: { files: [], root: { link: "[[dev]]" } },
+    });
+    assert.deepEqual(runs, [[false, "g"], [true, ""]]);
+    assert.equal(done.ok === true, ok);
+    if (!ok) assert.equal(done.said, "The question's root or its record just changed. Check it again.");
+  }
 });
 
 test("Esc on either card accepts nothing", async () => {

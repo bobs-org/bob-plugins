@@ -521,7 +521,7 @@ BOB_BIN=/path/to/bob npm run test:e2e:agent-edit-sync
 `scripts/obsidian-answer-card-e2e.cjs` drives the [Answer Card](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
 with real keys over a scratch vault. It covers an agent's answer, an empty question, a
 changed root, an inbox question, a taken title, a record that disagrees, and a bob that
-fails or is too old. For [`api.answers` v3](plugin-apis.md#answer-card-v3) it covers closing
+fails or is too old. For [`api.answers`](plugin-apis.md#answer-card-v4) it covers closing
 without a record, a filing that leaves the note to its caller, and the `❓ no record` mark in
 both views. It fails when the answer takes more than 50 ms (median of ten) to reach the
 screen while bob is held back. Every state is checked for contrast, for text that spills out, and for
@@ -551,10 +551,27 @@ BOB_BIN=/path/to/bob npm run test:e2e:send-task -- --out /tmp/send-task-look
 `scripts/obsidian-question-close-e2e.cjs` [closes questions](https://bobs-org.github.io/reference/plugins/question-tasks/#closing)
 with real keys and clicks over the same kind of vault. It covers `Ctrl+Enter`, a click in
 Live Preview and in Reading view, a Task Link beside its open note, a refused group,
-Accept & close, and a failed close that ends with one record.
+Accept & close, and a failed close that ends with one record. The same gestures run once more
+without a record. It also covers a closed note, two panes, an edit while bob files, a stop
+between the record and the note, and Undo. `BOB_BIN` must have `bob questions decline`.
+`--part record` and `--part no-record` run one half, so both can run at the same time.
 
 ```bash
 BOB_BIN=/path/to/bob npm run test:e2e:question-close -- --out /tmp/question-close-look
+```
+
+## Question close timing
+
+`scripts/obsidian-question-close-timing.cjs` times a close in a vault of 10,000 notes, from
+the key press to the frame that shows the change. It prints the median and the 95th percentile
+for `Enter` and `Ctrl+D`, pressed at once, after reading, and before the Took card. "Of it bob"
+is the time a run of the card's bob took, so the rest is Obsidian. `--plugins` takes the
+plugins of an older checkout, for a comparison. `--notes`, `--rounds`, and `--only` change the
+size. It checks no budget. Run nothing else beside it, and compare runs at the same load.
+
+```bash
+BOB_BIN=/path/to/bob npm run time:question-close
+BOB_BIN=/path/to/old/bob npm run time:question-close -- --plugins /old/checkout/plugins
 ```
 
 ## Record root e2e

@@ -42189,26 +42189,29 @@ TaskStatusCyclerMailCloseMixin.prototype.cyclerMailCloseViewForInput = function(
     return this.cyclerMailCloseActiveMarkdownView();
   }
 // ---- src/188-question-close-guard.js ----
-// A question becomes Done only after its answer is filed (bob-cli
-// `docs/questions.md`, "Closing a question"). Every gesture that asks the mail
-// guard asks here next, about the same tasks, and files after its last card:
+// A question becomes Done only once it is settled: its answer is filed, or you
+// chose to keep no record (bob-cli `docs/questions.md`, "Closing a question").
+// Every gesture that asks the mail guard asks here next, about the same tasks,
+// and settles after its last card:
 //
 //   mail guard -> askQuestionClose -> Took card -> fileQuestion... -> the close
 //
 // A gesture that closes one task opens the Answer Card. One that closes
-// several is refused while any of them is an unfiled question. Ledger Tools
-// says what a question is and talks to bob (`api.answers`). bob writes the
-// note on disk, so after filing the gesture finds its task again.
+// several is refused while any of them is an unsettled question. Ledger Tools
+// says what a question is, talks to bob, and changes the question's note in
+// the editor (`api.answers`). That adds lines, so the gesture then goes by
+// where the task is now.
+//
+// The marker below tells `scripts/dev/bob-host-currency` (bob-cli) that a vault
+// has the gestures that need no wait for the file: bob-question-close-v1
 
-const QUESTION_CLOSE_ANSWERS_VERSION = 2;
-const QUESTION_CLOSE_SETTLE_MS = 5000;
-const QUESTION_CLOSE_POLL_MS = 20;
+const QUESTION_CLOSE_ANSWERS_VERSION = 4;
 // Nothing was asked, so there is nothing to file and nothing has moved.
 const QUESTION_CLOSE_NOTHING = Object.freeze({ filing: null, close: null });
 const QUESTION_CLOSE_MISSING_NOTICE =
   "❓ Not closed — filing a question's answer needs an up-to-date Bob Ledger Tools";
 const QUESTION_CLOSE_MOVED_NOTICE =
-  "❓ The answer is filed, but its note changed before the task could close; close it again";
+  "❓ Still open — the question's note changed before the task could close; close it again";
 const QUESTION_CLOSE_CANCELLED_NOTICE =
   "❓ Not closed — reopen the question first; bob can't file the answer of a cancelled one";
 const QUESTION_CLOSE_MOBILE_NOTICE =
@@ -42233,22 +42236,21 @@ function questionCloseGuess(app, { path, lineText }) {
   const cache = file && app.metadataCache.getFileCache(file);
   const name = String(own ? own[1] : cache && cache.frontmatter && cache.frontmatter.task_type || "");
   if (name.replace(/^\s*\[\[|\]\]\s*$/g, "").trim().toLowerCase() !== type.trim().toLowerCase()) return null;
-  return { title: mailCloseTaskText(lineText), filed: false };
+  return { title: mailCloseTaskText(lineText), filed: false, declined: false };
 }
 
 // Names the questions that keep a whole gesture from closing anything.
-function questionCloseGroupNotice(unfiled) {
-  const names = unfiled.map(({ title }) => `“${title}”`).join(", ");
-  return `❓ Nothing closed — file ${unfiled.length > 1 ? "these answers" : "this answer"} first: ${names}`;
+function questionCloseGroupNotice(unsettled) {
+  const names = unsettled.map(({ title }) => `“${title}”`).join(", ");
+  return `❓ Nothing closed — close ${unsettled.length > 1 ? "these questions one at a time" : "this question by itself"} first: ${names}`;
 }
 
-// Where a line of the note was, after filing. That adds an ID to the question
-// and lines beneath it, so nothing above the question ever moves.
-function questionCloseMapLine(before, after, question, line) {
-  if (line <= question) return line;
-  const moved = line + after.length - before.length;
-  if (after[moved] === before[line]) return moved;
-  return after[line] === before[line] ? line : null;
+// Where a line of the note is once the question on line `from` is on line `to`
+// and has its new lines beneath it. Null when the row there is another one.
+function questionCloseMapLine(before, after, from, to, line) {
+  if (line === from) return to;
+  const moved = line < from ? line + to - from : line + after.length - before.length;
+  return after[moved] === before[line] ? moved : null;
 }
 
 class TaskStatusCyclerQuestionCloseMixin {
@@ -42273,7 +42275,7 @@ class TaskStatusCyclerQuestionCloseMixin {
     const questions = [];
     for (const close of done.values()) {
       const question = answers ? answers.question(close) : questionCloseGuess(this.app, close);
-      if (question) questions.push({ close, title: question.title, filed: question.filed });
+      if (question) questions.push({ close, title: question.title, settled: question.filed || question.declined });
     }
     return { tasks: done.size, questions };
   }
@@ -42298,10 +42300,10 @@ class TaskStatusCyclerQuestionCloseMixin {
   }
 
   async askAboutQuestions(tasks, questions, openingKeys) {
-    const unfiled = questions.filter(({ filed }) => !filed);
+    const unsettled = questions.filter(({ settled }) => !settled);
     if (questionCloseOnMobile()) {
       // There is no bob to file with, and a task must stay closable.
-      if (unfiled.length > 0) new Notice(QUESTION_CLOSE_MOBILE_NOTICE);
+      if (unsettled.length > 0) new Notice(QUESTION_CLOSE_MOBILE_NOTICE);
       return QUESTION_CLOSE_NOTHING;
     }
     const answers = this.questionCloseAnswers();
@@ -42310,31 +42312,34 @@ class TaskStatusCyclerQuestionCloseMixin {
       return null;
     }
     if (tasks > 1) {
-      if (unfiled.length === 0) return QUESTION_CLOSE_NOTHING;
-      new Notice(questionCloseGroupNotice(unfiled));
+      if (unsettled.length === 0) return QUESTION_CLOSE_NOTHING;
+      new Notice(questionCloseGroupNotice(unsettled));
       return null;
     }
-    const [{ close, title, filed }] = questions;
+    const [{ close, title, settled }] = questions;
     if (close.before === "-") {
-      if (filed) return QUESTION_CLOSE_NOTHING;
+      if (settled) return QUESTION_CLOSE_NOTHING;
       new Notice(QUESTION_CLOSE_CANCELLED_NOTICE);
       return null;
     }
     const { task_key: locator } = this.reqCloseIdentityForTaskLine(close.text, close.path, close.line - 1);
-    const { filing, error } = await answers.open({ locator, title, note: close.path, openingKeys });
+    const { path: note, text, line } = close;
+    const { filing, error } = await answers.open({
+      locator, title, note, text, line, decline: true, leaveNote: true, openingKeys,
+    });
     if (filing) return { filing, close };
     if (error) new Notice(`❓ Not closed — ${error.message}`);
     return null;
   }
 
-  // Files what the card settled with. Resolves to the note bob wrote, as
-  // `path` and `text`, or to null when the tasks must stay open. `path` is
-  // null when there was nothing to file.
-  async fileQuestionAnswer({ filing }) {
-    if (!filing) return { path: null, text: null };
-    const { ok, error, question } = await this.questionCloseAnswers().finish(filing);
-    const text = ok ? await this.questionNoteSettled(question.note) : null;
-    if (text !== null) return { path: question.note, text };
+  // Does what the card settled with: the answer is filed, or marked as one that
+  // needs no record. Resolves to the question's note as it is then, as `path`,
+  // `text` and the task's `line` from 0, or to null when the tasks must stay
+  // open. `path` is null when there was nothing to do.
+  async fileQuestionAnswer({ filing, close }) {
+    if (!filing) return { path: null, text: null, line: null };
+    const { ok, error, note } = await this.questionCloseAnswers().settle(filing);
+    if (ok && note.path === close.path) return { path: note.path, text: note.text, line: note.line - 1 };
     if (ok) {
       this.stopMovedQuestion();
       return null;
@@ -42344,27 +42349,7 @@ class TaskStatusCyclerQuestionCloseMixin {
     return null;
   }
 
-  // The note's text once the vault and every editor on screen show what is on
-  // disk. Null when that does not happen in time.
-  async questionNoteSettled(path) {
-    const { vault, workspace } = this.app;
-    const plain = (text) => String(text).replace(/\r\n/g, "\n");
-    const until = Date.now() + QUESTION_CLOSE_SETTLE_MS;
-    for (;;) {
-      const file = vault.getAbstractFileByPath(path);
-      const text = await vault.read(file);
-      const leaves = typeof workspace.getLeavesOfType === "function" ? workspace.getLeavesOfType("markdown") : [];
-      const views = [workspace.getActiveViewOfType(MarkdownView), ...leaves.map((leaf) => leaf.view)];
-      const shown = views
-        .filter((view) => view && view.file && view.file.path === path && view.editor && !cyclerEditorIsHidden(view))
-        .map((view) => view.editor.getValue());
-      if ([await vault.cachedRead(file), ...shown].every((copy) => plain(copy) === plain(text))) return text;
-      if (Date.now() >= until) return null;
-      await new Promise((resolve) => setTimeout(resolve, QUESTION_CLOSE_POLL_MS));
-    }
-  }
-
-  // --- The task a gesture is about to close, after filing ----------------------
+  // --- The task a gesture is about to close, once it is settled ----------------
 
   // Lines of the editor for `path` that were read before the ask, as they are
   // now. Null when one of them cannot be found again.
@@ -42372,8 +42357,9 @@ class TaskStatusCyclerQuestionCloseMixin {
     if (filed.path !== path) return lines;
     const before = questionCloseLines(close.text);
     const after = questionCloseLines(this.getEditorSnapshotText(editor));
-    const now = lines.map((line) => questionCloseMapLine(before, after, close.line - 1, line));
-    if (!now.includes(null)) return now;
+    const now = lines.map((line) => questionCloseMapLine(before, after, close.line - 1, filed.line, line));
+    const shown = after[filed.line] === questionCloseLines(filed.text)[filed.line];
+    if (shown && !now.includes(null)) return now;
     this.stopMovedQuestion();
     return null;
   }
@@ -42400,20 +42386,25 @@ class TaskStatusCyclerQuestionCloseMixin {
   }
 
   // A resolved link or embed, which is updated in place. False when the
-  // gesture must stop.
+  // gesture must stop, as for a task that was closed or reopened meanwhile.
   async fileQuestionForTarget(asked, target, context) {
     const filed = await this.fileQuestionAnswer(asked);
     if (!filed || filed.path !== target.file.path) return Boolean(filed);
     const sourceText = await this.readTranscludedTargetSourceText(target.file, context);
     const line = this.resolveLiveTranscludedCloseLine(sourceText, target.blockId, target.line);
-    const taskStatus = getTaskStatusForLine(getLineTextFromSourceText(sourceText, line), line);
+    const taskStatus = Number.isInteger(line)
+      ? getTaskStatusForLine(getLineTextFromSourceText(sourceText, line), line) : null;
+    if (!taskStatus || taskStatus.symbol !== target.taskStatus.symbol) {
+      this.stopMovedQuestion();
+      return false;
+    }
     Object.assign(target, { sourceText, line, taskStatus });
     return true;
   }
 
-  // The rows of a counted cycle, which starts over because filing moved the
-  // lines it had read: its count now, and what it need not ask again. False
-  // when the gesture must stop.
+  // The rows of a counted cycle, which starts over because settling moved the
+  // lines it had read: its count now, and what it need not ask again. False when
+  // the gesture must stop.
   async fileQuestionForRange(asked, editor, path, range, context) {
     const filed = await this.fileQuestionAnswer(asked);
     const now = filed && this.questionLinesNow(asked, filed, editor, path, range);
@@ -42433,11 +42424,11 @@ class TaskStatusCyclerQuestionCloseMixin {
     const before = questionCloseLines(asked.close.text);
     const after = questionCloseLines(filed.text);
     for (const row of rows.filter((entry) => entry.path === path)) {
-      const line = questionCloseMapLine(before, after, question - 1, row.line);
-      // The writer refuses a row that is no longer what the card showed.
-      if (line === null) continue;
+      const line = questionCloseMapLine(before, after, question - 1, filed.line, row.line);
       const rawLine = after[line];
-      const added = rawLine.startsWith(row.expected) ? rawLine.slice(row.expected.length) : "";
+      // The writer refuses a row that is no longer what the card showed.
+      if (line === null || !rawLine.startsWith(row.expected)) continue;
+      const added = rawLine.slice(row.expected.length);
       const { offer } = row;
       offer.task = { cardLine: row.line, cardRawLine: row.expected, ...offer.task, line, rawLine };
       // The offer keeps its key, though the question may have a block ID now.
@@ -42448,8 +42439,8 @@ class TaskStatusCyclerQuestionCloseMixin {
     return true;
   }
 
-  // True when a cycle into Done asks first; it then closes the task after the
-  // answer is filed.
+  // True when a cycle into Done asks first; it then closes the task once the
+  // question is settled.
   deferQuestionCycle(editor, path, taskStatus, nextSymbol) {
     const target = this.cyclerMailCloseTargetFromEditor(editor, path, taskStatus, nextSymbol);
     if (!target || this.questionCloses([target]).questions.length === 0) return false;
@@ -42463,9 +42454,9 @@ class TaskStatusCyclerQuestionCloseMixin {
   // For writers that finish a task as a side effect, such as a relation: why
   // they may not write, or null.
   questionCloseRefusal(closes) {
-    const unfiled = this.questionCloses(closes).questions.filter(({ filed }) => !filed);
-    if (unfiled.length === 0 || questionCloseOnMobile()) return null;
-    return questionCloseGroupNotice(unfiled);
+    const unsettled = this.questionCloses(closes).questions.filter(({ settled }) => !settled);
+    if (unsettled.length === 0 || questionCloseOnMobile()) return null;
+    return questionCloseGroupNotice(unsettled);
   }
 }
 // ---- src/190-plugin-targets.js ----

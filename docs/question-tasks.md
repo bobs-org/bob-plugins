@@ -1,6 +1,6 @@
 ---
 title: "Question tasks"
-description: "How the Obsidian plugins draw a task's answer, file it before a question closes, and keep a question's type in every Pomodoro gesture."
+description: "How the Obsidian plugins draw a task's answer, file it or close without a record, and keep a question's type in every Pomodoro gesture."
 ---
 
 A [question task](https://bobs-org.github.io/questions/) holds one answer. In
@@ -65,7 +65,8 @@ To make a question an ordinary task, change its type on the
 
 ## Closing a question {#closing}
 
-A question becomes Done only after its answer is filed. That is Bob's
+A question becomes Done only once it is settled: its answer is filed, or you chose to
+[keep no record](#no-record). That is Bob's
 [close rule](https://bobs-org.github.io/questions/#closing), and it holds for every
 gesture here. Closing one question shows its cards in this order:
 
@@ -73,25 +74,52 @@ gesture here. Closing one question shows its cards in this order:
 2. The [Answer Card](#answer-card).
 3. The Took card, if the close asks how long the task took.
 
-Then Bob writes the record, and the task becomes Done. Successors are offered last, as
-for any task. `Esc` on the Answer Card or the Took card leaves every file as it was.
+Then Bob writes the record, Obsidian adds its link to the task in the open editor, and the
+task becomes Done. Successors are offered last, as for any task. `Esc` on the Answer Card
+or the Took card leaves every file as it was.
 
 | Gesture | What happens |
 | --- | --- |
 | `Ctrl+Enter` on a question, its Task Link, or its embed | The card opens |
 | Cycling a question to Done, or clicking its checkbox | The card opens |
 | Marking an offered question Done on the successor card | The card opens |
-| **Accept & close** on the [Agent Card](agent-chips.md) | The card opens. Bob then files the answer and accepts the run |
-| Closing several tasks at once: a counted cycle, a Pomodoro, or several offers | Nothing closes while one of them is an unfiled question. A notice names it |
-| Adding a relation that completes a question | Nothing is written until the answer is filed |
+| **Accept & close** on the [Agent Card](agent-chips.md) | The card opens. Bob accepts the run once the question is settled |
+| Closing several tasks at once: a counted cycle, a Pomodoro, or several offers | Nothing closes while one of them is an unsettled question. A notice names it |
+| Adding a relation that completes a question | Nothing is written until the question is settled |
 | Cancelling a question | No card. A cancelled question needs no record |
 | Cycling a cancelled question back to Done | Refused until you reopen it, because Bob files no answer for a cancelled question |
 
-A group whose questions are all filed closes without the card. A filed question that you
-close alone still opens it, so you can correct the record.
+A group whose questions are all settled closes without the card. A settled question that you
+close alone still opens it, so you can correct the record or change your mind.
 
-If the task can't close after its answer was filed, it stays open and keeps the link to
-its record. Close it again, and Bob updates that record instead of writing a second one.
+### Closing without a record {#no-record}
+
+Some answers aren't worth a note. `Ctrl+D` on the Answer Card closes the question without a
+record. Bob writes nothing. The answer gets the words `❓ no record`, and the task becomes
+Done. A question without an answer can close this way too, and gets an answer line that says
+only when you closed it. You can still
+[file the answer later](https://bobs-org.github.io/questions/#declining).
+
+A question that already has a record has no such choice.
+
+### Undo, and closing again {#close-again}
+
+Undo in the question's note takes back the checkbox first, then the link or the
+`❓ no record`. The record stays. Close the question again, and Bob finds that record and
+updates it instead of writing a second one. The same holds when a task can't close after its
+answer was filed.
+
+### When the note changes meanwhile {#note-changed}
+
+You can go on typing while Bob files. If you edit another part of the note, the question
+still closes. It stays open, with a notice that says why, when:
+
+- its answer changed. The card shows the new one and asks again.
+- the task was closed, moved, or rewritten in the meantime
+- the note is open in two panes that show different text. Close one of them first
+
+The record needs a block ID to link back to. A question without one gets it after the last
+card, just before Bob files.
 
 Two cases need care:
 
@@ -104,11 +132,13 @@ Two cases need care:
 
 The Answer Card shows a question's answer and its
 [root](https://bobs-org.github.io/questions/#root), the area or project it belongs to, and
-files both with one Enter. Bob then writes the question's [record](https://bobs-org.github.io/questions/) and
-links it from the task. Until you confirm, nothing in the vault changes.
+files both with one Enter. The question then has a
+[record](https://bobs-org.github.io/questions/), linked from the task. The answer shows at
+once, and the root follows when Bob has replied. Until you confirm, nothing in the vault
+changes.
 
 Other plugins open it through
-[`api.answers`](../../develop/plugins/plugin-apis.md#answer-card-v3).
+[`api.answers`](../../develop/plugins/plugin-apis.md#answer-card-v4).
 
 | On the card | When it shows |
 | --- | --- |
@@ -124,6 +154,7 @@ Other plugins open it through
 | Key | Action |
 | --- | --- |
 | `Enter` | Go to the next empty field, or file when nothing is missing |
+| `Ctrl+D` | [Close without a record](#no-record). Not there when the question has one |
 | `Shift+Enter` | Add a detail line |
 | `Backspace` in an empty detail line | Remove the line |
 | `Tab`, `Shift+Tab` | Move between fields |
@@ -134,8 +165,8 @@ Other plugins open it through
 
 An answered question opens with nothing left to fill in, so you read it and press
 `Enter`. The keypress that opened the card never files it, and neither does a held key.
-An `Enter` before Bob has replied waits for the reply. It files nothing if that holds an answer
-the card had not shown, or if something is missing.
+An `Enter` or `Ctrl+D` before Bob has replied waits for the reply. It does nothing if that holds
+an answer the card had not shown, or if something is missing.
 
 ### The root {#answer-card-root}
 
@@ -158,8 +189,8 @@ make the area or project note first.
   answer and asks you to read it again.
 - **The question's root changed** while the card was open, because the task or its project
   moved. The card shows the new root and asks you to check it.
-- **Bob is too old** to file answers, or files them by topic. The card says to update Bob,
-  and the task stays open.
+- **Bob is too old** to file answers or to leave the note to Obsidian, or files them by
+  topic. The card says to update Bob, and the task stays open.
 - **The question album still has topics.** Bob says so on the card, and files nothing until
   the album has a `root` field.
 

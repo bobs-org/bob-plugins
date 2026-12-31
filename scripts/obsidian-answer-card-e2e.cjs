@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Answer Card in a real Obsidian, over a scratch vault and a real bob
 // (docs/question-tasks.md, "The Answer Card"). Real keys go through the
-// debugger. `BOB_BIN` names a bob that files answers by root.
+// debugger. `BOB_BIN` names a bob with `bob questions decline`.
 //
 //   BOB_BIN=/path/to/bob xvfb-run -a node --experimental-websocket \
 //     scripts/obsidian-answer-card-e2e.cjs --out /tmp/answer-card-look
@@ -30,6 +30,21 @@ const DEV = [
   "- [ ] #task Which port does it use? [type:: QUESTION] ^port",
   "- [ ] #task How do phones connect? [type:: QUESTION] ^phones",
   "- [ ] #task What is taken? [type:: QUESTION] ^taken",
+  "- [/] #task How long does a token last? [type:: QUESTION] ^token",
+  "\t- 🅰️ **ANSWER:** *2026-12-21 19:30 · 🤖 athena.k3* — A day.",
+  "\t\t- Then it renews:",
+  "\t\t  see [[bob]] for how.",
+  "",
+  "\t\t```sh",
+  "\t\tbob pair",
+  "",
+  "\t\t```",
+  "- [/] #task Does it need a restart? [type:: QUESTION] ^restart",
+  "\t- 🅰️ **ANSWER:** *2026-12-21 19:30* — No. · ❓ no record",
+  "- [ ] #task Is it still used? [type:: QUESTION] ^used",
+  "\t- 🅰️ **ANSWER:** *2026-12-30 14:05* · ❓ no record",
+  "- [ ] #task Who can pair? [type:: QUESTION]",
+  "\t- 🅰️ **ANSWER:** *2026-12-21 19:30* — Bryan.",
   "",
 ].join("\n");
 const NOTES = {
@@ -81,6 +96,10 @@ const SHIM = (bob, mode) => `#!/bin/sh
 case "$1 $(cat '${mode}') $*" in
   *" busy-writes "*" --dry-run "*) ;;
   "questions busy"*) echo '{"ok":false,"schema_version":1,"error":{"code":"lock_busy","message":"another bob command holds the vault lock; try again in a moment"}}'; exit 1 ;;
+  "questions slow"*) sleep 1.5 ;;
+  "questions no-decline"*) case "$*" in
+    "questions decline"*) echo "error: unrecognized subcommand 'decline'" >&2; exit 2 ;;
+  esac ;;
   "questions old"*) echo "error: unrecognized subcommand 'questions'" >&2; exit 2 ;;
   "questions topics"*) echo '${TOPIC_FORM}'; exit 0 ;;
 esac
@@ -141,6 +160,8 @@ const LOOK = `(() => {
     roots: Array.from(card.querySelectorAll(".bob-answer-root")).filter(shown).map((el) =>
       (el.classList.contains("is-selected") ? "> " : "") + (Array.from(el.children, (part) => part.textContent).join(" | ") || el.textContent)),
     message: text(".bob-answer-message"),
+    buttons: Array.from(card.querySelectorAll(".bob-answer-button-text")).filter(shown).map((el) => el.textContent),
+    rootHint: card.querySelector('[role="combobox"]')?.placeholder,
     focus: at.getAttribute("aria-label") || (at.labels && at.labels[0] ? at.labels[0].textContent : at.querySelector?.(".bob-answer-button-text")?.textContent || at.className),
   };
 })()`;
@@ -214,7 +235,10 @@ function hands(client) {
   return { press, type, look, gone };
 }
 
-async function scenarios(client, { vault, read, setMode }) {
+const API = 'app.plugins.plugins["bob-ledger-tools"].api.answers';
+
+async function scenarios(client, files) {
+  const { vault, read, setMode } = files;
   const { press, type, look } = hands(client);
   const open = async (locator, more = {}) => {
     await client.evaluate(`(() => {
@@ -429,13 +453,188 @@ async function scenarios(client, { vault, read, setMode }) {
   await press("Escape");
   await closed();
   pass("links complete in the answer");
+
+  await v3(client, files, { open, closed, shoot, pass });
+}
+
+// What a caller of v3 gets: the answer from the note at once, the choice to
+// close without a record, and the change to the note to make itself.
+async function v3(client, { env, read, setMode }, { open, closed, shoot, pass }) {
+  const { press, type, look } = hands(client);
+  const lineOf = (id) => read(NOTE).split("\n").findIndex((row) => row.includes(id)) + 1;
+  const seen = (id, more = {}) => ({ note: NOTE, text: read(NOTE), line: lineOf(id), decline: true, ...more });
+  const finish = (options = {}) => client.evaluate(`${API}.finish(window.answered.filing, ${JSON.stringify(options)})`);
+  const applied = (edit) => {
+    const rows = read(NOTE).split("\n");
+    assert.deepEqual(rows.slice(edit.line - 1, edit.line - 1 + edit.before.length), edit.before);
+    rows.splice(edit.line - 1, edit.before.length, ...edit.after);
+    return rows.join("\n");
+  };
+  // From the call to the next frame that is on screen, with bob held back.
+  const paint = (id) => client.evaluate(`(async () => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    await frame();
+    const asked = ${JSON.stringify({ locator: `dev:${id}`, title: "How do I pair?", ...seen(`^${id}`) })};
+    const from = performance.now();
+    ${API}.open(asked).then((result) => { window.answered = result; });
+    const answer = ${CARD}.querySelector("textarea");
+    await frame();
+    return { ms: performance.now() - from, text: answer.value, shown: answer.getClientRects().length > 0 };
+  })()`);
+
+  setMode("slow");
+  const times = [];
+  for (let round = 0; round < 10; round += 1) {
+    const { ms, text, shown } = await paint("token");
+    assert.deepEqual([text, shown], ["A day.", true]);
+    times.push(ms);
+    if (round === 9) {
+      const card = await client.evaluate(LOOK);
+      assert.deepEqual([card.ready, card.focus, card.rootHint], [false, "answer and close", "Looking it up…"]);
+      assert.deepEqual(card.buttons, ["keep open", "close, no record", "answer and close"]);
+      await shoot("early");
+    }
+    await press("Escape");
+    await closed();
+  }
+  const [first] = times;
+  times.sort((a, b) => a - b);
+  const [p50, worst] = [times[5], times[9]];
+  console.log(`answer on screen: p50 ${p50.toFixed(0)} ms, slowest ${worst.toFixed(0)} ms, first ${first.toFixed(0)} ms of ${times.length}`);
+  assert.ok(p50 <= 50, `the answer took ${p50} ms`);
+  setMode("real");
+  // The note's reader and bob agree, or the card would call this a change.
+  let card = await open("dev:token", seen("^token"));
+  assert.equal(card.message, "");
+  assert.match(card.held, /^\+ 2 details/);
+  assert.equal(card.fields.Root, "Dev");
+  await shoot("choices");
+  await shared.setViewport(client, 480);
+  await shoot("choices-480");
+  await shared.setViewport(client, 900);
+  pass("the answer is on screen before bob replies");
+
+  // Ctrl+D: bob plans, nobody writes, and a card that is cancelled keeps it so.
+  const note = read(NOTE);
+  await press("d", CTRL, true);
+  assert.ok(await client.evaluate(LOOK), "a held key declines nothing");
+  await press("d", CTRL);
+  await closed();
+  let done = await finish();
+  assert.deepEqual([done.ok, done.action], [true, "declined"], JSON.stringify(done));
+  assert.equal(read(NOTE), note, "the caller makes the change");
+  assert.match(applied(done.noteEdit), /How long does a token last\?.*\n\t- 🅰️ .* — A day\. · ❓ no record\n\t\t- Then it renews:/);
+  assert.deepEqual((await finish({ fresh: true })).noteEdit, done.noteEdit);
+  // Before the form is there, with an answer typed over the old one.
+  setMode("slow");
+  await client.evaluate(`void ${API}.open(${JSON.stringify({ locator: "dev:token", ...seen("^token") })}).then((result) => { window.answered = result; })`);
+  await client.evaluate(`(() => { const el = ${CARD}.querySelector("textarea"); el.focus(); el.select(); })()`);
+  await type("Two days.");
+  await press("d", CTRL);
+  await closed();
+  setMode("real");
+  done = await finish();
+  assert.match(done.noteEdit.after[1], /— Two days\. · ❓ no record$/);
+  await client.evaluate(`${API}.applied(window.answered.filing)`);
+  pass("Ctrl+D plans a close without a record and writes nothing");
+
+  // Neither answer nor record.
+  card = await open("dev:used", seen("^used"));
+  assert.deepEqual([card.fields.Answer, card.focus], ["", "Answer"]);
+  await press("d", CTRL);
+  await closed();
+  assert.equal((await finish()).action, "unchanged", "it says so already");
+  const state = (id) => client.evaluate(`${API}.question(${JSON.stringify({ path: NOTE, text: read(NOTE), line: lineOf(id) })})`);
+  assert.equal((await state("^used")).declined, true);
+  assert.equal((await state("^restart")).declined, true);
+  assert.deepEqual([(await state("^pair")).filed, (await state("^pair")).declined], [true, false]);
+
+  // A question with a record has no such choice.
+  card = await open("dev:phones", seen("^phones"));
+  assert.deepEqual(card.buttons, ["keep open", "answer and close"]);
+  await press("d", CTRL);
+  await look("why not", ({ message }) => message.startsWith("This question already has a record, question/how_do_phones_connect.md."));
+  await press("Escape");
+  await closed();
+
+  // A bob that cannot decline.
+  setMode("no-decline");
+  await open("dev:token", seen("^token"));
+  await press("d", CTRL);
+  await look("the refusal", ({ message }) => /Update bob, or press Enter to file the answer\.$/.test(message));
+  await shoot("no-decline");
+  await press("Escape");
+  await closed();
+  setMode("real");
+  assert.equal(read(NOTE), note);
+  pass("a question with a record, or a bob without the command, says why");
+
+  // The answer changes between the note and bob: Ctrl+D shows it first.
+  await client.evaluate(`void ${API}.open(${JSON.stringify({ locator: "dev:token", ...seen("^token", { text: note.replace("A day.", "An hour.") }) })}).then((result) => { window.answered = result; })`);
+  await press("d", CTRL);
+  card = await look("the newer answer", ({ fields, message }) => fields.Answer === "A day." && message.startsWith("The answer on the task just changed."));
+  await press("Escape");
+  await closed();
+  pass("an answer the card has not shown is never accepted");
+
+  // Filing that leaves the note, for a question that needs a block ID first.
+  const list = JSON.parse(execFileSync(process.env.BOB_BIN, ["questions", "list", "-f", "json"], { encoding: "utf8", env }));
+  const { locator } = list.questions.find(({ title }) => title === "Who can pair?");
+  await open(locator, seen("Who can pair?", { leaveNote: true }));
+  await press("Enter");
+  await closed();
+  const idEdit = await client.evaluate("window.answered.filing.idEdit");
+  assert.match(idEdit.after[0], / \^\S+$/);
+  await client.evaluate(`(async () => {
+    const file = app.vault.getAbstractFileByPath(${JSON.stringify(NOTE)});
+    await app.vault.modify(file, ${JSON.stringify(applied(idEdit))});
+  })()`);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const saved = read(NOTE);
+  done = await finish();
+  assert.equal(done.action, "filed", JSON.stringify(done));
+  assert.equal(read(NOTE), saved, "bob leaves the note alone");
+  assert.match(read("question/who_can_pair.md"), /Answers \[\[dev#\^/);
+  assert.match(applied(done.noteEdit), /Who can pair\?.*\n\t- 🅰️ .*\[\[question\/who_can_pair\|❓ record\]\]/);
+  pass("a filing that leaves the note writes the record and returns the change");
+
+  // The mark, in both views and with forced colors.
+  for (const [mode, source] of [["source", false], ["preview", false]]) {
+    await client.evaluate(`(async () => {
+      const { leaf } = app.workspace.activeLeaf.view;
+      await leaf.setViewState({ type: "markdown", state: { file: ${JSON.stringify(NOTE)}, mode: ${JSON.stringify(mode)}, source: ${source} } });
+    })()`);
+    const marks = `Array.from(app.workspace.activeLeaf.view.contentEl.querySelectorAll(".bob-answer-no-record")).filter((el) => el.getClientRects().length).map((el) => {
+      const probe = el.parentElement.appendChild(document.createElement("i"));
+      probe.style.color = "var(--text-muted)";
+      const muted = getComputedStyle(probe).color;
+      probe.remove();
+      return [el.textContent, getComputedStyle(el).color === muted];
+    })`;
+    await shared.waitFor(client, marks, (found) => found.length === 2, `two marks in ${mode}`, 10000);
+    assert.deepEqual(await client.evaluate(marks), [["❓ no record", true], ["❓ no record", true]], mode);
+    const pills = `Array.from(app.workspace.activeLeaf.view.contentEl.querySelectorAll(".bob-answered-pill")).filter((el) => el.getClientRects().length).map((el) => el.getAttribute("aria-label"))`;
+    const labels = await shared.waitFor(client, pills, (found) => found.length > 0, `pills in ${mode}`, 10000) && await client.evaluate(pills);
+    assert.ok(labels.includes("Answered. Ready to close.\nNo. · ❓ no record"), JSON.stringify(labels));
+    assert.ok(!labels.some((label) => /ready to close\.\n\W*(?:❓ )?no record$/i.test(label)), "no pill without an answer");
+    if (options.out) {
+      for (const [scheme, forced] of [["light", false], ["dark", false], ["light", true]]) {
+        await shared.setTheme(client, scheme);
+        await client.call("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: forced ? "active" : "none" }] });
+        await shared.capture(client, options.out, `mark-${mode}-${forced ? "forced" : scheme}`, 900, scheme, "mark");
+      }
+      await client.call("Emulation.setEmulatedMedia", { features: [] });
+      await shared.setTheme(client, "light");
+    }
+  }
+  pass("the no-record mark is quiet in Live Preview and Reading view");
 }
 
 // Opens a scratch vault, runs `scenarios` in it, and cleans up.
 async function run({ prefix, ready, scenarios, ...vault }) {
   const bob = process.env.BOB_BIN;
-  assert.ok(bob && path.isAbsolute(bob), "set BOB_BIN to a bob with `bob questions file`");
-  execFileSync(bob, ["questions", "file", "--help"], { stdio: "ignore" });
+  assert.ok(bob && path.isAbsolute(bob), "set BOB_BIN to a bob with `bob questions decline`");
+  execFileSync(bob, ["questions", "decline", "--help"], { stdio: "ignore" });
   const scratch = createScratch({ prefix });
   const files = fixture(scratch.dir, bob, vault);
   let child;

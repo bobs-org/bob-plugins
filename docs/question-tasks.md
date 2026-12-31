@@ -17,6 +17,7 @@ never shows, and every gesture retypes as it does for other tasks.
 | --- | --- |
 | The answer, `🅰️ **ANSWER:** …` directly under a task | A letter **A** in place of the bullet and the emoji |
 | The answer of a done or cancelled task | The same A, faded |
+| `❓ no record` at the end of an answer, when you [closed it without a record](https://bobs-org.github.io/questions/#declining) | The words in muted text |
 | The end of an open question's title, once it has an answer | A small green `ANSWERED` pill |
 
 Any task can hold an answer, so the A doesn't depend on the type. The pill does:
@@ -27,14 +28,14 @@ pill are drawings. They change nothing in the note.
 
 Hover over the pill to read the answer. There is no pill when:
 
-- the answer is empty or holds only its date
+- the answer is empty or holds only its date, with or without `❓ no record`
 - the task holds two answers, which you have to reduce to one first
 - the task is done or cancelled
 
-With forced colors, such as Windows High Contrast, both marks use the system
+With forced colors, such as Windows High Contrast, these marks use the system
 text color and the pill gets an outline.
 
-**Toggle task anatomy marks** hides the A and the pill together with the marks for
+**Toggle task anatomy marks** hides the A, the pill, and the muting together with the marks for
 [logs and links](https://bobs-org.github.io/task-anatomy/).
 
 ## A question keeps its type {#type}
@@ -107,7 +108,7 @@ files both with one Enter. Bob then writes the question's [record](https://bobs-
 links it from the task. Until you confirm, nothing in the vault changes.
 
 Other plugins open it through
-[`api.answers`](../../develop/plugins/plugin-apis.md#answer-card-v2).
+[`api.answers`](../../develop/plugins/plugin-apis.md#answer-card-v3).
 
 | On the card | When it shows |
 | --- | --- |
@@ -133,6 +134,8 @@ Other plugins open it through
 
 An answered question opens with nothing left to fill in, so you read it and press
 `Enter`. The keypress that opened the card never files it, and neither does a held key.
+An `Enter` before Bob has replied waits for the reply. It files nothing if that holds an answer
+the card had not shown, or if something is missing.
 
 ### The root {#answer-card-root}
 

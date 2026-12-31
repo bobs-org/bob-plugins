@@ -30,14 +30,12 @@ function answeredPillTasks(note) {
   return tasks;
 }
 
-// The answer's own words: no marker, no stamp (even one with nothing after
-// it), links as they read. Never `::`, which Dataview would scan in an
+// The answer as it reads: no marker and no stamp, links by their names. Empty
+// when there are no words of its own, only a stamp, a record or its mark. Never `::`, which Dataview would scan in an
 // attribute.
 function answeredPillExcerpt(line) {
-  const range = taskAnatomyAnswerRange(line);
-  if (!range) return "";
-  const text = stripNoteStamp(line.slice(range.to))
-    .replace(/^\*[^*]*\*[ \t]*—?[ \t]*$/u, "")
+  if (!taskAnswerReadRow(line)?.text) return "";
+  const text = stripNoteStamp(line.slice(taskAnatomyAnswerRange(line).to))
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/gu, (_link, target, alias) => alias || target)
     .replace(/::/gu, ":")
     .trim();

@@ -727,7 +727,7 @@ struck links, and unresolved hops stay quiet.
 `api.gapNotes` v3 opens an offered gap or explicit date and pin, filling the
 shared ribbon and prompt from bob. Entry points include daily-note rows, Alt+G,
 Day Strip, Stats Dash, and gap ghosts; Esc backs out. [Gap Notes](https://bobs-org.github.io/gap-notes/).
-Card APIs: [Took](../../develop/plugins/plugin-apis.md#took-card-v1), [Answer](../../develop/plugins/plugin-apis.md#answer-card-v2).
+Card APIs: [Took](../../develop/plugins/plugin-apis.md#took-card-v1), [Answer](../../develop/plugins/plugin-apis.md#answer-card-v3).
 
 `api.projectLifecycle` delegates to bob.
 

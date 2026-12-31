@@ -27,9 +27,9 @@ function make() {
 test("a question is named and known to be filed", () => {
   const { answers } = make();
   const at = (rows, line = 1, path = DEV) => answers.question({ path, text: rows.join("\n"), line });
-  assert.equal(answers.version, 2);
-  assert.deepEqual(at([ASK]), { title: "Pair it?", filed: false });
-  assert.deepEqual(at(["# Dev", ASK, answer("question/pair")], 2), { title: "Pair it?", filed: true });
+  assert.equal(answers.version, 3);
+  assert.deepEqual(at([ASK]), { title: "Pair it?", filed: false, declined: false });
+  assert.deepEqual(at(["# Dev", ASK, answer("question/pair")], 2), { title: "Pair it?", filed: true, declined: false });
   for (const [why, ...rows] of [
     ["an answer without a record", answer()],
     ["a record that is gone", answer("question/gone")],
@@ -45,6 +45,21 @@ test("a question is named and known to be filed", () => {
   assert.equal(answers.question(), null);
 });
 
+test("a declined question says so, unless a record holds its answer", () => {
+  const { answers } = make();
+  const state = (...rows) => {
+    const { filed, declined } = answers.question({ path: DEV, text: [ASK, ...rows].join("\n"), line: 1 });
+    return [filed, declined];
+  };
+  const MARK = " · ❓ no record";
+  assert.deepEqual(state(answer() + MARK), [false, true]);
+  assert.deepEqual(state(`\t- 🅰️ **ANSWER:** *2026-12-30 14:05*${MARK}`), [false, true], "no answer is needed");
+  assert.deepEqual(state(answer("question/pair") + MARK), [true, false]);
+  assert.deepEqual(state(answer("question/gone") + MARK), [false, true]);
+  assert.deepEqual(state(`${answer()} ❓ no record`), [false, false], "without the dot it is part of the answer");
+  assert.deepEqual(state(answer() + MARK, answer()), [false, false]);
+});
+
 test("without the questions block nothing is a question", () => {
   const { answers } = make();
   setConfig({});
@@ -57,7 +72,7 @@ test("a phone goes by the type's usual name, and by any record", (t) => {
   Platform.isDesktopApp = false;
   t.after(() => { Platform.isDesktopApp = true; });
   const at = (...rows) => answers.question({ path: DEV, text: rows.join("\n"), line: 1 });
-  assert.deepEqual(at(ASK), { title: "Pair it?", filed: false });
+  assert.deepEqual(at(ASK), { title: "Pair it?", filed: false, declined: false });
   assert.equal(at(ASK, answer("question/pair")).filed, true);
   assert.equal(at("- [ ] #task Build it [type:: BUILD]"), null);
   assert.equal(at("- [ ] #task Ask [type:: QUESTION] [repeat:: every day]"), null);

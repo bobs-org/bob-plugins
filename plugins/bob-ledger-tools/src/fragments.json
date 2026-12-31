@@ -519,6 +519,7 @@
   "264-plugin-task-reqs.js",
   "264-plugin-task-drawer-model.js",
   "264-plugin-task-anatomy-model.js",
+  "264-plugin-task-answer-text.js",
   "264a-plugin-task-todos-mask.js",
   "264a-plugin-task-todos-model.js",
   "264a-plugin-task-todos-store.js",

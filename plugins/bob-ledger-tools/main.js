@@ -58392,8 +58392,9 @@ class BobLedgerToolsPlugin extends Plugin {
       // Bob's dry-run past_record offer when the caller receives it. Additive
       // `snapshot()` is the lossless daily path/day/text used for eligibility.
       took: this.tookCardApi(),
-      // Answer Card v1 confirms a question's answer and topic, then files the
-      // record through bob. Additive: the top-level api stays v3.
+      // Answer Card v3 confirms a question's answer and root, then files the
+      // record through bob, or plans its close without one. Additive: the
+      // top-level api stays v3.
       answers: this.answerCardApi(),
       periodNotes: this.periodNotesApi(), navGroups: this.navGroupsApi(), bank: this.bankApi(), bankWalk: this.bankWalkApi(),
       // Work badge tones (workBadges namespace v2 adds the magenta exact-cap
@@ -164196,18 +164197,27 @@ const ANSWER_CARD_LABEL = "bob questions file";
 const ANSWER_CARD_NO_DIGEST = "none";
 const ANSWER_CARD_UNSUPPORTED =
   "This bob is too old to file answers. Update bob, then close the question again.";
+const ANSWER_CARD_DECLINE_LABEL = "bob questions decline";
+const ANSWER_CARD_DECLINE_UNSUPPORTED =
+  "This bob is too old to close a question without a record. Update bob, or press Enter to file the answer.";
+const ANSWER_CARD_ANSWER_MOVED = "The answer on the task just changed. Read it again.";
+// How long typing rests before bob is asked about it.
+const ANSWER_CARD_PAUSE_MS = 350;
 
 // The argv of one call. `request` is what the card holds; an empty value is
 // left out, so bob reports it as missing instead of refusing it. Every value
 // is joined to its option, and the locator follows `--`, so typed text can
-// never be read as an option.
-function answerCardArgs(request, dryRun) {
-  const args = ["questions", "file", "--format=json"];
+// never be read as an option. Obsidian makes the change to the note itself for
+// a declined record, so `decline` is only ever a dry run.
+function answerCardArgs(request, dryRun, verb = "file") {
+  const args = ["questions", verb, "--format=json"];
   if (dryRun) args.push("--dry-run");
+  if (request.leaveNote) args.push("--leave-note");
   const add = (name, value) => {
     if (value) args.push(`--${name}=${value}`);
   };
   add("expect", request.expect);
+  add("guard", request.guard);
   add("answer", request.answer);
   for (const detail of request.details || []) add("note", detail);
   add("root", request.root);
@@ -164217,16 +164227,16 @@ function answerCardArgs(request, dryRun) {
 }
 
 // bob's reply as `{ ok, report }` or `{ ok: false, code, message }`, for
-// `bobSpawnJson`. A bob without `questions file` prints clap's usage error
-// instead of JSON. One that still files by topic sends a form without `roots`.
-function answerCardDecode(stdout, stderr) {
+// `bobSpawnJson`. A bob without the command prints clap's usage error instead
+// of JSON.
+function answerCardReply(stdout, stderr, unsupported) {
   let report = null;
   try {
     report = JSON.parse(String(stdout || ""));
   } catch (_error) {
     const text = String(stderr || "");
     return /unrecognized subcommand|unexpected argument/i.test(text)
-      ? { ok: false, code: "unsupported", message: ANSWER_CARD_UNSUPPORTED }
+      ? { ok: false, code: "unsupported", message: unsupported }
       : { ok: false, code: "bad-json", message: "bob gave no readable answer.", detail: statsFirstLine(text) };
   }
   if (!report || report.ok !== true) {
@@ -164234,16 +164244,34 @@ function answerCardDecode(stdout, stderr) {
     return {
       ok: false,
       code: String(error.code || "failed"),
-      message: answerCardSentence(error.message) || "bob could not read this question.",
+      message: ANSWER_CARD_REFUSALS[error.code] || answerCardSentence(error.message) || "bob could not read this question.",
     };
   }
+  return { ok: true, report };
+}
+
+// A bob that still files by topic sends a form without `roots`.
+function answerCardDecode(stdout, stderr) {
+  const reply = answerCardReply(stdout, stderr, ANSWER_CARD_UNSUPPORTED);
+  if (!reply.ok) return reply;
+  const { report } = reply;
   if (report.form && !Array.isArray(report.form.roots)) {
     return { ok: false, code: "unsupported", message: ANSWER_CARD_UNSUPPORTED };
   }
   if (!answerCardReportIsWhole(report)) {
     return { ok: false, code: "bad-shape", message: "bob returned a form this card can't read. Update Bob Ledger Tools." };
   }
-  return { ok: true, report };
+  return reply;
+}
+
+function answerCardDecodeDecline(stdout, stderr) {
+  const reply = answerCardReply(stdout, stderr, ANSWER_CARD_DECLINE_UNSUPPORTED);
+  if (!reply.ok) return reply;
+  const { question, note_edit: edit } = reply.report;
+  const whole = question && typeof question.locator === "string" &&
+    (edit === null || (edit && typeof edit.path === "string" && Array.isArray(edit.before) && Array.isArray(edit.after)));
+  return whole ? reply
+    : { ok: false, code: "bad-shape", message: "bob returned a change this card can't read. Update Bob Ledger Tools." };
 }
 
 function answerCardReportIsWhole(report) {
@@ -164266,6 +164294,19 @@ function answerCardSentence(message) {
 function answerCardDigest(report) {
   const answer = report.question.answer;
   return (answer && answer.digest) || ANSWER_CARD_NO_DIGEST;
+}
+
+// An answer as the card shows it, from bob, a form or the note itself. Without
+// one the text is empty.
+function answerCardShown(answer) {
+  const { text = "", details = [], stamp = null, signer = null, source = "task" } = answer || {};
+  return { text: text || "", details: details || [], stamp, signer, source };
+}
+
+// Whether two answers read the same. Who wrote them doesn't matter.
+function answerCardSame(one, other) {
+  const words = ({ text, details }) => JSON.stringify([text.trim(), details.map((row) => [row.depth, row.text])]);
+  return words(one) === words(other);
 }
 
 // Case, accents and punctuation never tell two roots apart.
@@ -164363,6 +164404,11 @@ const ANSWER_CARD_FIELD_OF = Object.freeze({
   title_taken: "title",
 });
 
+// Refusals that bob words for a command line.
+const ANSWER_CARD_REFUSALS = Object.freeze({
+  form_changed: "The question's root or its record just changed. Check it again.",
+});
+
 const ANSWER_CARD_NEEDS = Object.freeze({
   answer: "Write an answer in one line.",
   root: "Pick the area or project this question belongs to.",
@@ -164371,12 +164417,15 @@ const ANSWER_CARD_NEEDS = Object.freeze({
 // ---- src/249zj-plugin-answer-card-modal.js ----
 // --- Answer Card: the dialog ------------------------------------------------
 // Confirms a question's answer and root before the question closes. It shows
-// bob's form, collects what is missing, and settles with a filing that the
-// caller hands back to bob. It never touches a vault file itself. The parts
-// that paint are in `249zk-plugin-answer-card-view.js`.
+// the answer at once and bob's form when it arrives, collects what is missing,
+// and settles with a filing that the caller hands back to bob. It never touches
+// a vault file itself. The parts that paint are in
+// `249zk-plugin-answer-card-view.js`.
 //
 // Enter goes to the next thing that is missing, or settles when nothing is.
-// Repeated keys and the chord that opened the card never count as an answer.
+// Ctrl+D settles without a record, when the caller offers that. Repeated keys
+// and the chord that opened the card never count as an answer, and neither key
+// accepts an answer the card has not shown.
 
 function answerCardModalBase() {
   // The bundle also loads in test environments without Obsidian's Modal.
@@ -164384,31 +164433,50 @@ function answerCardModalBase() {
 }
 
 class AnswerCardModal extends answerCardModalBase() {
-  // `ask(request)` runs one dry run and resolves a decoded reply. `drafts` is
-  // a Map of what was typed, by question, that outlives the card.
+  // `ask(request)` runs one dry run and resolves a decoded reply, and
+  // `askDecline(request)` does the same for closing without a record; without
+  // it the card doesn't offer that. `answer` is what the note says, to show
+  // until bob replies, and `filed` whether it has a record. `drafts` is a Map
+  // of what was typed, by question, that outlives the card.
   constructor(app, options) {
     super(app);
     this.locator = options.locator;
     this.shownTitle = options.title || "";
     this.shownNote = options.note || "";
+    this.openingAnswer = options.answer || null;
     this.openingError = options.error || "";
     this.ask = options.ask;
+    this.askDecline = options.askDecline || null;
     this.drafts = options.drafts;
     this.today = options.today;
     this.onSettle = options.onSettle;
     this.heldKeys = new Set((options.openingKeys || []).map(answerCardKeyName));
     this.releaseHeldKey = (event) => this.heldKeys.delete(answerCardKeyName(event.key));
+    this.recordHeld = Boolean(options.filed);
     this.report = null;
+    this.values = null;
+    this.shown = answerCardShown(null);
     this.checked = null;
     this.failure = null;
-    this.advancing = false;
+    // The load that is still out, and the key press that waits for bob.
+    this.asked = null;
+    this.turn = null;
+    // Somebody typed, clicked or moved, so the focus is theirs.
+    this.steered = false;
     this.settled = false;
     this.result = null;
     this.proseHandles = new Map();
   }
 
+  // Obsidian focuses the first field once `onOpen` is done.
+  open() {
+    super.open();
+    if (this.values && !this.settled) this.focusNext();
+  }
+
   onOpen() {
     this.buildShell();
+    this.contentEl.addEventListener("mousedown", () => { this.steered = true; });
     this.view = this.containerEl.ownerDocument?.defaultView || globalThis;
     this.view.addEventListener?.("keyup", this.releaseHeldKey, true);
     if (this.scope && typeof this.scope.register === "function") {
@@ -164416,41 +164484,93 @@ class AnswerCardModal extends answerCardModalBase() {
     } else {
       this.contentEl.addEventListener("keydown", (event) => this.handleKey(event), true);
     }
-    this.contentEl.focus();
-    this.loading = this.load();
+    if (this.openingAnswer) {
+      this.showAnswer(answerCardShown(this.openingAnswer), this.drafts.get(this.locator));
+      this.say(this.openingError);
+      this.asked = this.painted();
+      this.paintProgress();
+      this.loading = this.asked.then(() => this.load());
+    } else {
+      this.contentEl.focus();
+      this.loading = this.load();
+    }
+  }
+
+  // Resolves once the card is on screen. Starting bob holds Obsidian up for
+  // about 20 ms, so the answer goes first. A hidden window paints no frames.
+  painted() {
+    const { view } = this;
+    if (typeof view.requestAnimationFrame !== "function") return Promise.resolve();
+    return new Promise((resolve) => {
+      view.requestAnimationFrame(() => view.setTimeout(resolve, 0));
+      view.setTimeout(resolve, 100);
+    });
   }
 
   // The first form, and every form after something on it changed in the vault.
   async load(changed = "") {
-    this.setBusy(true);
-    const reply = await this.ask({ locator: this.locator });
     if (this.settled) return;
-    this.setBusy(false);
+    const asked = this.ask({ locator: this.locator });
+    this.asked = asked;
+    this.failure = null;
+    this.paintProgress();
+    const reply = await asked;
+    // A newer load replaces this one.
+    if (this.settled || this.asked !== asked) return;
+    this.asked = null;
+    const first = !this.report;
+    const seeded = Boolean(this.values);
+    const resting = !first || !this.steered;
+    const eager = this.turn?.kind === "form";
+    if (eager) this.turn = null;
     if (!reply.ok) {
       this.failure = reply;
       this.say(reply.message);
-      this.paintFooter();
-      this.confirmButton.focus();
+      this.paintProgress();
+      if (resting) this.confirmButton.focus();
       return;
     }
-    const message = this.report ? changed : this.openingError;
-    this.failure = null;
-    this.adopt(reply.report);
-    this.say(message);
-    const need = this.need();
-    if (need) this.focusField(need);
-    else this.confirmButton.focus();
+    const unread = this.adopt(reply.report);
+    this.paintProgress();
+    if (!first) this.say(changed);
+    else if (unread) this.say(unread === "answer" ? ANSWER_CARD_ANSWER_MOVED : "");
+    else if (!seeded) this.say(this.openingError);
+    if (resting) this.focusNext();
+    if (eager && !unread) void this.advance();
     // Almost every close is read, then Enter: have bob's verdict ready.
-    if (!need) this.check();
+    else if (!this.need()) this.check();
   }
 
+  // What the note says, before bob has said anything.
+  showAnswer(answer, draft) {
+    this.shown = answer;
+    this.loadedAnswer = answer.text;
+    this.loadedRoot = answerCardRootChoice(null);
+    this.values = { answer: answer.text, details: [], root: this.loadedRoot, title: "" };
+    this.answerMoved = false;
+    this.base = { digest: null, base: answer.text };
+    if (draft) this.restore(draft);
+    this.rootSettled = this.values.root;
+    this.paintForm();
+  }
+
+  // Takes bob's form. Untouched fields follow it; typed ones stay. Returns what
+  // on it has not been read, when the card already showed an answer: a new
+  // `answer`, a `difference` with the record, or an earlier `draft`.
   adopt(report) {
     const { form, question } = report;
-    const draft = this.report ? this.draft() : this.drafts.get(question.locator);
+    const before = this.values && !this.report ? this.shown : null;
+    const typed = this.values ? this.draft() : null;
+    // A caller's own name for the question didn't find a draft under bob's.
+    const late = !typed && !this.report && (question.locator !== this.locator || !before)
+      ? this.drafts.get(question.locator) : null;
+    const kept = typed || late;
     this.report = report;
     this.checked = null;
-    this.loadedAnswer = (form.answer && form.answer.text) || "";
+    this.shown = answerCardShown(form.answer);
+    this.loadedAnswer = this.shown.text;
     this.loadedRoot = answerCardRootChoice(form.root);
+    this.recordHeld = form.record.action !== "create";
     this.values = {
       answer: this.loadedAnswer,
       details: [],
@@ -164458,18 +164578,25 @@ class AnswerCardModal extends answerCardModalBase() {
       title: "",
     };
     this.answerMoved = false;
-    if (draft) this.restore(draft);
+    if (kept) this.restore(kept);
     this.titleTakenBy = form.record.taken_by;
     this.rootSettled = this.values.root;
     this.paintForm();
+    // A ready form of an unchanged card is bob's verdict on it.
+    if (form.ready && !kept) this.checked = this.verdict(Promise.resolve({ ok: true, report }));
+    if (!before) return null;
+    if (form.difference) return "difference";
+    if (!answerCardSame(before, this.shown)) return "answer";
+    return late ? "draft" : null;
   }
 
-  // Only what differs from bob's form is a draft.
+  // Only what differs from bob's form is a draft. `digest` and `base` say
+  // which answer it was typed over.
   draft() {
     const { answer, details, root, title } = this.values;
     const typed = details.filter((detail) => detail.trim());
     const draft = {
-      digest: answerCardDigest(this.report),
+      ...(this.report ? { digest: answerCardDigest(this.report), base: this.loadedAnswer } : this.base),
       answer: answer === this.loadedAnswer ? null : answer,
       details: typed,
       root: root.link === this.loadedRoot.link && root.query === this.loadedRoot.query ? null : root,
@@ -164482,33 +164609,48 @@ class AnswerCardModal extends answerCardModalBase() {
   restore(draft) {
     const { values } = this;
     if (draft.answer !== null && draft.answer !== this.loadedAnswer) {
+      const { digest, base } = draft;
       values.answer = draft.answer;
-      this.answerMoved = Boolean(this.loadedAnswer) && draft.digest !== answerCardDigest(this.report);
+      if (this.report) {
+        const same = digest ? digest === answerCardDigest(this.report) : base === this.loadedAnswer;
+        this.answerMoved = Boolean(this.loadedAnswer) && !same;
+      } else {
+        this.base = { digest, base };
+      }
     }
     values.details = draft.details.slice();
     values.title = draft.title;
     if (draft.root) {
       // A root that is closed or gone by now stays as text, for another pick.
       const { link, query } = draft.root;
-      const root = answerCardRoots(this.report.form).find((item) => item.link === link);
-      values.root = root ? answerCardRootChoice(root) : { link: null, query };
+      const root = this.report && answerCardRoots(this.report.form).find((item) => item.link === link);
+      if (root) values.root = answerCardRootChoice(root);
+      else values.root = this.report ? { link: null, query } : draft.root;
     }
   }
 
   // ------------------------------------------------------------------ bob
 
+  // The typed answer, or nothing when it is still the one on the task: that
+  // one keeps its time and its author.
+  typedAnswer() {
+    const text = this.values.answer.trim();
+    return text === this.loadedAnswer.trim() ? "" : text;
+  }
+
+  typedDetails() {
+    return this.values.details.map((detail) => detail.trim()).filter(Boolean);
+  }
+
   request() {
-    const { answer, details, root, title } = this.values;
+    const { answer, root, title } = this.values;
     const { form } = this.report;
-    const text = answer.trim();
-    // An answer that stays on the task keeps its time and its author. When
-    // the task and the record differ, bob wants to be told which one stays.
-    const stays = text === this.loadedAnswer.trim() && !form.difference;
     return {
       locator: this.report.question.locator,
       expect: answerCardDigest(this.report),
-      answer: stays ? "" : text,
-      details: details.map((detail) => detail.trim()).filter(Boolean),
+      // When the task and the record differ, bob wants to be told which stays.
+      answer: form.difference ? answer.trim() : this.typedAnswer(),
+      details: this.typedDetails(),
       // bob keeps a stored root that it would refuse from a caller, so the
       // root it chose itself is never sent back.
       root: root.link === form.root?.link ? "" : root.link || "",
@@ -164517,24 +164659,31 @@ class AnswerCardModal extends answerCardModalBase() {
   }
 
   asksTitle() {
-    return this.report.form.record.action === "create" && Boolean(this.titleTakenBy || this.values.title.trim());
+    return Boolean(this.report) && this.report.form.record.action === "create" && Boolean(this.titleTakenBy || this.values.title.trim());
   }
 
   // The first field with nothing in it. bob is not asked: leaving out a
-  // cleared answer would make it file the one on the task.
+  // cleared answer would make it file the one on the task. Until its form is
+  // there, only the answer can be known to be missing.
   need() {
     const { answer, root, title } = this.values;
     if (!answer.trim()) return "answer";
+    if (!this.report) return null;
     if (!root.link) return "root";
     return this.asksTitle() && !title.trim() ? "title" : null;
+  }
+
+  // bob's reply to what the card holds now, by the question it answers.
+  verdict(reply) {
+    const request = this.request();
+    return { key: JSON.stringify(request), request, reply };
   }
 
   // bob's verdict on what the card holds now. The same question is asked once.
   check() {
     const request = this.request();
-    const key = JSON.stringify(request);
-    if (this.checked && this.checked.key === key) return this.checked;
-    const checked = { key, request, reply: this.ask(request) };
+    if (this.checked && this.checked.key === JSON.stringify(request)) return this.checked;
+    const checked = this.verdict(this.ask(request));
     this.checked = checked;
     // A failure is not a verdict: the next Enter asks again.
     void checked.reply.then((reply) => {
@@ -164543,32 +164692,67 @@ class AnswerCardModal extends answerCardModalBase() {
     return checked;
   }
 
+  // Something on the card was edited: a key press that waits for bob is
+  // withdrawn, and bob is asked again once typing rests.
+  touch() {
+    this.steered = true;
+    if (this.turn) {
+      this.turn = null;
+      this.paintProgress();
+    }
+    clearTimeout(this.pause);
+    this.pause = setTimeout(() => {
+      if (!this.settled && this.report && !this.asked && !this.need()) this.check();
+    }, ANSWER_CARD_PAUSE_MS);
+  }
+
+  // The last key pressed is the one that counts. `then` gets bob's reply,
+  // unless another key, an edit or the end of the card came first.
+  async waitFor(kind, reply, then) {
+    const turn = { kind };
+    this.turn = turn;
+    this.paintProgress();
+    const said = await reply;
+    if (this.settled || this.turn !== turn) return;
+    this.turn = null;
+    this.paintProgress();
+    then(said);
+  }
+
   async advance() {
-    if (this.advancing || this.settled) return;
+    if (this.settled || this.turn?.kind === "file") return;
     if (this.failure && !this.report) {
       this.say("");
       this.loading = this.load();
       return;
     }
-    if (!this.report) return;
+    // Nothing is on the card yet, so there is nothing to say yes to.
+    if (!this.values) return;
     const need = this.need();
     if (need) {
       this.say(this.focusedField() === need ? ANSWER_CARD_NEEDS[need] : "", need);
       this.focusField(need);
       return;
     }
-    this.advancing = true;
-    this.setBusy(true);
-    const { key, request, reply: pending } = this.check();
-    const reply = await pending;
-    this.advancing = false;
-    if (this.settled) return;
-    this.setBusy(false);
-    // Typing while bob was thinking withdraws the Enter.
-    if (JSON.stringify(this.request()) !== key) return;
+    // What just changed is on its way to the card, to be read first.
+    if (this.report && this.asked) return;
+    if (!this.report) {
+      // `load` goes on from here, if its form says what the card shows.
+      this.turn = { kind: "form" };
+      this.paintProgress();
+      return;
+    }
+    const { key, request, reply } = this.check();
+    await this.waitFor("file", reply, (said) => {
+      // Text can change without an input event, as when a link completes.
+      if (JSON.stringify(this.request()) === key) this.judge(request, said);
+    });
+  }
+
+  judge(request, reply) {
     if (!reply.ok) {
       if (reply.code === "digest_mismatch") {
-        this.loading = this.load("The answer on the task just changed. Read it again.");
+        this.loading = this.load(ANSWER_CARD_ANSWER_MOVED);
         return;
       }
       const field = ANSWER_CARD_FIELD_OF[reply.code];
@@ -164577,7 +164761,7 @@ class AnswerCardModal extends answerCardModalBase() {
       else this.refuse(field, reply.message);
       return;
     }
-    const { form, question } = reply.report;
+    const { form, question, guard, id_edit: idEdit } = reply.report;
     if (!request.root && form.root?.link !== this.loadedRoot.link) {
       // The task or its project moved, and the card still names the old root.
       this.loading = this.load("The question's root just changed. Check it again.");
@@ -164592,7 +164776,14 @@ class AnswerCardModal extends answerCardModalBase() {
         : ANSWER_CARD_NEEDS[field] || "bob needs more before it can file this answer.");
       return;
     }
-    this.result = { filing: Object.freeze({ locator: question.locator, request: Object.freeze(request), question, form }) };
+    // The guard makes bob refuse another root or record than the ones here.
+    this.settle({
+      request: Object.freeze(guard ? { ...request, guard } : request), question, form, ...(idEdit && { idEdit }),
+    });
+  }
+
+  settle(filing) {
+    this.result = { filing: Object.freeze({ locator: filing.question.locator, ...filing }) };
     this.close();
   }
 
@@ -164600,6 +164791,72 @@ class AnswerCardModal extends answerCardModalBase() {
     this.say(message, field);
     if (field) this.focusField(field);
     else this.confirmButton.focus();
+  }
+
+  // ----------------------------------------------------- without a record
+
+  // Closes without a record. bob plans the change to the note, and nothing is
+  // written here. It works before the form arrives and after it failed.
+  async decline() {
+    if (this.settled || this.turn?.kind === "decline") return;
+    if (this.recordHeld) {
+      const path = this.report?.form.record.path;
+      this.say(`This question already has a record${path ? `, ${path}` : ""}. Press Enter to close it.`);
+      return;
+    }
+    const typed = this.values ? this.values.answer.trim() : "";
+    if (!typed && this.shown.text) {
+      this.say("Bob can't clear an answer. Write another one, or keep the question open.", "answer");
+      this.focusField("answer");
+      return;
+    }
+    const { report, shown } = this;
+    const holds = () => JSON.stringify(this.values && [this.values.answer, this.values.details]);
+    const held = holds();
+    const request = {
+      locator: report?.question.locator || this.locator,
+      expect: report ? answerCardDigest(report) : "",
+      answer: this.values ? this.typedAnswer() : "",
+      details: this.values ? this.typedDetails() : [],
+    };
+    await this.waitFor("decline", this.askDecline(request), (reply) => {
+      if (held !== holds()) return;
+      if (!reply.ok) {
+        if (reply.code === "digest_mismatch") {
+          this.loading = this.load(ANSWER_CARD_ANSWER_MOVED);
+          return;
+        }
+        if (reply.code === "answer_filed") {
+          this.recordHeld = true;
+          this.paintProgress();
+        }
+        this.refuse(ANSWER_CARD_FIELD_OF[reply.code], reply.message);
+        return;
+      }
+      const { question, note_edit: noteEdit } = reply.report;
+      const found = answerCardShown(question.answer);
+      if (!answerCardSame(found, shown)) {
+        this.showChanged(question, found);
+        return;
+      }
+      // With the digest, a later plan refuses an answer that changed since.
+      this.settle({ request: Object.freeze({ ...request, expect: answerCardDigest(reply.report) }), question, declined: true, noteEdit });
+    });
+  }
+
+  // The task holds another answer than the card showed when Ctrl+D was
+  // pressed. It goes on the card, to be read first.
+  showChanged(question, answer) {
+    if (this.report) {
+      this.loading = this.load(ANSWER_CARD_ANSWER_MOVED);
+      return;
+    }
+    this.shownTitle = question.title;
+    this.shownNote = question.note;
+    this.showAnswer(answer, this.values ? this.draft() : this.drafts.get(this.locator));
+    this.answerMoved = Boolean(answer.text) && this.values.answer !== answer.text;
+    this.buildChoices();
+    this.say(ANSWER_CARD_ANSWER_MOVED);
   }
 
   // ----------------------------------------------------------------- keys
@@ -164627,6 +164884,10 @@ class AnswerCardModal extends answerCardModalBase() {
       if (event.repeat) return true;
       this.heldKeys.delete(name);
     }
+    if (this.askDecline && name === "d" && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if (!event.repeat) void this.decline();
+      return true;
+    }
     const field = this.fieldOf(event.target);
     if (field && this.proseKey(event)) return true;
     const close = bobCardCloseKey(event);
@@ -164639,6 +164900,7 @@ class AnswerCardModal extends answerCardModalBase() {
       if (!event.repeat && !chord) this.enter(event, field);
       return true;
     }
+    if (!chord && key !== "Shift") this.steered = true;
     if (key === "Tab" && !chord) {
       this.tab(event.shiftKey ? -1 : 1, field, event.target);
       return true;
@@ -164650,7 +164912,8 @@ class AnswerCardModal extends answerCardModalBase() {
 
   enter(event, field) {
     if (event.shiftKey) {
-      if (this.report) this.addDetail();
+      this.steered = true;
+      if (this.values) this.addDetail();
       return;
     }
     if (field === "root" && this.takeRootRow()) return;
@@ -164688,14 +164951,17 @@ class AnswerCardModal extends answerCardModalBase() {
 
   onClose() {
     this.settled = true;
+    clearTimeout(this.pause);
     this.view?.removeEventListener?.("keyup", this.releaseHeldKey, true);
     if (this.keyScopeRef) this.scope.unregister(this.keyScopeRef);
     for (const handle of this.proseHandles.values()) handle.detach?.();
     this.proseHandles.clear();
-    if (this.report) {
-      // Kept after a confirm too: a later card may still be cancelled.
-      const { locator } = this.report.question;
+    if (this.values) {
+      // Kept after a confirm too: a later card may still be cancelled. bob's
+      // own name for the question wins over the one the caller used.
+      const locator = this.report?.question.locator || this.result?.filing.locator || this.locator;
       const draft = this.draft();
+      this.drafts.delete(this.locator);
       if (draft) this.drafts.set(locator, draft);
       else this.drafts.delete(locator);
     }
@@ -164757,7 +165023,10 @@ Object.assign(AnswerCardModal.prototype, {
     });
     const footer = contentEl.createDiv({ cls: "bob-answer-footer" });
     this.keepButton = this.buildButton(footer, "bob-answer-keep", "esc", "keep open", () => this.close());
+    this.declineButton = this.buildButton(footer, "bob-answer-decline", "⌃D", "close, no record", () => void this.decline());
+    this.declineButton.setAttribute("aria-keyshortcuts", "Control+D");
     this.confirmButton = this.buildButton(footer, "bob-answer-confirm", "↵", "answer and close", () => void this.advance());
+    this.paintProgress();
   },
 
   buildButton(parent, cls, key, text, action) {
@@ -164774,13 +165043,17 @@ Object.assign(AnswerCardModal.prototype, {
     this.questionEl.setText(title);
   },
 
-  paintFooter() {
-    this.confirmButton.labelEl.setText(this.failure && !this.report ? "try again" : "answer and close");
-  },
-
-  setBusy(busy) {
+  // What depends on bob: whether a reply is due, and what the keys do now.
+  paintProgress() {
+    const busy = Boolean(this.asked || this.turn);
     this.contentEl.setAttribute("aria-busy", String(busy));
     this.contentEl.classList.toggle("is-busy", busy);
+    this.confirmButton.labelEl.setText(this.failure && !this.report ? "try again" : "answer and close");
+    this.declineButton.hidden = !this.askDecline || this.recordHeld;
+    // There is nothing to pick a root from until the form is there.
+    const root = this.fields.get("root");
+    root.readOnly = !this.report;
+    root.setAttribute("placeholder", this.report ? "Pick an area or a project" : this.failure ? "Not known yet" : "Looking it up…");
   },
 
   // One message at a time, tied to the field it is about.
@@ -164804,24 +165077,24 @@ Object.assign(AnswerCardModal.prototype, {
     }
   },
 
+  // The form, or the answer alone while there is no form yet. Text that is on
+  // the card already is left alone, with its caret and its open link list.
   paintForm() {
-    const { question, form } = this.report;
-    this.paintHeader(question.title, question.note);
+    const { question, form } = this.report || {};
+    this.paintHeader(question ? question.title : this.shownTitle, question ? question.note : this.shownNote);
     this.formEl.hidden = false;
     this.setFieldText("answer", this.values.answer);
-    this.detailsEl.empty();
-    this.detailInputs = [];
-    this.values.details.forEach((detail) => this.buildDetail(detail));
+    this.paintDetails();
     this.buildChoices();
     this.paintAnswerFacts();
     this.paintHeldDetails();
     this.setRoot(this.values.root);
     this.setFieldText("title", this.values.title);
-    this.fields.get("title").setAttribute("placeholder", form.record.title);
+    this.fields.get("title").setAttribute("placeholder", form ? form.record.title : "");
     this.paintTitle();
-    this.updateEl.hidden = form.record.action !== "update";
+    this.updateEl.hidden = form?.record.action !== "update";
     this.updateEl.setText(this.updateEl.hidden ? "" : `Updates its record, ${form.record.path}`);
-    this.paintFooter();
+    this.paintProgress();
   },
 
   // -------------------------------------------------------------- fields
@@ -164838,6 +165111,7 @@ Object.assign(AnswerCardModal.prototype, {
     el.addEventListener("input", () => {
       this.say("");
       onInput(el.value);
+      this.touch();
     });
     this.fields.set(name, el);
     return el;
@@ -164860,6 +165134,13 @@ Object.assign(AnswerCardModal.prototype, {
     return this.fieldOf(this.contentEl.ownerDocument?.activeElement || globalThis.document?.activeElement);
   },
 
+  // What is missing, else the button.
+  focusNext() {
+    const need = this.need();
+    if (need) this.focusField(need);
+    else this.confirmButton.focus();
+  },
+
   focusField(name) {
     this.focusStop(this.fields.get(name));
   },
@@ -164877,10 +165158,10 @@ Object.assign(AnswerCardModal.prototype, {
   // Where Tab goes, in reading order.
   stops() {
     const named = (name) => this.fields.get(name);
-    const form = this.report
-      ? [named("answer"), ...this.choiceButtons, ...this.detailInputs, named("root"), ...(this.titleRow.hidden ? [] : [named("title")])]
-      : [];
-    return [...form, this.keepButton, this.confirmButton];
+    const answer = this.values ? [named("answer"), ...this.choiceButtons, ...this.detailInputs] : [];
+    const form = this.report ? [named("root"), ...(this.titleRow.hidden ? [] : [named("title")])] : [];
+    const decline = this.declineButton.hidden ? [] : [this.declineButton];
+    return [...answer, ...form, this.keepButton, ...decline, this.confirmButton];
   },
 
   // A one-line Markdown field that wraps, with `[[` completion. `((` stays
@@ -164936,9 +165217,8 @@ Object.assign(AnswerCardModal.prototype, {
 
   // Who wrote it, and the other text when there are two to choose from.
   paintAnswerFacts() {
-    const { form } = this.report;
     const kept = this.values.answer.trim() === this.loadedAnswer.trim();
-    const author = kept ? answerCardAuthor(form.answer, this.today()) : { text: this.loadedAnswer ? "edited by you" : "", label: "" };
+    const author = kept ? answerCardAuthor(this.shown, this.today()) : { text: this.loadedAnswer ? "edited by you" : "", label: "" };
     this.authorEl.setText(author.text);
     if (author.label) this.authorEl.setAttribute("aria-label", author.label);
     else this.authorEl.removeAttribute("aria-label");
@@ -164951,7 +165231,7 @@ Object.assign(AnswerCardModal.prototype, {
   },
 
   buildChoices() {
-    const { difference } = this.report.form;
+    const difference = this.report?.form.difference;
     const choices = difference
       ? [["Record", difference.record], ["Task", difference.task]]
       : this.answerMoved ? [["Task", this.loadedAnswer]] : [];
@@ -164972,6 +165252,7 @@ Object.assign(AnswerCardModal.prototype, {
         this.values.answer = text;
         this.setFieldText("answer", text);
         this.paintAnswerFacts();
+        this.touch();
       };
       button.addEventListener("click", use);
       this.actions.set(button, use);
@@ -164980,6 +165261,18 @@ Object.assign(AnswerCardModal.prototype, {
   },
 
   // ------------------------------------------------------------- details
+
+  paintDetails() {
+    const { details } = this.values;
+    if (JSON.stringify(details) === JSON.stringify(this.detailInputs.map((input) => input.value))) return;
+    for (const input of this.detailInputs) {
+      this.proseHandles.get(input)?.detach?.();
+      this.proseHandles.delete(input);
+    }
+    this.detailsEl.empty();
+    this.detailInputs = [];
+    details.forEach((detail) => this.buildDetail(detail));
+  },
 
   buildDetail(text) {
     const row = this.detailsEl.createDiv({ cls: "bob-answer-detail" });
@@ -164996,6 +165289,7 @@ Object.assign(AnswerCardModal.prototype, {
       this.say("");
       this.values.details[this.detailInputs.indexOf(input)] = input.value;
       this.paintHeldDetails();
+      this.touch();
     });
     this.detailInputs.push(input);
     this.wireProse(input, cell.createDiv({ cls: "bob-answer-band" }), "A detail");
@@ -165024,7 +165318,7 @@ Object.assign(AnswerCardModal.prototype, {
 
   // The details that are on the task already, under a count of all of them.
   paintHeldDetails() {
-    const held = this.report.form.answer?.details || [];
+    const held = this.shown.details;
     const typed = this.values.details.filter((detail) => detail.trim()).length;
     this.heldEl.empty();
     this.heldEl.hidden = !(held.length + typed);
@@ -165047,7 +165341,7 @@ Object.assign(AnswerCardModal.prototype, {
     const input = cell.createEl("input", {
       cls: "bob-answer-input",
       attr: {
-        type: "text", role: "combobox", placeholder: "Pick an area or a project", autocomplete: "off",
+        type: "text", role: "combobox", autocomplete: "off",
         spellcheck: "false", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${this.id}-roots`,
       },
     });
@@ -165081,7 +165375,7 @@ Object.assign(AnswerCardModal.prototype, {
   // Where bob found the root on show, or why it found none.
   paintRootFacts() {
     const { root } = this.values;
-    const { root: own, root_problem: problem } = this.report.form;
+    const { root: own, root_problem: problem } = this.report?.form || {};
     const source = (own && own.link === root.link && ANSWER_CARD_ROOT_SOURCES[own.source]) || "";
     this.sourceEl.setText(source);
     this.rootCell.classList.toggle("is-wide", !source);
@@ -165093,6 +165387,7 @@ Object.assign(AnswerCardModal.prototype, {
   // `asked` is true once the list was opened by typing, a click or an arrow:
   // then Esc closes the list first.
   openRootList(asked) {
+    if (!this.report) return;
     const { link, query } = this.values.root;
     const rows = answerCardRootRows(this.report.form, link ? "" : query);
     const at = link ? rows.findIndex((root) => root.link === link) : answerCardRootPreferred(rows, query);
@@ -165164,6 +165459,7 @@ Object.assign(AnswerCardModal.prototype, {
     const kept = root.link === this.values.root.link;
     if (!kept) this.say("");
     this.setRoot(answerCardRootChoice(root));
+    if (!kept) this.touch();
     return !kept;
   },
 
@@ -165172,8 +165468,12 @@ Object.assign(AnswerCardModal.prototype, {
     if (this.settled || !this.report || !this.rootList) return;
     const { link, query } = this.values.root;
     const typed = link ? null : answerCardFindRoot(answerCardRoots(this.report.form), query);
-    if (typed) this.setRoot(answerCardRootChoice(typed));
-    else this.closeRootList();
+    if (typed) {
+      this.setRoot(answerCardRootChoice(typed));
+      this.touch();
+    } else {
+      this.closeRootList();
+    }
   },
 
   // --------------------------------------------------------------- title
@@ -165197,9 +165497,9 @@ Object.assign(AnswerCardModal.prototype, {
 });
 // ---- src/249zl-plugin-answer-card-api.js ----
 // --- Answer Card API --------------------------------------------------------
-// `api.answers` v2. `question` says what a task is, `open` asks, `file` and
+// `api.answers` v3. `question` says what a task is, `open` asks, `file` and
 // `finish` write; the caller decides what runs between them (bob-plugins
-// `docs/develop/plugin-apis.md`, "Answer Card v2").
+// `docs/develop/plugin-apis.md`, "Answer Card v3").
 
 // The link that filing leaves on an answer.
 const ANSWER_CARD_RECORD_LINK_RE = /\[\[([^\][|#]+)(?:#[^\][|]*)?\|❓ record\]\]/u;
@@ -165209,25 +165509,36 @@ function answerCardNote(locator) {
   return locator.replace(/^\[\[/, "").split(/[#@:]/)[0];
 }
 
+// The question's name once the caller has made the filing's `idEdit`.
+function answerCardFilingLocator({ locator, idEdit }) {
+  const id = idEdit && pomodoroThemeTrailingBlockId(idEdit.after[0]);
+  return id ? `${idEdit.path}#^${id}` : locator;
+}
+
 class BobLedgerToolsAnswerCardMixin {
   answerCardApi() {
     return Object.freeze({
-      version: 2,
+      version: 3,
       question: (request) => this.answerCardQuestion(request),
       open: (request) => this.answerCardOpen(request),
       file: (filing) => this.answerCardFile(filing),
-      finish: (filing) => this.answerCardFinish(filing),
+      finish: (filing, options) => this.answerCardFinish(filing, options),
+      applied: (filing) => this.answerCardApplied(filing),
     });
   }
 
   // The question on one line (from 1) of a note's `text`: its `title`, and
-  // whether its answer is `filed`. Null for every other task.
+  // whether its answer is `filed` or its record `declined`. Null for every
+  // other task.
   answerCardQuestion(request) {
     try {
       const { path, text, line } = request;
       const source = text.split(/\r\n?|\n/)[line - 1];
       if (!this.answerCardIsQuestion(path, source)) return null;
-      return { title: keepMovingMarkRowTitle(source), filed: this.answerCardIsFiled(path, text, line) };
+      const answers = this.answerCardRows(text, line);
+      const filed = this.answerCardIsFiled(path, answers);
+      const declined = !filed && answers.length === 1 && taskAnswerReadRow(answers[0]).declined;
+      return { title: keepMovingMarkRowTitle(source), filed, declined };
     } catch (_error) {
       return null;
     }
@@ -165242,12 +165553,15 @@ class BobLedgerToolsAnswerCardMixin {
     return pomodoroThemeNormalizeKey(type?.theme?.key) === "question" && questionTaskCanBe(path, source);
   }
 
+  answerCardRows(text, line) {
+    const note = taskAnatomyNoteModel(text);
+    return note.rows.filter((row) => row.role === "answer" && row.owner === line).map((row) => note.texts[row.lineIndex]);
+  }
+
   // bob's state `filed`: one answer, whose record link reaches a note in the
   // question album.
-  answerCardIsFiled(path, text, line) {
-    const note = taskAnatomyNoteModel(text);
-    const answers = note.rows.filter((row) => row.role === "answer" && row.owner === line);
-    const link = answers.length === 1 && ANSWER_CARD_RECORD_LINK_RE.exec(note.texts[answers[0].lineIndex]);
+  answerCardIsFiled(path, answers) {
+    const link = answers.length === 1 && ANSWER_CARD_RECORD_LINK_RE.exec(answers[0]);
     const record = link && this.app.metadataCache.getFirstLinkpathDest(link[1], path);
     if (!record) return false;
     if (questionTaskOnMobile()) return true;
@@ -165261,13 +165575,27 @@ class BobLedgerToolsAnswerCardMixin {
     return (this.answerCardDraftsByQuestion ||= new Map());
   }
 
+  // What the caller read of the task, to show before bob has answered. Empty
+  // without it, or when the note is not as the caller says.
+  answerCardSeen({ note, text, line }) {
+    try {
+      const answer = typeof text === "string" ? taskAnswerRead(text, line) : null;
+      return answer ? { answer, filed: this.answerCardIsFiled(note || "", this.answerCardRows(text, line)) } : {};
+    } catch (_error) {
+      return {};
+    }
+  }
+
   answerCardOpen(request) {
-    const { locator, title, note, error, openingKeys } = request || {};
+    const { locator, title, note, error, openingKeys, decline = false, leaveNote = false } = request || {};
     if (typeof locator !== "string" || !locator.trim()) {
       return Promise.resolve({
         cancel: true, error: { ok: false, code: "invalid_locator", message: "No question was named." },
       });
     }
+    // What a card that opens again after a failure offers too.
+    const opened = decline || leaveNote ? { opened: Object.freeze({ decline, leaveNote }) } : null;
+    const notes = (asked) => [answerCardNote(asked.locator)];
     return new Promise((resolve) => {
       new AnswerCardModal(this.app, {
         locator: locator.trim(),
@@ -165275,46 +165603,79 @@ class BobLedgerToolsAnswerCardMixin {
         note,
         error,
         openingKeys,
+        ...this.answerCardSeen(request),
         drafts: this.answerCardDrafts(),
         today: () => this.dayRibbonLocalToday(),
-        ask: (asked) => this.answerCardRun(asked, true, [answerCardNote(asked.locator)]),
-        onSettle: resolve,
+        ask: (asked) => this.answerCardRun({ ...asked, leaveNote }, true, notes(asked)),
+        askDecline: decline ? (asked) => this.answerCardRun(asked, true, notes(asked), "decline") : null,
+        onSettle: ({ filing, ...stopped }) => resolve(filing ? { filing: Object.freeze({ ...filing, ...opened }) } : stopped),
       }).open();
     });
   }
 
-  // Files what a card settled with. The typed text is dropped only once bob
-  // has it, so a card reopened after a failure still holds it.
-  async answerCardFile(filing) {
+  // Files what a card settled with, or plans the note without a record. The
+  // typed text is dropped only once it is on the task, so a card reopened after
+  // a failure still holds it.
+  async answerCardFile(filing, { fresh = false } = {}) {
+    if (filing.declined) return this.answerCardDecline(filing, fresh);
+    const leaveNote = Boolean(filing.opened?.leaveNote);
     const written = filing.form.files.map((file) => file.path);
-    const reply = await this.answerCardRun(filing.request, false, [filing.question.note, ...written]);
+    const request = { ...filing.request, locator: answerCardFilingLocator(filing), leaveNote };
+    const reply = await this.answerCardRun(request, false, [filing.question.note, ...written]);
     if (!reply.ok) return reply;
-    this.answerCardDrafts().delete(filing.locator);
-    const { action, changed, question, form } = reply.report;
-    return { ok: true, action, changed, question, form };
+    const { action, changed, question, form, note_edit: noteEdit = null } = reply.report;
+    if (!noteEdit) this.answerCardApplied(filing);
+    return { ok: true, action, changed, question, form, ...(leaveNote && { noteEdit }) };
+  }
+
+  // The change to the note that the card already planned, or a fresh plan for a
+  // note that has moved on. bob writes nothing here.
+  async answerCardDecline(filing, fresh) {
+    let { question, noteEdit } = filing;
+    if (fresh) {
+      const reply = await this.answerCardRun(filing.request, true, [question.note], "decline");
+      if (!reply.ok) return reply;
+      ({ question, note_edit: noteEdit } = reply.report);
+    }
+    if (!noteEdit) this.answerCardApplied(filing);
+    return { ok: true, action: noteEdit ? "declined" : "unchanged", changed: Boolean(noteEdit), question, noteEdit };
+  }
+
+  // The caller has made the filing's `noteEdit`, so nothing typed is at risk.
+  answerCardApplied(filing) {
+    const drafts = this.answerCardDrafts();
+    drafts.delete(filing.locator);
+    drafts.delete(answerCardFilingLocator(filing));
   }
 
   // Files, and after a failure opens the card again with the reason, until
   // the answer is filed or the card is cancelled. Resolves like `file` once it
   // is filed, else like a cancelled `open`.
-  async answerCardFinish(filing) {
-    const reply = await this.answerCardFile(filing);
+  async answerCardFinish(filing, options) {
+    const reply = await this.answerCardFile(filing, options);
     if (reply.ok) return reply;
-    const { locator, question: { title, note } } = filing;
-    const asked = await this.answerCardOpen({ locator, title, note, error: reply.message });
+    const { question: { title, note }, opened } = filing;
+    const locator = answerCardFilingLocator(filing);
+    const drafts = this.answerCardDrafts();
+    if (locator !== filing.locator && drafts.has(filing.locator)) {
+      drafts.set(locator, drafts.get(filing.locator));
+      drafts.delete(filing.locator);
+    }
+    const asked = await this.answerCardOpen({ locator, title, note, error: reply.message, ...opened });
     return asked.filing ? this.answerCardFinish(asked.filing) : asked;
   }
 
   // bob reads and writes files, so what an open editor still holds of `notes`
   // is saved first.
-  async answerCardRun(request, dryRun, notes) {
+  async answerCardRun(request, dryRun, notes, verb = "file") {
     try {
       await this.answerCardSaveEditors(notes);
     } catch (_error) {
       return { ok: false, code: "save-failed", message: "Obsidian could not save the question's note, so bob would read old text." };
     }
-    return bobSpawnJson(answerCardArgs(request, dryRun), answerCardDecode, {
-      commandLabel: ANSWER_CARD_LABEL,
+    const declines = verb === "decline";
+    return bobSpawnJson(answerCardArgs(request, dryRun, verb), declines ? answerCardDecodeDecline : answerCardDecode, {
+      commandLabel: declines ? ANSWER_CARD_DECLINE_LABEL : ANSWER_CARD_LABEL,
       execFile: this.answerCardExecFile,
       resolveBobPath: () => this.apiStatsBobPath(),
       getVaultPath: () => this.statsVaultBasePath(),
@@ -227305,6 +227666,124 @@ function taskAnatomyForestForDoc(doc, options) {
     return [];
   }
 }
+// ---- src/264-plugin-task-answer-text.js ----
+// --- What an answer bullet says ---------------------------------------------
+// Pure reader twin of bob-cli `src/native/task_answer/content.rs`: the lead,
+// text, details and end of the one answer directly under a task. It shows an
+// answer before bob replies. bob stays the judge of it: the Answer Card
+// compares what it showed with what bob read.
+
+const TASK_ANSWER_NO_RECORD = "❓ no record";
+const TASK_ANSWER_NO_RECORD_CLASS = "bob-answer-no-record";
+const TASK_ANSWER_NO_RECORD_RE = /\s*·\s*❓ no record$/u;
+const TASK_ANSWER_RECORD_RE = /^\[\[\s*[^\s|][^|]*\|\s*❓ record\s*\]\]$/u;
+
+// The words before a record link and the no-record mark. A bullet edited by
+// hand can have both, in any order.
+function taskAnswerSplitEnd(source) {
+  let text = source.trim();
+  let linked = false;
+  let declined = false;
+  for (;;) {
+    const open = linked ? -1 : text.lastIndexOf("[[");
+    if (!declined && TASK_ANSWER_NO_RECORD_RE.test(text)) {
+      text = text.replace(TASK_ANSWER_NO_RECORD_RE, "");
+      declined = true;
+    } else if (open >= 0 && text[open - 1] !== "!" && TASK_ANSWER_RECORD_RE.test(text.slice(open))) {
+      text = text.slice(0, open).trimEnd().replace(/\s*·$/u, "");
+      linked = true;
+    } else {
+      return { text, declined };
+    }
+  }
+}
+
+// A lead without text is still a lead, with or without its dash.
+function taskAnswerSplitLead(text) {
+  const lead = classifyCanonicalNoteLead(text);
+  if (lead) return { stamp: text.slice(1, 17), signer: lead.signer, text: stripNoteStamp(text).trim() };
+  const bare = classifyCanonicalNoteLead(`${text.replace(/ —$/u, "")}${NOTE_STAMP_EM_DASH_LEAD}x`);
+  return bare ? { stamp: text.slice(1, 17), signer: bare.signer, text: "" } : { stamp: null, signer: null, text };
+}
+
+// One answer row as `{ text, stamp, signer, declined }`, or null for any other.
+function taskAnswerReadRow(line) {
+  const range = taskAnatomyAnswerRange(line);
+  if (!range) return null;
+  const { text, declined } = taskAnswerSplitEnd(line.slice(range.to));
+  return { ...taskAnswerSplitLead(text), declined };
+}
+
+// The range of the no-record mark's words in an answer row, or null.
+function taskAnswerNoRecordRange(line) {
+  const text = String(line == null ? "" : line).trimEnd();
+  if (!text.endsWith(TASK_ANSWER_NO_RECORD) || !taskAnswerReadRow(text)?.declined) return null;
+  return { from: text.length - TASK_ANSWER_NO_RECORD.length, to: text.length };
+}
+
+// The rows beneath the answer at `head`, as `{ depth, text }`. Code and lines
+// that continue a row belong to the row above them. A nested task doesn't.
+function taskAnswerDetails({ texts, markdown }, head) {
+  const { parents, tasks, fences, fenced } = markdown;
+  const outdent = (line, width) => line.slice(Math.min(width, /^[ \t]*/.exec(line)[0].length)).trimEnd();
+  const width = (line) => /^[ \t]*/.exec(line)[0].length;
+  const depths = new Map([[head, 0]]);
+  const nested = new Set();
+  const details = [];
+  for (let at = head + 1; at < texts.length; at += 1) {
+    const line = texts[at];
+    const fence = fenced.has(at) ? fences.find(({ openIndex, endIndex }) => openIndex < at && at < endIndex) : null;
+    const owner = fence ? fence.openIndex : parents[at];
+    if (owner === null) {
+      if (line.trim()) break;
+      continue;
+    }
+    if (nested.has(owner) || (tasks.has(at) && depths.has(owner))) {
+      nested.add(at);
+      continue;
+    }
+    if (!depths.has(owner)) break;
+    const item = taskReqListItem(line);
+    const continues = fence || (!item && !fenced.has(at) && owner !== head);
+    if (continues && details.length) {
+      details[details.length - 1].text += `\n${outdent(line, width(texts[owner]))}`;
+      continue;
+    }
+    depths.set(at, depths.get(owner) + 1);
+    details.push({ depth: depths.get(at), text: (item ? item.body : line).trim() });
+  }
+  return details;
+}
+
+// The answer of the task on `line` (from 1) of a note, as `{ text, details,
+// stamp, signer }`; without one the text is empty. Null when there are two
+// answers, or no task.
+function taskAnswerRead(source, line) {
+  const note = taskAnatomyNoteModel(source);
+  if (!note.markdown.tasks.has(line - 1)) return null;
+  const heads = note.rows.filter((row) => row.role === "answer" && row.owner === line);
+  if (heads.length > 1) return null;
+  if (!heads.length) return { text: "", details: [], stamp: null, signer: null };
+  const [{ lineIndex }] = heads;
+  const { text, stamp, signer } = taskAnswerReadRow(note.texts[lineIndex]);
+  return { text, details: taskAnswerDetails(note, lineIndex), stamp, signer };
+}
+
+// Reading view: wraps the mark at the end of a row's own words, so CSS can
+// mute it.
+function taskAnswerWrapNoRecord(li) {
+  const host = [...li.childNodes].find((node) => /^P$/i.test(node.tagName || "")) || li;
+  const own = [...host.childNodes].filter((node) => !/^(?:UL|OL)$/i.test(node.tagName || ""));
+  const node = own.reverse().find(({ nodeType, nodeValue }) => nodeType !== 3 || nodeValue.trim());
+  const text = node && node.nodeType === 3 ? node.nodeValue.trimEnd() : "";
+  if (!TASK_ANSWER_NO_RECORD_RE.test(text)) return;
+  const mark = node.splitText(text.length - TASK_ANSWER_NO_RECORD.length);
+  mark.splitText(TASK_ANSWER_NO_RECORD.length);
+  const span = li.ownerDocument.createElement("span");
+  span.setAttribute("class", TASK_ANSWER_NO_RECORD_CLASS);
+  mark.parentNode.insertBefore(span, mark);
+  span.appendChild(mark);
+}
 // ---- src/264a-plugin-task-todos-mask.js ----
 // --- Task TODOs: inline exclusions for one physical line --------------------
 // Pure twin of bob-cli `src/native/task_todos/mask.rs` (contract
@@ -229237,14 +229716,12 @@ function answeredPillTasks(note) {
   return tasks;
 }
 
-// The answer's own words: no marker, no stamp (even one with nothing after
-// it), links as they read. Never `::`, which Dataview would scan in an
+// The answer as it reads: no marker and no stamp, links by their names. Empty
+// when there are no words of its own, only a stamp, a record or its mark. Never `::`, which Dataview would scan in an
 // attribute.
 function answeredPillExcerpt(line) {
-  const range = taskAnatomyAnswerRange(line);
-  if (!range) return "";
-  const text = stripNoteStamp(line.slice(range.to))
-    .replace(/^\*[^*]*\*[ \t]*—?[ \t]*$/u, "")
+  if (!taskAnswerReadRow(line)?.text) return "";
+  const text = stripNoteStamp(line.slice(taskAnatomyAnswerRange(line).to))
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/gu, (_link, target, alias) => alias || target)
     .replace(/::/gu, ":")
     .trim();
@@ -230531,15 +231008,20 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
             const markRange = editorDecorationRange(mark, from, to);
             if (markRange && additions) additions.push(markRange);
           }
-          if ((!widget && !TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) || claimed || onCaret) continue;
-          const range = widget
-            ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
-            : taskAnatomyEmojiRange(line.text, row.role, row.kind);
-          if (!range) continue;
-          const replace = Decoration.replace(widget ? { widget } : {});
-          builder.add(line.from + range.from, line.from + range.to, replace);
-          const replaceRange = editorDecorationRange(replace, line.from + range.from, line.from + range.to);
-          if (replaceRange && additions) additions.push(replaceRange);
+          const paint = (range, decoration) => {
+            if (!range) return;
+            builder.add(line.from + range.from, line.from + range.to, decoration);
+            const painted = editorDecorationRange(decoration, line.from + range.from, line.from + range.to);
+            if (painted && additions) additions.push(painted);
+          };
+          if ((widget || TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) && !claimed && !onCaret) {
+            paint(widget
+              ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
+              : taskAnatomyEmojiRange(line.text, row.role, row.kind), Decoration.replace(widget ? { widget } : {}));
+          }
+          if (row.role === "answer") {
+            paint(taskAnswerNoRecordRange(line.text), Decoration.mark({ class: TASK_ANSWER_NO_RECORD_CLASS }));
+          }
         } catch (error) {
           continue;
         }
@@ -230663,7 +231145,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   taskAnatomyUnwrapRenderedEmoji(li) {
     try {
       if (!li || typeof li.querySelectorAll !== "function") return;
-      const spans = [...li.querySelectorAll(`span[${TASK_ANATOMY_READING_EMOJI_ATTR}="true"], span.${AGENT_LOG_RESULT_CLASS}`)];
+      const spans = [...li.querySelectorAll(`span[${TASK_ANATOMY_READING_EMOJI_ATTR}="true"], span.${AGENT_LOG_RESULT_CLASS}, span.${TASK_ANSWER_NO_RECORD_CLASS}`)];
       for (const span of spans) {
         const parent = span.parentNode;
         if (!parent) continue;
@@ -230734,6 +231216,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
     this.taskAnatomyWrapRenderedEmoji(li, row);
     if (row.run) agentLogWrapResult(li, row.run);
+    if (row.role === "answer") taskAnswerWrapNoRecord(li);
   }
 
   renderTaskAnatomyIn(root, ctx) {
@@ -324393,6 +324876,10 @@ Object.assign(module.exports.helpers, {
   BobLedgerToolsTookCardMixin,
   answerCardArgs,
   answerCardDecode,
+  answerCardDecodeDecline,
+  taskAnswerRead,
+  taskAnswerNoRecordRange,
+  taskAnswerWrapNoRecord,
   answerCardRootRows,
   answerCardRootPreferred,
   answerCardAuthor,

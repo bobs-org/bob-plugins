@@ -140,7 +140,7 @@ now Notice, with the destination-name segment omitted.
 | `unblockedGlyph` | 1 | Refresh the display-only unblocked hand-off glyph. |
 | `gapNotes` | 2 | Open the Gap Note card; fetch a line's `bob gaps offer`. |
 | `took` | 1 | Open the Took answer card from a provisional Today/ribbon model and merge Bob's `past_record` offer. Additive `snapshot()` returns today's daily path, day, and ledger text. |
-| `answers` | 2 | Tell whether a task is a question with a filed answer, confirm the answer on the Answer Card, and file it through bob: [Answer Card v2](#answer-card-v2). |
+| `answers` | 3 | Tell whether a question's answer is filed or its record declined, confirm the answer on the Answer Card, and file it or close without a record: [Answer Card v3](#answer-card-v3). |
 | `relationIndex` | 1 | Read the live, source-authoritative task relation index and label suggestions. |
 | `relationLabels` | 1 | Read the relation-label catalog, what each label means, and the closest existing label; delegate hide, unhide, describe, and previewed rename writes to bob. |
 | `closeAfter` | 1 | Check the relation index and delegate preview and completion of waiting tasks to bob. |
@@ -233,24 +233,32 @@ A failed recording keeps the close and offers Bob's `manual` draft if present.
 After navigation settles, only a returned `gap_note.offer` triggers
 `api.gapNotes.open({ offer })`.
 
-### Answer Card v2
+### Answer Card v3
 
-`api.answers` confirms a question's answer and files it. The two calls are separate so
-that a close can run its other cards between them. v2 adds `question` and `finish`. [Question tasks](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
+`api.answers` confirms a question's answer, then files it or closes it without a record.
+The calls are separate so that a close can run its other cards between them. v2 added
+`question` and `finish`. v3 adds `applied`, `question().declined`, and the `text`, `line`,
+`decline`, and `leaveNote` options of `open`. A v2 caller gets what it got before.
+[Question tasks](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
 covers what the card shows and its keys.
 
 `question({ path, text, line })` says what a task is, without asking bob. `text` is the
 note's text and `line` counts from 1. It returns `null` for a task that is not a question,
-or `{ title, filed }`. `filed` is true when the question has one answer whose record link
-reaches a note in the question album. It is synchronous and never throws. A phone can't
-read Bob's config, so there the type named `QUESTION` counts, and so does any record.
+or `{ title, filed, declined }`. `filed` is true when the question has one answer whose
+record link reaches a note in the question album. `declined` is true when it has one answer
+that ends in `· ❓ no record` and is not filed. It is synchronous and never throws. A phone
+can't read Bob's config, so there the type named `QUESTION` counts, and so does any record.
 
-`open({ locator, title?, note?, error?, openingKeys? })` shows the card. It never writes.
+`open({ locator, title?, note?, text?, line?, decline?, leaveNote?, error?, openingKeys? })`
+shows the card. It never writes.
 
 | Field | Meaning |
 | --- | --- |
 | `locator` | The question, in any form `bob questions file` accepts |
 | `title`, `note` | Shown until bob has answered |
+| `text`, `line` | The note's text and the task's line, from 1. The card shows the answer in it at once. Without them it waits for bob |
+| `decline` | `true` offers to close without a record, with a button and `Ctrl+D`. Not offered for a question that has a record |
+| `leaveNote` | `true` when the caller changes the question's note itself. It needs a bob with `bob questions file --leave-note` |
 | `error` | A message to open with, such as the `message` of a failed `file` |
 | `openingKeys` | `event.key` names held when the card opens. The card ignores them until they are let go |
 
@@ -258,19 +266,43 @@ The promise never rejects. It resolves one of:
 
 | Result | Meaning |
 | --- | --- |
-| `{ filing }` | Confirmed. `filing` is a frozen `{ locator, request, question, form }`. Pass it to `file` unchanged; `question` and [`form`](https://bobs-org.github.io/questions/#form) are bob's last dry run, so `form.root` is the root the answer files under |
+| `{ filing }` | Confirmed. Pass the frozen `filing` to `finish` or `file` unchanged |
 | `{ cancel: true, error }` | The task stays open. `error` is `null`, or `{ ok: false, code, message }` when bob never gave a form |
 
-`file(filing)` runs `bob questions file` and resolves one of:
+A `filing` has `locator`, `request`, `question`, and:
+
+| Key | When |
+| --- | --- |
+| [`form`](https://bobs-org.github.io/questions/#form) | The answer is to be filed. It is bob's last dry run, so `form.root` is the root the answer files under |
+| `declined: true`, `noteEdit` | The question closes without a record. `noteEdit` is the change bob planned |
+| `idEdit` | With `leaveNote`, when the question has no block ID yet. Make this change and save the note before `finish`, which then uses the new ID |
+| `opened` | With `decline` or `leaveNote`: both options, for a card that opens again |
+
+`noteEdit` and `idEdit` are bob's [note edits](https://bobs-org.github.io/questions/#note-edit),
+`{ path, line, before, after }`. Put `after` in place of `before` only when the note still has
+exactly those lines. `noteEdit` is `null` when the note needs no change.
+
+`file(filing, { fresh? })` resolves one of:
 
 | Result | Meaning |
 | --- | --- |
-| `{ ok: true, action, changed, question, form }` | Bob filed the answer. `action` is `filed`, `updated`, or `unchanged` |
+| `{ ok: true, action, changed, question, form }` | Bob filed the answer. `action` is `filed`, `updated`, or `unchanged`. With `leaveNote` there is also a `noteEdit`, and the question's note is not written |
+| `{ ok: true, action, changed, question, noteEdit }` | For a declined record: `action` is `declined` or `unchanged`. Nothing is written |
 | `{ ok: false, code, message }` | Bob refused or could not run. The typed text is kept, so `open` with this `message` as `error` shows it again |
 
-`finish(filing)` is `file` for a gesture that can't go back to its first card. After a
-failure it opens the Answer Card again with the reason, until the answer is filed or the
-card is cancelled. It resolves like a successful `file`, or like a cancelled `open`.
+A declined filing returns the change that `open` planned. When the note no longer has those
+lines, pass `fresh: true` to plan it again. A filing with `leaveNote` always runs bob, so call
+it again: it finds the record it wrote and returns the change once more.
+
+`finish(filing, { fresh? })` is `file` for a gesture that can't go back to its first card.
+After a failure it opens the Answer Card again with the reason and the same choices, until the
+answer is settled or the card is cancelled. It resolves like a successful `file`, or like a
+cancelled `open`. The second card can end in the other choice, so read `noteEdit` from the
+result.
+
+`applied(filing)` drops the text typed into the card. Call it after you have made the
+`noteEdit`. Until then a card for that question opens with the text again. When bob writes the
+note, or there is no change to make, it is dropped for you.
 
 `code` is one of [bob's error codes](https://bobs-org.github.io/questions/#filing-refusals),
 a code of the shared process runner, or one of these:
@@ -279,16 +311,17 @@ a code of the shared process runner, or one of these:
 | --- | --- |
 | `invalid_locator` | `open` got no locator |
 | `save-failed` | Obsidian could not save an open editor, so bob did not run |
-| `unsupported` | This bob has no `questions file`, or its form has no `roots` because it files by topic |
-| `bad-json`, `bad-shape` | The reply was not JSON, or not a form this card can read |
+| `unsupported` | This bob lacks the command or option, or its form has no `roots` because it files by topic |
+| `bad-json`, `bad-shape` | The reply was not JSON, or not one this card can read |
 
-Filing carries the digest of the answer the card showed. If the answer has changed
-since, bob refuses with `digest_mismatch` and writes nothing.
+Filing carries the digest of the answer the card showed, and bob's guard for the root and the
+record. If the answer has changed since, bob refuses with `digest_mismatch`. If the root or
+the record has, bob refuses with `form_changed`. Either way nothing is written.
 
 `open` and `file` save open editors of the question's note before bob reads it, and `file`
-also saves those of the notes bob will write. Bob writes the files itself, so an open editor
-can hold the old text for a moment after `file` resolves. Read the note from disk, or
-wait for Obsidian to load the change, before you edit it.
+also saves those of the notes bob will write. Unless `leaveNote` is set, bob writes the
+question's note itself, so an open editor can hold the old text for a moment after `file`
+resolves. Read the note from disk, or wait for Obsidian to load the change, before you edit it.
 
 ### `taskSettle` v1
 

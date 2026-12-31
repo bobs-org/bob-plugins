@@ -10,18 +10,27 @@ const ANSWER_CARD_LABEL = "bob questions file";
 const ANSWER_CARD_NO_DIGEST = "none";
 const ANSWER_CARD_UNSUPPORTED =
   "This bob is too old to file answers. Update bob, then close the question again.";
+const ANSWER_CARD_DECLINE_LABEL = "bob questions decline";
+const ANSWER_CARD_DECLINE_UNSUPPORTED =
+  "This bob is too old to close a question without a record. Update bob, or press Enter to file the answer.";
+const ANSWER_CARD_ANSWER_MOVED = "The answer on the task just changed. Read it again.";
+// How long typing rests before bob is asked about it.
+const ANSWER_CARD_PAUSE_MS = 350;
 
 // The argv of one call. `request` is what the card holds; an empty value is
 // left out, so bob reports it as missing instead of refusing it. Every value
 // is joined to its option, and the locator follows `--`, so typed text can
-// never be read as an option.
-function answerCardArgs(request, dryRun) {
-  const args = ["questions", "file", "--format=json"];
+// never be read as an option. Obsidian makes the change to the note itself for
+// a declined record, so `decline` is only ever a dry run.
+function answerCardArgs(request, dryRun, verb = "file") {
+  const args = ["questions", verb, "--format=json"];
   if (dryRun) args.push("--dry-run");
+  if (request.leaveNote) args.push("--leave-note");
   const add = (name, value) => {
     if (value) args.push(`--${name}=${value}`);
   };
   add("expect", request.expect);
+  add("guard", request.guard);
   add("answer", request.answer);
   for (const detail of request.details || []) add("note", detail);
   add("root", request.root);
@@ -31,16 +40,16 @@ function answerCardArgs(request, dryRun) {
 }
 
 // bob's reply as `{ ok, report }` or `{ ok: false, code, message }`, for
-// `bobSpawnJson`. A bob without `questions file` prints clap's usage error
-// instead of JSON. One that still files by topic sends a form without `roots`.
-function answerCardDecode(stdout, stderr) {
+// `bobSpawnJson`. A bob without the command prints clap's usage error instead
+// of JSON.
+function answerCardReply(stdout, stderr, unsupported) {
   let report = null;
   try {
     report = JSON.parse(String(stdout || ""));
   } catch (_error) {
     const text = String(stderr || "");
     return /unrecognized subcommand|unexpected argument/i.test(text)
-      ? { ok: false, code: "unsupported", message: ANSWER_CARD_UNSUPPORTED }
+      ? { ok: false, code: "unsupported", message: unsupported }
       : { ok: false, code: "bad-json", message: "bob gave no readable answer.", detail: statsFirstLine(text) };
   }
   if (!report || report.ok !== true) {
@@ -48,16 +57,34 @@ function answerCardDecode(stdout, stderr) {
     return {
       ok: false,
       code: String(error.code || "failed"),
-      message: answerCardSentence(error.message) || "bob could not read this question.",
+      message: ANSWER_CARD_REFUSALS[error.code] || answerCardSentence(error.message) || "bob could not read this question.",
     };
   }
+  return { ok: true, report };
+}
+
+// A bob that still files by topic sends a form without `roots`.
+function answerCardDecode(stdout, stderr) {
+  const reply = answerCardReply(stdout, stderr, ANSWER_CARD_UNSUPPORTED);
+  if (!reply.ok) return reply;
+  const { report } = reply;
   if (report.form && !Array.isArray(report.form.roots)) {
     return { ok: false, code: "unsupported", message: ANSWER_CARD_UNSUPPORTED };
   }
   if (!answerCardReportIsWhole(report)) {
     return { ok: false, code: "bad-shape", message: "bob returned a form this card can't read. Update Bob Ledger Tools." };
   }
-  return { ok: true, report };
+  return reply;
+}
+
+function answerCardDecodeDecline(stdout, stderr) {
+  const reply = answerCardReply(stdout, stderr, ANSWER_CARD_DECLINE_UNSUPPORTED);
+  if (!reply.ok) return reply;
+  const { question, note_edit: edit } = reply.report;
+  const whole = question && typeof question.locator === "string" &&
+    (edit === null || (edit && typeof edit.path === "string" && Array.isArray(edit.before) && Array.isArray(edit.after)));
+  return whole ? reply
+    : { ok: false, code: "bad-shape", message: "bob returned a change this card can't read. Update Bob Ledger Tools." };
 }
 
 function answerCardReportIsWhole(report) {
@@ -80,6 +107,19 @@ function answerCardSentence(message) {
 function answerCardDigest(report) {
   const answer = report.question.answer;
   return (answer && answer.digest) || ANSWER_CARD_NO_DIGEST;
+}
+
+// An answer as the card shows it, from bob, a form or the note itself. Without
+// one the text is empty.
+function answerCardShown(answer) {
+  const { text = "", details = [], stamp = null, signer = null, source = "task" } = answer || {};
+  return { text: text || "", details: details || [], stamp, signer, source };
+}
+
+// Whether two answers read the same. Who wrote them doesn't matter.
+function answerCardSame(one, other) {
+  const words = ({ text, details }) => JSON.stringify([text.trim(), details.map((row) => [row.depth, row.text])]);
+  return words(one) === words(other);
 }
 
 // Case, accents and punctuation never tell two roots apart.
@@ -175,6 +215,11 @@ const ANSWER_CARD_FIELD_OF = Object.freeze({
   record_root_not_root: "root",
   invalid_title: "title",
   title_taken: "title",
+});
+
+// Refusals that bob words for a command line.
+const ANSWER_CARD_REFUSALS = Object.freeze({
+  form_changed: "The question's root or its record just changed. Check it again.",
 });
 
 const ANSWER_CARD_NEEDS = Object.freeze({

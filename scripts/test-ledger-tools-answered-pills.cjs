@@ -43,6 +43,7 @@ test("everything else gets none", () => {
     ["no answer", [TITLE, "\t- A note"]],
     ["an empty answer", [TITLE, "\t- 🅰️ **ANSWER:**"]],
     ["a stamp with no words", [TITLE, "\t- 🅰️ **ANSWER:** *2026-12-22 19:30 · 🤖 athena.k3* — "]],
+    ["a record declined without an answer", [TITLE, "\t- 🅰️ **ANSWER:** *2026-12-30 14:05* · ❓ no record"]],
     ["two answers", [TITLE, ANSWER, "\t- 🅰️ **ANSWER:** Another."]],
     ["a done question", [TITLE.replace("[ ]", "[x]"), ANSWER]],
     ["a cancelled question", [TITLE.replace("[ ]", "[-]"), ANSWER]],

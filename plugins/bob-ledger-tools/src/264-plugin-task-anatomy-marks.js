@@ -516,15 +516,20 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
             const markRange = editorDecorationRange(mark, from, to);
             if (markRange && additions) additions.push(markRange);
           }
-          if ((!widget && !TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) || claimed || onCaret) continue;
-          const range = widget
-            ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
-            : taskAnatomyEmojiRange(line.text, row.role, row.kind);
-          if (!range) continue;
-          const replace = Decoration.replace(widget ? { widget } : {});
-          builder.add(line.from + range.from, line.from + range.to, replace);
-          const replaceRange = editorDecorationRange(replace, line.from + range.from, line.from + range.to);
-          if (replaceRange && additions) additions.push(replaceRange);
+          const paint = (range, decoration) => {
+            if (!range) return;
+            builder.add(line.from + range.from, line.from + range.to, decoration);
+            const painted = editorDecorationRange(decoration, line.from + range.from, line.from + range.to);
+            if (painted && additions) additions.push(painted);
+          };
+          if ((widget || TASK_ANATOMY_PLAIN_EMOJI_ROLES.has(row.role)) && !claimed && !onCaret) {
+            paint(widget
+              ? { from: taskFenceIndent(line.text).offset, to: line.text.length }
+              : taskAnatomyEmojiRange(line.text, row.role, row.kind), Decoration.replace(widget ? { widget } : {}));
+          }
+          if (row.role === "answer") {
+            paint(taskAnswerNoRecordRange(line.text), Decoration.mark({ class: TASK_ANSWER_NO_RECORD_CLASS }));
+          }
         } catch (error) {
           continue;
         }
@@ -648,7 +653,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
   taskAnatomyUnwrapRenderedEmoji(li) {
     try {
       if (!li || typeof li.querySelectorAll !== "function") return;
-      const spans = [...li.querySelectorAll(`span[${TASK_ANATOMY_READING_EMOJI_ATTR}="true"], span.${AGENT_LOG_RESULT_CLASS}`)];
+      const spans = [...li.querySelectorAll(`span[${TASK_ANATOMY_READING_EMOJI_ATTR}="true"], span.${AGENT_LOG_RESULT_CLASS}, span.${TASK_ANSWER_NO_RECORD_CLASS}`)];
       for (const span of spans) {
         const parent = span.parentNode;
         if (!parent) continue;
@@ -719,6 +724,7 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
     for (const [name, value] of Object.entries(attrs)) this.taskAnatomySetAttr(li, name, value);
     this.taskAnatomyWrapRenderedEmoji(li, row);
     if (row.run) agentLogWrapResult(li, row.run);
+    if (row.role === "answer") taskAnswerWrapNoRecord(li);
   }
 
   renderTaskAnatomyIn(root, ctx) {

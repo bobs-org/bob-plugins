@@ -521,8 +521,11 @@ BOB_BIN=/path/to/bob npm run test:e2e:agent-edit-sync
 `scripts/obsidian-answer-card-e2e.cjs` drives the [Answer Card](https://bobs-org.github.io/reference/plugins/question-tasks/#answer-card)
 with real keys over a scratch vault. It covers an agent's answer, an empty question, a
 changed root, an inbox question, a taken title, a record that disagrees, and a bob that
-fails or is too old. Every state is checked for contrast, for text that spills out, and for
-boxes that line up, in light, dark, and forced colors. `BOB_BIN` must file answers by root;
+fails or is too old. For [`api.answers` v3](plugin-apis.md#answer-card-v3) it covers closing
+without a record, a filing that leaves the note to its caller, and the `❓ no record` mark in
+both views. It fails when the answer takes more than 50 ms (median of ten) to reach the
+screen while bob is held back. Every state is checked for contrast, for text that spills out, and for
+boxes that line up, in light, dark, and forced colors. `BOB_BIN` must have `bob questions decline`;
 `--out` saves the screenshots.
 
 ```bash

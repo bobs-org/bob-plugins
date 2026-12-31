@@ -41,7 +41,10 @@ Object.assign(AnswerCardModal.prototype, {
     });
     const footer = contentEl.createDiv({ cls: "bob-answer-footer" });
     this.keepButton = this.buildButton(footer, "bob-answer-keep", "esc", "keep open", () => this.close());
+    this.declineButton = this.buildButton(footer, "bob-answer-decline", "⌃D", "close, no record", () => void this.decline());
+    this.declineButton.setAttribute("aria-keyshortcuts", "Control+D");
     this.confirmButton = this.buildButton(footer, "bob-answer-confirm", "↵", "answer and close", () => void this.advance());
+    this.paintProgress();
   },
 
   buildButton(parent, cls, key, text, action) {
@@ -58,13 +61,17 @@ Object.assign(AnswerCardModal.prototype, {
     this.questionEl.setText(title);
   },
 
-  paintFooter() {
-    this.confirmButton.labelEl.setText(this.failure && !this.report ? "try again" : "answer and close");
-  },
-
-  setBusy(busy) {
+  // What depends on bob: whether a reply is due, and what the keys do now.
+  paintProgress() {
+    const busy = Boolean(this.asked || this.turn);
     this.contentEl.setAttribute("aria-busy", String(busy));
     this.contentEl.classList.toggle("is-busy", busy);
+    this.confirmButton.labelEl.setText(this.failure && !this.report ? "try again" : "answer and close");
+    this.declineButton.hidden = !this.askDecline || this.recordHeld;
+    // There is nothing to pick a root from until the form is there.
+    const root = this.fields.get("root");
+    root.readOnly = !this.report;
+    root.setAttribute("placeholder", this.report ? "Pick an area or a project" : this.failure ? "Not known yet" : "Looking it up…");
   },
 
   // One message at a time, tied to the field it is about.
@@ -88,24 +95,24 @@ Object.assign(AnswerCardModal.prototype, {
     }
   },
 
+  // The form, or the answer alone while there is no form yet. Text that is on
+  // the card already is left alone, with its caret and its open link list.
   paintForm() {
-    const { question, form } = this.report;
-    this.paintHeader(question.title, question.note);
+    const { question, form } = this.report || {};
+    this.paintHeader(question ? question.title : this.shownTitle, question ? question.note : this.shownNote);
     this.formEl.hidden = false;
     this.setFieldText("answer", this.values.answer);
-    this.detailsEl.empty();
-    this.detailInputs = [];
-    this.values.details.forEach((detail) => this.buildDetail(detail));
+    this.paintDetails();
     this.buildChoices();
     this.paintAnswerFacts();
     this.paintHeldDetails();
     this.setRoot(this.values.root);
     this.setFieldText("title", this.values.title);
-    this.fields.get("title").setAttribute("placeholder", form.record.title);
+    this.fields.get("title").setAttribute("placeholder", form ? form.record.title : "");
     this.paintTitle();
-    this.updateEl.hidden = form.record.action !== "update";
+    this.updateEl.hidden = form?.record.action !== "update";
     this.updateEl.setText(this.updateEl.hidden ? "" : `Updates its record, ${form.record.path}`);
-    this.paintFooter();
+    this.paintProgress();
   },
 
   // -------------------------------------------------------------- fields
@@ -122,6 +129,7 @@ Object.assign(AnswerCardModal.prototype, {
     el.addEventListener("input", () => {
       this.say("");
       onInput(el.value);
+      this.touch();
     });
     this.fields.set(name, el);
     return el;
@@ -144,6 +152,13 @@ Object.assign(AnswerCardModal.prototype, {
     return this.fieldOf(this.contentEl.ownerDocument?.activeElement || globalThis.document?.activeElement);
   },
 
+  // What is missing, else the button.
+  focusNext() {
+    const need = this.need();
+    if (need) this.focusField(need);
+    else this.confirmButton.focus();
+  },
+
   focusField(name) {
     this.focusStop(this.fields.get(name));
   },
@@ -161,10 +176,10 @@ Object.assign(AnswerCardModal.prototype, {
   // Where Tab goes, in reading order.
   stops() {
     const named = (name) => this.fields.get(name);
-    const form = this.report
-      ? [named("answer"), ...this.choiceButtons, ...this.detailInputs, named("root"), ...(this.titleRow.hidden ? [] : [named("title")])]
-      : [];
-    return [...form, this.keepButton, this.confirmButton];
+    const answer = this.values ? [named("answer"), ...this.choiceButtons, ...this.detailInputs] : [];
+    const form = this.report ? [named("root"), ...(this.titleRow.hidden ? [] : [named("title")])] : [];
+    const decline = this.declineButton.hidden ? [] : [this.declineButton];
+    return [...answer, ...form, this.keepButton, ...decline, this.confirmButton];
   },
 
   // A one-line Markdown field that wraps, with `[[` completion. `((` stays
@@ -220,9 +235,8 @@ Object.assign(AnswerCardModal.prototype, {
 
   // Who wrote it, and the other text when there are two to choose from.
   paintAnswerFacts() {
-    const { form } = this.report;
     const kept = this.values.answer.trim() === this.loadedAnswer.trim();
-    const author = kept ? answerCardAuthor(form.answer, this.today()) : { text: this.loadedAnswer ? "edited by you" : "", label: "" };
+    const author = kept ? answerCardAuthor(this.shown, this.today()) : { text: this.loadedAnswer ? "edited by you" : "", label: "" };
     this.authorEl.setText(author.text);
     if (author.label) this.authorEl.setAttribute("aria-label", author.label);
     else this.authorEl.removeAttribute("aria-label");
@@ -235,7 +249,7 @@ Object.assign(AnswerCardModal.prototype, {
   },
 
   buildChoices() {
-    const { difference } = this.report.form;
+    const difference = this.report?.form.difference;
     const choices = difference
       ? [["Record", difference.record], ["Task", difference.task]]
       : this.answerMoved ? [["Task", this.loadedAnswer]] : [];
@@ -256,6 +270,7 @@ Object.assign(AnswerCardModal.prototype, {
         this.values.answer = text;
         this.setFieldText("answer", text);
         this.paintAnswerFacts();
+        this.touch();
       };
       button.addEventListener("click", use);
       this.actions.set(button, use);
@@ -264,6 +279,18 @@ Object.assign(AnswerCardModal.prototype, {
   },
 
   // ------------------------------------------------------------- details
+
+  paintDetails() {
+    const { details } = this.values;
+    if (JSON.stringify(details) === JSON.stringify(this.detailInputs.map((input) => input.value))) return;
+    for (const input of this.detailInputs) {
+      this.proseHandles.get(input)?.detach?.();
+      this.proseHandles.delete(input);
+    }
+    this.detailsEl.empty();
+    this.detailInputs = [];
+    details.forEach((detail) => this.buildDetail(detail));
+  },
 
   buildDetail(text) {
     const row = this.detailsEl.createDiv({ cls: "bob-answer-detail" });
@@ -280,6 +307,7 @@ Object.assign(AnswerCardModal.prototype, {
       this.say("");
       this.values.details[this.detailInputs.indexOf(input)] = input.value;
       this.paintHeldDetails();
+      this.touch();
     });
     this.detailInputs.push(input);
     this.wireProse(input, cell.createDiv({ cls: "bob-answer-band" }), "A detail");
@@ -308,7 +336,7 @@ Object.assign(AnswerCardModal.prototype, {
 
   // The details that are on the task already, under a count of all of them.
   paintHeldDetails() {
-    const held = this.report.form.answer?.details || [];
+    const held = this.shown.details;
     const typed = this.values.details.filter((detail) => detail.trim()).length;
     this.heldEl.empty();
     this.heldEl.hidden = !(held.length + typed);
@@ -331,7 +359,7 @@ Object.assign(AnswerCardModal.prototype, {
     const input = cell.createEl("input", {
       cls: "bob-answer-input",
       attr: {
-        type: "text", role: "combobox", placeholder: "Pick an area or a project", autocomplete: "off",
+        type: "text", role: "combobox", autocomplete: "off",
         spellcheck: "false", "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": `${this.id}-roots`,
       },
     });
@@ -365,7 +393,7 @@ Object.assign(AnswerCardModal.prototype, {
   // Where bob found the root on show, or why it found none.
   paintRootFacts() {
     const { root } = this.values;
-    const { root: own, root_problem: problem } = this.report.form;
+    const { root: own, root_problem: problem } = this.report?.form || {};
     const source = (own && own.link === root.link && ANSWER_CARD_ROOT_SOURCES[own.source]) || "";
     this.sourceEl.setText(source);
     this.rootCell.classList.toggle("is-wide", !source);
@@ -377,6 +405,7 @@ Object.assign(AnswerCardModal.prototype, {
   // `asked` is true once the list was opened by typing, a click or an arrow:
   // then Esc closes the list first.
   openRootList(asked) {
+    if (!this.report) return;
     const { link, query } = this.values.root;
     const rows = answerCardRootRows(this.report.form, link ? "" : query);
     const at = link ? rows.findIndex((root) => root.link === link) : answerCardRootPreferred(rows, query);
@@ -448,6 +477,7 @@ Object.assign(AnswerCardModal.prototype, {
     const kept = root.link === this.values.root.link;
     if (!kept) this.say("");
     this.setRoot(answerCardRootChoice(root));
+    if (!kept) this.touch();
     return !kept;
   },
 
@@ -456,8 +486,12 @@ Object.assign(AnswerCardModal.prototype, {
     if (this.settled || !this.report || !this.rootList) return;
     const { link, query } = this.values.root;
     const typed = link ? null : answerCardFindRoot(answerCardRoots(this.report.form), query);
-    if (typed) this.setRoot(answerCardRootChoice(typed));
-    else this.closeRootList();
+    if (typed) {
+      this.setRoot(answerCardRootChoice(typed));
+      this.touch();
+    } else {
+      this.closeRootList();
+    }
   },
 
   // --------------------------------------------------------------- title

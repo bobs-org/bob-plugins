@@ -10161,6 +10161,13 @@ body.bob-task-anatomy-marks .markdown-preview-view span[data-bob-anatomy-source-
   display: none;
 }
 
+/* An answer that needs no record says so in quiet ink, where a record link
+   would be. */
+body.bob-task-anatomy-marks .bob-answer-no-record {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 /* Agent Log (docs/agent-log.md): a run is a muted row whose result
    word alone has a tint. The shape and the word carry the result, so the tint
    is never needed to read it. Detail rows sit one step below the run, links
@@ -10264,6 +10271,7 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
     --bob-anatomy-ink: GrayText !important;
     --bob-anatomy-opacity: 1 !important;
   }
+  body.bob-task-anatomy-marks .bob-answer-no-record,
   body.bob-task-anatomy-marks .bob-agent-log-result[data-bob-agent-log-result] {
     color: CanvasText;
   }
@@ -22787,7 +22795,8 @@ button.bob-prose-snapshot-create-action:disabled { opacity: 0.55; cursor: not-al
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
-.bob-answer-footer { display: flex; justify-content: space-between; gap: 1em; margin-inline: -0.5em; }
+.bob-answer-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35em 0.75em; margin-inline: -0.5em; }
+.bob-answer-card button.bob-answer-keep { margin-inline-end: auto; }
 .bob-answer-card button.bob-answer-button {
   gap: 0.5em;
   height: auto;

@@ -8,6 +8,8 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
+const { measureNumbersBands, checkNumbersBand } = require("./preview-numbers-band.cjs");
+
 const repoRoot = path.resolve(__dirname, "..");
 const pluginRoot = path.join(repoRoot, "plugins/bob-ledger-tools");
 // Height budgets at a 16 px base, measured with the theme lane plus 2 px.
@@ -137,6 +139,21 @@ function loadFixtures() {
   bare.name = "today without ribbon or hint · geometry reference";
   bare.report.day_spans = [source.createDaySpan(bare.day, "closed", { isToday: false })];
   result.todayBare = bare;
+  // Daily numbers: a full day, today's Yesterday line, a failed source beside a
+  // real zero, a night that has not run, and six numbers with wide values.
+  const numbers = require(path.join(pluginRoot, "scripts/fixtures/stats/numbers-band-fixtures.cjs"));
+  for (const [key, base, specs] of [
+    ["numbersDay", "past", numbers.FOUR],
+    ["numbersToday", "today", numbers.FOUR.map((spec) => ({ ...spec, blank: "pending", values: [...spec.values, null] }))],
+    ["numbersTodayBlank", "today", numbers.withLast(numbers.FOUR, { plans: null }, "pending").map((spec) => ({ ...spec, values: [...spec.values, null] }))],
+    ["numbersGap", "past", numbers.withLast(numbers.FOUR, { plans: null, beads_opened: 0 }, "missing")],
+    ["numbersPending", "past", numbers.withLast(numbers.FOUR, { commits: null, plans: null, beads_opened: null, beads_closed: null }, "pending")],
+    ["numbersSix", "past", numbers.SIX],
+  ]) {
+    const clone = structuredClone(result[base]);
+    clone.report = numbers.withDayNumbers(clone.report, clone.day, specs);
+    result[key] = clone;
+  }
   return result;
 }
 
@@ -244,7 +261,8 @@ async function capturePage(client, output) {
 }
 
 function checkMeasurement(item, context) {
-  const failures = [];
+  const failures = item.numbersBand ? checkNumbersBand(item.numbersBand, context) : [];
+  if (/^numbers-/.test(String(item.state)) && !item.numbersBand) failures.push("no numbers band painted");
   const view = item.view || "both";
   const isSingleLaneView = view === "roots" || view === "themes";
   if (item.maxOverflow > 0.5) failures.push(`overflow ${item.maxOverflow}px escapes the strip box`);
@@ -260,7 +278,8 @@ function checkMeasurement(item, context) {
       : (item.factRows <= 1 ? DAY_STRIP_HEIGHT_ONE_LINE : DAY_STRIP_HEIGHT_WRAPPED);
     const budget = baseBudget
       + (item.ribbonPresent ? DAY_STRIP_RIBBON_HEIGHT : 0)
-      + (item.hintHeight > 0 ? DAY_STRIP_HINT_HEIGHT : 0);
+      + (item.hintHeight > 0 ? DAY_STRIP_HINT_HEIGHT : 0)
+      + (item.numbersBand ? item.numbersBand.height : 0);
     if (item.stripHeight > budget + 0.5) failures.push(`height ${item.stripHeight}px over the ${budget}px budget`);
   }
   // (y) the shared ribbon paints once above the lanes with one tab stop
@@ -582,7 +601,7 @@ function checkMeasurement(item, context) {
     if (base === "skeleton" || base === "no-pomodoros") {
       if (item.workedHasTone || item.gapsHasTone) failures.push(`${base} carries data-tone`);
     }
-    if (base !== "stale") {
+    if (!base.endsWith("stale")) {
       for (let index = 0; index < (item.ribbonLabelInks || []).length; index += 1) {
         const ink = item.ribbonLabelInks[index];
         if (!isInk(ink, red)) failures.push(`ribbon gap label is ${ink} (want ${red})`);
@@ -738,6 +757,14 @@ function matrixMarkdown(matrix, browser, revision, interactionChecks) {
   ].join("\n");
 }
 
+async function attachNumbersBands(client, measurements) {
+  const bands = await client.evaluate(`(${measureNumbersBands.toString()})()`);
+  for (const band of bands) {
+    const item = measurements.find((entry) => entry.state === band.state);
+    if (item) item.numbersBand = band;
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   fs.mkdirSync(args.out, { recursive: true });
@@ -783,6 +810,7 @@ async function main() {
       for (const theme of ["light", "dark"]) {
         await client.call("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
         const result = await client.evaluate(`window.dayStripPreview.renderMatrix(${width}, ${JSON.stringify(theme)})`);
+        await attachNumbersBands(client, result.measurements);
         const byState = new Map(result.measurements.map((item) => [item.state, item]));
         // Equivalent capabilities compare: skeleton and old-bob compare
         // against the hint-less, ribbon-less today-bare reference, which
@@ -964,6 +992,7 @@ async function main() {
       await client.call("Emulation.setEmulatedMedia", media);
       await client.call("Emulation.setDeviceMetricsOverride", { width: 540, height: 1000, deviceScaleFactor: 1, mobile: false });
       const emulated = await client.evaluate(`window.dayStripPreview.renderMatrix(540, "light")`);
+      await attachNumbersBands(client, emulated.measurements);
       const modeFailures = [];
       for (const item of emulated.measurements) {
         let itemFailures = checkMeasurement(item, { width: 540, theme: "light", forcedColors: dropContrast });

@@ -519,6 +519,7 @@ function periodStripModel(report, periodId, context) {
       kind,
       period,
       facts,
+      numbers: typeof numbersBandPeriodModel === "function" ? numbersBandPeriodModel(report, kind) : null,
       roots,
       themes,
       columns,

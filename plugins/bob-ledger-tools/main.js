@@ -82602,6 +82602,7 @@ function dayStripModel(report, day, context) {
       themes,
       lanes,
       ribbon,
+      numbers: typeof numbersBandDayModel === "function" ? numbersBandDayModel(safeReport, day, localToday) : null,
       ariaLabel,
       stale,
       staleTitle,
@@ -84777,6 +84778,7 @@ function paintDayStrip(el, model, handlers) {
       dayStripAppend(facts, dayStripRenderFact(doc, fact, safeModel, safeHandlers, Boolean(arriveIds[fact.id])));
     }
     dayStripAppend(el, facts);
+    if (typeof paintNumbersBand === "function") paintNumbersBand(doc, el, safeModel, safeHandlers);
     try {
       const ribbonRecord = (safeHandlers && safeHandlers.__record) || safeModel.__record || null;
       const ribbonNode = dayStripRenderRibbon(doc, safeModel, safeHandlers, ribbonRecord);
@@ -84851,6 +84853,414 @@ function paintDayStrip(el, model, handlers) {
     // A failed paint must not escape into Obsidian's render lifecycle.
     return el;
   }
+}
+// ---- src/239-plugin-numbers-band-model.js ----
+// Pure model for the daily numbers band (`stats.numbers`) under the six facts
+// on Day and period strips, and the Yesterday line on today's note. Bob owns
+// every value, total, gap, and comparison; this file selects them and chooses
+// words. A blank is never shown as zero. Returns null, and the strip looks as
+// it did before numbers existed, when bob sends no `numbers` list.
+const NUMBERS_BAND_LIMIT = 6;
+const NUMBERS_BAND_DAY_BARS = 7;
+
+function numbersBandText(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function numbersBandValue(entry) {
+  const value = entry && entry.value;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function numbersBandEntries(report) {
+  const raw = report && Array.isArray(report.numbers) ? report.numbers : [];
+  return raw
+    .filter((entry) => entry && typeof entry === "object" && numbersBandText(entry.id))
+    .slice(0, NUMBERS_BAND_LIMIT);
+}
+
+// `ok`, `zero`, `pending` (its night has not run), `missing` (a gap), or
+// `none` (future, or before tracking began).
+function numbersBandBlankState(entry) {
+  if (!entry || typeof entry !== "object") return "none";
+  if (entry.pending === true) return "pending";
+  return entry.quality === "not_tracked" ? "none" : "missing";
+}
+
+function numbersBandBars(entries, currentId) {
+  const rows = entries.map((entry) => {
+    const value = numbersBandValue(entry.source);
+    const state = value === null ? numbersBandBlankState(entry.source) : value > 0 ? "ok" : "zero";
+    return { id: entry.id, value, state };
+  });
+  const tallest = rows.reduce((most, row) => Math.max(most, row.value || 0), 0);
+  return rows.map((row) => ({
+    id: row.id,
+    state: row.state,
+    height: row.state === "ok" && tallest > 0 ? row.value / tallest : 0,
+    current: Boolean(currentId) && row.id === currentId,
+  }));
+}
+
+// `Sep 28`, with the year only when it is not the report's own.
+function numbersBandShortDate(day, today) {
+  const words = dayStripDateWords(day);
+  if (!words) return numbersBandText(day);
+  const sameYear = !numbersBandText(today) || String(today).slice(0, 4) === String(words.year);
+  return words.monthShort + " " + words.dayNumber + (sameYear ? "" : ", " + words.year);
+}
+
+function numbersBandNote(tone, text) {
+  return { tone, text };
+}
+
+// The gap words for one blank day. Only a number bob collects warns: a number
+// typed by hand, or a day without a note, is a plain blank.
+function numbersBandDayGap(number, point) {
+  if (point && point.pending === true) return numbersBandNote("quiet", "not collected yet");
+  const reason = numbersBandText(point && point.reason);
+  if (reason === "no daily note") return numbersBandNote("quiet", reason);
+  if (number.collected === false) return numbersBandNote("quiet", "not entered");
+  return numbersBandNote("warning", "not collected");
+}
+
+function numbersBandMetric(report, id) {
+  const metrics = report && Array.isArray(report.metrics) ? report.metrics : [];
+  return metrics.find((metric) => metric && metric.id === id) || null;
+}
+
+function numbersBandPoint(points, day) {
+  return points.find((point) => point && point.date === day) || null;
+}
+
+// A day's numbers with its metric and point. Numbers bob was not tracking yet
+// on that day are left out, as in bob's own briefs.
+function numbersBandDayRows(report, day) {
+  const rows = [];
+  for (const number of numbersBandEntries(report)) {
+    const metric = numbersBandMetric(report, number.id);
+    if (!metric) continue;
+    const points = dayStripMetricPoints(metric, report);
+    const point = numbersBandPoint(points, day);
+    if (!point || point.quality === "not_tracked") continue;
+    rows.push({
+      number,
+      metric,
+      points,
+      point,
+      label: numbersBandText(number.label) || numbersBandText(metric.label) || number.id,
+      value: numbersBandValue(point),
+    });
+  }
+  return rows;
+}
+
+function numbersBandDayItem(row, day, dateWords) {
+  const blank = row.value === null;
+  const gap = blank ? numbersBandDayGap(row.number, row.point) : null;
+  const ref = blank ? dayStripBlankRef() : dayStripRef("count", row.point);
+  const display = blank ? "–" : numbersBandText(row.point.display) || String(row.value);
+  const window = [];
+  for (let back = NUMBERS_BAND_DAY_BARS - 1; back >= 0; back -= 1) {
+    const id = dayStripShiftDay(day, -back);
+    window.push({ id, source: numbersBandPoint(row.points, id) });
+  }
+  return {
+    id: row.number.id,
+    label: row.label,
+    display,
+    state: blank ? numbersBandBlankState(row.point) : "ok",
+    notes: gap ? [gap] : [],
+    ref,
+    bars: numbersBandBars(window, day),
+    ariaLabel: [
+      row.label + " " + (gap ? gap.text : display),
+      dateWords.full,
+      ref.words,
+    ].filter(Boolean).join(", "),
+    tooltip: [
+      numbersBandText(row.metric.definition),
+      dateWords.short + ": " + (gap ? gap.text : display),
+      ref.detail,
+      ...dayStripWarningsFor(null, day, row.point),
+    ].filter(Boolean).join("\n"),
+  };
+}
+
+// Words for the Yesterday line: `84 commits`, `21 opened`. A first word that
+// two or more labels share ("Beads opened", "Beads closed") is dropped. An
+// acronym keeps its capitals.
+function numbersBandLineWords(labels) {
+  const split = labels.map((label) => String(label || "").trim().split(/\s+/));
+  const counts = new Map();
+  for (const words of split) {
+    if (words.length < 2) continue;
+    const key = words[0].toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return split.map((words) => {
+    const shared = words.length > 1 && counts.get(words[0].toLowerCase()) > 1;
+    const kept = shared ? words.slice(1) : words.slice();
+    if (/^[A-Z][a-z]*$/.test(kept[0])) kept[0] = kept[0].toLowerCase();
+    return kept.join(" ");
+  });
+}
+
+function numbersBandYesterday(report, today) {
+  const day = dayStripShiftDay(today, -1);
+  const dateWords = dayStripDateWords(day);
+  if (!dateWords) return null;
+  const rows = numbersBandDayRows(report, day);
+  if (!rows.length) return null;
+  const words = numbersBandLineWords(rows.map((row) => row.label));
+  const items = rows.map((row, index) => {
+    const blank = row.value === null;
+    return {
+      id: row.number.id,
+      display: blank ? "–" : numbersBandText(row.point.display) || String(row.value),
+      word: words[index],
+      blank,
+      spoken: row.label + " " + (blank ? numbersBandDayGap(row.number, row.point).text : numbersBandText(row.point.display) || String(row.value)),
+    };
+  });
+  const spoken = items.map((item) => item.spoken);
+  return {
+    variant: "yesterday",
+    day,
+    label: "Yesterday · " + dateWords.weekdayShort,
+    items,
+    ariaLabel: "Yesterday, " + dateWords.full + ": " + spoken.join(", ") + ". Open that note.",
+    tooltip: ["Open " + dateWords.short, ...spoken].join("\n"),
+  };
+}
+
+// The band for a finished day, the Yesterday line for today, or null for a
+// future day and for a report without numbers. Never throws.
+function numbersBandDayModel(report, day, localToday) {
+  try {
+    const dateWords = dayStripDateWords(day);
+    if (!dateWords || !numbersBandEntries(report).length) return null;
+    const today = numbersBandText(localToday) || numbersBandText(report.today);
+    if (today && day > today) return null;
+    if (day === today) return numbersBandYesterday(report, day);
+    const items = numbersBandDayRows(report, day).map((row) => numbersBandDayItem(row, day, dateWords));
+    return items.length ? { variant: "band", kind: "day", items } : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// The quiet line under a period total: any gap first, then where tracking
+// began, then the last day an open period includes.
+function numbersBandPeriodNotes(entry, blank, kind, today) {
+  if (blank) {
+    return [entry.pending === true
+      ? numbersBandNote("quiet", "not collected yet")
+      : numbersBandNote("warning", "not collected")];
+  }
+  const notes = [];
+  const coverage = entry.coverage && typeof entry.coverage === "object" ? entry.coverage : {};
+  if (Number.isInteger(coverage.have) && Number.isInteger(coverage.want) && coverage.have < coverage.want) {
+    notes.push(numbersBandNote("gap", coverage.have + " of " + coverage.want + " days"));
+  }
+  if (dayStripDateParts(entry.since)) {
+    notes.push(numbersBandNote("quiet", "since " + numbersBandShortDate(entry.since, today)));
+  }
+  const through = dayStripDateWords(entry.through);
+  if (through) {
+    notes.push(numbersBandNote("quiet", "through " + (kind === "week" ? through.weekdayShort : numbersBandShortDate(entry.through, today))));
+  }
+  return notes;
+}
+
+function numbersBandPeriodItem(entry, kind, title, today) {
+  const label = numbersBandText(entry.label) || entry.id;
+  const value = numbersBandValue(entry);
+  const blank = value === null;
+  const display = blank ? "–" : numbersBandText(entry.display) || String(value);
+  const notes = numbersBandPeriodNotes(entry, blank, kind, today);
+  const ref = blank ? periodStripBlankTypical() : periodStripTypical(entry);
+  const noteText = notes.map((note) => note.text);
+  const bars = (Array.isArray(entry.bars) ? entry.bars : []).filter((bar) => bar && typeof bar === "object");
+  return {
+    id: entry.id,
+    label,
+    display,
+    state: blank ? numbersBandBlankState(entry) : "ok",
+    notes,
+    // One quiet line per number: a note takes the place of the comparison,
+    // which stays in the tooltip and the spoken label.
+    ref: notes.length ? periodStripBlankTypical() : ref,
+    bars: numbersBandBars(bars.map((bar) => ({ id: numbersBandText(bar.id), source: bar })), ""),
+    ariaLabel: [
+      blank ? label + " " + noteText[0] : label + " " + display,
+      title,
+      ...(blank ? [] : noteText),
+      ref.words,
+    ].filter(Boolean).join(", "),
+    tooltip: [
+      title + ": " + [blank ? "" : display, ...noteText].filter(Boolean).join(" · "),
+      ref.detail,
+      ...bars.map((bar) => numbersBandText(bar.caption) + " " + (numbersBandText(bar.display) || "–")),
+    ].filter(Boolean).join("\n"),
+  };
+}
+
+// The band for a week, quarter, year, or all time, or null. Never throws.
+function numbersBandPeriodModel(report, kind) {
+  try {
+    const entries = numbersBandEntries(report).filter((entry) =>
+      numbersBandValue(entry) !== null || entry.quality !== "not_tracked");
+    if (!entries.length) return null;
+    const period = report.period && typeof report.period === "object" ? report.period : {};
+    if (period.state === "future") return null;
+    const title = numbersBandText(period.title) || numbersBandText(period.id) || "This period";
+    return {
+      variant: "band",
+      kind,
+      items: entries.map((entry) => numbersBandPeriodItem(entry, kind, title, numbersBandText(report.today))),
+    };
+  } catch (error) {
+    return null;
+  }
+}
+// ---- src/239-plugin-numbers-band-render.js ----
+// DOM painter for the daily numbers band and the Yesterday line. Both strips
+// share it, so the numbers look the same on a day, a week, and a year. Targets
+// are spans with role="link", like the facts above them; never a <button>.
+function numbersBandRenderBars(doc, item) {
+  if (!Array.isArray(item.bars) || !item.bars.length) return null;
+  const node = statsEl(doc, "span", {
+    class: "bob-numbers-bars",
+    "data-dense": item.bars.length > 8 ? "true" : null,
+    "aria-hidden": "true",
+  });
+  for (const bar of item.bars) {
+    const mark = statsEl(doc, "span", {
+      class: "bob-numbers-bar",
+      "data-state": bar.state,
+      "data-current": bar.current ? "true" : null,
+    });
+    if (mark && mark.style && bar.state === "ok") {
+      mark.style.height = Math.round(bar.height * 1000) / 10 + "%";
+    }
+    dayStripAppend(node, mark);
+  }
+  return node;
+}
+
+// The third line: a gap or a date when there is one, else bob's typical.
+function numbersBandRenderNote(doc, item) {
+  const node = statsEl(doc, "span", { class: "bob-numbers-note", "aria-hidden": "true" });
+  for (const note of item.notes) {
+    dayStripAppend(node, statsEl(doc, "span", {
+      class: "bob-numbers-note-part",
+      "data-tone": note.tone,
+    }, (note.tone === "warning" ? "⚠ " : "") + note.text));
+  }
+  const ref = item.ref;
+  if (!item.notes.length && ref && (ref.state === "ready" || ref.state === "short")) {
+    dayStripAppend(node, ref.state === "ready" ? dayStripRenderRefMark(doc, ref.mark) : null);
+    dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-note-part" }, "typical " + ref.display));
+  }
+  return node;
+}
+
+function numbersBandRenderItem(doc, item, open) {
+  const node = dayStripLink(doc, "bob-numbers-item", item.ariaLabel, item.tooltip);
+  if (!node) return null;
+  node.setAttribute("data-number", item.id);
+  node.setAttribute("data-state", item.state);
+  dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-label" }, item.label));
+  const figure = statsEl(doc, "span", { class: "bob-numbers-figure" });
+  dayStripAppend(figure, statsEl(doc, "span", { class: "bob-numbers-value" }, item.display));
+  dayStripAppend(figure, numbersBandRenderBars(doc, item));
+  dayStripAppend(node, figure);
+  dayStripAppend(node, numbersBandRenderNote(doc, item));
+  dayStripActivate(node, (newLeaf) => open(item.id, newLeaf));
+  return node;
+}
+
+function numbersBandRenderYesterday(doc, band, handlers) {
+  const node = dayStripLink(doc, "bob-numbers-yesterday", band.ariaLabel, band.tooltip);
+  if (!node) return null;
+  node.setAttribute("data-day", band.day);
+  dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-label" }, band.label));
+  const list = statsEl(doc, "span", { class: "bob-numbers-line" });
+  for (const item of band.items) {
+    const part = statsEl(doc, "span", {
+      class: "bob-numbers-line-item",
+      "data-number": item.id,
+      "data-state": item.blank ? "missing" : "ok",
+    });
+    dayStripAppend(part, statsEl(doc, "span", { class: "bob-numbers-line-value" }, item.display));
+    dayStripAppend(part, statsEl(doc, "span", { class: "bob-numbers-line-word" }, item.word));
+    dayStripAppend(list, part);
+  }
+  dayStripAppend(node, list);
+  dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-arrow", "aria-hidden": "true" }, "→"));
+  dayStripActivate(node, (newLeaf) => {
+    if (handlers && typeof handlers.openDayNote === "function") handlers.openDayNote(band.day, newLeaf);
+  });
+  return node;
+}
+
+// Append the band, or the Yesterday line, to a strip. `model.numbers` is null
+// when there is nothing to show. Never throws, so a bad number cannot hide the
+// facts above it or the charts below.
+function paintNumbersBand(doc, host, model, handlers) {
+  try {
+    const band = model && model.state === "ready" ? model.numbers : null;
+    if (!band || !Array.isArray(band.items) || !band.items.length) return null;
+    const root = statsEl(doc, "div", {
+      class: "bob-numbers-band",
+      "data-variant": band.variant,
+      "data-count": String(band.items.length),
+      "data-kind": band.kind || null,
+      "data-stale": model.stale ? "true" : null,
+      role: band.variant === "band" ? "group" : null,
+      "aria-label": band.variant === "band" ? "Daily numbers" : null,
+    });
+    if (!root) return null;
+    if (band.variant === "yesterday") {
+      dayStripAppend(root, numbersBandRenderYesterday(doc, band, handlers));
+    } else {
+      const open = (metric, newLeaf) => {
+        if (!handlers || typeof handlers.openStats !== "function") return;
+        // A day pins that day on the Stats page; a period strip's own handler
+        // adds the period's dates.
+        handlers.openStats(band.kind === "day"
+          ? { day: model.day, metric, panel: undefined, clock: "worked", newLeaf }
+          : { metric, panel: undefined, newLeaf });
+      };
+      for (const item of band.items) dayStripAppend(root, numbersBandRenderItem(doc, item, open));
+    }
+    return dayStripAppend(host, root);
+  } catch (error) {
+    return null;
+  }
+}
+
+// Open the daily note for a day from a Day strip. Obsidian creates a note when
+// a link has no target, so a missing one gets a Notice instead.
+function numbersBandNoteHandlers(plugin, record) {
+  return {
+    openDayNote: (day, newLeaf) => {
+      try {
+        const workspace = plugin && plugin.app && plugin.app.workspace;
+        if (!dayStripDateParts(day) || !workspace || typeof workspace.openLinkText !== "function") return;
+        const link = day.slice(0, 4) + "/" + day.replace(/-/g, "");
+        const vault = plugin.app.vault;
+        if (vault && typeof vault.getAbstractFileByPath === "function" && !vault.getAbstractFileByPath(link + ".md")) {
+          new Notice("No daily note for " + day);
+          return;
+        }
+        void workspace.openLinkText(link, (record && record.path) || "", newLeaf === true);
+      } catch (error) {
+        // Navigation is best-effort.
+      }
+    },
+  };
 }
 // ---- src/239-plugin-day-ribbon-render.js ----
 // Shared day-ribbon painter: one `day_span` per the Gap Time visual
@@ -88335,6 +88745,7 @@ class BobLedgerToolsDayStripMixin {
           }
         },
         ...dayStripRibbonLedgerHandlers(plugin, record),
+        ...numbersBandNoteHandlers(plugin, record),
         retry: () => {
           try {
             this.dayStripCheck(record, { force: true });
@@ -90652,6 +91063,7 @@ function periodStripModel(report, periodId, context) {
       kind,
       period,
       facts,
+      numbers: typeof numbersBandPeriodModel === "function" ? numbersBandPeriodModel(report, kind) : null,
       roots,
       themes,
       columns,
@@ -93697,6 +94109,7 @@ function paintPeriodStrip(host, model, handlers) {
     const facts = statsEl(doc, "div", { class: "bob-period-strip-facts" });
     for (const fact of model.facts || []) facts.appendChild(periodStripRenderFact(doc, fact, model, handlers || {}));
     root.appendChild(facts);
+    if (typeof paintNumbersBand === "function") paintNumbersBand(doc, root, model, handlers || {});
     const rule = statsEl(doc, "div", { class: "bob-period-strip-rule-row" });
     rule.appendChild(statsEl(doc, "span", { class: "bob-period-strip-rule" }, ""));
     if (model.metaText) rule.appendChild(statsEl(doc, "span", { class: "bob-period-strip-meta" }, model.metaText));
@@ -321576,6 +321989,21 @@ try {
       dayStripRibbonLedgerHandlers,
       dayStripRenderRibbon,
       BobLedgerToolsDayRibbonMixin,
+    });
+  }
+} catch (_) {}
+// ---- src/351-exports-numbers-band.js ----
+// Test and preview entry points for the daily numbers band. Kept in its own
+// fragment so the generated 350-exports registry stays within its 1000-line
+// budget.
+try {
+  if (typeof module !== "undefined" && module.exports && typeof module.exports === "function") {
+    module.exports.helpers = Object.assign({}, module.exports.helpers || {}, {
+      numbersBandDayModel,
+      numbersBandPeriodModel,
+      numbersBandLineWords,
+      numbersBandNoteHandlers,
+      paintNumbersBand,
     });
   }
 } catch (_) {}

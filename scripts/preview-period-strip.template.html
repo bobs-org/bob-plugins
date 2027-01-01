@@ -85,6 +85,11 @@
       { id: "when-year", title: "When · ISO-year spans", report: "when-year" },
       { id: "when-all", title: "When · all-time spans", report: "when-all" },
       { id: "skeleton", title: "First load · skeleton", report: null },
+      { id: "numbers-week", title: "Numbers · closed week with a blank day", report: "numbers-week", numbers: true },
+      { id: "numbers-open-week", title: "Numbers · open week", report: "numbers-open-week", numbers: true },
+      { id: "numbers-quarter", title: "Numbers · quarter", report: "numbers-quarter", numbers: true },
+      { id: "numbers-year", title: "Numbers · year, tracked since September", report: "numbers-year", numbers: true },
+      { id: "numbers-all", title: "Numbers · all time", report: "numbers-all", numbers: true },
     ];
     function statsDocFor(el) { return (el && el.ownerDocument) || document; }
     function parseCssRgb(value) {
@@ -204,7 +209,7 @@
         root.style.width = width + "px";
         const measurements = [];
         for (const entry of cases) {
-          if (Array.isArray(onlyIds) && !onlyIds.includes(entry.id)) continue;
+          if (Array.isArray(onlyIds) ? !onlyIds.includes(entry.id) : entry.numbers) continue;
           const wrap = document.createElement("section");
           wrap.className = "preview-case";
           wrap.id = "case-" + entry.id;

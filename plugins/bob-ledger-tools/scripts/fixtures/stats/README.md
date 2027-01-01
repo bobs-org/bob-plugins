@@ -1,5 +1,10 @@
 # Stats browser-preview fixtures
 
+`numbers-band.json` is `bob stats show -a -f json` and `bob periods show <period> -f json`
+output for a temporary vault with made-up numbers and `BOB_NOW=2026-12-31`, trimmed to
+the daily numbers. `numbers-band-fixtures.cjs` reads it and builds the other band states.
+Plans is blank on December 24 and 29, and Beads opened is a real zero on December 27.
+
 `canonical.json` is the schema-1 `bob stats show` report captured from bob-cli's
 `tests/fixtures/stats/homes_vault`, with an isolated config and a pinned clock. It is
 real golden-vault output with derived area/project parts and session facts. Regenerate

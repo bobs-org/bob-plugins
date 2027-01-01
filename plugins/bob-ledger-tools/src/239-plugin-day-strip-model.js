@@ -605,6 +605,7 @@ function dayStripModel(report, day, context) {
       themes,
       lanes,
       ribbon,
+      numbers: typeof numbersBandDayModel === "function" ? numbersBandDayModel(safeReport, day, localToday) : null,
       ariaLabel,
       stale,
       staleTitle,

@@ -769,6 +769,7 @@ function paintDayStrip(el, model, handlers) {
       dayStripAppend(facts, dayStripRenderFact(doc, fact, safeModel, safeHandlers, Boolean(arriveIds[fact.id])));
     }
     dayStripAppend(el, facts);
+    if (typeof paintNumbersBand === "function") paintNumbersBand(doc, el, safeModel, safeHandlers);
     try {
       const ribbonRecord = (safeHandlers && safeHandlers.__record) || safeModel.__record || null;
       const ribbonNode = dayStripRenderRibbon(doc, safeModel, safeHandlers, ribbonRecord);

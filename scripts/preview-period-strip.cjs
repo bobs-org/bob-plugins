@@ -7,6 +7,8 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
+const { measureNumbersBands, checkNumbersBand } = require("./preview-numbers-band.cjs");
+
 const repoRoot = path.resolve(__dirname, "..");
 const pluginRoot = path.join(repoRoot, "plugins/bob-ledger-tools");
 const PERIOD_STRIP_HEIGHT_BOTH = 320;
@@ -286,7 +288,13 @@ function loadFixtures() {
   const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, `period-strip-${name}-week.json`), "utf8"));
   const readPeriod = (name) => JSON.parse(fs.readFileSync(path.join(dir, `period-strip-when-${name}.json`), "utf8"));
   const parts = require(path.join(dir, "period-parts-fixtures.cjs")).periodPartsFixtures(read("closed"));
+  // The numbers are real `bob periods show` output beside another period's facts.
+  const numbers = require(path.join(dir, "numbers-band-fixtures.cjs")).realNumbers().periods;
+  const withNumbers = (report, id) => ({ ...structuredClone(report), numbers: numbers[id].numbers });
   return Object.fromEntries(Object.entries({
+    "numbers-week": withNumbers(read("closed"), "2026-W52"), "numbers-open-week": withNumbers(read("current"), "2026-W53"),
+    "numbers-quarter": withNumbers(parts.currentQuarter, "2026-Q4"), "numbers-year": withNumbers(parts.year, "2026"),
+    "numbers-all": withNumbers(parts.all, "all"),
     current: read("current"), closed: read("closed"), "pre-ledger": read("pre-ledger"), future: read("future"),
     "current-quarter": parts.currentQuarter, "closed-quarter": parts.closedQuarter, year: parts.year, all: parts.all,
     "when-week": readPeriod("week"), "when-quarter": readPeriod("quarter"),
@@ -529,6 +537,23 @@ async function main() {
       const name = `period-strip-striponly-${id}-${width}px.png`;
       fs.writeFileSync(path.join(args.out, name), await capturePreview(client, width));
       await client.evaluate(`document.querySelectorAll('.preview-table').forEach((el) => { el.style.display = ''; })`);
+    }
+    const numbersIds = ["numbers-week", "numbers-open-week", "numbers-quarter", "numbers-year", "numbers-all"];
+    for (const width of [320, 410, 530, 700, 1000]) {
+      for (const theme of ["light", "dark"]) {
+        await client.call("Emulation.setDeviceMetricsOverride", { width, height: 1500, deviceScaleFactor: 1, mobile: false });
+        const result = await client.evaluate(`window.periodStripPreview.renderMatrix(${width}, ${JSON.stringify(theme)}, "both", ${safeJson(numbersIds)})`);
+        const bands = await client.evaluate(`(${measureNumbersBands.toString()})()`);
+        if (bands.length !== numbersIds.length) failures.push(`${width}px ${theme}: ${bands.length} of ${numbersIds.length} numbers bands painted`);
+        for (const band of bands) {
+          for (const failure of checkNumbersBand(band)) failures.push(`${band.state} ${width}px ${theme}: ${failure}`);
+        }
+        for (const item of result.measurements) {
+          if (!item.noOverflow) failures.push(`${item.state} ${width}px ${theme}: horizontal overflow`);
+        }
+        await client.evaluate(`document.querySelectorAll('.preview-table').forEach((el) => { el.style.display = 'none'; })`);
+        fs.writeFileSync(path.join(args.out, `period-strip-numbers-${width}-${theme}.png`), await capturePreview(client, width));
+      }
     }
     if (!rows.some((row) => row.offHintHasTone)) {
       failures.push("no period strip painted a toned off-clock hint");

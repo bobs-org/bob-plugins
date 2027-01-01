@@ -491,14 +491,16 @@ lens); today adds `┄ +<open> open` under GAPS.
 
 The ribbon paints one `day_span`: session beads, dashed off-clock beads, neutral gap hairlines (`labelled` only), open-gap thread to now, running bead at now. Noted gaps wear a hollow ring (`◦`); the tooltip carries `· ◦ <text>`. No span, or older bob, means no ribbon. Hover shows Gap Time; gap clicks copy `x=~HHMM` or open the card (`n`/Alt+Click), sessions open lines, blank opens Stats. Left/Right walk, Enter acts, `◆` rows jump to lines. A 60-second clock advances the live edge. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the ribbon while leaving GAPS available.
 
-Period strips share those inks. Strips add When: aligned week ribbons and
+Daily numbers add a [band](numbers-band.md).
+
+Period strips share those inks and add When: aligned week ribbons and
 clipped period spans. Week rows inherit the compact rings and append
 `◦ N of M` when any gap is noted. The per-device view is separate; live weeks share its
 timer. Navigation opens days/ranges;
 Alt+Enter opens Stats with `gaps` focused. Older Bob falls back to
 supported charts.
 
-Week `bob-period-parts` Days Summary shows each day's `**Headline:**` instead of mostly shares. Text wraps to two lines; hover shows the full text. Planned future headlines stay faint. Day columns include headlines in their strip tooltips. Older bob keeps mostly shares and omits headline tooltip text.
+Week `bob-period-parts` Days Summary shows each day's `**Headline:**` instead of mostly shares. Text wraps to two lines; hover shows the full text. Planned future headlines stay faint. Day columns include headlines in their strip tooltips. Older bob keeps mostly shares.
 
 `DEPENDS ON` lines render as live dependency chips plus generated `BLOCKS` rows
 with live dependents, last-blocker 🔑 badges, stale-entry styling, and `frees

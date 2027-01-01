@@ -635,6 +635,7 @@ function paintPeriodStrip(host, model, handlers) {
     const facts = statsEl(doc, "div", { class: "bob-period-strip-facts" });
     for (const fact of model.facts || []) facts.appendChild(periodStripRenderFact(doc, fact, model, handlers || {}));
     root.appendChild(facts);
+    if (typeof paintNumbersBand === "function") paintNumbersBand(doc, root, model, handlers || {});
     const rule = statsEl(doc, "div", { class: "bob-period-strip-rule-row" });
     rule.appendChild(statsEl(doc, "span", { class: "bob-period-strip-rule" }, ""));
     if (model.metaText) rule.appendChild(statsEl(doc, "span", { class: "bob-period-strip-meta" }, model.metaText));

@@ -10577,6 +10577,199 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
   padding: 0;
 }
 
+/* Daily numbers band (`stats.numbers`): the one tinted block on a Day or
+ * period strip, directly under the six facts. Size and tint do the work, in a
+ * single violet built from theme tokens, so no number reads as good or bad.
+ * Both strips are size containers, so the folds below follow the pane. */
+.bob-numbers-band {
+  --bob-numbers-accent: var(--bob-hue-violet, var(--interactive-accent));
+  --bob-numbers-tint: color-mix(in srgb, var(--bob-numbers-accent) 9%, var(--background-primary));
+  --bob-numbers-quiet: color-mix(in srgb, var(--text-muted) 82%, var(--text-normal));
+  box-sizing: border-box;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  min-width: 0;
+  margin: 0.45em 0 0.55em;
+  padding: 0.3em 0.35em;
+  border-left: 3px solid var(--bob-numbers-accent);
+  border-radius: 0 var(--radius-s) var(--radius-s) 0;
+  background: var(--bob-numbers-tint);
+}
+.theme-dark .bob-numbers-band {
+  --bob-numbers-tint: color-mix(in srgb, var(--bob-numbers-accent) 13%, var(--background-primary));
+}
+.bob-numbers-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.1em;
+  padding: 0.2em 0.55em 0.25em;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.bob-numbers-item:hover,
+.bob-numbers-yesterday:hover {
+  background: color-mix(in srgb, var(--bob-numbers-accent) 10%, transparent);
+}
+.bob-numbers-item:focus-visible,
+.bob-numbers-yesterday:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+.bob-numbers-label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--bob-numbers-quiet);
+  font-size: 0.7em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.bob-numbers-figure {
+  display: flex;
+  align-items: flex-end;
+  min-width: 0;
+  gap: 0.55em;
+}
+.bob-numbers-value {
+  flex: none;
+  color: var(--text-normal);
+  font-size: 2em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.bob-numbers-item:not([data-state="ok"]) .bob-numbers-value {
+  color: var(--text-faint);
+  font-weight: 500;
+}
+.bob-numbers-band[data-stale="true"] .bob-numbers-value,
+.bob-numbers-band[data-stale="true"] .bob-numbers-line-value {
+  color: var(--text-muted);
+}
+.bob-numbers-bars {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: flex-end;
+  min-width: 0;
+  height: 1.45em;
+  margin-bottom: 0.34em; /* stand on the digits' baseline */
+  gap: 2px;
+  overflow: hidden;
+}
+.bob-numbers-bars[data-dense="true"] { gap: 1px; }
+.bob-numbers-bar {
+  flex: 0 1 5px;
+  width: 5px;
+  min-width: 1px;
+  min-height: 2px;
+  border-radius: 1px 1px 0 0;
+  background: color-mix(in srgb, var(--bob-numbers-accent) 62%, var(--bob-numbers-tint));
+}
+.bob-numbers-band[data-kind="day"] .bob-numbers-bar {
+  background: color-mix(in srgb, var(--bob-numbers-accent) 42%, var(--bob-numbers-tint));
+}
+.bob-numbers-band .bob-numbers-bar[data-current="true"] {
+  background: var(--bob-numbers-accent);
+}
+/* a blank is a grey stub, never a violet bar; a future or untracked slot is a
+   faint tick that only holds its place */
+.bob-numbers-band .bob-numbers-bar[data-state="missing"],
+.bob-numbers-band .bob-numbers-bar[data-state="pending"] {
+  background: var(--text-faint);
+}
+.bob-numbers-band .bob-numbers-bar[data-state="none"] {
+  background: color-mix(in srgb, var(--bob-numbers-accent) 18%, var(--bob-numbers-tint));
+}
+.bob-numbers-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-height: 1.25em;
+  gap: 0 0.45em;
+  color: var(--bob-numbers-quiet);
+  font-size: 0.72em;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.25;
+}
+.bob-numbers-note-part { white-space: nowrap; }
+.bob-numbers-note-part[data-tone="gap"] {
+  color: var(--text-normal);
+  font-weight: 700;
+}
+
+/* Today's note: yesterday on one line, and the whole line is the link. */
+.bob-numbers-yesterday {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 0.2em 0.75em;
+  padding: 0.2em 0.55em;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.bob-numbers-yesterday > .bob-numbers-label { flex: none; }
+.bob-numbers-line {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 0 0.8em;
+}
+.bob-numbers-line-item { white-space: nowrap; }
+.bob-numbers-line-value {
+  margin-right: 0.3em;
+  color: var(--text-normal);
+  font-size: 1.1em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.bob-numbers-line-word,
+.bob-numbers-arrow { color: var(--bob-numbers-quiet); }
+.bob-numbers-line-word { font-size: 0.93em; }
+.bob-numbers-arrow { flex: none; }
+
+/* Five or six numbers fold to three columns before the strip's own fold. */
+@container (max-width: 48em) {
+  .bob-numbers-band[data-count="5"],
+  .bob-numbers-band[data-count="6"] {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* A quarter's fourteen weeks need more room beside the digits. */
+@container (max-width: 44em) {
+  .bob-numbers-band[data-kind="quarter"] {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 34em) {
+  .bob-numbers-band[data-variant="band"] {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bob-numbers-yesterday { flex-wrap: wrap; }
+  .bob-numbers-line { order: 3; flex-basis: 100%; }
+  .bob-numbers-arrow { margin-left: auto; }
+}
+@media (forced-colors: active) {
+  .bob-numbers-band .bob-numbers-bar {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .bob-numbers-band .bob-numbers-bar[data-state="none"] { background: GrayText; }
+  .bob-numbers-label,
+  .bob-numbers-note { color: CanvasText; }
+}
+
 /* Period stats strip (`bob-stats-strip`), week member. Same family as the Day
  * strip: facts row, quiet typical line, lanes, and a seven-day parts row.
  * No cards, borders, backgrounds, shadows, or buttons. */

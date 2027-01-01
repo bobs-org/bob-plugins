@@ -424,6 +424,7 @@ class BobLedgerToolsDayStripMixin {
           }
         },
         ...dayStripRibbonLedgerHandlers(plugin, record),
+        ...numbersBandNoteHandlers(plugin, record),
         retry: () => {
           try {
             this.dayStripCheck(record, { force: true });

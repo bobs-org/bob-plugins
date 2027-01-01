@@ -40,39 +40,6 @@ function collectSubtreeLaneStatuses(text) {
   return Object.freeze(statuses);
 }
 
-// Notice suffix for one subtree result (`{blocked, recovered, skipped}`).
-// Returns "" when the pass changed nothing — in particular, a pass that
-// wrote and skipped nothing re-asserted tags only (PDG11) and stays quiet.
-function subtreePassNoticeSuffix(result) {
-  const safe = result && typeof result === "object" ? result : {};
-  if (safe.written !== undefined && safe.skipped !== undefined) {
-    const wrote = Math.max(0, Math.floor(numericOrDefault(safe.written, 0)));
-    const missed = Math.max(0, Math.floor(numericOrDefault(safe.skipped, 0)));
-    if (wrote === 0 && missed === 0) {
-      return "";
-    }
-  }
-  const blocked = Math.max(0, Math.floor(numericOrDefault(safe.blocked, 0)));
-  const recovered = Math.max(
-    0,
-    Math.floor(numericOrDefault(safe.recovered, 0)),
-  );
-  const skipped = Math.max(0, Math.floor(numericOrDefault(safe.skipped, 0)));
-  const parts = [];
-  if (blocked > 0) {
-    parts.push(`· ${formatCountLabel(blocked, "sub-project")} Blocked`);
-  }
-  if (recovered > 0) {
-    parts.push(`· ${formatCountLabel(recovered, "sub-project")} Ready again`);
-  }
-  if (skipped > 0) {
-    parts.push(
-      `· ${formatCountLabel(skipped, "sub-project")} not updated`,
-    );
-  }
-  return parts.join(" ");
-}
-
 // Order roots so ancestors come first: a root that has another root among
 // its descendants plans first, so each descendant note is planned once.
 function orderSubtreeRootsAncestorFirst(roots, childrenMap) {
@@ -435,6 +402,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
       const before = String(beforeText || "");
       const after = String(afterText || "");
       filesMap.set(path, after);
+      const ideaNotesOf = () => projectIdeaNotes(path, filesMap, built.childrenMap);
       const lookupFor = (revisionText) => {
         const revisionFiles = new Map(filesMap);
         revisionFiles.set(path, revisionText);
@@ -447,6 +415,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
             path,
             today,
             lookupFor(revisionText),
+            { ideaNotes: ideaNotesOf() },
           );
           if (!state.isProject) {
             return false;
@@ -596,6 +565,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
             path,
             today,
             subtreeLookupOpenFor(revisionFiles),
+            { ideaNotes: ideaNotesOf() },
           );
           if (!state.isProject) {
             return false;
@@ -673,6 +643,8 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         rootPath: path,
         rootText: after,
         rootBlockedAfter: settledAfter,
+        rootScheduledBefore: projectScheduledOf(before),
+        rootScheduledAfter: projectScheduledOf(after),
         descendants: entries,
         lookupOpen: subtreeLookupOpenFor(filesMap),
         today,
@@ -697,10 +669,11 @@ class BobNavigationHotkeysProjectSubtreeMixin {
   async writeSubtreePass(pass) {
     const written = [];
     const skipped = [];
+    const ideaNotesSkipped = [];
     try {
       const notes = pass && Array.isArray(pass.notes) ? pass.notes : [];
       if (notes.length === 0) {
-        return Object.freeze({ written: 0, skipped: 0 });
+        return Object.freeze({ written: 0, skipped: 0, ideaNotesSkipped: 0 });
       }
       const vault = this.app && this.app.vault;
       let fileByPath = new Map();
@@ -767,13 +740,17 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         if (done) {
           written.push(path);
         } else {
-          skipped.push(path);
+          (note.ideaNote ? ideaNotesSkipped : skipped).push(path);
         }
       }
     } catch (_error) {
       // Partial counts stand.
     }
-    return Object.freeze({ written: written.length, skipped: skipped.length });
+    return Object.freeze({
+      written: written.length,
+      skipped: skipped.length,
+      ideaNotesSkipped: ideaNotesSkipped.length,
+    });
   }
   // Plan and write the pass for one `^prj` edit. Returns null when no pass
   // applies, else `{blocked, recovered, written, skipped, pomodoroTargets,
@@ -790,11 +767,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
     }
     const { pass } = planned;
     const outcome = await this.writeSubtreePass(pass);
-    return Object.freeze({
-      blocked: pass.blocked,
-      recovered: pass.recovered,
-      written: outcome.written,
-      skipped: outcome.skipped,
+    return subtreePassResult(pass, outcome, {
       pomodoroTargets: pass.pomodoroTargets,
       laneStatuses: pass.laneStatuses,
       rootBlockedBefore: planned.rootBlockedBefore,
@@ -819,10 +792,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
       const ordered = orderSubtreeRootsAncestorFirst(list, built.childrenMap);
       const claimed = new Set();
       const seenRoots = new Set();
-      let blocked = 0;
-      let recovered = 0;
-      let written = 0;
-      let skipped = 0;
+      const totals = {};
       const pomodoroTargets = [];
       const laneStatuses = [];
       let applied = 0;
@@ -863,10 +833,9 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         }
         const outcome = await this.writeSubtreePass(planned.pass);
         applied += 1;
-        blocked += planned.pass.blocked;
-        recovered += planned.pass.recovered;
-        written += outcome.written;
-        skipped += outcome.skipped;
+        for (const [name, count] of Object.entries(subtreePassResult(planned.pass, outcome))) {
+          totals[name] = (totals[name] || 0) + count;
+        }
         for (const target of planned.pass.pomodoroTargets || []) {
           pomodoroTargets.push(target);
         }
@@ -878,10 +847,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         return null;
       }
       return Object.freeze({
-        blocked,
-        recovered,
-        written,
-        skipped,
+        ...totals,
         pomodoroTargets: Object.freeze(pomodoroTargets),
         laneStatuses: Object.freeze(laneStatuses),
       });

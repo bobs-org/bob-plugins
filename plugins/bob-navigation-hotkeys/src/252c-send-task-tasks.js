@@ -174,7 +174,7 @@ function formatSendTaskIdNote(sources, into, canDemote = false) {
 
 // The one row of the ID step: what Enter would add, or what is wrong with it.
 function buildSendTaskIdRows(text, request, reservedIds) {
-  const check = validateBlockIdCandidate(text, request.content, { reservedIds });
+  const check = validateBlockIdCandidate(text, request.content, { reservedIds, path: request.path });
   return sendTaskScreen([Object.freeze({
     id: "id",
     action: "name",

@@ -165,7 +165,9 @@ function countOpenProjectChildren(app, parentPath) {
   };
   const map = buildProjectChildrenMap(files, frontmatterOf);
   const kids = map && typeof map.get === "function" ? map.get(path) : null;
-  return Array.isArray(kids) ? kids.length : 0;
+  return Array.isArray(kids)
+    ? kids.filter((kid) => !isProjectIdeaNoteChild(map, kid)).length
+    : 0;
 }
 
 function projectCancelCascade(report) {

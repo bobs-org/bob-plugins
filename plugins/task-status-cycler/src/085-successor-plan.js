@@ -805,16 +805,17 @@ function planSuccessors(options = {}) {
       continue;
     }
     const project = projectInfoByPath.get(String(task.path || ""));
-    const projectResident = project && task.blockId !== "prj" &&
-      project.tasks.some((candidate) => candidate.line === task.line);
-    const inRecovered = !!(project && projectResident && projectRecoveryPaths.has(task.path));
-    const postOpen = (task.dependsOn || []).filter((id) => openIdsAfter.has(String(id)));
+    const projectResident = project && task.blockId !== "prj" && projectHoldsTask(project, task);
+    const projectTask = project && task.blockId === "prj" && task.path === project.path;
+    const inRecovered = !!(project && projectResident && projectRecoveryPaths.has(project.path));
+    const postOpen = (task.dependsOn || []).filter((id) =>
+      openIdsAfter.has(String(id)) && !(projectTask && projectOwnsTaskId(project, id)));
     if (postOpen.length > 0) {
       stillBlocked.push({
         note_path: task.path, block_id: task.blockId || "", line: task.line,
         text: successorDisplayText(task), status_symbol: task.status,
         reason: "waits_on", waits_on: postOpen.length, scheduled: null,
-        ...(inRecovered ? { project: String(task.path || ""), mutedProject: true } : {}),
+        ...(inRecovered ? { project: project.path, mutedProject: true } : {}),
         trigger: "dependency",
       });
       continue;
@@ -825,24 +826,20 @@ function planSuccessors(options = {}) {
         note_path: task.path, block_id: task.blockId || "", line: task.line,
         text: successorDisplayText(task), status_symbol: task.status,
         reason: "scheduled", waits_on: 0, scheduled: futureScheduled.value,
-        ...(inRecovered ? { project: String(task.path || ""), mutedProject: true } : {}),
+        ...(inRecovered ? { project: project.path, mutedProject: true } : {}),
         trigger: "dependency",
       });
       continue;
     }
-    const projectTask = project && task.blockId === "prj";
     if (
       project && (projectResident || projectTask) &&
       projectIsBlockedAfter(project, openIdsAfter, today, closedTaskIds)
     ) {
       const projectDateBlocked = projectHasFutureSchedule(project, today);
-      const projectOpenCount = project.dependencyIds.filter((id) => {
-        const localIds = new Set(
-          project.tasks.map((candidate) => candidate.taskId).filter(Boolean),
-        );
-        return !localIds.has(String(id)) && openIdsAfter.has(String(id)) &&
-          !closedTaskIds.has(String(id));
-      }).length;
+      const projectOpenCount = project.dependencyIds.filter((id) =>
+        !projectOwnsTaskId(project, id) && openIdsAfter.has(String(id)) &&
+          !closedTaskIds.has(String(id))
+      ).length;
       stillBlocked.push({
         note_path: task.path,
         block_id: task.blockId || "",
@@ -852,7 +849,7 @@ function planSuccessors(options = {}) {
         reason: "project",
         waits_on: projectOpenCount,
         scheduled: projectDateBlocked ? project.scheduled : null,
-        project: String(task.path || ""),
+        project: project.path,
         trigger: "dependency",
       });
       continue;
@@ -881,7 +878,7 @@ function planSuccessors(options = {}) {
       }
       continue;
     }
-    if (project && projectResident && projectRecoveryPaths.has(task.path)) {
+    if (inRecovered) {
       // DEDUP (§12.2): a resident also directly dependent appears once in
       // hand_off, merging causes. Let it fall through to the hand-off offer
       // path below.

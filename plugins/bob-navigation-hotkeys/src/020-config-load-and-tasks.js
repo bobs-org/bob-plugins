@@ -664,6 +664,9 @@ function dependencyPlanFailureNotice(reason, verb = "update") {
   if (reason === "in-blockquote") {
     return "⛓ Dependencies can't be edited inside a blockquote";
   }
+  if (reason === "project-internal-target") {
+    return "⛓ inside this project";
+  }
   if (reason === "project-descendant-target") {
     return "⛓ inside a sub-project of this project";
   }

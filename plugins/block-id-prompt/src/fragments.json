@@ -8,6 +8,7 @@
   "014c-task-fences-twin.js",
   "014d-block-ids-in-use-twin.js",
   "014e-task-agent-ids-twin.js",
+  "014f-idea-notes-twin.js",
   "015-prompt-block-id-naming.js",
   "020-markers-and-references.js",
   "022-task-wikilink-token.js",
@@ -70,5 +71,6 @@
   "174-snooze-planning-api.js",
   "175-snooze-planning-api-exports.js",
   "176-agent-links-exports.js",
-  "177-task-agent-ids-exports.js"
+  "177-task-agent-ids-exports.js",
+  "178-idea-notes-exports.js"
 ]

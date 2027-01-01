@@ -1050,6 +1050,13 @@ node --test scripts/test-task-status-cycler-*.cjs
 node --test scripts/test-block-id-prompt-*.cjs
 ```
 
+`scripts/test-idea-notes-twin.cjs` checks the idea note lookup that Navigation
+Hotkeys, Task Status Cycler, Block ID Prompt, and Ledger Tools share. It runs
+bob-cli's `idea_notes` vectors against each copy and fails when the copies
+differ. The behavior tests are `scripts/test-*-idea-notes.cjs`, and the gestures
+that write both notes are in
+`scripts/test-navigation-project-subtree-gestures.cjs`.
+
 Ledger Tools freshness has six focused files and shares
 `scripts/ledger-tools-harness.cjs`. Keep their filenames explicit
 because a `freshness-*.cjs` glob also selects other related suites:

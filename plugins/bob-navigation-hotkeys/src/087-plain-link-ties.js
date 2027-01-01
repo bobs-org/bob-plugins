@@ -578,7 +578,7 @@ function planTieChange(args = {}) {
           dependent.path,
           dependentFound.line,
         ) &&
-        sameNote
+        (sameNote || projectIdeaNotes(dependent.path, notes).includes(prerequisite.path))
       ) {
         return refuse("inside-project", "A project cannot wait on its own note");
       }

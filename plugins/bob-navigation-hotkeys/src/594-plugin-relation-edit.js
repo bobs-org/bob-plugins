@@ -562,7 +562,7 @@ class BobNavigationHotkeysRelationEditMixin {
             mintedLines[sourceLine] = appendBlockIdToLine(mintedLines[sourceLine], sourceBlockId);
             content = mintedLines.join(relationLineEnding(content));
           } else {
-            const used = new Set();
+            const used = new Set(ideaNoteReservedIds(source.path));
             for (const match of String(content).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
             sourceBlockId = mintDependentBlockId(content.split(/\r?\n/)[sourceLine], used);
             const mintedLines = content.split(/\r?\n/);

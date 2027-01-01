@@ -219,7 +219,7 @@ class BulletPropertyPickerVaultCommitMixin extends FilteredPickerModal {
       const validation = validateBlockIdCandidate(
         confirmedId,
         targetContent,
-        { reservedIds: this.getBlockIdReservedIds() },
+        { reservedIds: this.getBlockIdReservedIds(), path: targetPath },
       );
       if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
         counters.other += 1;

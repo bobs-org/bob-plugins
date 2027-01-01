@@ -56,7 +56,7 @@ function successorRelationInputsNeedDependencySnapshot(options = {}, noteTexts =
       return true;
     }
     if (typeof project089Info === "function") {
-      const project = project089Info(relationNoteText(noteTexts, normalized.source.path), normalized.source.path);
+      const project = relationSourceProject(normalized.source.path, noteTexts);
       if (project && (
         (Array.isArray(project.dependencyIds) && project.dependencyIds.length > 0) ||
         /\[dependsOn::/i.test(project.projectTask && project.projectTask.lineText || "")

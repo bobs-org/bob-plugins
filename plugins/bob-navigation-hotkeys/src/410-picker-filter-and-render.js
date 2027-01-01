@@ -127,7 +127,10 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       const validation = validateBlockIdCandidate(
         this.getRawQuery(),
         this.getBlockIdStageContent(),
-        { reservedIds: this.getBlockIdReservedIds() },
+        {
+          reservedIds: this.getBlockIdReservedIds(),
+          path: this.getBlockIdStagePath(),
+        },
       );
       return [
         Object.freeze({

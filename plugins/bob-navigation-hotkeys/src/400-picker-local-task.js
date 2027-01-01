@@ -537,11 +537,8 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
   // snapshot returns null so the stage opens blank instead of a colliding
   // ready value (confirm-time reads still revalidate fresh).
   getBlockIdStageContent() {
-    const task = this.pendingTask;
     const ownerPath = normalizeVaultRelativePath(this.filePath || "");
-    const targetPath = normalizeVaultRelativePath(
-      (task && task.path) || ownerPath,
-    );
+    const targetPath = this.getBlockIdStagePath();
     if (targetPath && targetPath !== ownerPath) {
       if (
         this.vaultStage &&
@@ -557,6 +554,12 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       return null;
     }
     return this.getEditorContent();
+  }
+
+  // The note that gets the new block ID.
+  getBlockIdStagePath() {
+    const task = this.pendingTask;
+    return normalizeVaultRelativePath((task && task.path) || this.filePath || "");
   }
 
   getOpenTargetNoteContent(targetPath) {
@@ -679,7 +682,7 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
         const legacyCheck = validateBlockIdCandidate(
           legacyNormalized,
           targetContent,
-          { reservedIds },
+          { reservedIds, path: this.getBlockIdStagePath() },
         );
         if (legacyCheck.valid) {
           suggestedId = legacyCheck.id;
@@ -692,12 +695,20 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
           "";
         if (typeof suggestPromptBlockId === "function") {
           suggestedId =
-            suggestPromptBlockId(rawLine, targetContent, { reservedIds }) || "";
+            suggestPromptBlockId(rawLine, targetContent, {
+              reservedIds,
+              notePath: this.getBlockIdStagePath(),
+            }) || "";
         } else {
           suggestedId = suggestBlockIdFromTask(
             (task && task.displayText) || "",
             targetContent,
-            { reservedIds },
+            {
+              reservedIds: [
+                ...reservedIds,
+                ...ideaNoteReservedIds(this.getBlockIdStagePath()),
+              ],
+            },
           );
         }
       }

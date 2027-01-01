@@ -9,6 +9,7 @@
   "014c-task-fences-twin.js",
   "014d-block-ids-in-use-twin.js",
   "014e-task-agent-ids-twin.js",
+  "014f-idea-notes-twin.js",
   "015-prompt-block-id-naming.js",
   "016-task-close-fields-twin.js",
   "016a-task-picker-scope-twin.js",
@@ -130,6 +131,7 @@
   "215-project-blocking.js",
   "216-project-dependency-stage.js",
   "217-project-subprojects.js",
+  "217a-project-idea-notes.js",
   "218-plugin-project-subtree.js",
   "219-plugin-project-subtree-writers.js",
   "220-property-targets.js",
@@ -484,5 +486,6 @@
   "767-review-lane-exports.js",
   "768-send-task-exports.js",
   "769-task-card-agent-recipe-exports.js",
-  "770-task-agent-ids-exports.js"
+  "770-task-agent-ids-exports.js",
+  "771-idea-notes-exports.js"
 ]

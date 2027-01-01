@@ -23,7 +23,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     return taskCardAgentSession({
       contents, target, linked: runs.list.length > 0, inbox: this.taskCardAgentInInbox(target.path),
       arming: () => taskCardAgentArming({
-        rawLine: target.rawLine, used: taskCardAgentUsedIds(contents), stamps: this.taskCardAgentStampsFor(target.path),
+        rawLine: target.rawLine, used: taskCardAgentUsedIds(contents, target.path), stamps: this.taskCardAgentStampsFor(target.path),
         today: taskCardAgentToday(this.app, { path: target.path, line: target.line, contents }),
       }),
       catalog: taskCardAgentRecipeCatalog(this.taskCardAgentConfigOptions()),

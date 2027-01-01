@@ -158,7 +158,7 @@ function taskCardTagsSplice(content, path, group) {
   const minted = group.filter(({ arming }) => arming && arming.mints);
   if (minted.length) {
     // An ID planned from an older copy of the note can be taken by now.
-    const used = taskCardAgentUsedIds(content);
+    const used = taskCardAgentUsedIds(content, path);
     if (minted.some(({ arming }) => used.has(arming.blockId))) return null;
   }
   for (const edit of group) {

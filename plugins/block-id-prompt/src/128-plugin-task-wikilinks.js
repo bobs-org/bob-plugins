@@ -348,8 +348,9 @@ class BlockIdPromptTaskWikilinksMixin {
     if (getTrailingBlockId(task.rawLine)) {
       return { valid: false, message: "The task already has a block ID" };
     }
-    if (blockTokenMatches(destination.content, id).length > 0) {
-      return { valid: false, message: `^${id} already exists in ${destination.file.path}` };
+    const takenIn = this.noteUsingBlockId(destination.content, destination.file.path, id);
+    if (takenIn) {
+      return { valid: false, message: `^${id} already exists in ${takenIn}` };
     }
     return { valid: true, message: "Ready to add the ID and link" };
   }

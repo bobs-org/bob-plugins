@@ -620,13 +620,7 @@ function applySuccessorVerdicts(context) {
       } else {
         if (!blockId) {
           if (!mintedByNote.has(task.path)) {
-            let stagedText = "";
-            try {
-              stagedText = noteTexts instanceof Map ? noteTexts.get(task.path) : noteTexts[task.path];
-            } catch (error) {
-              stagedText = "";
-            }
-            mintedByNote.set(task.path, collectSuccessorUsedIds(stagedText ?? ""));
+            mintedByNote.set(task.path, collectPairUsedIds(noteTexts, task.path));
           }
           const used = mintedByNote.get(task.path);
           blockId = mintBlockId(cleanDescription(successorBodyAfterStatusBox(task.rawLine || ""), task.globalFilter || "#task"), used);

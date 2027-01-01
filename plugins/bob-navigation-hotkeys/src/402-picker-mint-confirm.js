@@ -194,7 +194,10 @@ class BulletPropertyPickerMintConfirmMixin extends FilteredPickerModal {
     if (!request) {
       return false;
     }
-    const used = new Set(pending.reservedIds || []);
+    const used = new Set([
+      ...(pending.reservedIds || []),
+      ...ideaNoteReservedIds(request.path),
+    ]);
     const content = this.mintConfirmNoteContent(request);
     if (typeof content === "string") {
       for (const match of String(content).matchAll(
@@ -211,6 +214,7 @@ class BulletPropertyPickerMintConfirmMixin extends FilteredPickerModal {
         typeof validateBlockIdCandidate === "function" &&
         !validateBlockIdCandidate(suggestedId, content, {
           reservedIds: pending.reservedIds,
+          path: request.path,
         }).valid);
     if (collision && typeof mintDependentBlockId === "function") {
       suggestedId = mintDependentBlockId(request.rawLine, used);

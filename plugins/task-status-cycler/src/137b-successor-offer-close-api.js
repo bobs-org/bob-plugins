@@ -131,6 +131,7 @@ class TaskStatusCyclerSuccessorOfferCloseApiMixin {
       }
       if (typeof text === "string") noteTexts.set(row.notePath, text);
     }
+    await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
     const capabilities = successorOfferCloseApiCapabilities(this);
     if (!isSuccessorOfferCloseSupported(capabilities)) {
       return { descriptors: {}, supported: false };
@@ -263,6 +264,7 @@ class TaskStatusCyclerSuccessorOfferCloseApiMixin {
       }
       if (typeof text === "string") noteTexts.set(path, text);
     }
+    await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
     const dated = typeof options.today === "string" && options.today
       ? options.today
       : formatLocalDate();

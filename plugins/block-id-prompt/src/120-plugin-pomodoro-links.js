@@ -433,9 +433,9 @@ class BlockIdPromptPomodoroLinksMixin {
       return false;
     }
 
-    const duplicateMatches = blockTokenMatches(source.editor.getValue(), newId);
-    if (duplicateMatches.length > 0) {
-      new Notice(`Block ID '${newId}' already exists in ${source.sourcePath}`);
+    const takenIn = this.noteUsingBlockId(source.editor.getValue(), source.sourcePath, newId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -453,8 +453,9 @@ class BlockIdPromptPomodoroLinksMixin {
         new Notice(`Task link blocked: ${inboxGate.path} could not be read`);
         return false;
       }
-      if (blockTokenMatches(destinationContent, newId).length > 0) {
-        new Notice(`Block ID '${newId}' already exists in ${inboxGate.path}`);
+      const movesInto = this.noteUsingBlockId(destinationContent, inboxGate.path, newId);
+      if (movesInto) {
+        new Notice(`Block ID '${newId}' already exists in ${movesInto}`);
         return false;
       }
     }

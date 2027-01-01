@@ -214,7 +214,9 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
     const docs = dependencySnapshot && Array.isArray(dependencySnapshot.documents)
       ? dependencySnapshot.documents
       : [];
-    const plan = planTaskLinkBlockConsumption(docs, row.notePath, row.line, this.now());
+    const plan = planTaskLinkBlockConsumption(
+      docs, row.notePath, row.line, this.now(), dependencySnapshot && dependencySnapshot.notePaths,
+    );
     const failures = dependencySnapshot && Array.isArray(dependencySnapshot.failures)
       ? dependencySnapshot.failures
       : [];
@@ -238,7 +240,7 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
         detail.waitingOn = plan.openPrerequisiteCount || 0;
       }
     } else if (row.prjBlocked) {
-      detail.guardText = `Blocked by its project ${row.notePath} · move the ^prj Schedule`;
+      detail.guardText = `Blocked by its project ${ideaNoteHome(row.notePath)} · move the ^prj Schedule`;
       return detail;
     } else if (!plan && failures.length > 0) {
       detail.dependencyUnavailable = true;
@@ -380,7 +382,7 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
     }
     const themeTarget = chosenTarget || this.taskWikilinkPomodoroThemePreview(currentTask, context).target;
     if (hasProjectBlockedResidentTag(currentTask.rawLine)) {
-      const projectReason = `Blocked by its project ${currentTask.notePath} · move the ^prj Schedule`;
+      const projectReason = `Blocked by its project ${ideaNoteHome(currentTask.notePath)} · move the ^prj Schedule`;
       new Notice(projectReason);
       return {
         handled: true,

@@ -484,8 +484,9 @@ class BobNavigationHotkeysDependencyStageMixin {
         // §13.10: implicit resident `→ X` edges for the cycle guards.
         projectResidentKeys:
           primary >= 0
-            ? projectDependentResidentKeys(text, ownerPath, primary)
+            ? projectDependentResidentKeys(text, ownerPath, primary, files)
             : Object.freeze([]),
+        projectIdeaNotes: projectIdeaNotesInStage(ownerPath, files),
         projectDescendantPaths: collectProjectDescendantPathsFromApp(
           this && this.app,
           ownerPath,
@@ -661,8 +662,9 @@ class BobNavigationHotkeysDependencyStageMixin {
         // §13.10: implicit resident `→ X` edges for the cycle guards.
         projectResidentKeys:
           primary >= 0
-            ? projectDependentResidentKeys(text, ownerPath, primary)
+            ? projectDependentResidentKeys(text, ownerPath, primary, files)
             : Object.freeze([]),
+        projectIdeaNotes: projectIdeaNotesInStage(ownerPath, files),
         projectDescendantPaths: collectProjectDescendantPathsFromApp(
           this && this.app,
           ownerPath,

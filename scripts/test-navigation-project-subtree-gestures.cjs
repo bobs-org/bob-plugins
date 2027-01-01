@@ -586,3 +586,135 @@ test("a ^prj with no children reads no other note", async () => {
   assert.equal(pass, null);
   assert.deepEqual(harness.cachedReads, []);
 });
+
+// A project's idea note (bob-cli `docs/idea-notes.md`, "When the project is
+// blocked"). Its tasks wait with the project but are not a sub-project.
+function ideasFor(owner, ...tasks) {
+  return ["---", `parent: "[[${owner}]]"`, 'type: "[[idea_note]]"', "---", "", ...tasks].join("\n");
+}
+
+test("idea note: a dependency on ^prj blocks the parked tasks of the project and its sub-projects", async () => {
+  const datePath = dailyPath();
+  const harness = createCascadeHarness({
+    "N.md": projectNote(),
+    "N_ideas.md": ideasFor(
+      "N",
+      "- [?] #task Parked #p2 ^parked",
+      "- [*] #task Live ^live",
+      "- [x] #task Old ^old",
+      "> - [ ] #task Quoted ^quoted",
+    ),
+    "K.md": projectNote({ parent: "N" }),
+    "K_ideas.md": ideasFor("K", "- [?] #task Deep #p3 ^deep"),
+    "A.md": areaWithTask(" ", "target"),
+    "A_ideas.md": ideasFor("A", "- [?] #task Area idea #p1 ^area-idea"),
+    [datePath]: dailyNote(["[[N_ideas#^live]]"]),
+  });
+  const area = harness.contents.get("A_ideas.md");
+
+  const outcome = await editDependency(harness, { add: [{ path: "A.md", blockId: "target" }] });
+
+  assert.equal(outcome.ok, true, outcome.reason);
+  const parked = harness.contents.get("N_ideas.md");
+  assert.match(parked, /- \[\?\] #task Parked .*#prj_is_blocked.*\^parked/);
+  assert.match(parked, /- \[\?\] #task Live .*#prj_is_blocked.*\^live/);
+  assert.match(parked, /- \[x\] #task Old \^old\n> - \[ \] #task Quoted \^quoted$/);
+  assert.equal(hasBlockedTag(harness.contents.get("K_ideas.md"), "deep"), true);
+  assert.equal(harness.contents.get("A_ideas.md"), area, "an area never blocks");
+  assert.equal(taskStatus(harness.contents.get("A.md"), "target"), "*", "a parked lane counts");
+  assert.doesNotMatch(harness.contents.get(datePath), /N_ideas#\^live/);
+  assert.match(outcome.notice, /· 1 parked task Blocked · 1 sub-project Blocked$/);
+});
+
+test("idea note: the last reason clearing frees the parked tasks that have no reason of their own", async () => {
+  const harness = createCascadeHarness({
+    "N.md": projectNote({ prjStatus: "?", dependency: { path: "Target", blockId: "target" } }),
+    "N_ideas.md": ideasFor(
+      "N",
+      "- [?] #task Parked #p2 #prj_is_blocked ^parked",
+      "- [?] #task Dated #p2 #prj_is_blocked [scheduled:: 2099-01-01] ^dated",
+      "- [?] #task Waits #p2 #prj_is_blocked [dependsOn:: open__x] ^waits",
+      "  - ⛓️ **DEPENDS ON:** [[Open#^x]]",
+      "- [?] #task Untagged #p2 ^untagged",
+    ),
+    "Target.md": areaWithTask("x", "target"),
+    "Open.md": "- [ ] #task X [id:: open__x] ^x",
+  });
+
+  const outcome = await editDependency(harness, { remove: [{ path: "Target.md", blockId: "target" }] });
+
+  assert.equal(outcome.ok, true, outcome.reason);
+  const parked = harness.contents.get("N_ideas.md");
+  assert.doesNotMatch(parked, /#prj_is_blocked/);
+  assert.equal(taskStatus(parked, "parked"), " ");
+  assert.equal(hasUnblockedStamp(parked, "parked"), true);
+  for (const id of ["dated", "waits", "untagged"]) assert.equal(taskStatus(parked, id), "?", id);
+  assert.match(outcome.notice, /· 1 parked task Ready again$/);
+});
+
+test("idea note: a project date blocks parked tasks without giving them a copy", async () => {
+  const harness = createCascadeHarness({
+    "N.md": projectNote(),
+    "N_ideas.md": ideasFor("N", "- [?] #task Parked #p2 ^parked", "- [?] #task Own #p2 [scheduled:: 2099-06-01] ^own"),
+  });
+  assert.equal(await setProjectSchedule(harness, "2099-01-01"), true);
+  let parked = harness.contents.get("N_ideas.md");
+  assert.equal(hasBlockedTag(parked, "parked"), true);
+  assert.doesNotMatch(taskLine(parked, "parked"), /\[scheduled::/);
+
+  // One that brought a copy from the project note follows the project.
+  harness.contents.set("N_ideas.md", parked.replace("Parked", "Parked [scheduled:: 2099-01-01]"));
+  assert.equal(await setProjectSchedule(harness, "2099-02-01", "2099-01-01"), true);
+  parked = harness.contents.get("N_ideas.md");
+  assert.match(taskLine(parked, "parked"), /\[scheduled:: 2099-02-01\]/);
+  assert.match(taskLine(parked, "own"), /\[scheduled:: 2099-06-01\]/);
+
+  const line = harness.rootLine();
+  const removed = await harness.plugin.deleteProjectNoteScheduledValue(
+    harness.rootEditor,
+    { line, ch: 0 },
+    harness.rootPath,
+    harness.rootContent().split(/\r?\n/)[line],
+    "2099-02-01",
+  );
+  assert.equal(removed.deleted, true);
+  parked = harness.contents.get("N_ideas.md");
+  assert.doesNotMatch(parked, /#prj_is_blocked/);
+  assert.equal(taskStatus(parked, "parked"), " ");
+  assert.doesNotMatch(taskLine(parked, "parked"), /\[scheduled::/);
+  assert.equal(taskStatus(parked, "own"), "?");
+});
+
+test("idea note: ^prj may not wait on a parked task, and an old link to one does not block", async () => {
+  const notes = {
+    "N.md": projectNote({ dependency: { path: "N_ideas", blockId: "parked" } }),
+    "N_ideas.md": ideasFor("N", "- [?] #task Parked #p2 ^parked", "- [?] #task Other #p2 ^other"),
+    "Target.md": areaWithTask("x", "target"),
+  };
+  const harness = createCascadeHarness(notes);
+  const refused = await editDependency(harness, { add: [{ path: "N_ideas.md", blockId: "other" }] });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, "project-internal-target");
+  assert.equal(harness.contents.get("N_ideas.md"), notes["N_ideas.md"]);
+
+  const added = await editDependency(harness, { add: [{ path: "Target.md", blockId: "target" }] });
+  assert.equal(added.ok, true, added.reason);
+  assert.match(taskLine(harness.rootContent(), "prj"), /\[dependsOn:: Target__target\]/, "the old link is not projected");
+  assert.equal(taskStatus(harness.rootContent(), "prj"), " ");
+  assert.doesNotMatch(harness.contents.get("N_ideas.md"), /#prj_is_blocked/);
+});
+
+test("idea note: one that changed underneath is reported as itself", async () => {
+  const harness = createCascadeHarness({
+    "N.md": projectNote(),
+    "N_ideas.md": ideasFor("N", "- [*] #task Parked ^parked"),
+    "Target.md": areaWithTask(" ", "target"),
+  });
+  harness.plugin.app.vault.process = async () => {
+    throw new Error("changed");
+  };
+  const wrote = await harness.plugin.writeSubtreePass({
+    notes: [{ path: "N_ideas.md", before: "a", after: "b", ideaNote: true }, { path: "Target.md", before: "a", after: "b" }],
+  });
+  assert.deepEqual({ ...wrote }, { written: 0, skipped: 1, ideaNotesSkipped: 1 });
+});

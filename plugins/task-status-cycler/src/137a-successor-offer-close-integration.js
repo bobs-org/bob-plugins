@@ -730,6 +730,7 @@ class TaskStatusCyclerSuccessorOfferCloseIntegrationMixin {
         }
       }
     }
+    await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
     const expectedLines = successorOfferCloseExpectedLines(
       closes,
       cardOffers,

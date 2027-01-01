@@ -65,7 +65,10 @@ class BlockIdPromptPomodoroDependencyMixin {
       }
       documents.push({ path: file.path, text: content });
     }
-    return { documents, fileByPath, failures };
+    const notePaths = vault && typeof vault.getMarkdownFiles === "function"
+      ? vault.getMarkdownFiles().map((file) => file && file.path)
+      : [];
+    return { documents, fileByPath, failures, notePaths };
   }
 
   async consumeBlockedTaskPomodoroLink(source, targetFile, options = {}) {
@@ -93,7 +96,7 @@ class BlockIdPromptPomodoroDependencyMixin {
         ? { handled: false, kind: "clear", plan: null }
         : false;
     }
-    const { documents, fileByPath, failures } =
+    const { documents, fileByPath, failures, notePaths } =
       await this.readTaskDependencyDocuments(source, targetFile, {
         taskBearingOnly: options.taskBearingOnly === true,
       });
@@ -110,6 +113,7 @@ class BlockIdPromptPomodoroDependencyMixin {
       targetPath,
       targetLineNumber,
       this.now(),
+      notePaths,
     );
     if (!plan) {
       if (

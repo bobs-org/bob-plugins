@@ -3111,6 +3111,291 @@ function openTaskAgentIdIndex(plugin) {
   if (!plugin.taskAgentIdIndex) plugin.taskAgentIdIndex = new TaskAgentIdIndex(plugin.app);
   return plugin.taskAgentIdIndex.attach(plugin).refresh();
 }
+// ---- src/014f-idea-notes-twin.js ----
+// Whose tasks an idea note holds, shared verbatim
+// (scripts/test-idea-notes-twin.cjs). Mirrors bob-cli src/native/idea_notes/
+// and its vectors; the contract is bob-cli docs/idea-notes.md. Needs no other
+// fragment.
+//
+// An idea note is the second note of an area or project and holds the owner's
+// parked tasks. Reading follows the idea note's own `type` and `parent:`. Going
+// from the owner to its idea note follows the owner's `idea_note:` key and
+// never scans the vault.
+//
+// `notes` is a Map or object of path to text, `factsOf` is a function from path
+// to that note's facts, and `paths` is an IdeaNotePaths of every note path of
+// the vault, or as many as the caller knows.
+
+const IDEA_NOTE_NO_FACTS = Object.freeze({ isIdeaNote: false, isOwner: false, parent: null, ideaNote: null });
+
+function ideaNoteScalar(value) {
+  const text = String(value == null ? "" : value).trim();
+  const quote = text[0];
+  return text.length >= 2 && (quote === '"' || quote === "'") && text.endsWith(quote)
+    ? text.slice(1, -1)
+    : text;
+}
+
+// The closed frontmatter's lines, or null.
+function ideaNoteFrontmatterLines(text) {
+  const source = String(text == null ? "" : text).replace(/^\uFEFF/, "");
+  if (!/^---\r?\n/.test(source)) return null;
+  const close = /\n---\r?(?:\n|$)/.exec(source);
+  return close ? source.slice(0, close.index).split(/\r?\n/).slice(1) : null;
+}
+
+// The one link a value holds, without its alias and heading, or null.
+function ideaNoteLinkTarget(value) {
+  const text = ideaNoteScalar(value);
+  if (!text.startsWith("[[") || !text.endsWith("]]") || text.length < 4) return null;
+  const inside = text.slice(2, -2);
+  if (inside.includes("[[") || inside.includes("]]")) return null;
+  return inside.split("|")[0].split("#")[0].trim() || null;
+}
+
+function ideaNoteTypeName(value) {
+  const text = ideaNoteScalar(value).trim();
+  return text.startsWith("[[") && text.endsWith("]]") && text.length >= 4
+    ? text.slice(2, -2)
+    : text.replace(/^[[\]"']+|[[\]"']+$/g, "");
+}
+
+function ideaNoteTopLevelValue(lines, key) {
+  const line = lines.find((entry) => entry.startsWith(`${key}:`));
+  return line === undefined ? null : line.slice(key.length + 1).trim();
+}
+
+function ideaNoteTypeNames(lines) {
+  const at = lines.findIndex((line) => line.startsWith("type:"));
+  if (at === -1) return [];
+  const value = lines[at].slice("type:".length).trim();
+  let items = [value];
+  if (value.startsWith("[")) {
+    items = value.replace(/^\[/, "").replace(/\]$/, "").split(",");
+  } else if (!value) {
+    items = [];
+    for (const line of lines.slice(at + 1)) {
+      const item = line.trim();
+      if (!item) continue;
+      if (item !== "-" && !item.startsWith("- ")) break;
+      items.push(item.slice(1));
+    }
+  }
+  return items.map(ideaNoteTypeName).filter(Boolean);
+}
+
+// What one note says about its pair. `parent` and `ideaNote` are link targets
+// that still need resolving.
+function ideaNoteFacts(text) {
+  const lines = ideaNoteFrontmatterLines(text);
+  if (!lines) return IDEA_NOTE_NO_FACTS;
+  return ideaNoteFactsFrom(
+    ideaNoteTypeNames(lines),
+    ideaNoteTopLevelValue(lines, "parent"),
+    ideaNoteTopLevelValue(lines, "idea_note"),
+  );
+}
+
+function ideaNoteFactsFrom(types, parent, key) {
+  const isIdeaNote = types.length === 1 && types[0] === "idea_note";
+  const isOwner = !types.includes("album") && (types.includes("area") || types.includes("project"));
+  return Object.freeze({
+    isIdeaNote,
+    isOwner,
+    parent: isIdeaNote ? ideaNoteLinkTarget(parent) : null,
+    ideaNote: isOwner ? ideaNoteLinkTarget(key) : null,
+  });
+}
+
+// The same facts from Obsidian's parsed frontmatter, where a bare `[[x]]` is a
+// list inside a list.
+function ideaNoteFactsOfFrontmatter(frontmatter) {
+  const properties = frontmatter && typeof frontmatter === "object" ? frontmatter : {};
+  const isBareLink = (value) => Array.isArray(value) && value.length === 1 &&
+    Array.isArray(value[0]) && value[0].length === 1 && typeof value[0][0] === "string";
+  const scalar = (value) => isBareLink(value) ? `[[${value[0][0]}]]` : typeof value === "string" ? value : null;
+  const listed = (value) => Array.isArray(value) && !isBareLink(value) ? value.map(scalar) : [scalar(value)];
+  return ideaNoteFactsFrom(
+    listed(properties.type).map(ideaNoteTypeName).filter(Boolean),
+    scalar(properties.parent),
+    scalar(properties.idea_note),
+  );
+}
+
+// A cheap test that skips almost every note: no pair without this name in the
+// frontmatter.
+function ideaNoteIsMentioned(text) {
+  const source = String(text == null ? "" : text);
+  if (!source.startsWith("---") && !source.startsWith("\uFEFF---")) return false;
+  const close = source.indexOf("\n---");
+  return close !== -1 && source.slice(0, close).includes("idea_note");
+}
+
+// Resolve link targets the way Bob's note index does: an exact path, then a
+// file name only one note has.
+class IdeaNotePaths {
+  constructor(paths = []) {
+    this.paths = new Set();
+    for (const path of paths) if (path) this.paths.add(String(path));
+    this.byName = null;
+  }
+
+  add(path) {
+    if (!path || this.paths.has(String(path))) return;
+    this.paths.add(String(path));
+    this.byName = null;
+  }
+
+  named(name) {
+    if (!this.byName) {
+      this.byName = new Map();
+      for (const path of this.paths) {
+        const key = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+        const same = this.byName.get(key);
+        if (same) same.push(path);
+        else this.byName.set(key, [path]);
+      }
+      // A track answers to its whole path only.
+      for (const [key, same] of this.byName) {
+        this.byName.set(key, same.filter((path) => !this.isTrack(path)));
+      }
+    }
+    return this.byName.get(name.toLowerCase()) || [];
+  }
+
+  isTrack(path) {
+    const match = /^([^/]+)\/tracks\//.exec(path);
+    return Boolean(match) && this.paths.has(`${match[1]}.md`);
+  }
+
+  resolve(target) {
+    const text = String(target || "").trim();
+    if (!text || text.startsWith("/")) return null;
+    const parts = text.split("/");
+    if (parts.includes(".") || parts.includes("..")) return null;
+    const path = /\.md$/i.test(text) ? text : `${text}.md`;
+    if (this.paths.has(path)) return path;
+    const named = this.named(path.slice(path.lastIndexOf("/") + 1));
+    return named.length === 1 ? named[0] : null;
+  }
+}
+
+// The area or project that owns the idea note at `path`, or null.
+function ideaNoteOwnerOf(path, factsOf, paths) {
+  const { parent } = factsOf(path);
+  const owner = parent ? paths.resolve(parent) : null;
+  return owner && owner !== path && factsOf(owner).isOwner ? owner : null;
+}
+
+// The idea note that the area or project at `path` names, or null.
+function ideaNoteNamedBy(path, factsOf, paths) {
+  const key = factsOf(path).ideaNote;
+  const ideaNote = key ? paths.resolve(key) : null;
+  return ideaNote && ideaNoteOwnerOf(ideaNote, factsOf, paths) === path ? ideaNote : null;
+}
+
+// The other note of the pair, whichever side `path` is, or null.
+function ideaNotePartner(path, factsOf, paths) {
+  return ideaNoteOwnerOf(path, factsOf, paths) || ideaNoteNamedBy(path, factsOf, paths);
+}
+
+// Every held idea note with its owner, as a Map. An owner that is not held is
+// not found, so load partners first.
+function ideaNoteOwnersAmong(notes, paths = []) {
+  const held = notes instanceof Map ? [...notes.keys()] : Object.keys(notes || {});
+  const read = (path) => notes instanceof Map ? notes.get(path) : notes[path];
+  const factsOf = (path) => ideaNoteFacts(read(path));
+  const owners = new Map();
+  let known = null;
+  for (const path of held) {
+    if (!ideaNoteIsMentioned(read(path))) continue;
+    known = known || new IdeaNotePaths([...held, ...paths]);
+    const owner = ideaNoteOwnerOf(path, factsOf, known);
+    if (owner) owners.set(path, owner);
+  }
+  return owners;
+}
+
+// Add the missing half of each pair in the Map `notes`. `listPaths` and `load`
+// run only when a held note names a partner, so a vault without pairs pays
+// nothing.
+async function loadIdeaNotePartners(notes, listPaths, load) {
+  const queue = [...notes.keys()];
+  let known = null;
+  while (queue.length > 0) {
+    const text = notes.get(queue.shift());
+    if (!ideaNoteIsMentioned(text)) continue;
+    const facts = ideaNoteFacts(text);
+    const target = facts.parent || facts.ideaNote;
+    if (!target) continue;
+    known = known || new IdeaNotePaths([...notes.keys(), ...(listPaths() || [])]);
+    const partner = known.resolve(target);
+    if (!partner || notes.has(partner)) continue;
+    const partnerText = await load(partner);
+    if (typeof partnerText !== "string") continue;
+    notes.set(partner, partnerText);
+    queue.push(partner);
+  }
+  return notes;
+}
+
+// The vault's own index answers the same questions without reading a note. A
+// plugin hands its app over once, in `onload`.
+let ideaNoteApp = null;
+
+function setIdeaNoteApp(app) {
+  ideaNoteApp = app || null;
+}
+
+function ideaNoteFileCache(path) {
+  try {
+    const file = ideaNoteApp.vault.getAbstractFileByPath(path);
+    return file ? ideaNoteApp.metadataCache.getFileCache(file) : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function ideaNoteCachedFacts(path) {
+  const cache = ideaNoteFileCache(path);
+  return ideaNoteFactsOfFrontmatter(cache && cache.frontmatter);
+}
+
+// The other note of the pair `path` belongs to and the block IDs that note
+// uses, in lower case, or null. A new ID must be free in both notes, so that
+// `[[owner#^id]]` keeps meaning one task.
+function ideaNotePartnerIds(path) {
+  if (!ideaNoteApp || !path) return null;
+  const facts = ideaNoteCachedFacts(path);
+  if (!facts.parent && !facts.ideaNote) return null;
+  try {
+    const paths = new IdeaNotePaths(ideaNoteApp.vault.getMarkdownFiles().map((file) => file.path));
+    const partner = ideaNotePartner(path, ideaNoteCachedFacts, paths);
+    if (!partner) return null;
+    const cache = ideaNoteFileCache(partner);
+    return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+  } catch (_error) {
+    return null;
+  }
+}
+
+// The owner of the idea note at `path`, or `path` itself for any other note.
+function ideaNoteHome(path) {
+  const partner = ideaNoteApp && ideaNoteCachedFacts(path).parent ? ideaNotePartnerIds(path) : null;
+  return partner ? partner.path : path;
+}
+
+// Only the IDs, for writers that take a list of reserved ones.
+function ideaNoteReservedIds(path) {
+  const partner = ideaNotePartnerIds(path);
+  return partner ? [...partner.ids] : [];
+}
+
+// The partner note that already uses `id`, or null.
+function ideaNoteIdClash(path, id) {
+  const partner = ideaNotePartnerIds(path);
+  return partner && partner.ids.has(String(id || "").toLowerCase()) ? partner.path : null;
+}
 // ---- src/015-prompt-block-id-naming.js ----
 // Prompt block-ID naming contract (plan 202610/task_block_id_prefill.md).
 // Pure functions only: no vault reads, no editor writes. Copy-small-helpers:
@@ -3531,7 +3816,8 @@ function promptBlockIdOwner(content, lineIndex) {
 // for a plain bullet. On collision a nested row tries its owner's ID
 // as a prefix first, then uses the same numeric fallback as other rows:
 // `stem-2`, `stem-3`, … without a `-9` cutoff, reserving suffix room within
-// 32 characters. `excludeId` ignores one occurrence (marker-triggered
+// 32 characters. With `notePath`, the IDs of that note's idea note or owner are
+// taken too. `excludeId` ignores one occurrence (marker-triggered
 // rename); never globally remove duplicates.
 function suggestPromptBlockId(rawLine, content, options = {}) {
   const cleaned = promptBlockIdCleanHeadline(rawLine);
@@ -3540,6 +3826,7 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
   }
   const inUse = promptBlockIdsInUse(content, options.excludeId);
   for (const id of options.reservedIds || []) inUse.claim(id);
+  for (const id of ideaNoteReservedIds(options.notePath)) inUse.claim(id);
 
   const fallbackStem =
     promptBlockIdExtractTaskBody(rawLine) !== null ? "task" : "note";
@@ -5846,6 +6133,9 @@ function isBlockquotedMarkdownLine(lineText) {
 function dependencyPlanFailureNotice(reason, verb = "update") {
   if (reason === "in-blockquote") {
     return "⛓ Dependencies can't be edited inside a blockquote";
+  }
+  if (reason === "project-internal-target") {
+    return "⛓ inside this project";
   }
   if (reason === "project-descendant-target") {
     return "⛓ inside a sub-project of this project";
@@ -13028,11 +13318,13 @@ function planDependencyEdit(args = {}) {
   const descendantPaths = Array.isArray(args.descendantPaths)
     ? args.descendantPaths
     : collectProjectDescendantPathsFromNotes(parentPath, filesMap);
+  const ideaNotes = projectPrj ? projectIdeaNotes(parentPath, filesMap) : [];
   const internalAddReason = failProjectPrjInternalAdd(
     projectPrj,
     add,
     parentPath,
     descendantPaths,
+    ideaNotes,
   );
   if (internalAddReason) {
     return fail(internalAddReason);
@@ -13106,6 +13398,7 @@ function planDependencyEdit(args = {}) {
         projectPrj,
         existing,
         parentPath,
+        ideaNotes,
       );
       if (parentFieldValues.length !== comparableExisting.length) {
         return fail("target-not-found");
@@ -13170,7 +13463,7 @@ function planDependencyEdit(args = {}) {
     targetRows.set(dependencyTargetRefKey(ref), row);
   }
 
-  const projected = projectResolvedTargets(projectPrj, resolved, parentPath);
+  const projected = projectResolvedTargets(projectPrj, resolved, parentPath, ideaNotes);
 
   const existingKeys = new Set(existing.map(dependencyTargetRefKey));
   const seenAddKeys = new Set();
@@ -16025,7 +16318,7 @@ function planTieChange(args = {}) {
           dependent.path,
           dependentFound.line,
         ) &&
-        sameNote
+        (sameNote || projectIdeaNotes(dependent.path, notes).includes(prerequisite.path))
       ) {
         return refuse("inside-project", "A project cannot wait on its own note");
       }
@@ -17905,7 +18198,7 @@ function planBlocksForDependencyEdit(args = {}) {
   if (mintNeeded && eligibleNewOwners.length === 0) mintNeeded = false;
   let mintedDependent = null;
   if (mintNeeded) {
-    const used = new Set();
+    const used = new Set(ideaNoteReservedIds(parentPath));
     for (const match of String(nextContent).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
     const reserved = args.reservedIds instanceof Set ? args.reservedIds : new Set(args.reservedIds || []);
     for (const id of reserved) {
@@ -18252,7 +18545,7 @@ function validateMintConfirmOverridesAgainstFiles(requests, overrides, files) {
       reserved = new Set();
       reservedByPath.set(path, reserved);
     }
-    const validation = validateBlockIdCandidate(overrides.get(String(request.key || "")), content, { reservedIds: reserved });
+    const validation = validateBlockIdCandidate(overrides.get(String(request.key || "")), content, { reservedIds: reserved, path });
     if (!validation.valid) return false;
     reserved.add(validation.id);
   }
@@ -18338,7 +18631,7 @@ function planRelationSourceMints(args = {}) {
     }
     const changed = report && ((report.added || []).length + (report.relabeled || []).length + (report.removed || []).length) > 0;
     if (!changed) continue;
-    const used = new Set();
+    const used = new Set(ideaNoteReservedIds(path));
     for (const match of String(content).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
     const suggestedId = mintDependentBlockId(lines[sourceLine], used);
     out.push(buildMintConfirmRequest({
@@ -18995,7 +19288,7 @@ function checkBlocksEditGuards(args = {}) {
   const sources = [];
   for (const ref of Array.isArray(args.sources) ? args.sources : []) {
     const path = normalizeVaultRelativePath((ref && ref.path) || "");
-    const row = blocksStageSourceFromLine(files.get(path), path, ref && ref.line);
+    const row = blocksStageSourceFromLine(files.get(path), path, ref && ref.line, files);
     if (!row) {
       continue;
     }
@@ -19062,7 +19355,7 @@ function checkBlocksEditGuards(args = {}) {
     const content = files.get(candidate.path);
     const residentKeys =
       typeof content === "string"
-        ? projectDependentResidentKeys(content, candidate.path, candidate.line)
+        ? projectDependentResidentKeys(content, candidate.path, candidate.line, files)
         : [];
     for (const residentKey of residentKeys) {
       const residentTargets = trial.get(residentKey) || [];
@@ -58363,7 +58656,9 @@ function canonicalProjectDependencyPath(note, sourcePath) {
   return canonicalRecoveryMarkdownPath(trimmed) || `${trimmed}.md`;
 }
 
-function collectProjectTaskDependencyItems(content, sourcePath) {
+// `ideaNotes` are the project's own idea notes: a target there is as internal
+// as one in the project note.
+function collectProjectTaskDependencyItems(content, sourcePath, ideaNotes = []) {
   const rows = collectProjectNoteTaskRows(content);
   if (rows.prj.length !== 1) {
     return Object.freeze([]);
@@ -58390,7 +58685,8 @@ function collectProjectTaskDependencyItems(content, sourcePath) {
     }
     for (const link of details.links) {
       const path = canonicalProjectDependencyPath(link.note, source);
-      const internal = !link.note || (source && path === source);
+      const internal = !link.note || (source && path === source) ||
+        isProjectIdeaNoteTarget(path, ideaNotes);
       const archive =
         isArchivedRecoveryTarget(link.note) || isArchivedRecoveryTarget(path);
       items.push(
@@ -58438,7 +58734,7 @@ function getProjectBlockState(content, path, today, lookupOpen, options = {}) {
     return empty();
   }
 
-  const items = collectProjectTaskDependencyItems(content, notePath);
+  const items = collectProjectTaskDependencyItems(content, notePath, options.ideaNotes);
   const openLookup = typeof lookupOpen === "function" ? lookupOpen : () => false;
   const openItems = [];
   for (const item of items) {
@@ -58546,7 +58842,11 @@ function collectProjectDependencyPromotionRows(
   if (!filesMap.has(path)) {
     return [];
   }
-  const items = collectProjectTaskDependencyItems(filesMap.get(path), path);
+  const items = collectProjectTaskDependencyItems(
+    filesMap.get(path),
+    path,
+    projectIdeaNotes(path, filesMap),
+  );
   const rows = [];
   for (const item of items) {
     if (item.internal || item.archive) {
@@ -58756,9 +59056,17 @@ function applyProjectRecoveryEdges(args = {}) {
     args.scheduledOverrideByPath instanceof Map
       ? args.scheduledOverrideByPath
       : null;
+  const textByPath = new Map(
+    markdownFiles.map((file) => [normalizeVaultRelativePath(file.path), file.content]),
+  );
+  const ideaNotesByOwner = new Map();
+  for (const [ideaNote, owner] of ideaNoteOwnersAmong(textByPath)) {
+    ideaNotesByOwner.set(owner, [...(ideaNotesByOwner.get(owner) || []), ideaNote]);
+  }
   for (const file of markdownFiles) {
     const path = normalizeVaultRelativePath(file.path);
-    const extra = {};
+    const ideaNotes = ideaNotesByOwner.get(path) || [];
+    const extra = { ideaNotes };
     if (scheduledOverrideByPath && scheduledOverrideByPath.has(path)) {
       extra.scheduledValue = scheduledOverrideByPath.get(path);
     }
@@ -58773,19 +59081,25 @@ function applyProjectRecoveryEdges(args = {}) {
       continue;
     }
     const reason = formatProjectRecoveryReason(state.reasons);
-    const mark = (line) => {
+    const mark = (notePath, line) => {
       if (line >= 0) {
-        projectBlocked.set(recoveryIdentity(path, String(line)), reason);
+        projectBlocked.set(recoveryIdentity(notePath, String(line)), reason);
       }
     };
-    mark(state.prjLine);
+    mark(path, state.prjLine);
     const prjEdges = edges.get(recoveryIdentity(path, "prj"));
-    for (const resident of state.residents) {
-      mark(resident.line);
+    const residents = [
+      ...state.residents.map((resident) => ({ notePath: path, resident })),
+      ...ideaNotes.flatMap((notePath) =>
+        collectProjectNoteTaskRows(textByPath.get(notePath)).residents
+          .map((resident) => ({ notePath, resident }))),
+    ];
+    for (const { notePath, resident } of residents) {
+      mark(notePath, resident.line);
       if (!resident.blockId) {
         continue;
       }
-      const source = recoveryIdentity(path, resident.blockId);
+      const source = recoveryIdentity(notePath, resident.blockId);
       if (prjEdges && prjEdges.size > 0) {
         if (!edges.has(source)) {
           edges.set(source, new Set());
@@ -59056,8 +59370,9 @@ function detectProjectPrjDependencyParent(args, content, parentPath, parentLine)
 // Dependency-graph row keys for every open resident of a `^prj` parent
 // note that carries a block id (§13.10): adding `^prj → X` implicitly adds
 // resident `→ X` for each one, so cycle guards must test those edges too.
-// Returns a frozen array, empty when the parent is not a `^prj`.
-function projectDependentResidentKeys(content, parentPath, parentLine) {
+// `files` adds the residents of the project's idea note. Returns a frozen
+// array, empty when the parent is not a `^prj`.
+function projectDependentResidentKeys(content, parentPath, parentLine, files = null) {
   const projectPrj = isProjectPrjDependencyParent(content, parentPath, parentLine)
     ? getProjectPrjDependencyResidents(content, parentPath)
     : null;
@@ -59075,22 +59390,24 @@ function projectDependentResidentKeys(content, parentPath, parentLine) {
       keys.push(key);
     }
   }
-  return Object.freeze(keys);
+  return Object.freeze([...keys, ...projectIdeaNoteResidentKeys(path, files)]);
 }
 
-// Refusal reason when the gesture adds a same-note target to `^prj`, or
-// null when the adds are clean.
+// Refusal reason when the gesture adds a target in the project's own note or
+// idea note to `^prj`, or null when the adds are clean.
 function failProjectPrjInternalAdd(
   projectPrj,
   add,
   parentPath,
   descendantPaths,
+  ideaNotes = [],
 ) {
   if (!projectPrj) {
     return null;
   }
   const internal = (Array.isArray(add) ? add : []).filter((ref) =>
-    isSameNoteDependencyTargetRef(ref, parentPath),
+    isSameNoteDependencyTargetRef(ref, parentPath) ||
+    isProjectIdeaNoteTarget(ref.path, ideaNotes),
   );
   if (internal.length > 0) {
     return "project-internal-target";
@@ -59113,21 +59430,23 @@ function failProjectPrjInternalAdd(
 
 // Kept-link rows comparable against the old `[dependsOn::]` field by
 // position. On `^prj` the field never carries internal targets, so only
-// cross-note links participate.
-function filterProjectedExisting(projectPrj, existing, parentPath) {
+// links out of the project participate.
+function filterProjectedExisting(projectPrj, existing, parentPath, ideaNotes = []) {
   if (!projectPrj) {
     return existing;
   }
-  return existing.filter((entry) => entry.path !== parentPath);
+  return existing.filter((entry) =>
+    entry.path !== parentPath && !isProjectIdeaNoteTarget(entry.path, ideaNotes));
 }
 
 // Resolved rows projected into the field and counted as open reasons.
 // Internal targets stay on the line only (§13.2, §13.6).
-function projectResolvedTargets(projectPrj, resolved, parentPath) {
+function projectResolvedTargets(projectPrj, resolved, parentPath, ideaNotes = []) {
   if (!projectPrj) {
     return resolved;
   }
-  return resolved.filter((row) => row.ref.path !== parentPath);
+  return resolved.filter((row) =>
+    row.ref.path !== parentPath && !isProjectIdeaNoteTarget(row.ref.path, ideaNotes));
 }
 
 // §13.10 add path: every open resident goes `[?]` with exactly one
@@ -59882,6 +60201,16 @@ function filePathOf(file) {
   return normalizeVaultRelativePath(file.path);
 }
 
+function ideaNoteFactsOfFile(file, frontmatterOf) {
+  const text = file && typeof file === "object" ? file.text || file.content : null;
+  if (typeof text === "string") {
+    return ideaNoteFacts(text);
+  }
+  return typeof frontmatterOf === "function"
+    ? ideaNoteFactsOfFrontmatter(frontmatterOf(file))
+    : IDEA_NOTE_NO_FACTS;
+}
+
 function frontmatterForProjectChild(file, frontmatterOf) {
   const text =
     file && typeof file === "object" ? file.text || file.content : null;
@@ -59908,6 +60237,8 @@ function frontmatterForProjectChild(file, frontmatterOf) {
   return null;
 }
 
+// The notes directly under each project: its sub-projects, and the idea note
+// of each area or project. `ideaNotes` on the result is the Set of the latter.
 function buildProjectChildrenMap(files, frontmatterOf) {
   const list = Array.isArray(files) ? files : [];
   const records = [];
@@ -59921,7 +60252,30 @@ function buildProjectChildrenMap(files, frontmatterOf) {
     records.push({ path, file });
   }
   const children = new Map();
+  children.ideaNotes = new Set();
+  const addChild = (parentPath, path) => {
+    if (!children.has(parentPath)) {
+      children.set(parentPath, []);
+    }
+    children.get(parentPath).push(path);
+  };
+  let fileOf = null;
+  let ideaNotePaths = null;
   for (const { path, file } of records) {
+    if (ideaNoteFactsOfFile(file, frontmatterOf).isIdeaNote) {
+      fileOf = fileOf || new Map(records.map((record) => [record.path, record.file]));
+      ideaNotePaths = ideaNotePaths || new IdeaNotePaths(notePaths);
+      const owner = ideaNoteOwnerOf(
+        path,
+        (notePath) => ideaNoteFactsOfFile(fileOf.get(notePath), frontmatterOf),
+        ideaNotePaths,
+      );
+      if (owner) {
+        children.ideaNotes.add(path);
+        addChild(owner, path);
+      }
+      continue;
+    }
     const frontmatter = frontmatterForProjectChild(file, frontmatterOf);
     if (!frontmatterLooksLikeProject(frontmatter, path)) {
       continue;
@@ -59934,10 +60288,7 @@ function buildProjectChildrenMap(files, frontmatterOf) {
     if (!parentPath) {
       continue;
     }
-    if (!children.has(parentPath)) {
-      children.set(parentPath, []);
-    }
-    children.get(parentPath).push(path);
+    addChild(parentPath, path);
   }
   for (const [parentPath, kids] of children) {
     kids.sort((first, second) => first.localeCompare(second));
@@ -59973,7 +60324,9 @@ function collectProjectDescendants(
       }
       visited.add(childPath);
       descendants.push(childPath);
-      queue.push({ path: childPath, depth: current.depth + 1 });
+      if (!isProjectIdeaNoteChild(childrenMap, childPath)) {
+        queue.push({ path: childPath, depth: current.depth + 1 });
+      }
     }
   }
   return Object.freeze(descendants);
@@ -60059,6 +60412,8 @@ function planProjectSubtreePass(args = {}) {
         byPath.has(path),
       )
     : [...byPath.keys()];
+  const passTexts = new Map(files.map((file) => [file.path, file.text]));
+  const ideaNoteOwners = ideaNoteOwnersAmong(passTexts);
   const blockedAfterByPath = new Map();
   if (rootPath) {
     blockedAfterByPath.set(rootPath, rootBlockedAfter);
@@ -60068,6 +60423,9 @@ function planProjectSubtreePass(args = {}) {
   const laneStatuses = [];
   let blocked = 0;
   let recovered = 0;
+  let parkedBlocked = 0;
+  let parkedRecovered = 0;
+  const projects = new Set([rootPath]);
   const recoverOptions = (path) =>
     Object.freeze({
       today,
@@ -60094,11 +60452,65 @@ function planProjectSubtreePass(args = {}) {
     if (text == null) {
       continue;
     }
-    const state = getProjectBlockState(text, path, today, lookupOpen);
+    const ideaNoteOwner = ideaNoteOwners.get(path);
+    if (ideaNoteOwner) {
+      // An owner that is no open project blocks nothing and frees nothing.
+      if (!projects.has(ideaNoteOwner)) {
+        continue;
+      }
+      const ownerBlocked = blockedAfterByPath.get(ideaNoteOwner) === true;
+      const replacements = [];
+      for (const resident of collectProjectNoteTaskRows(text).residents) {
+        let current = resident.text;
+        if (ideaNoteOwner === rootPath) {
+          current = carryProjectScheduleToParkedTask(
+            current,
+            args.rootScheduledBefore,
+            args.rootScheduledAfter,
+          );
+        }
+        let next = current;
+        if (ownerBlocked) {
+          next = blockProjectResidentLine(current);
+        } else if (taskHasProjectBlockedTag(current)) {
+          next = recoverProjectResidentLine(
+            current,
+            recoveryFor(path, resident.line, current),
+            recoverOptions(path),
+          ).line;
+        }
+        if (next === resident.text) {
+          continue;
+        }
+        replacements.push([resident.line, next]);
+        recordNewlyBlocked(path, resident.text, next, resident.blockId);
+        const isBlocked = getObsidianTaskCheckboxStatus(next) === "?";
+        if (isBlocked !== (resident.status === "?")) {
+          parkedBlocked += isBlocked ? 1 : 0;
+          parkedRecovered += isBlocked ? 0 : 1;
+        }
+      }
+      const rewritten = rewriteNoteLines(text, replacements);
+      if (rewritten.changed) {
+        notes.push(
+          Object.freeze({
+            path,
+            before: rewritten.before,
+            after: rewritten.after,
+            ideaNote: true,
+          }),
+        );
+      }
+      continue;
+    }
+    const state = getProjectBlockState(text, path, today, lookupOpen, {
+      ideaNotes: projectIdeaNotes(path, passTexts),
+    });
     if (!state.isProject) {
       blockedAfterByPath.set(path, false);
       continue;
     }
+    projects.add(path);
     const parentTarget = projectParentTarget(projectParentFieldFromNoteText(text));
     const parentPath = parentTarget
       ? resolveProjectParentPath(parentTarget, path, resolutionPaths)
@@ -60189,7 +60601,152 @@ function planProjectSubtreePass(args = {}) {
     laneStatuses: Object.freeze(laneStatuses),
     blocked,
     recovered,
+    parkedBlocked,
+    parkedRecovered,
   });
+}
+// ---- src/217a-project-idea-notes.js ----
+// Idea notes in the project rules (bob-cli `docs/idea-notes.md`, "When the
+// project is blocked"). A project's tasks live in its own note and its idea
+// note. The writers for the two differ: the gesture's own transaction changes
+// the project note, and the subtree pass (`217`, `218`) changes the idea note,
+// just as it changes a sub-project's note.
+
+// The idea notes of the project at `projectPath`. `notes` is a Map of held
+// texts, and `childrenMap` comes from `buildProjectChildrenMap`.
+function projectIdeaNotes(projectPath, notes, childrenMap = null) {
+  const path = normalizeVaultRelativePath(projectPath);
+  const found = new Set();
+  const owners = notes instanceof Map ? ideaNoteOwnersAmong(notes) : new Map();
+  for (const [ideaNote, owner] of owners) {
+    if (owner === path) found.add(ideaNote);
+  }
+  const listed = childrenMap instanceof Map ? childrenMap.get(path) || [] : [];
+  for (const child of listed) {
+    if (isProjectIdeaNoteChild(childrenMap, child)) found.add(child);
+  }
+  return Object.freeze([...found].sort());
+}
+
+// Whether `child`, a path in `childrenMap`, is an idea note. An idea note is
+// never a sub-project.
+function isProjectIdeaNoteChild(childrenMap, child) {
+  return Boolean(childrenMap && childrenMap.ideaNotes && childrenMap.ideaNotes.has(child));
+}
+
+// Whether `path`, as a link names it, is one of `ideaNotes`.
+function isProjectIdeaNoteTarget(path, ideaNotes) {
+  const target = normalizeVaultRelativePath(path);
+  return (Array.isArray(ideaNotes) ? ideaNotes : []).some((ideaNote) =>
+    ideaNote === target ||
+    (!target.includes("/") &&
+      recoveryMarkdownBasename(ideaNote).toLowerCase() === recoveryMarkdownBasename(target).toLowerCase()),
+  );
+}
+
+// The owner of each idea note in one stage's notes. A stage asks once per row,
+// so the answer is kept for as long as the stage holds the same notes.
+const stageIdeaNoteOwners = new WeakMap();
+
+function ideaNoteOwnersInStage(files) {
+  if (!(files instanceof Map)) return new Map();
+  const kept = stageIdeaNoteOwners.get(files);
+  if (kept && kept.size === files.size) return kept.owners;
+  const owners = ideaNoteOwnersAmong(files);
+  stageIdeaNoteOwners.set(files, { size: files.size, owners });
+  return owners;
+}
+
+// Why the `^prj` at `projectPath` may not wait on a task in `targetPath`, or
+// null. `descendantPaths` is a Set that includes idea notes, and `ideaNotes`
+// lists the project's own.
+function projectInternalTargetReason(targetPath, projectPath, descendantPaths, ideaNotes) {
+  const target = normalizeVaultRelativePath(targetPath);
+  const project = normalizeVaultRelativePath(projectPath);
+  if (!target) return null;
+  if (target === project || (ideaNotes || []).includes(target)) {
+    return "inside this project";
+  }
+  return descendantPaths.has(target) ? "inside a sub-project of this project" : null;
+}
+
+// The idea notes of one project among a stage's notes.
+function projectIdeaNotesInStage(projectPath, files) {
+  const path = normalizeVaultRelativePath(projectPath);
+  return Object.freeze(
+    [...ideaNoteOwnersInStage(files)]
+      .filter(([, owner]) => owner === path)
+      .map(([ideaNote]) => ideaNote),
+  );
+}
+
+// Row keys of the parked tasks that would wait with the project.
+function projectIdeaNoteResidentKeys(projectPath, files) {
+  const keys = [];
+  for (const ideaNote of projectIdeaNotesInStage(projectPath, files)) {
+    for (const resident of collectProjectNoteTaskRows(files.get(ideaNote)).residents) {
+      const key = resident.blockId && dependencyStageRowKey(ideaNote, resident.blockId);
+      if (key) keys.push(key);
+    }
+  }
+  return keys;
+}
+
+// The date on a project note's `^prj`, or "".
+function projectScheduledOf(content) {
+  const { prj } = collectProjectNoteTaskRows(String(content || ""));
+  return prj.length === 1 ? readProjectTaskScheduledValue(prj[0].text) : "";
+}
+
+// A task parked after it took its project's date keeps following that date. No
+// other parked task gets a copy: the project tag already says why it waits.
+function carryProjectScheduleToParkedTask(lineText, scheduledBefore, scheduledAfter) {
+  if (!scheduledBefore || scheduledBefore === scheduledAfter) return lineText;
+  const fields = parseProjectTaskScheduledFields(lineText);
+  if (fields.length !== 1 || fields[0].value !== scheduledBefore) return lineText;
+  return scheduledAfter
+    ? upsertProjectTaskScheduledField(lineText, scheduledAfter, scheduledBefore).line
+    : removeProjectTaskScheduledFields(lineText, (field) => field.value === scheduledBefore).line;
+}
+
+// What a planned pass did once `wrote` notes landed.
+function subtreePassResult(pass, wrote, extra = {}) {
+  return Object.freeze({
+    blocked: pass.blocked,
+    recovered: pass.recovered,
+    parkedBlocked: pass.parkedBlocked,
+    parkedRecovered: pass.parkedRecovered,
+    written: wrote.written,
+    skipped: wrote.skipped,
+    ideaNotesSkipped: wrote.ideaNotesSkipped,
+    ...extra,
+  });
+}
+
+// Notice suffix for one subtree result. Returns "" when the pass changed
+// nothing: a pass that wrote and skipped nothing only re-asserted tags (PDG11).
+// Parked tasks count as tasks and never as a sub-project.
+function subtreePassNoticeSuffix(result) {
+  const safe = result && typeof result === "object" ? result : {};
+  const count = (name) => Math.max(0, Math.floor(numericOrDefault(safe[name], 0)));
+  if (
+    safe.written !== undefined &&
+    safe.skipped !== undefined &&
+    count("written") + count("skipped") + count("ideaNotesSkipped") === 0
+  ) {
+    return "";
+  }
+  const parts = [];
+  const add = (name, text) => {
+    if (count(name) > 0) parts.push(`· ${text}`);
+  };
+  add("parkedBlocked", `${formatCountLabel(count("parkedBlocked"), "parked task")} Blocked`);
+  add("parkedRecovered", `${formatCountLabel(count("parkedRecovered"), "parked task")} Ready again`);
+  add("blocked", `${formatCountLabel(count("blocked"), "sub-project")} Blocked`);
+  add("recovered", `${formatCountLabel(count("recovered"), "sub-project")} Ready again`);
+  add("skipped", `${formatCountLabel(count("skipped"), "sub-project")} not updated`);
+  add("ideaNotesSkipped", `${formatCountLabel(count("ideaNotesSkipped"), "idea note")} not updated`);
+  return parts.join(" ");
 }
 // ---- src/218-plugin-project-subtree.js ----
 // Task Card subtree pass for the sub-project cascade (§13.19 PDS, PDG8–PDG12, PDG14).
@@ -60232,39 +60789,6 @@ function collectSubtreeLaneStatuses(text) {
     }
   }
   return Object.freeze(statuses);
-}
-
-// Notice suffix for one subtree result (`{blocked, recovered, skipped}`).
-// Returns "" when the pass changed nothing — in particular, a pass that
-// wrote and skipped nothing re-asserted tags only (PDG11) and stays quiet.
-function subtreePassNoticeSuffix(result) {
-  const safe = result && typeof result === "object" ? result : {};
-  if (safe.written !== undefined && safe.skipped !== undefined) {
-    const wrote = Math.max(0, Math.floor(numericOrDefault(safe.written, 0)));
-    const missed = Math.max(0, Math.floor(numericOrDefault(safe.skipped, 0)));
-    if (wrote === 0 && missed === 0) {
-      return "";
-    }
-  }
-  const blocked = Math.max(0, Math.floor(numericOrDefault(safe.blocked, 0)));
-  const recovered = Math.max(
-    0,
-    Math.floor(numericOrDefault(safe.recovered, 0)),
-  );
-  const skipped = Math.max(0, Math.floor(numericOrDefault(safe.skipped, 0)));
-  const parts = [];
-  if (blocked > 0) {
-    parts.push(`· ${formatCountLabel(blocked, "sub-project")} Blocked`);
-  }
-  if (recovered > 0) {
-    parts.push(`· ${formatCountLabel(recovered, "sub-project")} Ready again`);
-  }
-  if (skipped > 0) {
-    parts.push(
-      `· ${formatCountLabel(skipped, "sub-project")} not updated`,
-    );
-  }
-  return parts.join(" ");
 }
 
 // Order roots so ancestors come first: a root that has another root among
@@ -60629,6 +61153,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
       const before = String(beforeText || "");
       const after = String(afterText || "");
       filesMap.set(path, after);
+      const ideaNotesOf = () => projectIdeaNotes(path, filesMap, built.childrenMap);
       const lookupFor = (revisionText) => {
         const revisionFiles = new Map(filesMap);
         revisionFiles.set(path, revisionText);
@@ -60641,6 +61166,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
             path,
             today,
             lookupFor(revisionText),
+            { ideaNotes: ideaNotesOf() },
           );
           if (!state.isProject) {
             return false;
@@ -60790,6 +61316,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
             path,
             today,
             subtreeLookupOpenFor(revisionFiles),
+            { ideaNotes: ideaNotesOf() },
           );
           if (!state.isProject) {
             return false;
@@ -60867,6 +61394,8 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         rootPath: path,
         rootText: after,
         rootBlockedAfter: settledAfter,
+        rootScheduledBefore: projectScheduledOf(before),
+        rootScheduledAfter: projectScheduledOf(after),
         descendants: entries,
         lookupOpen: subtreeLookupOpenFor(filesMap),
         today,
@@ -60891,10 +61420,11 @@ class BobNavigationHotkeysProjectSubtreeMixin {
   async writeSubtreePass(pass) {
     const written = [];
     const skipped = [];
+    const ideaNotesSkipped = [];
     try {
       const notes = pass && Array.isArray(pass.notes) ? pass.notes : [];
       if (notes.length === 0) {
-        return Object.freeze({ written: 0, skipped: 0 });
+        return Object.freeze({ written: 0, skipped: 0, ideaNotesSkipped: 0 });
       }
       const vault = this.app && this.app.vault;
       let fileByPath = new Map();
@@ -60961,13 +61491,17 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         if (done) {
           written.push(path);
         } else {
-          skipped.push(path);
+          (note.ideaNote ? ideaNotesSkipped : skipped).push(path);
         }
       }
     } catch (_error) {
       // Partial counts stand.
     }
-    return Object.freeze({ written: written.length, skipped: skipped.length });
+    return Object.freeze({
+      written: written.length,
+      skipped: skipped.length,
+      ideaNotesSkipped: ideaNotesSkipped.length,
+    });
   }
   // Plan and write the pass for one `^prj` edit. Returns null when no pass
   // applies, else `{blocked, recovered, written, skipped, pomodoroTargets,
@@ -60984,11 +61518,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
     }
     const { pass } = planned;
     const outcome = await this.writeSubtreePass(pass);
-    return Object.freeze({
-      blocked: pass.blocked,
-      recovered: pass.recovered,
-      written: outcome.written,
-      skipped: outcome.skipped,
+    return subtreePassResult(pass, outcome, {
       pomodoroTargets: pass.pomodoroTargets,
       laneStatuses: pass.laneStatuses,
       rootBlockedBefore: planned.rootBlockedBefore,
@@ -61013,10 +61543,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
       const ordered = orderSubtreeRootsAncestorFirst(list, built.childrenMap);
       const claimed = new Set();
       const seenRoots = new Set();
-      let blocked = 0;
-      let recovered = 0;
-      let written = 0;
-      let skipped = 0;
+      const totals = {};
       const pomodoroTargets = [];
       const laneStatuses = [];
       let applied = 0;
@@ -61057,10 +61584,9 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         }
         const outcome = await this.writeSubtreePass(planned.pass);
         applied += 1;
-        blocked += planned.pass.blocked;
-        recovered += planned.pass.recovered;
-        written += outcome.written;
-        skipped += outcome.skipped;
+        for (const [name, count] of Object.entries(subtreePassResult(planned.pass, outcome))) {
+          totals[name] = (totals[name] || 0) + count;
+        }
         for (const target of planned.pass.pomodoroTargets || []) {
           pomodoroTargets.push(target);
         }
@@ -61072,10 +61598,7 @@ class BobNavigationHotkeysProjectSubtreeMixin {
         return null;
       }
       return Object.freeze({
-        blocked,
-        recovered,
-        written,
-        skipped,
+        ...totals,
         pomodoroTargets: Object.freeze(pomodoroTargets),
         laneStatuses: Object.freeze(laneStatuses),
       });
@@ -65279,7 +65802,9 @@ function countOpenProjectChildren(app, parentPath) {
   };
   const map = buildProjectChildrenMap(files, frontmatterOf);
   const kids = map && typeof map.get === "function" ? map.get(path) : null;
-  return Array.isArray(kids) ? kids.length : 0;
+  return Array.isArray(kids)
+    ? kids.filter((kid) => !isProjectIdeaNoteChild(map, kid)).length
+    : 0;
 }
 
 function projectCancelCascade(report) {
@@ -66485,6 +67010,14 @@ function planTaskMoveAcrossFiles(options = {}) {
         error: `Destination already contains block ID: ${blockId}`,
       });
     }
+    // A task that only crosses between the two notes of a pair keeps its ID.
+    const partnerPath = ideaNoteIdClash(destinationPath, blockId);
+    if (partnerPath && partnerPath !== sourcePath) {
+      return Object.freeze({
+        valid: false,
+        error: `${recoveryMarkdownBasename(partnerPath)} already contains block ID: ${blockId}`,
+      });
+    }
   }
 
   const sourceBlockIds = collectTaskMoveBlockIds(sourceContent);
@@ -66674,6 +67207,7 @@ function planTaskMoveAcrossFiles(options = {}) {
         const item of collectProjectTaskDependencyItems(
           changes.get(destinationPath).after,
           destinationPath,
+          projectIdeaNotes(destinationPath, working),
         )
       ) {
         if (item.internal || item.archive || !item.blockId) {
@@ -68936,7 +69470,7 @@ function formatSendTaskIdNote(sources, into, canDemote = false) {
 
 // The one row of the ID step: what Enter would add, or what is wrong with it.
 function buildSendTaskIdRows(text, request, reservedIds) {
-  const check = validateBlockIdCandidate(text, request.content, { reservedIds });
+  const check = validateBlockIdCandidate(text, request.content, { reservedIds, path: request.path });
   return sendTaskScreen([Object.freeze({
     id: "id",
     action: "name",
@@ -69638,7 +70172,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     const { path, rawLine, content } = requests[index];
     this.openPlace({ kind: "id", note: this.place.note, into, requests, index, demote },
       { text: this.getRawQuery(), rowId });
-    this.setBox(suggestPromptBlockId(rawLine, content, { reservedIds: this.reservedIds() }) || "");
+    this.setBox(suggestPromptBlockId(rawLine, content, { reservedIds: this.reservedIds(), notePath: path }) || "");
     this.renderResults();
     this.inputEl.select();
   }
@@ -71855,9 +72389,17 @@ function planSplitBullets(files, request, options) {
   const destinationInUse = destinationIsSource
     ? sourceInUse
     : BlockIdsInUse.inNote(destinationBefore);
+  // The other note of an idea note pair shares the destination's names, except
+  // when the tasks only cross from it.
+  const partner = ideaNotePartnerIds(destinationPath);
+  const partnerIds = partner && partner.path !== ownerPath ? [...partner.ids] : [];
+  if (!destinationIsSource) {
+    for (const id of partnerIds) destinationInUse.claim(id);
+  }
   // A minted ID must be free where it lands, and must not take the name of a
   // row that travels there with it.
   const used = destinationInUse.clone();
+  for (const id of partnerIds) used.claim(id);
   for (const row of sourceInUse.rowsIn(branches)) {
     used.claim(row.id);
   }
@@ -76561,6 +77103,7 @@ function planCountedLocalTaskDependency(
     const blockIdValidation = validateBlockIdCandidate(
       confirmedBlockId,
       text,
+      { path: filePath },
     );
     if (!blockIdValidation.valid) {
       return Object.freeze({
@@ -80056,6 +80599,9 @@ function collectDependencyStageEdgesFromSnapshots(snapshots, index) {
   // §13.6: residents inherit `^prj`'s outgoing edges, so cycle detection
   // sees the implicit resident → `^prj`-link edges. Only recognized
   // projects participate, matching the writer's recognition exactly.
+  const ideaNoteOwners = ideaNoteOwnersAmong(
+    new Map([...snapshots].map(([path, snapshot]) => [path, snapshot && snapshot.text])),
+  );
   for (const [path, snapshot] of snapshots) {
     const tracked = projectPrjFromByPath.get(path);
     if (!tracked || !tracked.prjFrom) {
@@ -80076,6 +80622,14 @@ function collectDependencyStageEdgesFromSnapshots(snapshots, index) {
       }
       for (const target of inherited) {
         add(resident.from, target);
+      }
+    }
+    for (const [ideaNote, owner] of ideaNoteOwners) {
+      const parked = owner === path ? projectPrjFromByPath.get(ideaNote) : null;
+      for (const resident of parked ? parked.residentFroms : []) {
+        for (const target of inherited) {
+          add(resident.from, target);
+        }
       }
     }
   }
@@ -80335,25 +80889,17 @@ function planDependencyStageView(args = {}) {
       candidate.path && candidate.blockId
         ? dependencyStageRowKey(candidate.path, candidate.blockId)
         : null;
-    // §13.6: a `^prj` link to its own note is a guaranteed deadlock, so
-    // every same-note row is disabled. Removing an existing link stays
-    // allowed: CURRENT rows never pass through this guard.
-    if (isProjectPrjDependent && candidate.path === dependentPath) {
+    // §13.6: a `^prj` link into its own project is a guaranteed deadlock, so
+    // every row of its note, its idea note, and its sub-projects is disabled.
+    // Removing an existing link stays allowed: CURRENT rows never pass
+    // through this guard.
+    const internalReason = isProjectPrjDependent
+      ? projectInternalTargetReason(candidate.path, dependentPath, descendantPaths, dependent.projectIdeaNotes)
+      : null;
+    if (internalReason) {
       return {
         disabled: true,
-        reason: "inside this project",
-        cycle: null,
-        cycleLabels: null,
-      };
-    }
-    if (
-      isProjectPrjDependent &&
-      candidate.path &&
-      descendantPaths.has(normalizeVaultRelativePath(candidate.path))
-    ) {
-      return {
-        disabled: true,
-        reason: "inside a sub-project of this project",
+        reason: internalReason,
         cycle: null,
         cycleLabels: null,
       };
@@ -80904,6 +81450,8 @@ function taskStatusClass(status) {
   return "todo";
 }
 
+// `options.path` is the note the ID is for. The other note of an idea note
+// pair counts as the same note here.
 function validateBlockIdCandidate(id, content, options = {}) {
   const reservedIds =
     options.reservedIds instanceof Set
@@ -80934,6 +81482,16 @@ function validateBlockIdCandidate(id, content, options = {}) {
       valid: false,
       state: "duplicate",
       message: "Already exists in this file",
+    });
+  }
+
+  const partnerPath = ideaNoteIdClash(options.path, value);
+  if (partnerPath) {
+    return Object.freeze({
+      id: value,
+      valid: false,
+      state: "duplicate",
+      message: `Already exists in ${recoveryMarkdownBasename(partnerPath)}`,
     });
   }
 
@@ -81137,7 +81695,7 @@ function blocksStageSourceAliases(source) {
   return [...new Set(aliases.filter(Boolean))];
 }
 
-function blocksStageSourceFromLine(content, path, line) {
+function blocksStageSourceFromLine(content, path, line, files = null) {
   const text = String(content || "");
   const lines = text.split(/\r?\n/);
   const at = Math.floor(numericOrDefault(line, Number.NaN));
@@ -81167,7 +81725,7 @@ function blocksStageSourceFromLine(content, path, line) {
     status: getObsidianTaskCheckboxStatus(rawLine),
     needsBlockId: !blockId,
     isProjectPrj: Boolean(isProjectPrjDependencyParent(text, path, at)),
-    projectResidentKeys: projectDependentResidentKeys(text, path, at),
+    projectResidentKeys: projectDependentResidentKeys(text, path, at, files),
     projectDescendantPaths: Object.freeze([]),
   };
   source.aliases = Object.freeze(blocksStageSourceAliases(source));
@@ -81185,7 +81743,7 @@ function collectBlocksStageSources(stage) {
     : [];
   const sources = [];
   for (const line of lines) {
-    const source = blocksStageSourceFromLine(content, path, line);
+    const source = blocksStageSourceFromLine(content, path, line, stage && stage.files);
     if (source) {
       sources.push(source);
     }
@@ -81592,22 +82150,18 @@ function blocksStageGuard(candidate, sources, edges, files, labelByKey) {
         cycleLabels: labelCycle(selfCycle),
       };
     }
-    if (candidateIsPrj && source.path === candidate.path) {
+    const internalReason = candidateIsPrj
+      ? projectInternalTargetReason(
+          source.path,
+          candidate.path,
+          descendantPaths,
+          candidate.projectIdeaNotes || projectIdeaNotesInStage(candidate.path, files),
+        )
+      : null;
+    if (internalReason) {
       return {
         disabled: true,
-        reason: "inside this project",
-        cycle: null,
-        cycleLabels: null,
-      };
-    }
-    if (
-      candidateIsPrj &&
-      source.path &&
-      descendantPaths.has(normalizeVaultRelativePath(source.path))
-    ) {
-      return {
-        disabled: true,
-        reason: "inside a sub-project of this project",
+        reason: internalReason,
         cycle: null,
         cycleLabels: null,
       };
@@ -81622,6 +82176,7 @@ function blocksStageGuard(candidate, sources, edges, files, labelByKey) {
                 content,
                 candidate.path,
                 candidate.line,
+                files,
               )
             : [];
         for (const residentKey of residentKeys) {
@@ -81871,9 +82426,16 @@ function planBlocksStageView(args = {}) {
         content,
         candidate.path,
         candidate.line,
+        files,
       );
       if (info && Array.isArray(info.residents)) {
-        projectWaitCount = info.residents.length + 1;
+        const parkedKeys = projectIdeaNoteResidentKeys(candidate.path, files);
+        const parkedCount = projectIdeaNotesInStage(candidate.path, files).reduce(
+          (sum, path) => sum + collectProjectNoteTaskRows(files.get(path)).residents.length,
+          0,
+        );
+        projectWaitCount = info.residents.length + parkedCount + 1;
+        projectPomodoroCount += parkedKeys.filter((key) => todayMap.has(key)).length;
         for (const resident of info.residents) {
           const residentKey =
             resident.blockId &&
@@ -89686,7 +90248,7 @@ function taskCardTagsArmEdits(plan, targets, arming) {
   return plan.map((edit) => {
     if (edit.refusal || !agentTodoLineArms(edit.before, edit.after)) return edit;
     const target = targets[edit.targetIndex];
-    if (!used.has(target.path)) used.set(target.path, taskCardAgentUsedIds(target.noteText));
+    if (!used.has(target.path)) used.set(target.path, taskCardAgentUsedIds(target.noteText, target.path));
     const ids = used.get(target.path);
     const armed = arming(target, ids);
     ids.add(armed.blockId);
@@ -93016,8 +93578,9 @@ function taskCardAgentToday(app, { path, line, contents }) {
   }
 }
 
-function taskCardAgentUsedIds(contents) {
-  return new Set([...String(contents).matchAll(/(?:^|\s)\^([A-Za-z0-9-]+)(?=\s|$)/g)].map(([, id]) => id));
+function taskCardAgentUsedIds(contents, path) {
+  const own = [...String(contents).matchAll(/(?:^|\s)\^([A-Za-z0-9-]+)(?=\s|$)/g)].map(([, id]) => id);
+  return new Set([...own, ...ideaNoteReservedIds(path)]);
 }
 
 // How the plugin stamps a task that somebody pulls into today by hand.
@@ -97743,7 +98306,7 @@ function taskCardTagsSplice(content, path, group) {
   const minted = group.filter(({ arming }) => arming && arming.mints);
   if (minted.length) {
     // An ID planned from an older copy of the note can be taken by now.
-    const used = taskCardAgentUsedIds(content);
+    const used = taskCardAgentUsedIds(content, path);
     if (minted.some(({ arming }) => used.has(arming.blockId))) return null;
   }
   for (const edit of group) {
@@ -98997,7 +99560,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     return taskCardAgentSession({
       contents, target, linked: runs.list.length > 0, inbox: this.taskCardAgentInInbox(target.path),
       arming: () => taskCardAgentArming({
-        rawLine: target.rawLine, used: taskCardAgentUsedIds(contents), stamps: this.taskCardAgentStampsFor(target.path),
+        rawLine: target.rawLine, used: taskCardAgentUsedIds(contents, target.path), stamps: this.taskCardAgentStampsFor(target.path),
         today: taskCardAgentToday(this.app, { path: target.path, line: target.line, contents }),
       }),
       catalog: taskCardAgentRecipeCatalog(this.taskCardAgentConfigOptions()),
@@ -105539,11 +106102,8 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
   // snapshot returns null so the stage opens blank instead of a colliding
   // ready value (confirm-time reads still revalidate fresh).
   getBlockIdStageContent() {
-    const task = this.pendingTask;
     const ownerPath = normalizeVaultRelativePath(this.filePath || "");
-    const targetPath = normalizeVaultRelativePath(
-      (task && task.path) || ownerPath,
-    );
+    const targetPath = this.getBlockIdStagePath();
     if (targetPath && targetPath !== ownerPath) {
       if (
         this.vaultStage &&
@@ -105559,6 +106119,12 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
       return null;
     }
     return this.getEditorContent();
+  }
+
+  // The note that gets the new block ID.
+  getBlockIdStagePath() {
+    const task = this.pendingTask;
+    return normalizeVaultRelativePath((task && task.path) || this.filePath || "");
   }
 
   getOpenTargetNoteContent(targetPath) {
@@ -105681,7 +106247,7 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
         const legacyCheck = validateBlockIdCandidate(
           legacyNormalized,
           targetContent,
-          { reservedIds },
+          { reservedIds, path: this.getBlockIdStagePath() },
         );
         if (legacyCheck.valid) {
           suggestedId = legacyCheck.id;
@@ -105694,12 +106260,20 @@ class BulletPropertyPickerLocalTaskMixin extends FilteredPickerModal {
           "";
         if (typeof suggestPromptBlockId === "function") {
           suggestedId =
-            suggestPromptBlockId(rawLine, targetContent, { reservedIds }) || "";
+            suggestPromptBlockId(rawLine, targetContent, {
+              reservedIds,
+              notePath: this.getBlockIdStagePath(),
+            }) || "";
         } else {
           suggestedId = suggestBlockIdFromTask(
             (task && task.displayText) || "",
             targetContent,
-            { reservedIds },
+            {
+              reservedIds: [
+                ...reservedIds,
+                ...ideaNoteReservedIds(this.getBlockIdStagePath()),
+              ],
+            },
           );
         }
       }
@@ -105988,7 +106562,10 @@ class BulletPropertyPickerMintConfirmMixin extends FilteredPickerModal {
     if (!request) {
       return false;
     }
-    const used = new Set(pending.reservedIds || []);
+    const used = new Set([
+      ...(pending.reservedIds || []),
+      ...ideaNoteReservedIds(request.path),
+    ]);
     const content = this.mintConfirmNoteContent(request);
     if (typeof content === "string") {
       for (const match of String(content).matchAll(
@@ -106005,6 +106582,7 @@ class BulletPropertyPickerMintConfirmMixin extends FilteredPickerModal {
         typeof validateBlockIdCandidate === "function" &&
         !validateBlockIdCandidate(suggestedId, content, {
           reservedIds: pending.reservedIds,
+          path: request.path,
         }).valid);
     if (collision && typeof mintDependentBlockId === "function") {
       suggestedId = mintDependentBlockId(request.rawLine, used);
@@ -106214,7 +106792,10 @@ class BulletPropertyPickerFilterRenderMixin extends FilteredPickerModal {
       const validation = validateBlockIdCandidate(
         this.getRawQuery(),
         this.getBlockIdStageContent(),
-        { reservedIds: this.getBlockIdReservedIds() },
+        {
+          reservedIds: this.getBlockIdReservedIds(),
+          path: this.getBlockIdStagePath(),
+        },
       );
       return [
         Object.freeze({
@@ -108519,6 +109100,7 @@ class BulletPropertyPickerBlocksStageMixin extends FilteredPickerModal {
     const content = files.get(targetPath) || "";
     const validation = validateBlockIdCandidate(item.id, content, {
       reservedIds: pending.reservedIds || new Set(),
+      path: targetPath,
     });
     if (!validation.valid) {
       new Notice(validation.message || "That block ID cannot be used");
@@ -109158,6 +109740,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const targetContent = files.get(targetPath);
     const validation = validateBlockIdCandidate(item.id, targetContent, {
       reservedIds: pending.reservedIds || new Set(),
+      path: targetPath,
     });
     if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
       new Notice(
@@ -116215,6 +116798,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     const targetContent = files.get(targetPath);
     const validation = validateBlockIdCandidate(item.id, targetContent, {
       reservedIds: pending.reservedIds || new Set(),
+      path: targetPath,
     });
     if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
       new Notice(
@@ -116279,7 +116863,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     const validation = validateBlockIdCandidate(
       item.id,
       files.get(targetPath),
-      { reservedIds: pending.reservedIds || new Set() },
+      { reservedIds: pending.reservedIds || new Set(), path: targetPath },
     );
     if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
       new Notice(
@@ -116535,6 +117119,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         const validation = validateBlockIdCandidate(
           confirmedId,
           workingLines.join(originalContent.includes("\r\n") ? "\r\n" : "\n"),
+          { path: filePath },
         );
         if (!validation.valid) {
           skippedOther += 1;
@@ -116920,12 +117505,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     ) {
       try {
         const wrote = await this.plugin.writeSubtreePass(batchSubtreePlanned.pass);
-        batchSubtree = Object.freeze({
-          blocked: batchSubtreePlanned.pass.blocked,
-          recovered: batchSubtreePlanned.pass.recovered,
-          written: wrote.written,
-          skipped: wrote.skipped,
-        });
+        batchSubtree = subtreePassResult(batchSubtreePlanned.pass, wrote);
       } catch (_error) {
         batchSubtree = null;
       }
@@ -117206,7 +117786,7 @@ class BulletPropertyPickerVaultCommitMixin extends FilteredPickerModal {
       const validation = validateBlockIdCandidate(
         confirmedId,
         targetContent,
-        { reservedIds: this.getBlockIdReservedIds() },
+        { reservedIds: this.getBlockIdReservedIds(), path: targetPath },
       );
       if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
         counters.other += 1;
@@ -125035,6 +125615,7 @@ function createRelationsNavApi(plugin) {
 // ---- src/490-plugin-lifecycle.js ----
 class BobNavigationHotkeysPlugin extends Plugin {
   onload() {
+    setIdeaNoteApp(this.app);
     this.installSafeAppReloadHook();
     this.installLinkLandingScrollHook();
     this.taskCardPluginUnloading = false;
@@ -145869,12 +146450,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         planSubtreePass: subtreePlanned ? async () => subtreePlanned : null,
         writeSubtreePass: async (planned) => {
           const wrote = await this.writeSubtreePass(planned.pass);
-          return Object.freeze({
-            blocked: planned.pass.blocked,
-            recovered: planned.pass.recovered,
-            written: wrote.written,
-            skipped: wrote.skipped,
-          });
+          return subtreePassResult(planned.pass, wrote);
         },
         commitDependentContent: (nextContent) => {
           if (!editor) {
@@ -147017,8 +147593,9 @@ class BobNavigationHotkeysDependencyStageMixin {
         // §13.10: implicit resident `→ X` edges for the cycle guards.
         projectResidentKeys:
           primary >= 0
-            ? projectDependentResidentKeys(text, ownerPath, primary)
+            ? projectDependentResidentKeys(text, ownerPath, primary, files)
             : Object.freeze([]),
+        projectIdeaNotes: projectIdeaNotesInStage(ownerPath, files),
         projectDescendantPaths: collectProjectDescendantPathsFromApp(
           this && this.app,
           ownerPath,
@@ -147194,8 +147771,9 @@ class BobNavigationHotkeysDependencyStageMixin {
         // §13.10: implicit resident `→ X` edges for the cycle guards.
         projectResidentKeys:
           primary >= 0
-            ? projectDependentResidentKeys(text, ownerPath, primary)
+            ? projectDependentResidentKeys(text, ownerPath, primary, files)
             : Object.freeze([]),
+        projectIdeaNotes: projectIdeaNotesInStage(ownerPath, files),
         projectDescendantPaths: collectProjectDescendantPathsFromApp(
           this && this.app,
           ownerPath,
@@ -147889,10 +148467,18 @@ class BobNavigationHotkeysBlocksEditMixin {
           }
         }
       }
-      // A resident inherits its project's prerequisites (§13.6).
-      const info = getProjectPrjDependencyResidents(content, path);
-      if (info && info.prjLine !== line) {
-        queue.push({ path, line: info.prjLine });
+      // A resident inherits its project's prerequisites (§13.6), and a parked
+      // task's project is its idea note's owner.
+      const parent = ideaNoteFacts(content).parent;
+      const projectPath = parent
+        ? resolveProjectParentPath(parent, path, vaultFiles)
+        : path;
+      const info = getProjectPrjDependencyResidents(
+        projectPath ? await load(projectPath, "") : null,
+        projectPath,
+      );
+      if (info && !(projectPath === path && info.prjLine === line)) {
+        queue.push({ path: projectPath, line: info.prjLine });
       }
     }
     return guardFiles;
@@ -149376,7 +149962,7 @@ class BobNavigationHotkeysRelationEditMixin {
             mintedLines[sourceLine] = appendBlockIdToLine(mintedLines[sourceLine], sourceBlockId);
             content = mintedLines.join(relationLineEnding(content));
           } else {
-            const used = new Set();
+            const used = new Set(ideaNoteReservedIds(source.path));
             for (const match of String(content).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
             sourceBlockId = mintDependentBlockId(content.split(/\r?\n/)[sourceLine], used);
             const mintedLines = content.split(/\r?\n/);
@@ -150029,7 +150615,7 @@ class BobNavigationHotkeysRelationHandEditMixin {
     let liveLines = currentContent.split(/\r?\n/);
     let sourceBlockId = getTrailingBlockId(liveLines[owner]);
     if (mirrorEnabled && newEdges.size > 0 && !sourceBlockId) {
-      const used = new Set();
+      const used = new Set(ideaNoteReservedIds(path));
       for (const match of currentContent.matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
       sourceBlockId = mintDependentBlockId(liveLines[owner], used);
       liveLines[owner] = appendBlockIdToLine(liveLines[owner], sourceBlockId);
@@ -150341,7 +150927,7 @@ class BobNavigationHotkeysRelationHandEditMixin {
     }
     const mintedByOwner = new Map();
     if (sourceWritable) {
-      const used = new Set();
+      const used = new Set(ideaNoteReservedIds(path));
       for (const match of currentContent.matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
       const mintOwners = new Set();
       for (const plan of targetPlans) {
@@ -151735,6 +152321,7 @@ async function confirmTieChangeBlockId(picker, item) {
   if (typeof content !== "string") return false;
   const validation = validateBlockIdCandidate(item.id, content, {
     reservedIds: pending.reservedIds || new Set(),
+    path,
   });
   if (!validation.valid || !tryDependencyId(path, validation.id)) {
     new Notice(validation.message || "That block ID cannot be used in the target note");
@@ -166832,6 +167419,13 @@ class BobNavigationHotkeysProjectConversionMixin {
       );
       return false;
     }
+    const partnerPath = restored.blockId && ideaNoteIdClash(parentFile.path, restored.blockId);
+    if (partnerPath) {
+      new Notice(
+        `${recoveryMarkdownBasename(partnerPath)} already contains block ID: ${restored.blockId}`,
+      );
+      return false;
+    }
     const duplicateRefusal = duplicateBlockIdRefusal(
       BlockIdsInUse.inNote(content),
       [{ start: 0, end: Infinity }],
@@ -167287,6 +167881,7 @@ class BobNavigationHotkeysProjectConversionMixin {
 // parent; `^prj` becomes the restored task's ID.
 function placeProjectReversalRows(parentContent, restoredLines, blockId, { projectPath, parentPath }) {
   const inUse = BlockIdsInUse.inNote(parentContent);
+  for (const id of ideaNoteReservedIds(parentPath)) inUse.claim(id);
   if (blockId) inUse.claim(blockId);
   const [taskLine, ...childLines] = restoredLines;
   const { blocks, finalIds, renames } = renameIncomingBlockIds([childLines], inUse);
@@ -192295,5 +192890,27 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     compareTaskAgentMatches,
     renderSendTaskRow,
     openTaskStageAgentIds,
+  });
+}
+// ---- src/771-idea-notes-exports.js ----
+// Idea note helpers for tests.
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    IdeaNotePaths,
+    ideaNoteFacts,
+    ideaNoteFactsOfFrontmatter,
+    ideaNoteHome,
+    ideaNoteIdClash,
+    ideaNoteIsMentioned,
+    ideaNoteNamedBy,
+    ideaNoteOwnerOf,
+    ideaNoteOwnersAmong,
+    ideaNotePartner,
+    ideaNoteReservedIds,
+    loadIdeaNotePartners,
+    setIdeaNoteApp,
+    applyProjectRecoveryEdges,
+    countOpenProjectChildren,
+    projectIdeaNotes,
   });
 }

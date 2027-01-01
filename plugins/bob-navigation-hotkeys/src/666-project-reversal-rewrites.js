@@ -4,6 +4,7 @@
 // parent; `^prj` becomes the restored task's ID.
 function placeProjectReversalRows(parentContent, restoredLines, blockId, { projectPath, parentPath }) {
   const inUse = BlockIdsInUse.inNote(parentContent);
+  for (const id of ideaNoteReservedIds(parentPath)) inUse.claim(id);
   if (blockId) inUse.claim(blockId);
   const [taskLine, ...childLines] = restoredLines;
   const { blocks, finalIds, renames } = renameIncomingBlockIds([childLines], inUse);

@@ -465,7 +465,7 @@ function taskCardTagsArmEdits(plan, targets, arming) {
   return plan.map((edit) => {
     if (edit.refusal || !agentTodoLineArms(edit.before, edit.after)) return edit;
     const target = targets[edit.targetIndex];
-    if (!used.has(target.path)) used.set(target.path, taskCardAgentUsedIds(target.noteText));
+    if (!used.has(target.path)) used.set(target.path, taskCardAgentUsedIds(target.noteText, target.path));
     const ids = used.get(target.path);
     const armed = arming(target, ids);
     ids.add(armed.blockId);

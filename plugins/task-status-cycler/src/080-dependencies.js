@@ -251,11 +251,8 @@ function projectHasOpenDependency(project, openIds, closedIds = new Set()) {
   if (!project) {
     return false;
   }
-  const ownTaskIds = new Set(
-    project.tasks.map((task) => task.taskId).filter(Boolean),
-  );
   return project.dependencyIds.some((id) =>
-    !ownTaskIds.has(String(id)) &&
+    !projectOwnsTaskId(project, id) &&
     !closedIds.has(String(id)) &&
     openIds.has(String(id))
   );
@@ -270,12 +267,13 @@ function projectIsBlockedAfter(project, openIds, today, closedIds = new Set()) {
 function projectSuccessorRecoveryState(noteTexts, closedIds, openIdsAfter, today) {
   const projectInfoByPath = new Map();
   const projectRecoveryPaths = new Set();
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const [path, text] of Object.entries(noteTexts || {})) {
-    const project = projectDependencyInfo(text, path);
+    const project = projectWithIdeaNotes(projectDependencyInfo(text, path), noteTexts, owners);
     if (!project) {
       continue;
     }
-    projectInfoByPath.set(path, project);
+    setProjectInfo(projectInfoByPath, project);
     const projectTask = project.projectTask;
     if (
       projectTask.status === "?" &&
@@ -303,7 +301,7 @@ function projectSuccessorRecoveryMembers(projectInfoByPath, recoveryPaths) {
         continue;
       }
       members.push({
-        path,
+        path: task.path,
         line: task.line,
         status: task.status,
         blockId: task.blockId,
@@ -333,7 +331,7 @@ function projectSuccessorTagStripEdits(projectInfoByPath, recoveryPaths, openIds
         !findSingleFutureScheduledField(task.lineText, today);
       if (willRecover) continue;
       const after = rewriteRecoveredTaskLine(task.lineText, task.status);
-      if (after !== task.lineText) edits.push({ path, line: task.line, before: task.lineText, after });
+      if (after !== task.lineText) edits.push({ path: task.path, line: task.line, before: task.lineText, after });
     }
   }
   return edits;
@@ -381,7 +379,7 @@ function projectBlockedResidentNotice(sourceText, path, line, today = formatLoca
       : "Project blocked by parent project";
   }
   if (!project) {
-    return `Project blocked · resolve the project's ^prj reason in ${path}`;
+    return `Project blocked · resolve the project's ^prj reason in ${projectNoticePath(sourceText, path)}`;
   }
   if (projectHasFutureSchedule(project, today)) {
     return `Project blocked by date · move the ^prj Schedule in ${path} (${project.scheduled})`;
@@ -522,12 +520,18 @@ function buildBlockedDependentRecoveryPlan(
 
   const projectsByPath = new Map();
   const recoveringProjects = new Map();
+  const textByPath = new Map(parsedDocuments.map((document) => [document.path, document.text]));
+  const owners = ideaNoteOwnersAmong(textByPath);
   for (const document of parsedDocuments) {
-    const project = projectDependencyInfo(document.text, document.path);
+    const project = projectWithIdeaNotes(
+      projectDependencyInfo(document.text, document.path),
+      textByPath,
+      owners,
+    );
     if (!project) {
       continue;
     }
-    projectsByPath.set(document.path, project);
+    setProjectInfo(projectsByPath, project);
     const projectTask = project.projectTask;
     const isUnblockedProjectTask =
       projectTask.status === "?" &&
@@ -547,7 +551,8 @@ function buildBlockedDependentRecoveryPlan(
         task.status !== "?" ||
         !task.dependsOn.some((id) => closedIds.has(id)) ||
         task.dependsOn.some((id) =>
-          openIds.has(String(id))
+          openIds.has(String(id)) &&
+          !(task.blockId === "prj" && projectOwnsTaskId(project, id))
         ) ||
         findSingleFutureScheduledField(task.lineText, today) ||
         (project && projectIsBlockedAfter(project, openIds, today))
@@ -574,7 +579,7 @@ function buildBlockedDependentRecoveryPlan(
   // A recovered `^prj` releases its resident tasks in the same gesture.
   // Residents recover only when their own dependency and schedule reasons
   // have also cleared, and never become successor candidates here.
-  for (const [path, project] of recoveringProjects) {
+  for (const project of recoveringProjects.values()) {
     for (const task of project.tasks) {
       if (task.blockId === "prj") {
         continue;
@@ -585,13 +590,13 @@ function buildBlockedDependentRecoveryPlan(
       const stripTag = DEPENDENCY_OPEN_TASK_SYMBOLS.has(task.status) &&
         hasProjectBlockedResidentTag(task.lineText);
       if (!recover && !stripTag) continue;
-      const key = `${path}\0${task.line}`;
+      const key = `${task.path}\0${task.line}`;
       if (seenEdits.has(key)) {
         continue;
       }
       seenEdits.add(key);
       edits.push({
-        path,
+        path: task.path,
         line: task.line,
         sourceLineText: task.lineText,
         statusStart: task.statusStart,

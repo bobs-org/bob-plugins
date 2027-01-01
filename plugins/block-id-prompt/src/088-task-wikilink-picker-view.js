@@ -434,7 +434,7 @@ function taskWikilinkSuggestedBlockId(row, blockIds) {
   }
   const reserved = blockIds instanceof Set ? [...blockIds] : blockIds || [];
   try {
-    return suggestPromptBlockId(row.rawLine, "", { reservedIds: reserved });
+    return suggestPromptBlockId(row.rawLine, "", { reservedIds: reserved, notePath: row.notePath });
   } catch (error) {
     return null;
   }

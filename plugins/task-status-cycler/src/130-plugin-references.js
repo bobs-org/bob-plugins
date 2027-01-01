@@ -340,6 +340,7 @@ class TaskStatusCyclerReferencesMixin {
               editor: openEditors.get(path) || null,
             });
           }
+          await this.loadIdeaNoteDocuments(documents, { context, fileByPath, openEditors });
           plan = buildBlockedDependentRecoveryPlan(
             documents,
             resolvedClosed,

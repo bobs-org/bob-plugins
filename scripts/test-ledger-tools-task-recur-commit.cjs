@@ -263,3 +263,27 @@ test("an edited spawn reopens N only and names the leftover occurrence", async (
   assert.match(reversed.notice, /next occurrence left alone/);
   assert.match(editor.getValue(), /Brush teeth harder/);
 });
+
+test("a recurrence takes an ID that the other note of an idea note pair does not use", async () => {
+  const line = BARE.replace("\n", " ^teeth\n");
+  const caches = {
+    [PATH]: { frontmatter: { type: "[[area]]", idea_note: "[[home_ideas]]" }, blocks: { teeth: {} } },
+    "Areas/home_ideas.md": { frontmatter: { type: "[[idea_note]]", parent: "[[home]]" }, blocks: {} },
+  };
+  const nextId = async () => {
+    const vault = makeVault({ [PATH]: line, "Areas/home_ideas.md": "" });
+    vault.getMarkdownFiles = () => [...vault.files.values()];
+    helpers.setIdeaNoteApp({ vault, metadataCache: { getFileCache: (file) => caches[file.path] } });
+    const { api } = makeApi(vault);
+    const result = await api.commitClose({ file: { path: PATH }, line: 0, kind: "done", clock: CLOCK });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    return /- \[[^x]\].*\^([a-z0-9-]+)/.exec(vault.sources.get(PATH))[1];
+  };
+  try {
+    const free = await nextId();
+    caches["Areas/home_ideas.md"].blocks[free] = {};
+    assert.notEqual(await nextId(), free);
+  } finally {
+    helpers.setIdeaNoteApp(null);
+  }
+});

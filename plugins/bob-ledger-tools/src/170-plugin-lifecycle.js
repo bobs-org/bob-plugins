@@ -1,5 +1,6 @@
 class BobLedgerToolsPlugin extends Plugin {
   onload() {
+    setIdeaNoteApp(this.app);
     this.burstRefreshWasTornDown = false;
     this.taskSettleInstallPendingLifecycle();
     this.initializeRelationIndex();

@@ -982,6 +982,291 @@ function stripAgentLinks(text, folder) {
     return value;
   }
 }
+// ---- src/014b-idea-notes-twin.js ----
+// Whose tasks an idea note holds, shared verbatim
+// (scripts/test-idea-notes-twin.cjs). Mirrors bob-cli src/native/idea_notes/
+// and its vectors; the contract is bob-cli docs/idea-notes.md. Needs no other
+// fragment.
+//
+// An idea note is the second note of an area or project and holds the owner's
+// parked tasks. Reading follows the idea note's own `type` and `parent:`. Going
+// from the owner to its idea note follows the owner's `idea_note:` key and
+// never scans the vault.
+//
+// `notes` is a Map or object of path to text, `factsOf` is a function from path
+// to that note's facts, and `paths` is an IdeaNotePaths of every note path of
+// the vault, or as many as the caller knows.
+
+const IDEA_NOTE_NO_FACTS = Object.freeze({ isIdeaNote: false, isOwner: false, parent: null, ideaNote: null });
+
+function ideaNoteScalar(value) {
+  const text = String(value == null ? "" : value).trim();
+  const quote = text[0];
+  return text.length >= 2 && (quote === '"' || quote === "'") && text.endsWith(quote)
+    ? text.slice(1, -1)
+    : text;
+}
+
+// The closed frontmatter's lines, or null.
+function ideaNoteFrontmatterLines(text) {
+  const source = String(text == null ? "" : text).replace(/^\uFEFF/, "");
+  if (!/^---\r?\n/.test(source)) return null;
+  const close = /\n---\r?(?:\n|$)/.exec(source);
+  return close ? source.slice(0, close.index).split(/\r?\n/).slice(1) : null;
+}
+
+// The one link a value holds, without its alias and heading, or null.
+function ideaNoteLinkTarget(value) {
+  const text = ideaNoteScalar(value);
+  if (!text.startsWith("[[") || !text.endsWith("]]") || text.length < 4) return null;
+  const inside = text.slice(2, -2);
+  if (inside.includes("[[") || inside.includes("]]")) return null;
+  return inside.split("|")[0].split("#")[0].trim() || null;
+}
+
+function ideaNoteTypeName(value) {
+  const text = ideaNoteScalar(value).trim();
+  return text.startsWith("[[") && text.endsWith("]]") && text.length >= 4
+    ? text.slice(2, -2)
+    : text.replace(/^[[\]"']+|[[\]"']+$/g, "");
+}
+
+function ideaNoteTopLevelValue(lines, key) {
+  const line = lines.find((entry) => entry.startsWith(`${key}:`));
+  return line === undefined ? null : line.slice(key.length + 1).trim();
+}
+
+function ideaNoteTypeNames(lines) {
+  const at = lines.findIndex((line) => line.startsWith("type:"));
+  if (at === -1) return [];
+  const value = lines[at].slice("type:".length).trim();
+  let items = [value];
+  if (value.startsWith("[")) {
+    items = value.replace(/^\[/, "").replace(/\]$/, "").split(",");
+  } else if (!value) {
+    items = [];
+    for (const line of lines.slice(at + 1)) {
+      const item = line.trim();
+      if (!item) continue;
+      if (item !== "-" && !item.startsWith("- ")) break;
+      items.push(item.slice(1));
+    }
+  }
+  return items.map(ideaNoteTypeName).filter(Boolean);
+}
+
+// What one note says about its pair. `parent` and `ideaNote` are link targets
+// that still need resolving.
+function ideaNoteFacts(text) {
+  const lines = ideaNoteFrontmatterLines(text);
+  if (!lines) return IDEA_NOTE_NO_FACTS;
+  return ideaNoteFactsFrom(
+    ideaNoteTypeNames(lines),
+    ideaNoteTopLevelValue(lines, "parent"),
+    ideaNoteTopLevelValue(lines, "idea_note"),
+  );
+}
+
+function ideaNoteFactsFrom(types, parent, key) {
+  const isIdeaNote = types.length === 1 && types[0] === "idea_note";
+  const isOwner = !types.includes("album") && (types.includes("area") || types.includes("project"));
+  return Object.freeze({
+    isIdeaNote,
+    isOwner,
+    parent: isIdeaNote ? ideaNoteLinkTarget(parent) : null,
+    ideaNote: isOwner ? ideaNoteLinkTarget(key) : null,
+  });
+}
+
+// The same facts from Obsidian's parsed frontmatter, where a bare `[[x]]` is a
+// list inside a list.
+function ideaNoteFactsOfFrontmatter(frontmatter) {
+  const properties = frontmatter && typeof frontmatter === "object" ? frontmatter : {};
+  const isBareLink = (value) => Array.isArray(value) && value.length === 1 &&
+    Array.isArray(value[0]) && value[0].length === 1 && typeof value[0][0] === "string";
+  const scalar = (value) => isBareLink(value) ? `[[${value[0][0]}]]` : typeof value === "string" ? value : null;
+  const listed = (value) => Array.isArray(value) && !isBareLink(value) ? value.map(scalar) : [scalar(value)];
+  return ideaNoteFactsFrom(
+    listed(properties.type).map(ideaNoteTypeName).filter(Boolean),
+    scalar(properties.parent),
+    scalar(properties.idea_note),
+  );
+}
+
+// A cheap test that skips almost every note: no pair without this name in the
+// frontmatter.
+function ideaNoteIsMentioned(text) {
+  const source = String(text == null ? "" : text);
+  if (!source.startsWith("---") && !source.startsWith("\uFEFF---")) return false;
+  const close = source.indexOf("\n---");
+  return close !== -1 && source.slice(0, close).includes("idea_note");
+}
+
+// Resolve link targets the way Bob's note index does: an exact path, then a
+// file name only one note has.
+class IdeaNotePaths {
+  constructor(paths = []) {
+    this.paths = new Set();
+    for (const path of paths) if (path) this.paths.add(String(path));
+    this.byName = null;
+  }
+
+  add(path) {
+    if (!path || this.paths.has(String(path))) return;
+    this.paths.add(String(path));
+    this.byName = null;
+  }
+
+  named(name) {
+    if (!this.byName) {
+      this.byName = new Map();
+      for (const path of this.paths) {
+        const key = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+        const same = this.byName.get(key);
+        if (same) same.push(path);
+        else this.byName.set(key, [path]);
+      }
+      // A track answers to its whole path only.
+      for (const [key, same] of this.byName) {
+        this.byName.set(key, same.filter((path) => !this.isTrack(path)));
+      }
+    }
+    return this.byName.get(name.toLowerCase()) || [];
+  }
+
+  isTrack(path) {
+    const match = /^([^/]+)\/tracks\//.exec(path);
+    return Boolean(match) && this.paths.has(`${match[1]}.md`);
+  }
+
+  resolve(target) {
+    const text = String(target || "").trim();
+    if (!text || text.startsWith("/")) return null;
+    const parts = text.split("/");
+    if (parts.includes(".") || parts.includes("..")) return null;
+    const path = /\.md$/i.test(text) ? text : `${text}.md`;
+    if (this.paths.has(path)) return path;
+    const named = this.named(path.slice(path.lastIndexOf("/") + 1));
+    return named.length === 1 ? named[0] : null;
+  }
+}
+
+// The area or project that owns the idea note at `path`, or null.
+function ideaNoteOwnerOf(path, factsOf, paths) {
+  const { parent } = factsOf(path);
+  const owner = parent ? paths.resolve(parent) : null;
+  return owner && owner !== path && factsOf(owner).isOwner ? owner : null;
+}
+
+// The idea note that the area or project at `path` names, or null.
+function ideaNoteNamedBy(path, factsOf, paths) {
+  const key = factsOf(path).ideaNote;
+  const ideaNote = key ? paths.resolve(key) : null;
+  return ideaNote && ideaNoteOwnerOf(ideaNote, factsOf, paths) === path ? ideaNote : null;
+}
+
+// The other note of the pair, whichever side `path` is, or null.
+function ideaNotePartner(path, factsOf, paths) {
+  return ideaNoteOwnerOf(path, factsOf, paths) || ideaNoteNamedBy(path, factsOf, paths);
+}
+
+// Every held idea note with its owner, as a Map. An owner that is not held is
+// not found, so load partners first.
+function ideaNoteOwnersAmong(notes, paths = []) {
+  const held = notes instanceof Map ? [...notes.keys()] : Object.keys(notes || {});
+  const read = (path) => notes instanceof Map ? notes.get(path) : notes[path];
+  const factsOf = (path) => ideaNoteFacts(read(path));
+  const owners = new Map();
+  let known = null;
+  for (const path of held) {
+    if (!ideaNoteIsMentioned(read(path))) continue;
+    known = known || new IdeaNotePaths([...held, ...paths]);
+    const owner = ideaNoteOwnerOf(path, factsOf, known);
+    if (owner) owners.set(path, owner);
+  }
+  return owners;
+}
+
+// Add the missing half of each pair in the Map `notes`. `listPaths` and `load`
+// run only when a held note names a partner, so a vault without pairs pays
+// nothing.
+async function loadIdeaNotePartners(notes, listPaths, load) {
+  const queue = [...notes.keys()];
+  let known = null;
+  while (queue.length > 0) {
+    const text = notes.get(queue.shift());
+    if (!ideaNoteIsMentioned(text)) continue;
+    const facts = ideaNoteFacts(text);
+    const target = facts.parent || facts.ideaNote;
+    if (!target) continue;
+    known = known || new IdeaNotePaths([...notes.keys(), ...(listPaths() || [])]);
+    const partner = known.resolve(target);
+    if (!partner || notes.has(partner)) continue;
+    const partnerText = await load(partner);
+    if (typeof partnerText !== "string") continue;
+    notes.set(partner, partnerText);
+    queue.push(partner);
+  }
+  return notes;
+}
+
+// The vault's own index answers the same questions without reading a note. A
+// plugin hands its app over once, in `onload`.
+let ideaNoteApp = null;
+
+function setIdeaNoteApp(app) {
+  ideaNoteApp = app || null;
+}
+
+function ideaNoteFileCache(path) {
+  try {
+    const file = ideaNoteApp.vault.getAbstractFileByPath(path);
+    return file ? ideaNoteApp.metadataCache.getFileCache(file) : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function ideaNoteCachedFacts(path) {
+  const cache = ideaNoteFileCache(path);
+  return ideaNoteFactsOfFrontmatter(cache && cache.frontmatter);
+}
+
+// The other note of the pair `path` belongs to and the block IDs that note
+// uses, in lower case, or null. A new ID must be free in both notes, so that
+// `[[owner#^id]]` keeps meaning one task.
+function ideaNotePartnerIds(path) {
+  if (!ideaNoteApp || !path) return null;
+  const facts = ideaNoteCachedFacts(path);
+  if (!facts.parent && !facts.ideaNote) return null;
+  try {
+    const paths = new IdeaNotePaths(ideaNoteApp.vault.getMarkdownFiles().map((file) => file.path));
+    const partner = ideaNotePartner(path, ideaNoteCachedFacts, paths);
+    if (!partner) return null;
+    const cache = ideaNoteFileCache(partner);
+    return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+  } catch (_error) {
+    return null;
+  }
+}
+
+// The owner of the idea note at `path`, or `path` itself for any other note.
+function ideaNoteHome(path) {
+  const partner = ideaNoteApp && ideaNoteCachedFacts(path).parent ? ideaNotePartnerIds(path) : null;
+  return partner ? partner.path : path;
+}
+
+// Only the IDs, for writers that take a list of reserved ones.
+function ideaNoteReservedIds(path) {
+  const partner = ideaNotePartnerIds(path);
+  return partner ? [...partner.ids] : [];
+}
+
+// The partner note that already uses `id`, or null.
+function ideaNoteIdClash(path, id) {
+  const partner = ideaNotePartnerIds(path);
+  return partner && partner.ids.has(String(id || "").toLowerCase()) ? partner.path : null;
+}
 // ---- src/020-schedule-and-logs.js ----
 // `?` (Blocked) joins the option-bracket cycle as a source-only slot: it is
 // always readable as a starting status, but never a writable destination
@@ -8656,11 +8941,8 @@ function projectHasOpenDependency(project, openIds, closedIds = new Set()) {
   if (!project) {
     return false;
   }
-  const ownTaskIds = new Set(
-    project.tasks.map((task) => task.taskId).filter(Boolean),
-  );
   return project.dependencyIds.some((id) =>
-    !ownTaskIds.has(String(id)) &&
+    !projectOwnsTaskId(project, id) &&
     !closedIds.has(String(id)) &&
     openIds.has(String(id))
   );
@@ -8675,12 +8957,13 @@ function projectIsBlockedAfter(project, openIds, today, closedIds = new Set()) {
 function projectSuccessorRecoveryState(noteTexts, closedIds, openIdsAfter, today) {
   const projectInfoByPath = new Map();
   const projectRecoveryPaths = new Set();
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const [path, text] of Object.entries(noteTexts || {})) {
-    const project = projectDependencyInfo(text, path);
+    const project = projectWithIdeaNotes(projectDependencyInfo(text, path), noteTexts, owners);
     if (!project) {
       continue;
     }
-    projectInfoByPath.set(path, project);
+    setProjectInfo(projectInfoByPath, project);
     const projectTask = project.projectTask;
     if (
       projectTask.status === "?" &&
@@ -8708,7 +8991,7 @@ function projectSuccessorRecoveryMembers(projectInfoByPath, recoveryPaths) {
         continue;
       }
       members.push({
-        path,
+        path: task.path,
         line: task.line,
         status: task.status,
         blockId: task.blockId,
@@ -8738,7 +9021,7 @@ function projectSuccessorTagStripEdits(projectInfoByPath, recoveryPaths, openIds
         !findSingleFutureScheduledField(task.lineText, today);
       if (willRecover) continue;
       const after = rewriteRecoveredTaskLine(task.lineText, task.status);
-      if (after !== task.lineText) edits.push({ path, line: task.line, before: task.lineText, after });
+      if (after !== task.lineText) edits.push({ path: task.path, line: task.line, before: task.lineText, after });
     }
   }
   return edits;
@@ -8786,7 +9069,7 @@ function projectBlockedResidentNotice(sourceText, path, line, today = formatLoca
       : "Project blocked by parent project";
   }
   if (!project) {
-    return `Project blocked · resolve the project's ^prj reason in ${path}`;
+    return `Project blocked · resolve the project's ^prj reason in ${projectNoticePath(sourceText, path)}`;
   }
   if (projectHasFutureSchedule(project, today)) {
     return `Project blocked by date · move the ^prj Schedule in ${path} (${project.scheduled})`;
@@ -8927,12 +9210,18 @@ function buildBlockedDependentRecoveryPlan(
 
   const projectsByPath = new Map();
   const recoveringProjects = new Map();
+  const textByPath = new Map(parsedDocuments.map((document) => [document.path, document.text]));
+  const owners = ideaNoteOwnersAmong(textByPath);
   for (const document of parsedDocuments) {
-    const project = projectDependencyInfo(document.text, document.path);
+    const project = projectWithIdeaNotes(
+      projectDependencyInfo(document.text, document.path),
+      textByPath,
+      owners,
+    );
     if (!project) {
       continue;
     }
-    projectsByPath.set(document.path, project);
+    setProjectInfo(projectsByPath, project);
     const projectTask = project.projectTask;
     const isUnblockedProjectTask =
       projectTask.status === "?" &&
@@ -8952,7 +9241,8 @@ function buildBlockedDependentRecoveryPlan(
         task.status !== "?" ||
         !task.dependsOn.some((id) => closedIds.has(id)) ||
         task.dependsOn.some((id) =>
-          openIds.has(String(id))
+          openIds.has(String(id)) &&
+          !(task.blockId === "prj" && projectOwnsTaskId(project, id))
         ) ||
         findSingleFutureScheduledField(task.lineText, today) ||
         (project && projectIsBlockedAfter(project, openIds, today))
@@ -8979,7 +9269,7 @@ function buildBlockedDependentRecoveryPlan(
   // A recovered `^prj` releases its resident tasks in the same gesture.
   // Residents recover only when their own dependency and schedule reasons
   // have also cleared, and never become successor candidates here.
-  for (const [path, project] of recoveringProjects) {
+  for (const project of recoveringProjects.values()) {
     for (const task of project.tasks) {
       if (task.blockId === "prj") {
         continue;
@@ -8990,13 +9280,13 @@ function buildBlockedDependentRecoveryPlan(
       const stripTag = DEPENDENCY_OPEN_TASK_SYMBOLS.has(task.status) &&
         hasProjectBlockedResidentTag(task.lineText);
       if (!recover && !stripTag) continue;
-      const key = `${path}\0${task.line}`;
+      const key = `${task.path}\0${task.line}`;
       if (seenEdits.has(key)) {
         continue;
       }
       seenEdits.add(key);
       edits.push({
-        path,
+        path: task.path,
         line: task.line,
         sourceLineText: task.lineText,
         statusStart: task.statusStart,
@@ -9649,6 +9939,7 @@ function projectPullInParentPaths(closed, noteTexts, notePaths) {
 function projectPullInParentCandidatePaths(closed, noteTexts, today, notePaths) {
   const paths = Array.isArray(notePaths) ? notePaths : Object.keys(noteTexts || {});
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, notePaths);
   const candidates = [];
   const parentPaths = projectPullInParentPathMap(closed, noteTexts, paths);
   for (const [path, closedChildPaths] of parentPaths) {
@@ -9656,7 +9947,7 @@ function projectPullInParentCandidatePaths(closed, noteTexts, today, notePaths) 
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys, notePaths: paths, closedChildPaths },
+      { skipKeys, notePaths: paths, closedChildPaths, noteTexts, owners },
     );
     if (surface && surface.empty) {
       candidates.push(path);
@@ -9670,8 +9961,9 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
     return true;
   }
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, notePaths);
   const candidates = new Map();
-  for (const path of projectPullInCandidatePaths(closed, noteTexts, today)) {
+  for (const path of projectPullInCandidatePaths(closed, noteTexts, today, owners)) {
     candidates.set(path, new Set());
   }
   const parentPaths = projectPullInParentPathMap(closed, noteTexts, notePaths);
@@ -9680,7 +9972,7 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys, notePaths, closedChildPaths: childPaths },
+      { skipKeys, notePaths, closedChildPaths: childPaths, noteTexts, owners },
     );
     if (surface && surface.empty) {
       candidates.set(path, childPaths);
@@ -9691,7 +9983,7 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys, notePaths, closedChildPaths },
+      { skipKeys, notePaths, closedChildPaths, noteTexts, owners },
     );
     if (!surface || !surface.task) {
       continue;
@@ -9700,8 +9992,7 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
       return true;
     }
     if (surface.task.status === "?") {
-      const text = projectNoteTextFor(noteTexts, path);
-      const tasks = parseTaskDependencyDocument(text, path).filter(
+      const tasks = surface.project.tasks.filter(
         (task) => task && task.status && DEPENDENCY_OPEN_TASK_SYMBOLS.has(task.status),
       );
       if (tasks.some((task) => task.blockId !== "prj" && Array.isArray(task.dependsOn) && task.dependsOn.length > 0)) {
@@ -9710,6 +10001,102 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
     }
   }
   return false;
+}
+// ---- src/084a-idea-note-projects.js ----
+// A project and its idea note act as one project (bob-cli docs/idea-notes.md):
+// parked tasks are residents, offers and verdicts carry the owner's path, and
+// each row keeps the path of the note it is really in.
+
+function ideaNoteHomePath(path, owners) {
+  const key = String(path || "");
+  return (owners instanceof Map && owners.get(key)) || key;
+}
+
+function ideaNotePathsOwnedBy(path, owners) {
+  const owner = String(path || "");
+  return [...(owners instanceof Map ? owners : [])]
+    .filter((entry) => entry[1] === owner)
+    .map((entry) => entry[0])
+    .sort();
+}
+
+// Add the residents of the project's idea notes. `notePaths` lists the notes
+// that hold them, the project's own first.
+function projectWithIdeaNotes(project, noteTexts, owners) {
+  if (!project) {
+    return project;
+  }
+  const ideaNotes = ideaNotePathsOwnedBy(project.path, owners);
+  const parked = ideaNotes.flatMap((path) =>
+    parseTaskDependencyDocument(projectNoteTextFor(noteTexts, path), path)
+      .filter((task) => task.blockId !== "prj" && !/^\s*>/.test(task.lineText))
+  );
+  return {
+    ...project,
+    tasks: [...project.tasks, ...parked],
+    notePaths: [project.path, ...ideaNotes],
+  };
+}
+
+function projectNotePaths(project) {
+  return project && Array.isArray(project.notePaths)
+    ? project.notePaths
+    : [String(project && project.path || "")];
+}
+
+// Look a project up by any of its notes.
+function setProjectInfo(projectInfoByPath, project) {
+  for (const path of projectNotePaths(project)) {
+    projectInfoByPath.set(path, project);
+  }
+}
+
+// A `^prj` cannot wait for a task of its own project.
+function projectOwnsTaskId(project, id) {
+  return !!project && project.tasks.some((task) => task.taskId === String(id));
+}
+
+function projectHoldsTask(project, task) {
+  return !!project && project.tasks.some((candidate) =>
+    candidate.line === task.line &&
+    String(candidate.path || project.path) === String(task.path || "")
+  );
+}
+
+// The project's main note sorts before its idea note.
+function compareProjectNotePaths(leftPath, rightPath, projectPath) {
+  const rank = (path) => String(path || "") === String(projectPath || "") ? 0 : 1;
+  return rank(leftPath) - rank(rightPath) ||
+    String(leftPath || "").localeCompare(String(rightPath || ""));
+}
+
+// A new block ID must be free in both notes of a pair, in any letter case.
+function collectPairUsedIds(noteTexts, path) {
+  const text = projectNoteTextFor(noteTexts, path);
+  const used = collectSuccessorUsedIds(text);
+  if (!ideaNoteIsMentioned(text)) {
+    return used;
+  }
+  const held = noteTexts instanceof Map ? noteTexts.keys() : Object.keys(noteTexts || {});
+  const partner = ideaNotePartner(
+    path,
+    (notePath) => ideaNoteFacts(projectNoteTextFor(noteTexts, notePath)),
+    new IdeaNotePaths(held),
+  );
+  for (const id of partner ? collectSuccessorUsedIds(projectNoteTextFor(noteTexts, partner)) : []) {
+    used.add(id);
+    used.add(id.toLowerCase());
+  }
+  return used;
+}
+
+// How a notice names the project of a parked task, from the idea note alone.
+function projectNoticePath(sourceText, path) {
+  const { parent } = ideaNoteFacts(sourceText);
+  if (!parent) {
+    return path;
+  }
+  return /\.md$/i.test(parent) ? parent : `${parent}.md`;
 }
 // ---- src/085-successor-plan.js ----
 // Pure successor-offer planner (docs/task-dependencies.md §12). Pure code
@@ -10519,16 +10906,17 @@ function planSuccessors(options = {}) {
       continue;
     }
     const project = projectInfoByPath.get(String(task.path || ""));
-    const projectResident = project && task.blockId !== "prj" &&
-      project.tasks.some((candidate) => candidate.line === task.line);
-    const inRecovered = !!(project && projectResident && projectRecoveryPaths.has(task.path));
-    const postOpen = (task.dependsOn || []).filter((id) => openIdsAfter.has(String(id)));
+    const projectResident = project && task.blockId !== "prj" && projectHoldsTask(project, task);
+    const projectTask = project && task.blockId === "prj" && task.path === project.path;
+    const inRecovered = !!(project && projectResident && projectRecoveryPaths.has(project.path));
+    const postOpen = (task.dependsOn || []).filter((id) =>
+      openIdsAfter.has(String(id)) && !(projectTask && projectOwnsTaskId(project, id)));
     if (postOpen.length > 0) {
       stillBlocked.push({
         note_path: task.path, block_id: task.blockId || "", line: task.line,
         text: successorDisplayText(task), status_symbol: task.status,
         reason: "waits_on", waits_on: postOpen.length, scheduled: null,
-        ...(inRecovered ? { project: String(task.path || ""), mutedProject: true } : {}),
+        ...(inRecovered ? { project: project.path, mutedProject: true } : {}),
         trigger: "dependency",
       });
       continue;
@@ -10539,24 +10927,20 @@ function planSuccessors(options = {}) {
         note_path: task.path, block_id: task.blockId || "", line: task.line,
         text: successorDisplayText(task), status_symbol: task.status,
         reason: "scheduled", waits_on: 0, scheduled: futureScheduled.value,
-        ...(inRecovered ? { project: String(task.path || ""), mutedProject: true } : {}),
+        ...(inRecovered ? { project: project.path, mutedProject: true } : {}),
         trigger: "dependency",
       });
       continue;
     }
-    const projectTask = project && task.blockId === "prj";
     if (
       project && (projectResident || projectTask) &&
       projectIsBlockedAfter(project, openIdsAfter, today, closedTaskIds)
     ) {
       const projectDateBlocked = projectHasFutureSchedule(project, today);
-      const projectOpenCount = project.dependencyIds.filter((id) => {
-        const localIds = new Set(
-          project.tasks.map((candidate) => candidate.taskId).filter(Boolean),
-        );
-        return !localIds.has(String(id)) && openIdsAfter.has(String(id)) &&
-          !closedTaskIds.has(String(id));
-      }).length;
+      const projectOpenCount = project.dependencyIds.filter((id) =>
+        !projectOwnsTaskId(project, id) && openIdsAfter.has(String(id)) &&
+          !closedTaskIds.has(String(id))
+      ).length;
       stillBlocked.push({
         note_path: task.path,
         block_id: task.blockId || "",
@@ -10566,7 +10950,7 @@ function planSuccessors(options = {}) {
         reason: "project",
         waits_on: projectOpenCount,
         scheduled: projectDateBlocked ? project.scheduled : null,
-        project: String(task.path || ""),
+        project: project.path,
         trigger: "dependency",
       });
       continue;
@@ -10595,7 +10979,7 @@ function planSuccessors(options = {}) {
       }
       continue;
     }
-    if (project && projectResident && projectRecoveryPaths.has(task.path)) {
+    if (inRecovered) {
       // DEDUP (§12.2): a resident also directly dependent appears once in
       // hand_off, merging causes. Let it fall through to the hand-off offer
       // path below.
@@ -11420,64 +11804,65 @@ function normalizeSuccessorPicks(result) {
 // map write; never throws.
 function collectProjectResidentCandidates(candidateByLocation, projectInfoByPath, projectRecoveryPaths, noteTexts) {
   try {
-    for (const recoveryPath of projectRecoveryPaths || []) {
-      const project = (projectInfoByPath instanceof Map ? projectInfoByPath.get(String(recoveryPath || "")) : (projectInfoByPath || {})[String(recoveryPath || "")]);
+    for (const projectPath of projectRecoveryPaths || []) {
+      const project = (projectInfoByPath instanceof Map ? projectInfoByPath.get(String(projectPath || "")) : (projectInfoByPath || {})[String(projectPath || "")]);
       if (!project) {
         continue;
       }
-      const staged = noteTexts instanceof Map ? noteTexts.get(String(recoveryPath || "")) : noteTexts[String(recoveryPath || "")];
-      const stagedText = typeof staged === "string" ? staged : projectNoteTextFor(noteTexts, recoveryPath);
-      if (typeof stagedText !== "string" || !stagedText) {
-        continue;
-      }
-      const lines = stagedText.split(/\r?\n/);
-      const fenced = getFencedLineNumbers(lines);
-      for (let line = 0; line < lines.length; line += 1) {
-        if (fenced.has(line)) {
-          continue;
-        }
-        const text = String(lines[line] || "");
-        let status = null;
-        try {
-          status = getTaskStatusForLine(text, line);
-        } catch (error) {
-          status = null;
-        }
-        if (!status || (status.symbol !== "?" && status.symbol !== " ")) {
-          continue;
-        }
-        if (/^\s*>/.test(text)) {
-          continue;
-        }
-        const blockId = getTrailingBlockId(text);
-        if (successorIsProjectTask(blockId)) {
-          continue;
-        }
-        const locationKey = `${recoveryPath}\0${line}`;
-        if (candidateByLocation.has(locationKey)) {
-          continue;
-        }
-        if (successorIsDonePath(recoveryPath)) {
-          continue;
-        }
-        const metadata = parseTaskDependencyMetadata(text);
-        const scheduledMatches = findScheduledFieldMatches(text);
-        candidateByLocation.set(locationKey, {
-          path: String(recoveryPath),
-          line,
-          status: status.symbol,
-          blockId: blockId || null,
-          taskId: metadata.taskId || null,
-          dependsOn: Array.isArray(metadata.dependsOn) ? metadata.dependsOn.slice() : [],
-          text,
-          rawLine: text,
-          scheduled: scheduledMatches.length > 0 ? scheduledMatches[0].value : null,
-          hidden: successorHasHideTag(text),
-        });
+      for (const notePath of projectNotePaths(project)) {
+        collectProjectNoteCandidates(candidateByLocation, notePath, projectNoteTextFor(noteTexts, notePath));
       }
     }
   } catch (error) {
     // Best effort.
+  }
+}
+
+function collectProjectNoteCandidates(candidateByLocation, notePath, noteText) {
+  if (!noteText || successorIsDonePath(notePath)) {
+    return;
+  }
+  const lines = noteText.split(/\r?\n/);
+  const fenced = getFencedLineNumbers(lines);
+  for (let line = 0; line < lines.length; line += 1) {
+    if (fenced.has(line)) {
+      continue;
+    }
+    const text = String(lines[line] || "");
+    let status = null;
+    try {
+      status = getTaskStatusForLine(text, line);
+    } catch (error) {
+      status = null;
+    }
+    if (!status || (status.symbol !== "?" && status.symbol !== " ")) {
+      continue;
+    }
+    if (/^\s*>/.test(text)) {
+      continue;
+    }
+    const blockId = getTrailingBlockId(text);
+    if (successorIsProjectTask(blockId)) {
+      continue;
+    }
+    const locationKey = `${notePath}\0${line}`;
+    if (candidateByLocation.has(locationKey)) {
+      continue;
+    }
+    const metadata = parseTaskDependencyMetadata(text);
+    const scheduledMatches = findScheduledFieldMatches(text);
+    candidateByLocation.set(locationKey, {
+      path: String(notePath),
+      line,
+      status: status.symbol,
+      blockId: blockId || null,
+      taskId: metadata.taskId || null,
+      dependsOn: Array.isArray(metadata.dependsOn) ? metadata.dependsOn.slice() : [],
+      text,
+      rawLine: text,
+      scheduled: scheduledMatches.length > 0 ? scheduledMatches[0].value : null,
+      hidden: successorHasHideTag(text),
+    });
   }
 }
 
@@ -11620,16 +12005,21 @@ function successorOfferOrderCompare(left, right) {
   if (left.group === "keep_moving" || right.group === "keep_moving") {
     const bulletOrder = (left.anchor.bulletLine ?? -1) - (right.anchor.bulletLine ?? -1);
     if (bulletOrder) return bulletOrder;
-    const pathOrder = String(left.notePath || "").localeCompare(String(right.notePath || ""));
-    if (pathOrder) return pathOrder;
+    const projectOrder = String(left.project || left.notePath || "").localeCompare(String(right.project || right.notePath || ""));
+    if (projectOrder) return projectOrder;
     const laneOrder = (SUCCESSOR_KEEP_MOVING_LANES[left.task && left.task.status] ?? 99) -
       (SUCCESSOR_KEEP_MOVING_LANES[right.task && right.task.status] ?? 99);
     if (laneOrder) return laneOrder;
+    const noteOrder = compareProjectNotePaths(left.notePath, right.notePath, left.project);
+    if (noteOrder) return noteOrder;
   } else {
     const bulletOrder = (left.anchor.bulletLine ?? -1) - (right.anchor.bulletLine ?? -1);
     if (bulletOrder) return bulletOrder;
-    const pathOrder = String(left.notePath || "").localeCompare(String(right.notePath || ""));
-    if (pathOrder) return pathOrder;
+    // Only project groups carry `project`, so other rows sort by note as before.
+    const projectOrder = String(left.project || left.notePath || "").localeCompare(String(right.project || right.notePath || ""));
+    if (projectOrder) return projectOrder;
+    const noteOrder = compareProjectNotePaths(left.notePath, right.notePath, left.project);
+    if (noteOrder) return noteOrder;
   }
   return (Number(left.line) || 0) - (Number(right.line) || 0);
 }
@@ -12489,17 +12879,17 @@ function decideProjectResidentVerdict(task, project, unblocking, ctx = {}) {
         reason: ownFuture && ownOpen.length === 0 ? "scheduled" : "waits_on",
         waits_on: ownOpen.length,
         scheduled: ownFuture ? ownFuture.value : null,
-        project: String(task.path || ""),
+        project: project.path,
         mutedProject: true,
         trigger: "dependency",
       },
     };
   }
   if (task.hidden === true || (task.rawLine && successorHasHideTag(task.rawLine))) {
-    return { kind: "recover", reason: "hidden", predecessorRows: projectPredecessors, foldedProject: String(task.path || "") };
+    return { kind: "recover", reason: "hidden", predecessorRows: projectPredecessors, foldedProject: project.path };
   }
   if (hasLiveLinkBefore(task)) {
-    return { kind: "recover", reason: "already_planned", predecessorRows: projectPredecessors, foldedProject: String(task.path || "") };
+    return { kind: "recover", reason: "already_planned", predecessorRows: projectPredecessors, foldedProject: project.path };
   }
   if (cancelledClose || linkUnblocked === false) {
     return { kind: "recover", reason: cancelledClose ? "cancelled" : "disabled", predecessorRows: projectPredecessors };
@@ -12514,7 +12904,7 @@ function decideProjectResidentVerdict(task, project, unblocking, ctx = {}) {
       anchor: predAnchors[0].anchor,
       predecessorRows: projectPredecessors,
       group: "project",
-      project: String(task.path || ""),
+      project: project.path,
     };
   }
   const implicitResident = resolveSuccessorImplicitDestination(dailyBefore);
@@ -12527,7 +12917,7 @@ function decideProjectResidentVerdict(task, project, unblocking, ctx = {}) {
     implicit: implicitResident,
     predecessorRows: projectPredecessors,
     group: "project",
-    project: String(task.path || ""),
+    project: project.path,
   };
 }
 
@@ -14176,23 +14566,32 @@ function projectHasRemainingBlockingReason(project, today, openIds) {
   }
   const resolvedOpen = asProjectRecoveryIdSet(openIds);
   return project.dependencyIds.some((id) =>
-    dependencyIdIsOpen(id, project.tasks, resolvedOpen)
+    !projectOwnsTaskId(project, id) && resolvedOpen.has(String(id))
   );
 }
 
-function projectResidentRecoveryTasks(sourceText, path, project) {
-  if (project) {
-    return project.tasks;
-  }
+function projectResidentRecoveryTasks(sourceText, path) {
   return parseTaskDependencyDocument(sourceText, path).filter(
     (task) => !/^\s*>/.test(task.lineText),
   );
 }
 
+// `options.noteTexts` may hold the idea note of `path`: its parked tasks are
+// released together with the project's own residents.
+function projectRecoveryScope(sourceText, path, noteTexts) {
+  const texts = new Map(noteTexts instanceof Map ? noteTexts : []);
+  texts.set(path, sourceText);
+  const owners = ideaNoteOwnersAmong(texts);
+  const project = projectWithIdeaNotes(projectDependencyInfo(sourceText, path), texts, owners);
+  const tasks = project ? project.tasks : [path, ...ideaNotePathsOwnedBy(path, owners)]
+    .flatMap((notePath) => projectResidentRecoveryTasks(texts.get(notePath), notePath));
+  return { project, tasks };
+}
+
 function planProjectResidentRecoveryEdits(sourceText, path, options = {}) {
   const today = options.today || formatLocalDate();
   const openIds = asProjectRecoveryIdSet(options.openIds);
-  const project = projectDependencyInfo(sourceText, path);
+  const { project, tasks } = projectRecoveryScope(sourceText, path, options.noteTexts);
   if (project && prjInheritsBlock(project.projectTask.lineText)) {
     return [];
   }
@@ -14202,7 +14601,6 @@ function planProjectResidentRecoveryEdits(sourceText, path, options = {}) {
   if (project && projectHasRemainingBlockingReason(project, today, openIds)) {
     return [];
   }
-  const tasks = projectResidentRecoveryTasks(sourceText, path, project);
   const edits = [];
   for (const task of tasks) {
     if (
@@ -14219,11 +14617,11 @@ function planProjectResidentRecoveryEdits(sourceText, path, options = {}) {
     const after = rewriteRecoveredTaskLine(
       task.lineText,
       recover ? " " : task.status,
-      { ...options, today, task, isDailyNote: isDailyNotePath(path) },
+      { ...options, today, task, isDailyNote: isDailyNotePath(task.path) },
     );
     if (typeof after === "string" && after !== task.lineText) {
       edits.push({
-        path,
+        path: task.path,
         line: task.line,
         before: task.lineText,
         after,
@@ -14320,11 +14718,12 @@ async function applyProjectResidentRecovery(plugin, sourceText, path, context) {
   const today = plugin && typeof plugin.getScheduleLogDateString === "function"
     ? plugin.getScheduleLogDateString()
     : formatLocalDate();
-  const project = projectDependencyInfo(sourceText, path);
+  const noteTexts = new Map([[path, sourceText]]);
+  await plugin.loadSuccessorIdeaNotes(noteTexts, context);
+  const { project, tasks } = projectRecoveryScope(sourceText, path, noteTexts);
   if (project && prjInheritsBlock(project.projectTask.lineText)) {
     return;
   }
-  const tasks = projectResidentRecoveryTasks(sourceText, path, project);
   const openIds = await resolveProjectRecoveryOpenIds(plugin, tasks, context);
   const markUnblockedLine = plugin &&
     typeof plugin.getFreshnessMarkUnblockedLine === "function"
@@ -14334,6 +14733,7 @@ async function applyProjectResidentRecovery(plugin, sourceText, path, context) {
     today,
     markUnblockedLine,
     openIds,
+    noteTexts,
     isToday: (task) => projectRecoveryTaskIsToday(plugin, task),
     isSnoozedToday: (task) => projectRecoveryTaskIsSnoozedToday(plugin, task),
   });
@@ -14488,12 +14888,17 @@ function projectPullInRecoveryWiring(noteTexts, index, pullIns, today, closedTas
   const state = projectSuccessorRecoveryState(noteTexts, closedTaskIds, openIdsAfter, today);
   const projectInfoByPath = state.projectInfoByPath;
   const projectRecoveryPaths = state.projectRecoveryPaths;
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const path of pullIns.cascadePaths) {
     projectRecoveryPaths.add(path);
     if (!projectInfoByPath.has(path)) {
-      const info = project089Info(noteTexts[path] || "", path);
+      const info = projectWithIdeaNotes(
+        project089Info(noteTexts[path] || "", path),
+        noteTexts,
+        owners,
+      );
       if (info) {
-        projectInfoByPath.set(path, info);
+        setProjectInfo(projectInfoByPath, info);
       }
     }
   }
@@ -15216,7 +15621,8 @@ function projectTaskAsSuccessor(project) {
   };
 }
 
-// Sync's surface predicate on one note (PP2–PP6, PP20, PP26, PP28).
+// Sync's surface predicate on one project (PP2–PP6, PP20, PP26, PP28). Parked
+// tasks count as remaining when `options` has `noteTexts` and `owners`.
 function projectSurfaceState(text, path, today, options = {}) {
   const source = String(text || "");
   const notePath = String(path || "");
@@ -15232,7 +15638,11 @@ function projectSurfaceState(text, path, today, options = {}) {
   if (projectHasScanIssue(source)) {
     return null;
   }
-  const project = project089Info(source, notePath);
+  const project = projectWithIdeaNotes(
+    project089Info(source, notePath),
+    options.noteTexts,
+    options.owners,
+  );
   if (!project || !project.projectTask) {
     return null;
   }
@@ -15244,7 +15654,12 @@ function projectSurfaceState(text, path, today, options = {}) {
     ? leftover.value
     : project.scheduled;
   const skipKeys = options.skipKeys instanceof Set ? options.skipKeys : null;
-  const remaining = projectRemainingCount(source, scheduleApplies, skipKeys, notePath);
+  const remaining = project.notePaths.reduce((count, path) => count + projectRemainingCount(
+    path === notePath ? source : projectNoteTextFor(options.noteTexts, path),
+    scheduleApplies,
+    skipKeys,
+    path,
+  ), 0);
   const lines = source.split(/\r?\n/);
   const subopen = projectHasOpenChild(lines, project.projectTask.line, {
     path: notePath,
@@ -15300,11 +15715,11 @@ function projectIdentityIsPrj(identity) {
   return identity && String(identity.blockId || "").toLowerCase() === "prj";
 }
 
-function projectPredsForNote(closed, path) {
+function projectPredsForNote(closed, path, owners) {
   return (Array.isArray(closed) ? closed : []).filter(
     (identity) =>
       identity &&
-      String(identity.path || "") === String(path || "") &&
+      ideaNoteHomePath(identity.path, owners) === String(path || "") &&
       !projectIdentityIsPrj(identity),
   );
 }
@@ -15349,7 +15764,7 @@ function projectLocationKey(path, line) {
   return `${path}\0${line}`;
 }
 
-function projectPullInCandidatePaths(closed, noteTexts, today) {
+function projectPullInCandidatePaths(closed, noteTexts, today, owners = ideaNoteOwnersAmong(noteTexts)) {
   const skipKeys = projectClosedSkipKeys(closed);
   const paths = [];
   const seen = new Set();
@@ -15357,7 +15772,7 @@ function projectPullInCandidatePaths(closed, noteTexts, today) {
     if (!identity || !identity.path || projectIdentityIsPrj(identity)) {
       continue;
     }
-    const path = String(identity.path);
+    const path = ideaNoteHomePath(identity.path, owners);
     if (seen.has(path)) {
       continue;
     }
@@ -15366,7 +15781,7 @@ function projectPullInCandidatePaths(closed, noteTexts, today) {
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys },
+      { skipKeys, noteTexts, owners },
     );
     if (surface && surface.empty) {
       paths.push(path);
@@ -15420,6 +15835,7 @@ function planProjectPullIns(options = {}) {
   const cancelledClose = options.cancelled === true;
   const skipKeys = projectClosedSkipKeys(closed);
   const closedTaskIds = projectClosedTaskIds(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, notePaths);
   const surfaceCache = new Map();
   const cachedSurface = (noteText, path, closedChildPaths = new Set()) => {
     const childKey = [...closedChildPaths].sort().join("\0");
@@ -15431,6 +15847,8 @@ function planProjectPullIns(options = {}) {
       skipKeys,
       notePaths,
       closedChildPaths,
+      noteTexts,
+      owners,
     });
     surfaceCache.set(key, surface);
     return surface;
@@ -15501,14 +15919,14 @@ function planProjectPullIns(options = {}) {
     if (!identity || !identity.path || projectIdentityIsPrj(identity)) {
       continue;
     }
-    const path = String(identity.path);
+    const path = ideaNoteHomePath(identity.path, owners);
     if (seenNotes.has(path)) {
       continue;
     }
     seenNotes.add(path);
     const surface = cachedSurface(projectNoteTextFor(noteTexts, path), path);
     if (surface) {
-      addCandidate(surface, projectPredsForNote(closed, path));
+      addCandidate(surface, projectPredsForNote(closed, path, owners));
     }
   }
 
@@ -16343,13 +16761,7 @@ function applySuccessorVerdicts(context) {
       } else {
         if (!blockId) {
           if (!mintedByNote.has(task.path)) {
-            let stagedText = "";
-            try {
-              stagedText = noteTexts instanceof Map ? noteTexts.get(task.path) : noteTexts[task.path];
-            } catch (error) {
-              stagedText = "";
-            }
-            mintedByNote.set(task.path, collectSuccessorUsedIds(stagedText ?? ""));
+            mintedByNote.set(task.path, collectPairUsedIds(noteTexts, task.path));
           }
           const used = mintedByNote.get(task.path);
           blockId = mintBlockId(cleanDescription(successorBodyAfterStatusBox(task.rawLine || ""), task.globalFilter || "#task"), used);
@@ -16739,13 +17151,16 @@ function successorKeepMovingReferenceTasks(noteText, path) {
   return tasks;
 }
 
-function successorKeepMovingResidents(project, noteText, path) {
-  const tasks = Array.isArray(project && project.tasks) ? [...project.tasks] : [];
-  const lines = new Set(tasks.map((task) => Number(task && task.line)));
-  for (const task of successorKeepMovingReferenceTasks(noteText, path || project && project.path)) {
-    if (!lines.has(Number(task.line))) tasks.push(task);
-  }
-  return tasks.sort((left, right) => Number(left.line) - Number(right.line));
+// Every resident of the project in note order: its own note, then its idea note.
+function successorKeepMovingResidents(project, noteTexts) {
+  return projectNotePaths(project).flatMap((path) => {
+    const tasks = project.tasks.filter((task) => task.path === path);
+    const lines = new Set(tasks.map((task) => Number(task.line)));
+    for (const task of successorKeepMovingReferenceTasks(projectNoteTextFor(noteTexts, path), path)) {
+      if (!lines.has(Number(task.line))) tasks.push(task);
+    }
+    return tasks.sort((left, right) => Number(left.line) - Number(right.line));
+  });
 }
 
 function successorKeepMovingIsClosed(task, closed, skipKeys) {
@@ -16764,14 +17179,15 @@ function successorKeepMovingIsClosed(task, closed, skipKeys) {
 function successorKeepMovingPotentialProjects(closed, noteTexts, today) {
   const paths = new Set();
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const identity of Array.isArray(closed) ? closed : []) {
     if (!identity || !identity.path || !identity.blockId || successorIsProjectTask(identity.blockId)) continue;
-    const path = String(identity.path);
+    const path = ideaNoteHomePath(identity.path, owners);
     const text = projectNoteTextFor(noteTexts, path);
     if (!text || !project089TypeIsProject(text) || project089StatusIsTerminal(text)) continue;
-    const surface = projectSurfaceState(text, path, today, { skipKeys });
+    const surface = projectSurfaceState(text, path, today, { skipKeys, noteTexts, owners });
     if (!surface) continue;
-    const candidate = successorKeepMovingResidents(surface.project, text, path).some((task) => {
+    const candidate = successorKeepMovingResidents(surface.project, noteTexts).some((task) => {
       if (!task || !successorKeepMovingIsCandidateStatus(task.status) ||
           successorIsProjectTask(task.blockId) || successorKeepMovingIsClosed(task, closed, skipKeys)) return false;
       const raw = task.lineText || task.rawLine || "";
@@ -16784,14 +17200,15 @@ function successorKeepMovingPotentialProjects(closed, noteTexts, today) {
 
 function successorKeepMovingNeedsDependents(paths, closed, noteTexts, today) {
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const pathValue of Array.isArray(paths) ? paths : []) {
     const path = String(pathValue || "");
-    const surface = projectSurfaceState(projectNoteTextFor(noteTexts, path), path, today, { skipKeys });
+    const surface = projectSurfaceState(projectNoteTextFor(noteTexts, path), path, today, { skipKeys, noteTexts, owners });
     if (!surface) continue;
     if (Array.isArray(surface.project.dependencyIds) && surface.project.dependencyIds.length) return true;
-    for (const task of successorKeepMovingResidents(surface.project, projectNoteTextFor(noteTexts, path), path)) {
+    for (const task of successorKeepMovingResidents(surface.project, noteTexts)) {
       if (!task || !successorKeepMovingIsCandidateStatus(task.status) ||
-          successorIsProjectTask(task.blockId) || successorKeepMovingIsClosed({ ...task, path }, closed, skipKeys)) continue;
+          successorIsProjectTask(task.blockId) || successorKeepMovingIsClosed(task, closed, skipKeys)) continue;
       const raw = task.lineText || task.rawLine || "";
       if (successorHasHideTag(raw) || findSingleFutureScheduledField(raw, today)) continue;
       if (Array.isArray(task.dependsOn) && task.dependsOn.length) return true;
@@ -16838,6 +17255,7 @@ function planSuccessorKeepMoving(options = {}) {
   const currentEntries = parseSuccessorLedgerEntries(successorNormalizeLines(options.currentDay ?? options.dailyAfter ?? baseline));
   const currentLinks = currentEntries.flatMap((entry) => entry.links);
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, options.notePaths);
   const closedIds = new Set(closed.map((item) => String(item && item.taskId || "")).filter(Boolean));
   const openIds = successorKeepMovingOpenIds(options.index, closed);
   const snapshotAvailable = options.dependencySnapshotAvailable !== false;
@@ -16858,7 +17276,7 @@ function planSuccessorKeepMoving(options = {}) {
   for (const pathValue of paths) {
     const path = String(pathValue || "");
     const text = projectNoteTextFor(noteTexts, path);
-    const surface = projectSurfaceState(text, path, today, { skipKeys, notePaths: options.notePaths });
+    const surface = projectSurfaceState(text, path, today, { skipKeys, notePaths: options.notePaths, noteTexts, owners });
     if (!surface || typeof options.leafProject !== "function" || options.leafProject(path, text) !== true) continue;
     const project = surface.project;
     const root = project.projectTask;
@@ -16880,17 +17298,17 @@ function planSuccessorKeepMoving(options = {}) {
     );
     if (existingProjectGroup || surface.empty) continue;
     const predecessors = closed.filter((identity) =>
-      identity && String(identity.path || "") === path && identity.blockId &&
+      identity && ideaNoteHomePath(identity.path, owners) === path && identity.blockId &&
       !successorIsProjectTask(identity.blockId) && liveLinks.some((link) =>
         successorLinkMatchesIdentity(link, identity, options.dailyPath),
       ),
     );
     if (!predecessors.length) continue;
-    const residents = successorKeepMovingResidents(project, text, path);
+    const residents = successorKeepMovingResidents(project, noteTexts);
     const openResidentOutsideClose = residents.some((task) =>
       task && DEPENDENCY_OPEN_TASK_SYMBOLS.has(task.status) &&
-      !successorKeepMovingIsClosed({ ...task, path }, closed, skipKeys) &&
-      liveLinks.some((link) => successorLinkMatchesIdentity(link, { path, blockId: task.blockId }, options.dailyPath)),
+      !successorKeepMovingIsClosed(task, closed, skipKeys) &&
+      liveLinks.some((link) => successorLinkMatchesIdentity(link, { path: task.path, blockId: task.blockId }, options.dailyPath)),
     );
     if (openResidentOutsideClose) continue;
     const anchored = predecessors.map((identity) => ({ identity, anchor: anchorFor(identity) }))
@@ -16914,9 +17332,9 @@ function planSuccessorKeepMoving(options = {}) {
     for (const sourceTask of residents) {
       if (!sourceTask || successorIsProjectTask(sourceTask.blockId) ||
           !DEPENDENCY_OPEN_TASK_SYMBOLS.has(sourceTask.status) ||
-          successorKeepMovingIsClosed({ ...sourceTask, path }, closed, skipKeys)) continue;
-      const task = { ...sourceTask, path, rawLine: sourceTask.lineText || sourceTask.rawLine || "" };
-      const key = `${path}\0${task.line}`;
+          successorKeepMovingIsClosed(sourceTask, closed, skipKeys)) continue;
+      const task = { ...sourceTask, rawLine: sourceTask.lineText || sourceTask.rawLine || "" };
+      const key = `${task.path}\0${task.line}`;
       if (!["?", " ", "*", "/"].includes(task.status)) continue;
       const blocked = task.status === "?" || hasProjectBlockedResidentTag(task.rawLine) ||
         successorKeepMovingDependencyBlocked(task, openIds, snapshotAvailable, closedIds);
@@ -16926,7 +17344,7 @@ function planSuccessorKeepMoving(options = {}) {
       if (scheduled) { folded.scheduled += 1; continue; }
       if (hidden) { folded.hidden += 1; continue; }
       const linkedNow = currentLinks.some((link) =>
-        successorLinkMatchesIdentity(link, { path, blockId: task.blockId }, options.dailyPath),
+        successorLinkMatchesIdentity(link, { path: task.path, blockId: task.blockId }, options.dailyPath),
       );
       if (!dedup.has(key) && !linkedNow && successorKeepMovingIsCandidateStatus(task.status)) selectable.push(task);
     }
@@ -16937,7 +17355,7 @@ function planSuccessorKeepMoving(options = {}) {
         task,
         anchor: anchored[0].anchor,
         predecessorRows,
-        notePath: path,
+        notePath: task.path,
         line: task.line,
         group: "keep_moving",
         project: path,
@@ -17436,21 +17854,29 @@ function relationBlockedDetails(source, recovery, snapshotAvailable, today) {
   return null;
 }
 
+// The project a relation source belongs to; a parked source belongs to the
+// owner of its idea note.
+function relationSourceProject(path, noteTexts) {
+  const owners = ideaNoteOwnersAmong(noteTexts);
+  const home = ideaNoteHomePath(path, owners);
+  return projectWithIdeaNotes(project089Info(relationNoteText(noteTexts, home), home), noteTexts, owners);
+}
+
 function relationProjectBlockedDetails(source, noteTexts, openIds, closedIds, snapshotAvailable, today) {
   if (typeof project089Info !== "function" || typeof projectIsBlockedAfter !== "function") return null;
-  const project = project089Info(relationNoteText(noteTexts, source.path), source.path);
+  const project = relationSourceProject(source.path, noteTexts);
   if (!project) return null;
   if (!snapshotAvailable && Array.isArray(project.dependencyIds) && project.dependencyIds.length > 0) {
     return {
       reason: "blocked",
-      project: String(source.path || ""),
+      project: project.path,
       waits_on: project.dependencyIds.length,
     };
   }
   if (!projectIsBlockedAfter(project, openIds, today, closedIds)) return null;
   return {
     reason: "blocked",
-    project: String(source.path || ""),
+    project: project.path,
     ...(typeof projectHasFutureSchedule === "function" && projectHasFutureSchedule(project, today)
       ? { scheduled: project.scheduled }
       : {}),
@@ -25099,6 +25525,7 @@ class TaskStatusCyclerReferencesMixin {
               editor: openEditors.get(path) || null,
             });
           }
+          await this.loadIdeaNoteDocuments(documents, { context, fileByPath, openEditors });
           plan = buildBlockedDependentRecoveryPlan(
             documents,
             resolvedClosed,
@@ -25877,6 +26304,46 @@ class TaskStatusCyclerSuccessorsMixin {
       return typeof text === "string" ? text : null;
     } catch (error) {
       return null;
+    }
+  }
+
+  // Add the other note of each idea note pair to `noteTexts`, a Map or an
+  // object, so a project and its parked tasks are always planned together.
+  // Reads nothing when no held note belongs to a pair. Never throws.
+  async loadSuccessorIdeaNotes(noteTexts, context, cache) {
+    try {
+      const held = noteTexts instanceof Map ? noteTexts : new Map(Object.entries(noteTexts));
+      await loadIdeaNotePartners(
+        held,
+        () => this.app.vault.getMarkdownFiles().map((file) => file.path),
+        (path) => isExcludedSuccessorVaultPath(path)
+          ? null
+          : this.readSuccessorNoteText(path, context || {}, cache),
+      );
+      if (held !== noteTexts) {
+        Object.assign(noteTexts, Object.fromEntries(held));
+      }
+    } catch (_error) {
+      // Best effort: each note is then planned alone.
+    }
+    return noteTexts;
+  }
+
+  // The same for the recovery pass's documents: a blocked project and its
+  // parked tasks are in two notes, so it needs both.
+  async loadIdeaNoteDocuments(documents, { context, fileByPath, openEditors }) {
+    const held = new Map(documents.map(({ path, text }) => [path, text]));
+    const known = new Set(held.keys());
+    await this.loadSuccessorIdeaNotes(held, context, null);
+    for (const [path, text] of held) {
+      if (!known.has(path)) {
+        documents.push({
+          path,
+          text,
+          file: fileByPath.get(path) || null,
+          editor: openEditors.get(path) || null,
+        });
+      }
     }
   }
 
@@ -27508,6 +27975,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
           closedNoteTexts[identity.path] = text;
         }
       }
+      await this.loadSuccessorIdeaNotes(closedNoteTexts, active, cache);
       const keepMovingPotentialPaths = !cancelledClose && pickerV2
         ? successorKeepMovingPotentialProjects(identities, closedNoteTexts, today)
         : [];
@@ -27517,7 +27985,8 @@ class TaskStatusCyclerSuccessorProjectMixin {
         today,
       );
       const hasClosedProjectTask = identities.some(projectIdentityIsPrj);
-      const notePaths = hasClosedProjectTask && vault &&
+      const closesInPair = Object.values(closedNoteTexts).some(ideaNoteIsMentioned);
+      const notePaths = (hasClosedProjectTask || closesInPair) && vault &&
           typeof vault.getMarkdownFiles === "function"
         ? vault.getMarkdownFiles()
           .map((file) => file && file.path)
@@ -27537,6 +28006,8 @@ class TaskStatusCyclerSuccessorProjectMixin {
           closedNoteTexts[path] = text;
         }
       }
+      await this.loadSuccessorIdeaNotes(closedNoteTexts, active, cache);
+      const closedNoteOwners = ideaNoteOwnersAmong(closedNoteTexts, notePaths);
       const pullInParentCandidates = projectPullInParentCandidatePaths(
         identities,
         closedNoteTexts,
@@ -27609,7 +28080,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
       const dayBaselineText = keepMovingBaseline.join("\n");
       const keepMovingGatePaths = linkUnblocked && !cancelledClose
         ? keepMovingPotentialPaths.filter((path) => identities.some((identity) =>
-          identity && String(identity.path || "") === String(path) && identity.blockId &&
+          identity && ideaNoteHomePath(identity.path, closedNoteOwners) === String(path) && identity.blockId &&
           dayBaselineText.includes(`#^${identity.blockId}`),
         ))
         : [];
@@ -27723,6 +28194,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
           if (typeof text === "string") noteTexts.set(path, text);
         }
       }
+      await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
       // Relation candidates are discovered in-memory first. Only a positive
       // incoming lookup whose source or project carries dependency fields
       // needs the existing dependency snapshot; edge-free Done gestures keep
@@ -27754,6 +28226,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
           if (!isExcludedSuccessorVaultPath(path)) tasks.push(...tasksFromDocuments([{ path, text }]));
         }
         noteTexts = refreshedNotes;
+        await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
       }
       let basenameCounts = countSuccessorBasenames(
         this.app,
@@ -29048,6 +29521,7 @@ class TaskStatusCyclerSuccessorOfferCloseIntegrationMixin {
         }
       }
     }
+    await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
     const expectedLines = successorOfferCloseExpectedLines(
       closes,
       cardOffers,
@@ -29235,6 +29709,7 @@ class TaskStatusCyclerSuccessorOfferCloseApiMixin {
       }
       if (typeof text === "string") noteTexts.set(row.notePath, text);
     }
+    await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
     const capabilities = successorOfferCloseApiCapabilities(this);
     if (!isSuccessorOfferCloseSupported(capabilities)) {
       return { descriptors: {}, supported: false };
@@ -29367,6 +29842,7 @@ class TaskStatusCyclerSuccessorOfferCloseApiMixin {
       }
       if (typeof text === "string") noteTexts.set(path, text);
     }
+    await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
     const dated = typeof options.today === "string" && options.today
       ? options.today
       : formatLocalDate();
@@ -29834,7 +30310,7 @@ function successorRelationInputsNeedDependencySnapshot(options = {}, noteTexts =
       return true;
     }
     if (typeof project089Info === "function") {
-      const project = project089Info(relationNoteText(noteTexts, normalized.source.path), normalized.source.path);
+      const project = relationSourceProject(normalized.source.path, noteTexts);
       if (project && (
         (Array.isArray(project.dependencyIds) && project.dependencyIds.length > 0) ||
         /\[dependsOn::/i.test(project.projectTask && project.projectTask.lineText || "")
@@ -54580,5 +55056,25 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     stripAgentLinks,
     pomodoroClockTaskLabel,
     successorDisplayText,
+  });
+}
+// ---- src/219-idea-notes-exports.js ----
+// Idea note helpers for tests.
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    IdeaNotePaths,
+    collectPairUsedIds,
+    ideaNoteFacts,
+    ideaNoteFactsOfFrontmatter,
+    ideaNoteHome,
+    ideaNoteIdClash,
+    ideaNoteIsMentioned,
+    ideaNoteNamedBy,
+    ideaNoteOwnerOf,
+    ideaNoteOwnersAmong,
+    ideaNotePartner,
+    ideaNoteReservedIds,
+    loadIdeaNotePartners,
+    setIdeaNoteApp,
   });
 }

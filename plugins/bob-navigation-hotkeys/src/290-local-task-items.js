@@ -623,6 +623,9 @@ function collectDependencyStageEdgesFromSnapshots(snapshots, index) {
   // §13.6: residents inherit `^prj`'s outgoing edges, so cycle detection
   // sees the implicit resident → `^prj`-link edges. Only recognized
   // projects participate, matching the writer's recognition exactly.
+  const ideaNoteOwners = ideaNoteOwnersAmong(
+    new Map([...snapshots].map(([path, snapshot]) => [path, snapshot && snapshot.text])),
+  );
   for (const [path, snapshot] of snapshots) {
     const tracked = projectPrjFromByPath.get(path);
     if (!tracked || !tracked.prjFrom) {
@@ -643,6 +646,14 @@ function collectDependencyStageEdgesFromSnapshots(snapshots, index) {
       }
       for (const target of inherited) {
         add(resident.from, target);
+      }
+    }
+    for (const [ideaNote, owner] of ideaNoteOwners) {
+      const parked = owner === path ? projectPrjFromByPath.get(ideaNote) : null;
+      for (const resident of parked ? parked.residentFroms : []) {
+        for (const target of inherited) {
+          add(resident.from, target);
+        }
       }
     }
   }

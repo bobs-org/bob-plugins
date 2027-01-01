@@ -322,7 +322,7 @@ function checkBlocksEditGuards(args = {}) {
   const sources = [];
   for (const ref of Array.isArray(args.sources) ? args.sources : []) {
     const path = normalizeVaultRelativePath((ref && ref.path) || "");
-    const row = blocksStageSourceFromLine(files.get(path), path, ref && ref.line);
+    const row = blocksStageSourceFromLine(files.get(path), path, ref && ref.line, files);
     if (!row) {
       continue;
     }
@@ -389,7 +389,7 @@ function checkBlocksEditGuards(args = {}) {
     const content = files.get(candidate.path);
     const residentKeys =
       typeof content === "string"
-        ? projectDependentResidentKeys(content, candidate.path, candidate.line)
+        ? projectDependentResidentKeys(content, candidate.path, candidate.line, files)
         : [];
     for (const residentKey of residentKeys) {
       const residentTargets = trial.get(residentKey) || [];

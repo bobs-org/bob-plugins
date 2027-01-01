@@ -675,7 +675,7 @@ class TaskMoveDestinationPickerModal extends FilteredPickerModal {
     const { path, rawLine, content } = requests[index];
     this.openPlace({ kind: "id", note: this.place.note, into, requests, index, demote },
       { text: this.getRawQuery(), rowId });
-    this.setBox(suggestPromptBlockId(rawLine, content, { reservedIds: this.reservedIds() }) || "");
+    this.setBox(suggestPromptBlockId(rawLine, content, { reservedIds: this.reservedIds(), notePath: path }) || "");
     this.renderResults();
     this.inputEl.select();
   }

@@ -244,7 +244,8 @@ function projectTaskAsSuccessor(project) {
   };
 }
 
-// Sync's surface predicate on one note (PP2–PP6, PP20, PP26, PP28).
+// Sync's surface predicate on one project (PP2–PP6, PP20, PP26, PP28). Parked
+// tasks count as remaining when `options` has `noteTexts` and `owners`.
 function projectSurfaceState(text, path, today, options = {}) {
   const source = String(text || "");
   const notePath = String(path || "");
@@ -260,7 +261,11 @@ function projectSurfaceState(text, path, today, options = {}) {
   if (projectHasScanIssue(source)) {
     return null;
   }
-  const project = project089Info(source, notePath);
+  const project = projectWithIdeaNotes(
+    project089Info(source, notePath),
+    options.noteTexts,
+    options.owners,
+  );
   if (!project || !project.projectTask) {
     return null;
   }
@@ -272,7 +277,12 @@ function projectSurfaceState(text, path, today, options = {}) {
     ? leftover.value
     : project.scheduled;
   const skipKeys = options.skipKeys instanceof Set ? options.skipKeys : null;
-  const remaining = projectRemainingCount(source, scheduleApplies, skipKeys, notePath);
+  const remaining = project.notePaths.reduce((count, path) => count + projectRemainingCount(
+    path === notePath ? source : projectNoteTextFor(options.noteTexts, path),
+    scheduleApplies,
+    skipKeys,
+    path,
+  ), 0);
   const lines = source.split(/\r?\n/);
   const subopen = projectHasOpenChild(lines, project.projectTask.line, {
     path: notePath,
@@ -328,11 +338,11 @@ function projectIdentityIsPrj(identity) {
   return identity && String(identity.blockId || "").toLowerCase() === "prj";
 }
 
-function projectPredsForNote(closed, path) {
+function projectPredsForNote(closed, path, owners) {
   return (Array.isArray(closed) ? closed : []).filter(
     (identity) =>
       identity &&
-      String(identity.path || "") === String(path || "") &&
+      ideaNoteHomePath(identity.path, owners) === String(path || "") &&
       !projectIdentityIsPrj(identity),
   );
 }
@@ -377,7 +387,7 @@ function projectLocationKey(path, line) {
   return `${path}\0${line}`;
 }
 
-function projectPullInCandidatePaths(closed, noteTexts, today) {
+function projectPullInCandidatePaths(closed, noteTexts, today, owners = ideaNoteOwnersAmong(noteTexts)) {
   const skipKeys = projectClosedSkipKeys(closed);
   const paths = [];
   const seen = new Set();
@@ -385,7 +395,7 @@ function projectPullInCandidatePaths(closed, noteTexts, today) {
     if (!identity || !identity.path || projectIdentityIsPrj(identity)) {
       continue;
     }
-    const path = String(identity.path);
+    const path = ideaNoteHomePath(identity.path, owners);
     if (seen.has(path)) {
       continue;
     }
@@ -394,7 +404,7 @@ function projectPullInCandidatePaths(closed, noteTexts, today) {
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys },
+      { skipKeys, noteTexts, owners },
     );
     if (surface && surface.empty) {
       paths.push(path);
@@ -448,6 +458,7 @@ function planProjectPullIns(options = {}) {
   const cancelledClose = options.cancelled === true;
   const skipKeys = projectClosedSkipKeys(closed);
   const closedTaskIds = projectClosedTaskIds(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, notePaths);
   const surfaceCache = new Map();
   const cachedSurface = (noteText, path, closedChildPaths = new Set()) => {
     const childKey = [...closedChildPaths].sort().join("\0");
@@ -459,6 +470,8 @@ function planProjectPullIns(options = {}) {
       skipKeys,
       notePaths,
       closedChildPaths,
+      noteTexts,
+      owners,
     });
     surfaceCache.set(key, surface);
     return surface;
@@ -529,14 +542,14 @@ function planProjectPullIns(options = {}) {
     if (!identity || !identity.path || projectIdentityIsPrj(identity)) {
       continue;
     }
-    const path = String(identity.path);
+    const path = ideaNoteHomePath(identity.path, owners);
     if (seenNotes.has(path)) {
       continue;
     }
     seenNotes.add(path);
     const surface = cachedSurface(projectNoteTextFor(noteTexts, path), path);
     if (surface) {
-      addCandidate(surface, projectPredsForNote(closed, path));
+      addCandidate(surface, projectPredsForNote(closed, path, owners));
     }
   }
 

@@ -3,6 +3,7 @@
   "010-core.js",
   "011-shared-config-snapshot-twin.js",
   "014a-agent-links-twin.js",
+  "014b-idea-notes-twin.js",
   "020-schedule-and-logs.js",
   "021-note-stamp-twin.js",
   "021a-req-instants-twin.js",
@@ -24,6 +25,7 @@
   "080-dependencies.js",
   "081-today-task-links.js",
   "084-project-parent.js",
+  "084a-idea-note-projects.js",
   "085-successor-plan.js",
   "085b-successor-offers.js",
   "085c-successor-theme-write.js",
@@ -135,5 +137,6 @@
   "215-warm-candidate-reader-exports.js",
   "216-shared-config-snapshot-exports.js",
   "217-task-instants-exports.js",
-  "218-agent-links-exports.js"
+  "218-agent-links-exports.js",
+  "219-idea-notes-exports.js"
 ]

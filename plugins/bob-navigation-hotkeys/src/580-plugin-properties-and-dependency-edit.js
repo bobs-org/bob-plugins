@@ -864,12 +864,7 @@ class BobNavigationHotkeysPropertyDependencyMixin {
         planSubtreePass: subtreePlanned ? async () => subtreePlanned : null,
         writeSubtreePass: async (planned) => {
           const wrote = await this.writeSubtreePass(planned.pass);
-          return Object.freeze({
-            blocked: planned.pass.blocked,
-            recovered: planned.pass.recovered,
-            written: wrote.written,
-            skipped: wrote.skipped,
-          });
+          return subtreePassResult(planned.pass, wrote);
         },
         commitDependentContent: (nextContent) => {
           if (!editor) {

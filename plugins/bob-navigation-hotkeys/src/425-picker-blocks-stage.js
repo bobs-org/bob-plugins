@@ -535,6 +535,7 @@ class BulletPropertyPickerBlocksStageMixin extends FilteredPickerModal {
     const content = files.get(targetPath) || "";
     const validation = validateBlockIdCandidate(item.id, content, {
       reservedIds: pending.reservedIds || new Set(),
+      path: targetPath,
     });
     if (!validation.valid) {
       new Notice(validation.message || "That block ID cannot be used");

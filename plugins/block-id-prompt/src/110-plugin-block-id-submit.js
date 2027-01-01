@@ -1,4 +1,10 @@
 class BlockIdPromptBlockIdSubmitMixin {
+  // The note that stops a task in `path` from taking the ID `id`: that note
+  // itself, or the other note of its idea note pair. Null when `id` is free.
+  noteUsingBlockId(content, path, id, excludeId = null) {
+    return promptBlockIdsInUse(content, excludeId).has(id) ? path : ideaNoteIdClash(path, id);
+  }
+
   async submitBlockId(source, newId) {
     this.flushTaskSettlePending();
     if (source.kind === "direct-add") {
@@ -31,8 +37,11 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
-      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+    const takenIn = newId === source.oldId
+      ? null
+      : this.noteUsingBlockId(destination.content, destination.file.path, newId, source.oldId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -94,8 +103,11 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
-      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+    const takenIn = newId === source.oldId
+      ? null
+      : this.noteUsingBlockId(destination.content, destination.file.path, newId, source.oldId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -157,8 +169,9 @@ class BlockIdPromptBlockIdSubmitMixin {
     }
 
     const content = source.editor.getValue();
-    if (BlockIdsInUse.inNote(content).has(newId)) {
-      new Notice(`Block ID '${newId}' already exists in ${source.sourcePath}`);
+    const takenIn = this.noteUsingBlockId(content, source.sourcePath, newId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -201,9 +214,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    const duplicateMatches = blockTokenMatches(destination.content, newId);
-    if (duplicateMatches.length > 0) {
-      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+    const takenIn = this.noteUsingBlockId(destination.content, destination.file.path, newId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 

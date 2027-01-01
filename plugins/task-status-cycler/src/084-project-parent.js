@@ -115,6 +115,7 @@ function projectPullInParentPaths(closed, noteTexts, notePaths) {
 function projectPullInParentCandidatePaths(closed, noteTexts, today, notePaths) {
   const paths = Array.isArray(notePaths) ? notePaths : Object.keys(noteTexts || {});
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, notePaths);
   const candidates = [];
   const parentPaths = projectPullInParentPathMap(closed, noteTexts, paths);
   for (const [path, closedChildPaths] of parentPaths) {
@@ -122,7 +123,7 @@ function projectPullInParentCandidatePaths(closed, noteTexts, today, notePaths) 
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys, notePaths: paths, closedChildPaths },
+      { skipKeys, notePaths: paths, closedChildPaths, noteTexts, owners },
     );
     if (surface && surface.empty) {
       candidates.push(path);
@@ -136,8 +137,9 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
     return true;
   }
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, notePaths);
   const candidates = new Map();
-  for (const path of projectPullInCandidatePaths(closed, noteTexts, today)) {
+  for (const path of projectPullInCandidatePaths(closed, noteTexts, today, owners)) {
     candidates.set(path, new Set());
   }
   const parentPaths = projectPullInParentPathMap(closed, noteTexts, notePaths);
@@ -146,7 +148,7 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys, notePaths, closedChildPaths: childPaths },
+      { skipKeys, notePaths, closedChildPaths: childPaths, noteTexts, owners },
     );
     if (surface && surface.empty) {
       candidates.set(path, childPaths);
@@ -157,7 +159,7 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
       projectNoteTextFor(noteTexts, path),
       path,
       today,
-      { skipKeys, notePaths, closedChildPaths },
+      { skipKeys, notePaths, closedChildPaths, noteTexts, owners },
     );
     if (!surface || !surface.task) {
       continue;
@@ -166,8 +168,7 @@ function projectPullInNeedsDependents(closed, noteTexts, today, notePaths) {
       return true;
     }
     if (surface.task.status === "?") {
-      const text = projectNoteTextFor(noteTexts, path);
-      const tasks = parseTaskDependencyDocument(text, path).filter(
+      const tasks = surface.project.tasks.filter(
         (task) => task && task.status && DEPENDENCY_OPEN_TASK_SYMBOLS.has(task.status),
       );
       if (tasks.some((task) => task.blockId !== "prj" && Array.isArray(task.dependsOn) && task.dependsOn.length > 0)) {

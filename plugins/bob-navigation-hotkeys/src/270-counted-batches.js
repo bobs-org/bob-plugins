@@ -74,6 +74,7 @@ function planCountedLocalTaskDependency(
     const blockIdValidation = validateBlockIdCandidate(
       confirmedBlockId,
       text,
+      { path: filePath },
     );
     if (!blockIdValidation.valid) {
       return Object.freeze({

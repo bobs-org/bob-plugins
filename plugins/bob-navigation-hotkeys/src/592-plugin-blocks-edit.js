@@ -175,10 +175,18 @@ class BobNavigationHotkeysBlocksEditMixin {
           }
         }
       }
-      // A resident inherits its project's prerequisites (§13.6).
-      const info = getProjectPrjDependencyResidents(content, path);
-      if (info && info.prjLine !== line) {
-        queue.push({ path, line: info.prjLine });
+      // A resident inherits its project's prerequisites (§13.6), and a parked
+      // task's project is its idea note's owner.
+      const parent = ideaNoteFacts(content).parent;
+      const projectPath = parent
+        ? resolveProjectParentPath(parent, path, vaultFiles)
+        : path;
+      const info = getProjectPrjDependencyResidents(
+        projectPath ? await load(projectPath, "") : null,
+        projectPath,
+      );
+      if (info && !(projectPath === path && info.prjLine === line)) {
+        queue.push({ path: projectPath, line: info.prjLine });
       }
     }
     return guardFiles;

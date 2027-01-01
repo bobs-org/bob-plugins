@@ -136,6 +136,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     const targetContent = files.get(targetPath);
     const validation = validateBlockIdCandidate(item.id, targetContent, {
       reservedIds: pending.reservedIds || new Set(),
+      path: targetPath,
     });
     if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
       new Notice(
@@ -200,7 +201,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     const validation = validateBlockIdCandidate(
       item.id,
       files.get(targetPath),
-      { reservedIds: pending.reservedIds || new Set() },
+      { reservedIds: pending.reservedIds || new Set(), path: targetPath },
     );
     if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
       new Notice(
@@ -456,6 +457,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
         const validation = validateBlockIdCandidate(
           confirmedId,
           workingLines.join(originalContent.includes("\r\n") ? "\r\n" : "\n"),
+          { path: filePath },
         );
         if (!validation.valid) {
           skippedOther += 1;
@@ -841,12 +843,7 @@ class BulletPropertyPickerVaultBatchMixin extends FilteredPickerModal {
     ) {
       try {
         const wrote = await this.plugin.writeSubtreePass(batchSubtreePlanned.pass);
-        batchSubtree = Object.freeze({
-          blocked: batchSubtreePlanned.pass.blocked,
-          recovered: batchSubtreePlanned.pass.recovered,
-          written: wrote.written,
-          skipped: wrote.skipped,
-        });
+        batchSubtree = subtreePassResult(batchSubtreePlanned.pass, wrote);
       } catch (_error) {
         batchSubtree = null;
       }

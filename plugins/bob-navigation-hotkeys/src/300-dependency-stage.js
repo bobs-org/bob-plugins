@@ -156,25 +156,17 @@ function planDependencyStageView(args = {}) {
       candidate.path && candidate.blockId
         ? dependencyStageRowKey(candidate.path, candidate.blockId)
         : null;
-    // §13.6: a `^prj` link to its own note is a guaranteed deadlock, so
-    // every same-note row is disabled. Removing an existing link stays
-    // allowed: CURRENT rows never pass through this guard.
-    if (isProjectPrjDependent && candidate.path === dependentPath) {
+    // §13.6: a `^prj` link into its own project is a guaranteed deadlock, so
+    // every row of its note, its idea note, and its sub-projects is disabled.
+    // Removing an existing link stays allowed: CURRENT rows never pass
+    // through this guard.
+    const internalReason = isProjectPrjDependent
+      ? projectInternalTargetReason(candidate.path, dependentPath, descendantPaths, dependent.projectIdeaNotes)
+      : null;
+    if (internalReason) {
       return {
         disabled: true,
-        reason: "inside this project",
-        cycle: null,
-        cycleLabels: null,
-      };
-    }
-    if (
-      isProjectPrjDependent &&
-      candidate.path &&
-      descendantPaths.has(normalizeVaultRelativePath(candidate.path))
-    ) {
-      return {
-        disabled: true,
-        reason: "inside a sub-project of this project",
+        reason: internalReason,
         cycle: null,
         cycleLabels: null,
       };
@@ -725,6 +717,8 @@ function taskStatusClass(status) {
   return "todo";
 }
 
+// `options.path` is the note the ID is for. The other note of an idea note
+// pair counts as the same note here.
 function validateBlockIdCandidate(id, content, options = {}) {
   const reservedIds =
     options.reservedIds instanceof Set
@@ -755,6 +749,16 @@ function validateBlockIdCandidate(id, content, options = {}) {
       valid: false,
       state: "duplicate",
       message: "Already exists in this file",
+    });
+  }
+
+  const partnerPath = ideaNoteIdClash(options.path, value);
+  if (partnerPath) {
+    return Object.freeze({
+      id: value,
+      valid: false,
+      state: "duplicate",
+      message: `Already exists in ${recoveryMarkdownBasename(partnerPath)}`,
     });
   }
 

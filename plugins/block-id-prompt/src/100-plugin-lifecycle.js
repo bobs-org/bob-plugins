@@ -1,5 +1,6 @@
 class BlockIdPromptPlugin extends Plugin {
   onload() {
+    setIdeaNoteApp(this.app);
     this.promptOpen = false;
     this.activePomodoroLinkPicker = null;
     this.activeTaskLinksSessions = new Set();

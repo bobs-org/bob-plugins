@@ -12,7 +12,7 @@ Block ID Prompt helps create and manage stable block identifiers and task links 
 | --- | --- |
 | Name | Block ID Prompt |
 | ID | `block-id-prompt` |
-| Version | 1.51.0 |
+| Version | 1.52.0 |
 | Minimum Obsidian version | 1.8.7 |
 | Desktop only | No |
 | Description | Prompt for custom block IDs and complete wiki block links to open tasks, with a plan-budget suffix. Ctrl+Shift+Enter on a requirement line or carried stub refuses without linking or unlinking. Typing (( opens the Task Wikilink Picker to insert a [[note#^id]] link to any vault task. Ctrl+Shift+Enter refuses Depends-On ⛓️ **DEPENDS ON:** dependency lines. On inbox notes, a Ctrl+Shift+Enter link asks where the task goes first, and Link to today then suggests the destination's type; an unlink asks right before writing, then moves it with the toggle applied (nav inboxRoute v1). Unlinking an In Progress task with no live link left today offers configured starts-after successors through task-status-cycler api v4. Ctrl+Shift+Enter asks which of today's Pomodoros to link into (↵ = suggested, else current/next, type to filter or name a new one). Project Schedule comes from the ^prj task; a future-scheduled ^prj link is refused only when its date is the sole remaining reason, dependency reasons are reported first, and a direct link raises a Ready ^prj to Next. A tagged #prj_is_blocked ^prj is refused as blocked by its parent project without raising prerequisites. Ctrl+Shift+Enter refuses LINKS with the relation notice and LINKED FROM with the generated-line notice; Pomodoro cleanup skips both. Link to today also offers recent task types with component swatches and near-duplicate hints; Ctrl+D hides or restores Recent suggestions only. The block ID prompt also suggests an ID for a plain note bullet (a notebook note), ignoring its [created::] stamp. Other plugins can ask the user to name a line's block ID through the versioned api.blockIdNaming v1 prompt. |
@@ -254,7 +254,9 @@ well. Both prompts suggest a name from the row's words. For example,
 Saving appends `^empty-input` after the timestamp. The task above it and
 any notes below it stay unchanged.
 
-Names must be unique across the note, ignoring case. If another line ends
+Names must be unique across the note, ignoring case. In an area or project with
+an [idea note](https://bobs-org.github.io/idea-notes/), that means both notes,
+and the refusal names the one that has the ID. If another line ends
 in `^Docs`, the prompt refuses `docs`. For a requirement or note under
 `^export`, it tries `export-docs` as a suggestion, then `docs-2`, `docs-3`
 and so on. Quoted lines count. Frontmatter, fenced code and multiline
@@ -343,7 +345,8 @@ reasons reported first; a direct link raises a Ready `^prj` to Next. In
 Pomodoro mode, a `^prj` blocked only by its own prerequisites is treated as
 prerequisite-blocked and raises them to Next. A tagged `#prj_is_blocked` `^prj`,
 an inherited project block, or a project date remains refused without raising
-those prerequisites.
+those prerequisites. A task in the project's idea note follows the same rules as
+one in the project note.
 
 On an inbox note, a `Ctrl+Shift+Enter` link asks where the task goes first:
 the route picker opens, then Link to today suggests the destination's type

@@ -142,13 +142,16 @@ function successorKeepMovingReferenceTasks(noteText, path) {
   return tasks;
 }
 
-function successorKeepMovingResidents(project, noteText, path) {
-  const tasks = Array.isArray(project && project.tasks) ? [...project.tasks] : [];
-  const lines = new Set(tasks.map((task) => Number(task && task.line)));
-  for (const task of successorKeepMovingReferenceTasks(noteText, path || project && project.path)) {
-    if (!lines.has(Number(task.line))) tasks.push(task);
-  }
-  return tasks.sort((left, right) => Number(left.line) - Number(right.line));
+// Every resident of the project in note order: its own note, then its idea note.
+function successorKeepMovingResidents(project, noteTexts) {
+  return projectNotePaths(project).flatMap((path) => {
+    const tasks = project.tasks.filter((task) => task.path === path);
+    const lines = new Set(tasks.map((task) => Number(task.line)));
+    for (const task of successorKeepMovingReferenceTasks(projectNoteTextFor(noteTexts, path), path)) {
+      if (!lines.has(Number(task.line))) tasks.push(task);
+    }
+    return tasks.sort((left, right) => Number(left.line) - Number(right.line));
+  });
 }
 
 function successorKeepMovingIsClosed(task, closed, skipKeys) {
@@ -167,14 +170,15 @@ function successorKeepMovingIsClosed(task, closed, skipKeys) {
 function successorKeepMovingPotentialProjects(closed, noteTexts, today) {
   const paths = new Set();
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const identity of Array.isArray(closed) ? closed : []) {
     if (!identity || !identity.path || !identity.blockId || successorIsProjectTask(identity.blockId)) continue;
-    const path = String(identity.path);
+    const path = ideaNoteHomePath(identity.path, owners);
     const text = projectNoteTextFor(noteTexts, path);
     if (!text || !project089TypeIsProject(text) || project089StatusIsTerminal(text)) continue;
-    const surface = projectSurfaceState(text, path, today, { skipKeys });
+    const surface = projectSurfaceState(text, path, today, { skipKeys, noteTexts, owners });
     if (!surface) continue;
-    const candidate = successorKeepMovingResidents(surface.project, text, path).some((task) => {
+    const candidate = successorKeepMovingResidents(surface.project, noteTexts).some((task) => {
       if (!task || !successorKeepMovingIsCandidateStatus(task.status) ||
           successorIsProjectTask(task.blockId) || successorKeepMovingIsClosed(task, closed, skipKeys)) return false;
       const raw = task.lineText || task.rawLine || "";
@@ -187,14 +191,15 @@ function successorKeepMovingPotentialProjects(closed, noteTexts, today) {
 
 function successorKeepMovingNeedsDependents(paths, closed, noteTexts, today) {
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const pathValue of Array.isArray(paths) ? paths : []) {
     const path = String(pathValue || "");
-    const surface = projectSurfaceState(projectNoteTextFor(noteTexts, path), path, today, { skipKeys });
+    const surface = projectSurfaceState(projectNoteTextFor(noteTexts, path), path, today, { skipKeys, noteTexts, owners });
     if (!surface) continue;
     if (Array.isArray(surface.project.dependencyIds) && surface.project.dependencyIds.length) return true;
-    for (const task of successorKeepMovingResidents(surface.project, projectNoteTextFor(noteTexts, path), path)) {
+    for (const task of successorKeepMovingResidents(surface.project, noteTexts)) {
       if (!task || !successorKeepMovingIsCandidateStatus(task.status) ||
-          successorIsProjectTask(task.blockId) || successorKeepMovingIsClosed({ ...task, path }, closed, skipKeys)) continue;
+          successorIsProjectTask(task.blockId) || successorKeepMovingIsClosed(task, closed, skipKeys)) continue;
       const raw = task.lineText || task.rawLine || "";
       if (successorHasHideTag(raw) || findSingleFutureScheduledField(raw, today)) continue;
       if (Array.isArray(task.dependsOn) && task.dependsOn.length) return true;
@@ -241,6 +246,7 @@ function planSuccessorKeepMoving(options = {}) {
   const currentEntries = parseSuccessorLedgerEntries(successorNormalizeLines(options.currentDay ?? options.dailyAfter ?? baseline));
   const currentLinks = currentEntries.flatMap((entry) => entry.links);
   const skipKeys = projectClosedSkipKeys(closed);
+  const owners = ideaNoteOwnersAmong(noteTexts, options.notePaths);
   const closedIds = new Set(closed.map((item) => String(item && item.taskId || "")).filter(Boolean));
   const openIds = successorKeepMovingOpenIds(options.index, closed);
   const snapshotAvailable = options.dependencySnapshotAvailable !== false;
@@ -261,7 +267,7 @@ function planSuccessorKeepMoving(options = {}) {
   for (const pathValue of paths) {
     const path = String(pathValue || "");
     const text = projectNoteTextFor(noteTexts, path);
-    const surface = projectSurfaceState(text, path, today, { skipKeys, notePaths: options.notePaths });
+    const surface = projectSurfaceState(text, path, today, { skipKeys, notePaths: options.notePaths, noteTexts, owners });
     if (!surface || typeof options.leafProject !== "function" || options.leafProject(path, text) !== true) continue;
     const project = surface.project;
     const root = project.projectTask;
@@ -283,17 +289,17 @@ function planSuccessorKeepMoving(options = {}) {
     );
     if (existingProjectGroup || surface.empty) continue;
     const predecessors = closed.filter((identity) =>
-      identity && String(identity.path || "") === path && identity.blockId &&
+      identity && ideaNoteHomePath(identity.path, owners) === path && identity.blockId &&
       !successorIsProjectTask(identity.blockId) && liveLinks.some((link) =>
         successorLinkMatchesIdentity(link, identity, options.dailyPath),
       ),
     );
     if (!predecessors.length) continue;
-    const residents = successorKeepMovingResidents(project, text, path);
+    const residents = successorKeepMovingResidents(project, noteTexts);
     const openResidentOutsideClose = residents.some((task) =>
       task && DEPENDENCY_OPEN_TASK_SYMBOLS.has(task.status) &&
-      !successorKeepMovingIsClosed({ ...task, path }, closed, skipKeys) &&
-      liveLinks.some((link) => successorLinkMatchesIdentity(link, { path, blockId: task.blockId }, options.dailyPath)),
+      !successorKeepMovingIsClosed(task, closed, skipKeys) &&
+      liveLinks.some((link) => successorLinkMatchesIdentity(link, { path: task.path, blockId: task.blockId }, options.dailyPath)),
     );
     if (openResidentOutsideClose) continue;
     const anchored = predecessors.map((identity) => ({ identity, anchor: anchorFor(identity) }))
@@ -317,9 +323,9 @@ function planSuccessorKeepMoving(options = {}) {
     for (const sourceTask of residents) {
       if (!sourceTask || successorIsProjectTask(sourceTask.blockId) ||
           !DEPENDENCY_OPEN_TASK_SYMBOLS.has(sourceTask.status) ||
-          successorKeepMovingIsClosed({ ...sourceTask, path }, closed, skipKeys)) continue;
-      const task = { ...sourceTask, path, rawLine: sourceTask.lineText || sourceTask.rawLine || "" };
-      const key = `${path}\0${task.line}`;
+          successorKeepMovingIsClosed(sourceTask, closed, skipKeys)) continue;
+      const task = { ...sourceTask, rawLine: sourceTask.lineText || sourceTask.rawLine || "" };
+      const key = `${task.path}\0${task.line}`;
       if (!["?", " ", "*", "/"].includes(task.status)) continue;
       const blocked = task.status === "?" || hasProjectBlockedResidentTag(task.rawLine) ||
         successorKeepMovingDependencyBlocked(task, openIds, snapshotAvailable, closedIds);
@@ -329,7 +335,7 @@ function planSuccessorKeepMoving(options = {}) {
       if (scheduled) { folded.scheduled += 1; continue; }
       if (hidden) { folded.hidden += 1; continue; }
       const linkedNow = currentLinks.some((link) =>
-        successorLinkMatchesIdentity(link, { path, blockId: task.blockId }, options.dailyPath),
+        successorLinkMatchesIdentity(link, { path: task.path, blockId: task.blockId }, options.dailyPath),
       );
       if (!dedup.has(key) && !linkedNow && successorKeepMovingIsCandidateStatus(task.status)) selectable.push(task);
     }
@@ -340,7 +346,7 @@ function planSuccessorKeepMoving(options = {}) {
         task,
         anchor: anchored[0].anchor,
         predecessorRows,
-        notePath: path,
+        notePath: task.path,
         line: task.line,
         group: "keep_moving",
         project: path,

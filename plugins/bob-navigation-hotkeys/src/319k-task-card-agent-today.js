@@ -25,8 +25,9 @@ function taskCardAgentToday(app, { path, line, contents }) {
   }
 }
 
-function taskCardAgentUsedIds(contents) {
-  return new Set([...String(contents).matchAll(/(?:^|\s)\^([A-Za-z0-9-]+)(?=\s|$)/g)].map(([, id]) => id));
+function taskCardAgentUsedIds(contents, path) {
+  const own = [...String(contents).matchAll(/(?:^|\s)\^([A-Za-z0-9-]+)(?=\s|$)/g)].map(([, id]) => id);
+  return new Set([...own, ...ideaNoteReservedIds(path)]);
 }
 
 // How the plugin stamps a task that somebody pulls into today by hand.

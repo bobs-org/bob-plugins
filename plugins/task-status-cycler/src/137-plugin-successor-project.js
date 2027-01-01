@@ -103,6 +103,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
           closedNoteTexts[identity.path] = text;
         }
       }
+      await this.loadSuccessorIdeaNotes(closedNoteTexts, active, cache);
       const keepMovingPotentialPaths = !cancelledClose && pickerV2
         ? successorKeepMovingPotentialProjects(identities, closedNoteTexts, today)
         : [];
@@ -112,7 +113,8 @@ class TaskStatusCyclerSuccessorProjectMixin {
         today,
       );
       const hasClosedProjectTask = identities.some(projectIdentityIsPrj);
-      const notePaths = hasClosedProjectTask && vault &&
+      const closesInPair = Object.values(closedNoteTexts).some(ideaNoteIsMentioned);
+      const notePaths = (hasClosedProjectTask || closesInPair) && vault &&
           typeof vault.getMarkdownFiles === "function"
         ? vault.getMarkdownFiles()
           .map((file) => file && file.path)
@@ -132,6 +134,8 @@ class TaskStatusCyclerSuccessorProjectMixin {
           closedNoteTexts[path] = text;
         }
       }
+      await this.loadSuccessorIdeaNotes(closedNoteTexts, active, cache);
+      const closedNoteOwners = ideaNoteOwnersAmong(closedNoteTexts, notePaths);
       const pullInParentCandidates = projectPullInParentCandidatePaths(
         identities,
         closedNoteTexts,
@@ -204,7 +208,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
       const dayBaselineText = keepMovingBaseline.join("\n");
       const keepMovingGatePaths = linkUnblocked && !cancelledClose
         ? keepMovingPotentialPaths.filter((path) => identities.some((identity) =>
-          identity && String(identity.path || "") === String(path) && identity.blockId &&
+          identity && ideaNoteHomePath(identity.path, closedNoteOwners) === String(path) && identity.blockId &&
           dayBaselineText.includes(`#^${identity.blockId}`),
         ))
         : [];
@@ -318,6 +322,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
           if (typeof text === "string") noteTexts.set(path, text);
         }
       }
+      await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
       // Relation candidates are discovered in-memory first. Only a positive
       // incoming lookup whose source or project carries dependency fields
       // needs the existing dependency snapshot; edge-free Done gestures keep
@@ -349,6 +354,7 @@ class TaskStatusCyclerSuccessorProjectMixin {
           if (!isExcludedSuccessorVaultPath(path)) tasks.push(...tasksFromDocuments([{ path, text }]));
         }
         noteTexts = refreshedNotes;
+        await this.loadSuccessorIdeaNotes(noteTexts, active, cache);
       }
       let basenameCounts = countSuccessorBasenames(
         this.app,

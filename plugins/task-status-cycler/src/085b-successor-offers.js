@@ -705,64 +705,65 @@ function normalizeSuccessorPicks(result) {
 // map write; never throws.
 function collectProjectResidentCandidates(candidateByLocation, projectInfoByPath, projectRecoveryPaths, noteTexts) {
   try {
-    for (const recoveryPath of projectRecoveryPaths || []) {
-      const project = (projectInfoByPath instanceof Map ? projectInfoByPath.get(String(recoveryPath || "")) : (projectInfoByPath || {})[String(recoveryPath || "")]);
+    for (const projectPath of projectRecoveryPaths || []) {
+      const project = (projectInfoByPath instanceof Map ? projectInfoByPath.get(String(projectPath || "")) : (projectInfoByPath || {})[String(projectPath || "")]);
       if (!project) {
         continue;
       }
-      const staged = noteTexts instanceof Map ? noteTexts.get(String(recoveryPath || "")) : noteTexts[String(recoveryPath || "")];
-      const stagedText = typeof staged === "string" ? staged : projectNoteTextFor(noteTexts, recoveryPath);
-      if (typeof stagedText !== "string" || !stagedText) {
-        continue;
-      }
-      const lines = stagedText.split(/\r?\n/);
-      const fenced = getFencedLineNumbers(lines);
-      for (let line = 0; line < lines.length; line += 1) {
-        if (fenced.has(line)) {
-          continue;
-        }
-        const text = String(lines[line] || "");
-        let status = null;
-        try {
-          status = getTaskStatusForLine(text, line);
-        } catch (error) {
-          status = null;
-        }
-        if (!status || (status.symbol !== "?" && status.symbol !== " ")) {
-          continue;
-        }
-        if (/^\s*>/.test(text)) {
-          continue;
-        }
-        const blockId = getTrailingBlockId(text);
-        if (successorIsProjectTask(blockId)) {
-          continue;
-        }
-        const locationKey = `${recoveryPath}\0${line}`;
-        if (candidateByLocation.has(locationKey)) {
-          continue;
-        }
-        if (successorIsDonePath(recoveryPath)) {
-          continue;
-        }
-        const metadata = parseTaskDependencyMetadata(text);
-        const scheduledMatches = findScheduledFieldMatches(text);
-        candidateByLocation.set(locationKey, {
-          path: String(recoveryPath),
-          line,
-          status: status.symbol,
-          blockId: blockId || null,
-          taskId: metadata.taskId || null,
-          dependsOn: Array.isArray(metadata.dependsOn) ? metadata.dependsOn.slice() : [],
-          text,
-          rawLine: text,
-          scheduled: scheduledMatches.length > 0 ? scheduledMatches[0].value : null,
-          hidden: successorHasHideTag(text),
-        });
+      for (const notePath of projectNotePaths(project)) {
+        collectProjectNoteCandidates(candidateByLocation, notePath, projectNoteTextFor(noteTexts, notePath));
       }
     }
   } catch (error) {
     // Best effort.
+  }
+}
+
+function collectProjectNoteCandidates(candidateByLocation, notePath, noteText) {
+  if (!noteText || successorIsDonePath(notePath)) {
+    return;
+  }
+  const lines = noteText.split(/\r?\n/);
+  const fenced = getFencedLineNumbers(lines);
+  for (let line = 0; line < lines.length; line += 1) {
+    if (fenced.has(line)) {
+      continue;
+    }
+    const text = String(lines[line] || "");
+    let status = null;
+    try {
+      status = getTaskStatusForLine(text, line);
+    } catch (error) {
+      status = null;
+    }
+    if (!status || (status.symbol !== "?" && status.symbol !== " ")) {
+      continue;
+    }
+    if (/^\s*>/.test(text)) {
+      continue;
+    }
+    const blockId = getTrailingBlockId(text);
+    if (successorIsProjectTask(blockId)) {
+      continue;
+    }
+    const locationKey = `${notePath}\0${line}`;
+    if (candidateByLocation.has(locationKey)) {
+      continue;
+    }
+    const metadata = parseTaskDependencyMetadata(text);
+    const scheduledMatches = findScheduledFieldMatches(text);
+    candidateByLocation.set(locationKey, {
+      path: String(notePath),
+      line,
+      status: status.symbol,
+      blockId: blockId || null,
+      taskId: metadata.taskId || null,
+      dependsOn: Array.isArray(metadata.dependsOn) ? metadata.dependsOn.slice() : [],
+      text,
+      rawLine: text,
+      scheduled: scheduledMatches.length > 0 ? scheduledMatches[0].value : null,
+      hidden: successorHasHideTag(text),
+    });
   }
 }
 
@@ -905,16 +906,21 @@ function successorOfferOrderCompare(left, right) {
   if (left.group === "keep_moving" || right.group === "keep_moving") {
     const bulletOrder = (left.anchor.bulletLine ?? -1) - (right.anchor.bulletLine ?? -1);
     if (bulletOrder) return bulletOrder;
-    const pathOrder = String(left.notePath || "").localeCompare(String(right.notePath || ""));
-    if (pathOrder) return pathOrder;
+    const projectOrder = String(left.project || left.notePath || "").localeCompare(String(right.project || right.notePath || ""));
+    if (projectOrder) return projectOrder;
     const laneOrder = (SUCCESSOR_KEEP_MOVING_LANES[left.task && left.task.status] ?? 99) -
       (SUCCESSOR_KEEP_MOVING_LANES[right.task && right.task.status] ?? 99);
     if (laneOrder) return laneOrder;
+    const noteOrder = compareProjectNotePaths(left.notePath, right.notePath, left.project);
+    if (noteOrder) return noteOrder;
   } else {
     const bulletOrder = (left.anchor.bulletLine ?? -1) - (right.anchor.bulletLine ?? -1);
     if (bulletOrder) return bulletOrder;
-    const pathOrder = String(left.notePath || "").localeCompare(String(right.notePath || ""));
-    if (pathOrder) return pathOrder;
+    // Only project groups carry `project`, so other rows sort by note as before.
+    const projectOrder = String(left.project || left.notePath || "").localeCompare(String(right.project || right.notePath || ""));
+    if (projectOrder) return projectOrder;
+    const noteOrder = compareProjectNotePaths(left.notePath, right.notePath, left.project);
+    if (noteOrder) return noteOrder;
   }
   return (Number(left.line) || 0) - (Number(right.line) || 0);
 }

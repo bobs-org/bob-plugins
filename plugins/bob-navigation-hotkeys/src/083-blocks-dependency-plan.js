@@ -110,7 +110,7 @@ function planBlocksForDependencyEdit(args = {}) {
   if (mintNeeded && eligibleNewOwners.length === 0) mintNeeded = false;
   let mintedDependent = null;
   if (mintNeeded) {
-    const used = new Set();
+    const used = new Set(ideaNoteReservedIds(parentPath));
     for (const match of String(nextContent).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
     const reserved = args.reservedIds instanceof Set ? args.reservedIds : new Set(args.reservedIds || []);
     for (const id of reserved) {

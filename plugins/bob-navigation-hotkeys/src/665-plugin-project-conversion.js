@@ -105,6 +105,13 @@ class BobNavigationHotkeysProjectConversionMixin {
       );
       return false;
     }
+    const partnerPath = restored.blockId && ideaNoteIdClash(parentFile.path, restored.blockId);
+    if (partnerPath) {
+      new Notice(
+        `${recoveryMarkdownBasename(partnerPath)} already contains block ID: ${restored.blockId}`,
+      );
+      return false;
+    }
     const duplicateRefusal = duplicateBlockIdRefusal(
       BlockIdsInUse.inNote(content),
       [{ start: 0, end: Infinity }],

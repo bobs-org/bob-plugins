@@ -237,8 +237,9 @@ function detectProjectPrjDependencyParent(args, content, parentPath, parentLine)
 // Dependency-graph row keys for every open resident of a `^prj` parent
 // note that carries a block id (§13.10): adding `^prj → X` implicitly adds
 // resident `→ X` for each one, so cycle guards must test those edges too.
-// Returns a frozen array, empty when the parent is not a `^prj`.
-function projectDependentResidentKeys(content, parentPath, parentLine) {
+// `files` adds the residents of the project's idea note. Returns a frozen
+// array, empty when the parent is not a `^prj`.
+function projectDependentResidentKeys(content, parentPath, parentLine, files = null) {
   const projectPrj = isProjectPrjDependencyParent(content, parentPath, parentLine)
     ? getProjectPrjDependencyResidents(content, parentPath)
     : null;
@@ -256,22 +257,24 @@ function projectDependentResidentKeys(content, parentPath, parentLine) {
       keys.push(key);
     }
   }
-  return Object.freeze(keys);
+  return Object.freeze([...keys, ...projectIdeaNoteResidentKeys(path, files)]);
 }
 
-// Refusal reason when the gesture adds a same-note target to `^prj`, or
-// null when the adds are clean.
+// Refusal reason when the gesture adds a target in the project's own note or
+// idea note to `^prj`, or null when the adds are clean.
 function failProjectPrjInternalAdd(
   projectPrj,
   add,
   parentPath,
   descendantPaths,
+  ideaNotes = [],
 ) {
   if (!projectPrj) {
     return null;
   }
   const internal = (Array.isArray(add) ? add : []).filter((ref) =>
-    isSameNoteDependencyTargetRef(ref, parentPath),
+    isSameNoteDependencyTargetRef(ref, parentPath) ||
+    isProjectIdeaNoteTarget(ref.path, ideaNotes),
   );
   if (internal.length > 0) {
     return "project-internal-target";
@@ -294,21 +297,23 @@ function failProjectPrjInternalAdd(
 
 // Kept-link rows comparable against the old `[dependsOn::]` field by
 // position. On `^prj` the field never carries internal targets, so only
-// cross-note links participate.
-function filterProjectedExisting(projectPrj, existing, parentPath) {
+// links out of the project participate.
+function filterProjectedExisting(projectPrj, existing, parentPath, ideaNotes = []) {
   if (!projectPrj) {
     return existing;
   }
-  return existing.filter((entry) => entry.path !== parentPath);
+  return existing.filter((entry) =>
+    entry.path !== parentPath && !isProjectIdeaNoteTarget(entry.path, ideaNotes));
 }
 
 // Resolved rows projected into the field and counted as open reasons.
 // Internal targets stay on the line only (§13.2, §13.6).
-function projectResolvedTargets(projectPrj, resolved, parentPath) {
+function projectResolvedTargets(projectPrj, resolved, parentPath, ideaNotes = []) {
   if (!projectPrj) {
     return resolved;
   }
-  return resolved.filter((row) => row.ref.path !== parentPath);
+  return resolved.filter((row) =>
+    row.ref.path !== parentPath && !isProjectIdeaNoteTarget(row.ref.path, ideaNotes));
 }
 
 // §13.10 add path: every open resident goes `[?]` with exactly one

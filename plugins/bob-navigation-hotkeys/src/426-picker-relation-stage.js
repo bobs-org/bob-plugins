@@ -615,6 +615,7 @@ class BulletPropertyPickerRelationStageMixin extends FilteredPickerModal {
     const targetContent = files.get(targetPath);
     const validation = validateBlockIdCandidate(item.id, targetContent, {
       reservedIds: pending.reservedIds || new Set(),
+      path: targetPath,
     });
     if (!validation.valid || !tryDependencyId(targetPath, validation.id)) {
       new Notice(

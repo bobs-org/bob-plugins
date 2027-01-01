@@ -214,7 +214,7 @@ class BobNavigationHotkeysRelationHandEditMixin {
     let liveLines = currentContent.split(/\r?\n/);
     let sourceBlockId = getTrailingBlockId(liveLines[owner]);
     if (mirrorEnabled && newEdges.size > 0 && !sourceBlockId) {
-      const used = new Set();
+      const used = new Set(ideaNoteReservedIds(path));
       for (const match of currentContent.matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
       sourceBlockId = mintDependentBlockId(liveLines[owner], used);
       liveLines[owner] = appendBlockIdToLine(liveLines[owner], sourceBlockId);
@@ -526,7 +526,7 @@ class BobNavigationHotkeysRelationHandEditMixin {
     }
     const mintedByOwner = new Map();
     if (sourceWritable) {
-      const used = new Set();
+      const used = new Set(ideaNoteReservedIds(path));
       for (const match of currentContent.matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
       const mintOwners = new Set();
       for (const plan of targetPlans) {

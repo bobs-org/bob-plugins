@@ -102,7 +102,9 @@ function canonicalProjectDependencyPath(note, sourcePath) {
   return canonicalRecoveryMarkdownPath(trimmed) || `${trimmed}.md`;
 }
 
-function collectProjectTaskDependencyItems(content, sourcePath) {
+// `ideaNotes` are the project's own idea notes: a target there is as internal
+// as one in the project note.
+function collectProjectTaskDependencyItems(content, sourcePath, ideaNotes = []) {
   const rows = collectProjectNoteTaskRows(content);
   if (rows.prj.length !== 1) {
     return Object.freeze([]);
@@ -129,7 +131,8 @@ function collectProjectTaskDependencyItems(content, sourcePath) {
     }
     for (const link of details.links) {
       const path = canonicalProjectDependencyPath(link.note, source);
-      const internal = !link.note || (source && path === source);
+      const internal = !link.note || (source && path === source) ||
+        isProjectIdeaNoteTarget(path, ideaNotes);
       const archive =
         isArchivedRecoveryTarget(link.note) || isArchivedRecoveryTarget(path);
       items.push(
@@ -177,7 +180,7 @@ function getProjectBlockState(content, path, today, lookupOpen, options = {}) {
     return empty();
   }
 
-  const items = collectProjectTaskDependencyItems(content, notePath);
+  const items = collectProjectTaskDependencyItems(content, notePath, options.ideaNotes);
   const openLookup = typeof lookupOpen === "function" ? lookupOpen : () => false;
   const openItems = [];
   for (const item of items) {
@@ -285,7 +288,11 @@ function collectProjectDependencyPromotionRows(
   if (!filesMap.has(path)) {
     return [];
   }
-  const items = collectProjectTaskDependencyItems(filesMap.get(path), path);
+  const items = collectProjectTaskDependencyItems(
+    filesMap.get(path),
+    path,
+    projectIdeaNotes(path, filesMap),
+  );
   const rows = [];
   for (const item of items) {
     if (item.internal || item.archive) {
@@ -495,9 +502,17 @@ function applyProjectRecoveryEdges(args = {}) {
     args.scheduledOverrideByPath instanceof Map
       ? args.scheduledOverrideByPath
       : null;
+  const textByPath = new Map(
+    markdownFiles.map((file) => [normalizeVaultRelativePath(file.path), file.content]),
+  );
+  const ideaNotesByOwner = new Map();
+  for (const [ideaNote, owner] of ideaNoteOwnersAmong(textByPath)) {
+    ideaNotesByOwner.set(owner, [...(ideaNotesByOwner.get(owner) || []), ideaNote]);
+  }
   for (const file of markdownFiles) {
     const path = normalizeVaultRelativePath(file.path);
-    const extra = {};
+    const ideaNotes = ideaNotesByOwner.get(path) || [];
+    const extra = { ideaNotes };
     if (scheduledOverrideByPath && scheduledOverrideByPath.has(path)) {
       extra.scheduledValue = scheduledOverrideByPath.get(path);
     }
@@ -512,19 +527,25 @@ function applyProjectRecoveryEdges(args = {}) {
       continue;
     }
     const reason = formatProjectRecoveryReason(state.reasons);
-    const mark = (line) => {
+    const mark = (notePath, line) => {
       if (line >= 0) {
-        projectBlocked.set(recoveryIdentity(path, String(line)), reason);
+        projectBlocked.set(recoveryIdentity(notePath, String(line)), reason);
       }
     };
-    mark(state.prjLine);
+    mark(path, state.prjLine);
     const prjEdges = edges.get(recoveryIdentity(path, "prj"));
-    for (const resident of state.residents) {
-      mark(resident.line);
+    const residents = [
+      ...state.residents.map((resident) => ({ notePath: path, resident })),
+      ...ideaNotes.flatMap((notePath) =>
+        collectProjectNoteTaskRows(textByPath.get(notePath)).residents
+          .map((resident) => ({ notePath, resident }))),
+    ];
+    for (const { notePath, resident } of residents) {
+      mark(notePath, resident.line);
       if (!resident.blockId) {
         continue;
       }
-      const source = recoveryIdentity(path, resident.blockId);
+      const source = recoveryIdentity(notePath, resident.blockId);
       if (prjEdges && prjEdges.size > 0) {
         if (!edges.has(source)) {
           edges.set(source, new Set());

@@ -121,6 +121,46 @@ class TaskStatusCyclerSuccessorsMixin {
     }
   }
 
+  // Add the other note of each idea note pair to `noteTexts`, a Map or an
+  // object, so a project and its parked tasks are always planned together.
+  // Reads nothing when no held note belongs to a pair. Never throws.
+  async loadSuccessorIdeaNotes(noteTexts, context, cache) {
+    try {
+      const held = noteTexts instanceof Map ? noteTexts : new Map(Object.entries(noteTexts));
+      await loadIdeaNotePartners(
+        held,
+        () => this.app.vault.getMarkdownFiles().map((file) => file.path),
+        (path) => isExcludedSuccessorVaultPath(path)
+          ? null
+          : this.readSuccessorNoteText(path, context || {}, cache),
+      );
+      if (held !== noteTexts) {
+        Object.assign(noteTexts, Object.fromEntries(held));
+      }
+    } catch (_error) {
+      // Best effort: each note is then planned alone.
+    }
+    return noteTexts;
+  }
+
+  // The same for the recovery pass's documents: a blocked project and its
+  // parked tasks are in two notes, so it needs both.
+  async loadIdeaNoteDocuments(documents, { context, fileByPath, openEditors }) {
+    const held = new Map(documents.map(({ path, text }) => [path, text]));
+    const known = new Set(held.keys());
+    await this.loadSuccessorIdeaNotes(held, context, null);
+    for (const [path, text] of held) {
+      if (!known.has(path)) {
+        documents.push({
+          path,
+          text,
+          file: fileByPath.get(path) || null,
+          editor: openEditors.get(path) || null,
+        });
+      }
+    }
+  }
+
   // Gate + enrichment for the successor pass. Identities that already carry
   // a `taskId` pass through; identities with only a `blockId` get one look
   // at their own note's closed line (editor buffer first) via the same

@@ -497,9 +497,17 @@ function planSplitBullets(files, request, options) {
   const destinationInUse = destinationIsSource
     ? sourceInUse
     : BlockIdsInUse.inNote(destinationBefore);
+  // The other note of an idea note pair shares the destination's names, except
+  // when the tasks only cross from it.
+  const partner = ideaNotePartnerIds(destinationPath);
+  const partnerIds = partner && partner.path !== ownerPath ? [...partner.ids] : [];
+  if (!destinationIsSource) {
+    for (const id of partnerIds) destinationInUse.claim(id);
+  }
   // A minted ID must be free where it lands, and must not take the name of a
   // row that travels there with it.
   const used = destinationInUse.clone();
+  for (const id of partnerIds) used.claim(id);
   for (const row of sourceInUse.rowsIn(branches)) {
     used.claim(row.id);
   }

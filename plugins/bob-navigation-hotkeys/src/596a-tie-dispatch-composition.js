@@ -152,6 +152,7 @@ async function confirmTieChangeBlockId(picker, item) {
   if (typeof content !== "string") return false;
   const validation = validateBlockIdCandidate(item.id, content, {
     reservedIds: pending.reservedIds || new Set(),
+    path,
   });
   if (!validation.valid || !tryDependencyId(path, validation.id)) {
     new Notice(validation.message || "That block ID cannot be used in the target note");

@@ -146,7 +146,10 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         return { suggestion: null, notice: "Block ID add blocked: active note could not be read" };
       }
       return {
-        suggestion: suggestPromptBlockId(rootLine, content, { lineIndex: source.rangeStartLine }),
+        suggestion: suggestPromptBlockId(rootLine, content, {
+          lineIndex: source.rangeStartLine,
+          notePath: source.sourcePath,
+        }),
         notice: null,
       };
     }
@@ -197,7 +200,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
       }
       return {
         suggestion: suggestPromptBlockId(task.rawLine, snapshot.content, {
-          reservedIds: new Set(),
+          notePath: targetFile.path,
         }),
         notice: null,
       };
@@ -225,7 +228,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         return { suggestion: null, notice: "Task link blocked: active note could not be read" };
       }
       return {
-        suggestion: suggestPromptBlockId(task.rawLine, content, { reservedIds: new Set() }),
+        suggestion: suggestPromptBlockId(task.rawLine, content, { notePath: source.sourcePath }),
         notice: null,
       };
     }
@@ -273,6 +276,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         suggestion: suggestPromptBlockId(targetLine, snapshot.content, {
           lineIndex,
           excludeId: source.oldId,
+          notePath: targetFile.path,
         }),
         notice: null,
       };

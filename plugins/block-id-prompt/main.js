@@ -2279,6 +2279,291 @@ function openTaskAgentIdIndex(plugin) {
   if (!plugin.taskAgentIdIndex) plugin.taskAgentIdIndex = new TaskAgentIdIndex(plugin.app);
   return plugin.taskAgentIdIndex.attach(plugin).refresh();
 }
+// ---- src/014f-idea-notes-twin.js ----
+// Whose tasks an idea note holds, shared verbatim
+// (scripts/test-idea-notes-twin.cjs). Mirrors bob-cli src/native/idea_notes/
+// and its vectors; the contract is bob-cli docs/idea-notes.md. Needs no other
+// fragment.
+//
+// An idea note is the second note of an area or project and holds the owner's
+// parked tasks. Reading follows the idea note's own `type` and `parent:`. Going
+// from the owner to its idea note follows the owner's `idea_note:` key and
+// never scans the vault.
+//
+// `notes` is a Map or object of path to text, `factsOf` is a function from path
+// to that note's facts, and `paths` is an IdeaNotePaths of every note path of
+// the vault, or as many as the caller knows.
+
+const IDEA_NOTE_NO_FACTS = Object.freeze({ isIdeaNote: false, isOwner: false, parent: null, ideaNote: null });
+
+function ideaNoteScalar(value) {
+  const text = String(value == null ? "" : value).trim();
+  const quote = text[0];
+  return text.length >= 2 && (quote === '"' || quote === "'") && text.endsWith(quote)
+    ? text.slice(1, -1)
+    : text;
+}
+
+// The closed frontmatter's lines, or null.
+function ideaNoteFrontmatterLines(text) {
+  const source = String(text == null ? "" : text).replace(/^\uFEFF/, "");
+  if (!/^---\r?\n/.test(source)) return null;
+  const close = /\n---\r?(?:\n|$)/.exec(source);
+  return close ? source.slice(0, close.index).split(/\r?\n/).slice(1) : null;
+}
+
+// The one link a value holds, without its alias and heading, or null.
+function ideaNoteLinkTarget(value) {
+  const text = ideaNoteScalar(value);
+  if (!text.startsWith("[[") || !text.endsWith("]]") || text.length < 4) return null;
+  const inside = text.slice(2, -2);
+  if (inside.includes("[[") || inside.includes("]]")) return null;
+  return inside.split("|")[0].split("#")[0].trim() || null;
+}
+
+function ideaNoteTypeName(value) {
+  const text = ideaNoteScalar(value).trim();
+  return text.startsWith("[[") && text.endsWith("]]") && text.length >= 4
+    ? text.slice(2, -2)
+    : text.replace(/^[[\]"']+|[[\]"']+$/g, "");
+}
+
+function ideaNoteTopLevelValue(lines, key) {
+  const line = lines.find((entry) => entry.startsWith(`${key}:`));
+  return line === undefined ? null : line.slice(key.length + 1).trim();
+}
+
+function ideaNoteTypeNames(lines) {
+  const at = lines.findIndex((line) => line.startsWith("type:"));
+  if (at === -1) return [];
+  const value = lines[at].slice("type:".length).trim();
+  let items = [value];
+  if (value.startsWith("[")) {
+    items = value.replace(/^\[/, "").replace(/\]$/, "").split(",");
+  } else if (!value) {
+    items = [];
+    for (const line of lines.slice(at + 1)) {
+      const item = line.trim();
+      if (!item) continue;
+      if (item !== "-" && !item.startsWith("- ")) break;
+      items.push(item.slice(1));
+    }
+  }
+  return items.map(ideaNoteTypeName).filter(Boolean);
+}
+
+// What one note says about its pair. `parent` and `ideaNote` are link targets
+// that still need resolving.
+function ideaNoteFacts(text) {
+  const lines = ideaNoteFrontmatterLines(text);
+  if (!lines) return IDEA_NOTE_NO_FACTS;
+  return ideaNoteFactsFrom(
+    ideaNoteTypeNames(lines),
+    ideaNoteTopLevelValue(lines, "parent"),
+    ideaNoteTopLevelValue(lines, "idea_note"),
+  );
+}
+
+function ideaNoteFactsFrom(types, parent, key) {
+  const isIdeaNote = types.length === 1 && types[0] === "idea_note";
+  const isOwner = !types.includes("album") && (types.includes("area") || types.includes("project"));
+  return Object.freeze({
+    isIdeaNote,
+    isOwner,
+    parent: isIdeaNote ? ideaNoteLinkTarget(parent) : null,
+    ideaNote: isOwner ? ideaNoteLinkTarget(key) : null,
+  });
+}
+
+// The same facts from Obsidian's parsed frontmatter, where a bare `[[x]]` is a
+// list inside a list.
+function ideaNoteFactsOfFrontmatter(frontmatter) {
+  const properties = frontmatter && typeof frontmatter === "object" ? frontmatter : {};
+  const isBareLink = (value) => Array.isArray(value) && value.length === 1 &&
+    Array.isArray(value[0]) && value[0].length === 1 && typeof value[0][0] === "string";
+  const scalar = (value) => isBareLink(value) ? `[[${value[0][0]}]]` : typeof value === "string" ? value : null;
+  const listed = (value) => Array.isArray(value) && !isBareLink(value) ? value.map(scalar) : [scalar(value)];
+  return ideaNoteFactsFrom(
+    listed(properties.type).map(ideaNoteTypeName).filter(Boolean),
+    scalar(properties.parent),
+    scalar(properties.idea_note),
+  );
+}
+
+// A cheap test that skips almost every note: no pair without this name in the
+// frontmatter.
+function ideaNoteIsMentioned(text) {
+  const source = String(text == null ? "" : text);
+  if (!source.startsWith("---") && !source.startsWith("\uFEFF---")) return false;
+  const close = source.indexOf("\n---");
+  return close !== -1 && source.slice(0, close).includes("idea_note");
+}
+
+// Resolve link targets the way Bob's note index does: an exact path, then a
+// file name only one note has.
+class IdeaNotePaths {
+  constructor(paths = []) {
+    this.paths = new Set();
+    for (const path of paths) if (path) this.paths.add(String(path));
+    this.byName = null;
+  }
+
+  add(path) {
+    if (!path || this.paths.has(String(path))) return;
+    this.paths.add(String(path));
+    this.byName = null;
+  }
+
+  named(name) {
+    if (!this.byName) {
+      this.byName = new Map();
+      for (const path of this.paths) {
+        const key = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+        const same = this.byName.get(key);
+        if (same) same.push(path);
+        else this.byName.set(key, [path]);
+      }
+      // A track answers to its whole path only.
+      for (const [key, same] of this.byName) {
+        this.byName.set(key, same.filter((path) => !this.isTrack(path)));
+      }
+    }
+    return this.byName.get(name.toLowerCase()) || [];
+  }
+
+  isTrack(path) {
+    const match = /^([^/]+)\/tracks\//.exec(path);
+    return Boolean(match) && this.paths.has(`${match[1]}.md`);
+  }
+
+  resolve(target) {
+    const text = String(target || "").trim();
+    if (!text || text.startsWith("/")) return null;
+    const parts = text.split("/");
+    if (parts.includes(".") || parts.includes("..")) return null;
+    const path = /\.md$/i.test(text) ? text : `${text}.md`;
+    if (this.paths.has(path)) return path;
+    const named = this.named(path.slice(path.lastIndexOf("/") + 1));
+    return named.length === 1 ? named[0] : null;
+  }
+}
+
+// The area or project that owns the idea note at `path`, or null.
+function ideaNoteOwnerOf(path, factsOf, paths) {
+  const { parent } = factsOf(path);
+  const owner = parent ? paths.resolve(parent) : null;
+  return owner && owner !== path && factsOf(owner).isOwner ? owner : null;
+}
+
+// The idea note that the area or project at `path` names, or null.
+function ideaNoteNamedBy(path, factsOf, paths) {
+  const key = factsOf(path).ideaNote;
+  const ideaNote = key ? paths.resolve(key) : null;
+  return ideaNote && ideaNoteOwnerOf(ideaNote, factsOf, paths) === path ? ideaNote : null;
+}
+
+// The other note of the pair, whichever side `path` is, or null.
+function ideaNotePartner(path, factsOf, paths) {
+  return ideaNoteOwnerOf(path, factsOf, paths) || ideaNoteNamedBy(path, factsOf, paths);
+}
+
+// Every held idea note with its owner, as a Map. An owner that is not held is
+// not found, so load partners first.
+function ideaNoteOwnersAmong(notes, paths = []) {
+  const held = notes instanceof Map ? [...notes.keys()] : Object.keys(notes || {});
+  const read = (path) => notes instanceof Map ? notes.get(path) : notes[path];
+  const factsOf = (path) => ideaNoteFacts(read(path));
+  const owners = new Map();
+  let known = null;
+  for (const path of held) {
+    if (!ideaNoteIsMentioned(read(path))) continue;
+    known = known || new IdeaNotePaths([...held, ...paths]);
+    const owner = ideaNoteOwnerOf(path, factsOf, known);
+    if (owner) owners.set(path, owner);
+  }
+  return owners;
+}
+
+// Add the missing half of each pair in the Map `notes`. `listPaths` and `load`
+// run only when a held note names a partner, so a vault without pairs pays
+// nothing.
+async function loadIdeaNotePartners(notes, listPaths, load) {
+  const queue = [...notes.keys()];
+  let known = null;
+  while (queue.length > 0) {
+    const text = notes.get(queue.shift());
+    if (!ideaNoteIsMentioned(text)) continue;
+    const facts = ideaNoteFacts(text);
+    const target = facts.parent || facts.ideaNote;
+    if (!target) continue;
+    known = known || new IdeaNotePaths([...notes.keys(), ...(listPaths() || [])]);
+    const partner = known.resolve(target);
+    if (!partner || notes.has(partner)) continue;
+    const partnerText = await load(partner);
+    if (typeof partnerText !== "string") continue;
+    notes.set(partner, partnerText);
+    queue.push(partner);
+  }
+  return notes;
+}
+
+// The vault's own index answers the same questions without reading a note. A
+// plugin hands its app over once, in `onload`.
+let ideaNoteApp = null;
+
+function setIdeaNoteApp(app) {
+  ideaNoteApp = app || null;
+}
+
+function ideaNoteFileCache(path) {
+  try {
+    const file = ideaNoteApp.vault.getAbstractFileByPath(path);
+    return file ? ideaNoteApp.metadataCache.getFileCache(file) : null;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function ideaNoteCachedFacts(path) {
+  const cache = ideaNoteFileCache(path);
+  return ideaNoteFactsOfFrontmatter(cache && cache.frontmatter);
+}
+
+// The other note of the pair `path` belongs to and the block IDs that note
+// uses, in lower case, or null. A new ID must be free in both notes, so that
+// `[[owner#^id]]` keeps meaning one task.
+function ideaNotePartnerIds(path) {
+  if (!ideaNoteApp || !path) return null;
+  const facts = ideaNoteCachedFacts(path);
+  if (!facts.parent && !facts.ideaNote) return null;
+  try {
+    const paths = new IdeaNotePaths(ideaNoteApp.vault.getMarkdownFiles().map((file) => file.path));
+    const partner = ideaNotePartner(path, ideaNoteCachedFacts, paths);
+    if (!partner) return null;
+    const cache = ideaNoteFileCache(partner);
+    return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+  } catch (_error) {
+    return null;
+  }
+}
+
+// The owner of the idea note at `path`, or `path` itself for any other note.
+function ideaNoteHome(path) {
+  const partner = ideaNoteApp && ideaNoteCachedFacts(path).parent ? ideaNotePartnerIds(path) : null;
+  return partner ? partner.path : path;
+}
+
+// Only the IDs, for writers that take a list of reserved ones.
+function ideaNoteReservedIds(path) {
+  const partner = ideaNotePartnerIds(path);
+  return partner ? [...partner.ids] : [];
+}
+
+// The partner note that already uses `id`, or null.
+function ideaNoteIdClash(path, id) {
+  const partner = ideaNotePartnerIds(path);
+  return partner && partner.ids.has(String(id || "").toLowerCase()) ? partner.path : null;
+}
 // ---- src/015-prompt-block-id-naming.js ----
 // Prompt block-ID naming contract (plan 202610/task_block_id_prefill.md).
 // Pure functions only: no vault reads, no editor writes. Copy-small-helpers:
@@ -2699,7 +2984,8 @@ function promptBlockIdOwner(content, lineIndex) {
 // for a plain bullet. On collision a nested row tries its owner's ID
 // as a prefix first, then uses the same numeric fallback as other rows:
 // `stem-2`, `stem-3`, … without a `-9` cutoff, reserving suffix room within
-// 32 characters. `excludeId` ignores one occurrence (marker-triggered
+// 32 characters. With `notePath`, the IDs of that note's idea note or owner are
+// taken too. `excludeId` ignores one occurrence (marker-triggered
 // rename); never globally remove duplicates.
 function suggestPromptBlockId(rawLine, content, options = {}) {
   const cleaned = promptBlockIdCleanHeadline(rawLine);
@@ -2708,6 +2994,7 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
   }
   const inUse = promptBlockIdsInUse(content, options.excludeId);
   for (const id of options.reservedIds || []) inUse.claim(id);
+  for (const id of ideaNoteReservedIds(options.notePath)) inUse.claim(id);
 
   const fallbackStem =
     promptBlockIdExtractTaskBody(rawLine) !== null ? "task" : "note";
@@ -4363,11 +4650,36 @@ function projectDependencyInfoForRecords(document, records) {
     : null;
 }
 
+// Every held project by each of its notes: its own, and the idea note that
+// holds its parked tasks (bob-cli docs/idea-notes.md).
+function projectDependencyInfoByNote(documents, records, notePaths) {
+  const texts = new Map(documents.map(({ path, text }) => [path, text]));
+  const owners = ideaNoteOwnersAmong(texts, notePaths);
+  const projects = new Map();
+  for (const document of documents) {
+    const project = projectDependencyInfoForRecords(document, records);
+    if (!project) {
+      continue;
+    }
+    const paths = [project.path];
+    for (const [ideaNote, owner] of owners) {
+      if (owner === project.path) {
+        paths.push(ideaNote);
+      }
+    }
+    const tasks = records.filter((task) => paths.includes(task.path));
+    for (const path of paths) {
+      projects.set(path, { ...project, tasks, notePaths: paths });
+    }
+  }
+  return projects;
+}
+
 function isDependencyTargetOpen(task) {
   return !!task && OPEN_OBSIDIAN_TASK_STATUSES.has(task.status);
 }
 
-function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today = new Date()) {
+function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today = new Date(), notePaths = []) {
   const docs = Array.from(documents || []).map((document) => ({
     path: String((document && document.path) || ""),
     text: String((document && document.text) || ""),
@@ -4392,14 +4704,11 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
       }
     }
   }
-  const projects = new Map();
-  for (const document of docs) {
-    const project = projectDependencyInfoForRecords(document, records);
-    if (project) {
-      projects.set(project.path, project);
-    }
-  }
+  const projects = projectDependencyInfoByNote(docs, records, notePaths);
   const project = projects.get(target.path);
+  // A `^prj` cannot wait for a task in either of its own notes.
+  const isInternal = (dependency) =>
+    (project ? project.notePaths : [target.path]).includes(dependency.path);
   const resident = target.blockId !== "prj" &&
     hasProjectBlockedResidentTag(target.lineText);
   const inheritedProjectBlocked = !!(
@@ -4410,7 +4719,7 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
     if (!isDependencyTargetOpen(dependency)) {
       return false;
     }
-    return !internalOnly || dependency.path !== target.path;
+    return !internalOnly || !isInternal(dependency);
   });
   const ownOpen = resolveOpenIds(target.dependsOn, target.blockId === "prj");
   const projectOpen = project && (resident || target.blockId === "prj")
@@ -4422,12 +4731,12 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
         return true;
       }
       const dependency = byId.get(String(id));
-      return !dependency || dependency.path !== target.path;
+      return !dependency || !isInternal(dependency);
     }),
     ...(project && (resident || target.blockId === "prj")
       ? project.projectTask.dependsOn.filter((id) => {
         const dependency = byId.get(String(id));
-        return !dependency || dependency.path !== target.path;
+        return !dependency || !isInternal(dependency);
       })
       : []),
   ])];
@@ -4478,7 +4787,7 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
     const dependencyProject = projects.get(task.path);
     const isProjectTask = task.blockId === "prj";
     const isProjectResident = dependencyProject && !isProjectTask &&
-      dependencyProject.tasks.some((candidate) => candidate.line === task.line);
+      dependencyProject.tasks.includes(task);
     if (task.status === " " && !isProjectTask && !isProjectResident) {
       const statusStart = task.lineText.indexOf("[") + 1;
       const after = `${task.lineText.slice(0, statusStart)}*${task.lineText.slice(statusStart + 1)}`;
@@ -15101,7 +15410,7 @@ function taskWikilinkSuggestedBlockId(row, blockIds) {
   }
   const reserved = blockIds instanceof Set ? [...blockIds] : blockIds || [];
   try {
-    return suggestPromptBlockId(row.rawLine, "", { reservedIds: reserved });
+    return suggestPromptBlockId(row.rawLine, "", { reservedIds: reserved, notePath: row.notePath });
   } catch (error) {
     return null;
   }
@@ -16762,7 +17071,10 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         return { suggestion: null, notice: "Block ID add blocked: active note could not be read" };
       }
       return {
-        suggestion: suggestPromptBlockId(rootLine, content, { lineIndex: source.rangeStartLine }),
+        suggestion: suggestPromptBlockId(rootLine, content, {
+          lineIndex: source.rangeStartLine,
+          notePath: source.sourcePath,
+        }),
         notice: null,
       };
     }
@@ -16813,7 +17125,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
       }
       return {
         suggestion: suggestPromptBlockId(task.rawLine, snapshot.content, {
-          reservedIds: new Set(),
+          notePath: targetFile.path,
         }),
         notice: null,
       };
@@ -16841,7 +17153,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         return { suggestion: null, notice: "Task link blocked: active note could not be read" };
       }
       return {
-        suggestion: suggestPromptBlockId(task.rawLine, content, { reservedIds: new Set() }),
+        suggestion: suggestPromptBlockId(task.rawLine, content, { notePath: source.sourcePath }),
         notice: null,
       };
     }
@@ -16889,6 +17201,7 @@ async function resolvePromptBlockIdSuggestion(plugin, source) {
         suggestion: suggestPromptBlockId(targetLine, snapshot.content, {
           lineIndex,
           excludeId: source.oldId,
+          notePath: targetFile.path,
         }),
         notice: null,
       };
@@ -18033,6 +18346,7 @@ function planAllOpenPomodoroLinkCleanup(content, options = {}) {
 // ---- src/100-plugin-lifecycle.js ----
 class BlockIdPromptPlugin extends Plugin {
   onload() {
+    setIdeaNoteApp(this.app);
     this.promptOpen = false;
     this.activePomodoroLinkPicker = null;
     this.activeTaskLinksSessions = new Set();
@@ -18556,6 +18870,12 @@ class BlockIdPromptPlugin extends Plugin {
 }
 // ---- src/110-plugin-block-id-submit.js ----
 class BlockIdPromptBlockIdSubmitMixin {
+  // The note that stops a task in `path` from taking the ID `id`: that note
+  // itself, or the other note of its idea note pair. Null when `id` is free.
+  noteUsingBlockId(content, path, id, excludeId = null) {
+    return promptBlockIdsInUse(content, excludeId).has(id) ? path : ideaNoteIdClash(path, id);
+  }
+
   async submitBlockId(source, newId) {
     this.flushTaskSettlePending();
     if (source.kind === "direct-add") {
@@ -18588,8 +18908,11 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
-      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+    const takenIn = newId === source.oldId
+      ? null
+      : this.noteUsingBlockId(destination.content, destination.file.path, newId, source.oldId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -18651,8 +18974,11 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    if (newId !== source.oldId && promptBlockIdsInUse(destination.content, source.oldId).has(newId)) {
-      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+    const takenIn = newId === source.oldId
+      ? null
+      : this.noteUsingBlockId(destination.content, destination.file.path, newId, source.oldId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -18714,8 +19040,9 @@ class BlockIdPromptBlockIdSubmitMixin {
     }
 
     const content = source.editor.getValue();
-    if (BlockIdsInUse.inNote(content).has(newId)) {
-      new Notice(`Block ID '${newId}' already exists in ${source.sourcePath}`);
+    const takenIn = this.noteUsingBlockId(content, source.sourcePath, newId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -18758,9 +19085,9 @@ class BlockIdPromptBlockIdSubmitMixin {
       return false;
     }
 
-    const duplicateMatches = blockTokenMatches(destination.content, newId);
-    if (duplicateMatches.length > 0) {
-      new Notice(`Block ID '${newId}' already exists in ${destination.file.path}`);
+    const takenIn = this.noteUsingBlockId(destination.content, destination.file.path, newId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -19275,9 +19602,9 @@ class BlockIdPromptPomodoroLinksMixin {
       return false;
     }
 
-    const duplicateMatches = blockTokenMatches(source.editor.getValue(), newId);
-    if (duplicateMatches.length > 0) {
-      new Notice(`Block ID '${newId}' already exists in ${source.sourcePath}`);
+    const takenIn = this.noteUsingBlockId(source.editor.getValue(), source.sourcePath, newId);
+    if (takenIn) {
+      new Notice(`Block ID '${newId}' already exists in ${takenIn}`);
       return false;
     }
 
@@ -19295,8 +19622,9 @@ class BlockIdPromptPomodoroLinksMixin {
         new Notice(`Task link blocked: ${inboxGate.path} could not be read`);
         return false;
       }
-      if (blockTokenMatches(destinationContent, newId).length > 0) {
-        new Notice(`Block ID '${newId}' already exists in ${inboxGate.path}`);
+      const movesInto = this.noteUsingBlockId(destinationContent, inboxGate.path, newId);
+      if (movesInto) {
+        new Notice(`Block ID '${newId}' already exists in ${movesInto}`);
         return false;
       }
     }
@@ -19892,7 +20220,10 @@ class BlockIdPromptPomodoroDependencyMixin {
       }
       documents.push({ path: file.path, text: content });
     }
-    return { documents, fileByPath, failures };
+    const notePaths = vault && typeof vault.getMarkdownFiles === "function"
+      ? vault.getMarkdownFiles().map((file) => file && file.path)
+      : [];
+    return { documents, fileByPath, failures, notePaths };
   }
 
   async consumeBlockedTaskPomodoroLink(source, targetFile, options = {}) {
@@ -19920,7 +20251,7 @@ class BlockIdPromptPomodoroDependencyMixin {
         ? { handled: false, kind: "clear", plan: null }
         : false;
     }
-    const { documents, fileByPath, failures } =
+    const { documents, fileByPath, failures, notePaths } =
       await this.readTaskDependencyDocuments(source, targetFile, {
         taskBearingOnly: options.taskBearingOnly === true,
       });
@@ -19937,6 +20268,7 @@ class BlockIdPromptPomodoroDependencyMixin {
       targetPath,
       targetLineNumber,
       this.now(),
+      notePaths,
     );
     if (!plan) {
       if (
@@ -21351,8 +21683,9 @@ class BlockIdPromptTaskWikilinksMixin {
     if (getTrailingBlockId(task.rawLine)) {
       return { valid: false, message: "The task already has a block ID" };
     }
-    if (blockTokenMatches(destination.content, id).length > 0) {
-      return { valid: false, message: `^${id} already exists in ${destination.file.path}` };
+    const takenIn = this.noteUsingBlockId(destination.content, destination.file.path, id);
+    if (takenIn) {
+      return { valid: false, message: `^${id} already exists in ${takenIn}` };
     }
     return { valid: true, message: "Ready to add the ID and link" };
   }
@@ -21726,7 +22059,9 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
     const docs = dependencySnapshot && Array.isArray(dependencySnapshot.documents)
       ? dependencySnapshot.documents
       : [];
-    const plan = planTaskLinkBlockConsumption(docs, row.notePath, row.line, this.now());
+    const plan = planTaskLinkBlockConsumption(
+      docs, row.notePath, row.line, this.now(), dependencySnapshot && dependencySnapshot.notePaths,
+    );
     const failures = dependencySnapshot && Array.isArray(dependencySnapshot.failures)
       ? dependencySnapshot.failures
       : [];
@@ -21750,7 +22085,7 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
         detail.waitingOn = plan.openPrerequisiteCount || 0;
       }
     } else if (row.prjBlocked) {
-      detail.guardText = `Blocked by its project ${row.notePath} · move the ^prj Schedule`;
+      detail.guardText = `Blocked by its project ${ideaNoteHome(row.notePath)} · move the ^prj Schedule`;
       return detail;
     } else if (!plan && failures.length > 0) {
       detail.dependencyUnavailable = true;
@@ -21892,7 +22227,7 @@ class BlockIdPromptTaskWikilinkPomodoroMixin {
     }
     const themeTarget = chosenTarget || this.taskWikilinkPomodoroThemePreview(currentTask, context).target;
     if (hasProjectBlockedResidentTag(currentTask.rawLine)) {
-      const projectReason = `Blocked by its project ${currentTask.notePath} · move the ^prj Schedule`;
+      const projectReason = `Blocked by its project ${ideaNoteHome(currentTask.notePath)} · move the ^prj Schedule`;
       new Notice(projectReason);
       return {
         handled: true,
@@ -23217,11 +23552,12 @@ function createTaskLinksSession(plugin, request) {
       return { ok: false, short: "already has an ID", message: "The task already has a block ID", code: "identified" };
     }
     const reserved = taskLinksBlockIdsFor(row.notePath);
-    if (reserved && reserved.has(String(id))) {
+    const takenIn = reserved && reserved.has(String(id)) ? row.notePath : ideaNoteIdClash(row.notePath, id);
+    if (takenIn) {
       return {
         ok: false,
-        short: `already in ${row.notePath}`,
-        message: `^${id} already exists in ${row.notePath}`,
+        short: `already in ${takenIn}`,
+        message: `^${id} already exists in ${takenIn}`,
         code: "duplicate",
       };
     }
@@ -23547,7 +23883,7 @@ function createTaskLinksSession(plugin, request) {
       if (typeof snapshot.content !== "string") return [];
       const relocated = taskWikilinkLineForIdentity(snapshot.content, raw);
       if (!relocated || getTrailingBlockId(relocated.rawLine)) return [];
-      const suggestion = suggestPromptBlockId(relocated.rawLine, snapshot.content, { reservedIds: new Set() });
+      const suggestion = suggestPromptBlockId(relocated.rawLine, snapshot.content, { notePath: raw.notePath });
       return suggestion ? [suggestion] : [];
     },
     validate(row, id) {
@@ -27110,5 +27446,24 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     matchTaskAgentTerms,
     matchTaskAgentQuery,
     compareTaskAgentMatches,
+  });
+}
+// ---- src/178-idea-notes-exports.js ----
+// Idea note helpers for tests.
+if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
+  Object.assign(module.exports.helpers, {
+    IdeaNotePaths,
+    ideaNoteFacts,
+    ideaNoteFactsOfFrontmatter,
+    ideaNoteHome,
+    ideaNoteIdClash,
+    ideaNoteIsMentioned,
+    ideaNoteNamedBy,
+    ideaNoteOwnerOf,
+    ideaNoteOwnersAmong,
+    ideaNotePartner,
+    ideaNoteReservedIds,
+    loadIdeaNotePartners,
+    setIdeaNoteApp,
   });
 }

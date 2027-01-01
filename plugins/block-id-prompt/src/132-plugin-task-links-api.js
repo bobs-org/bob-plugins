@@ -416,11 +416,12 @@ function createTaskLinksSession(plugin, request) {
       return { ok: false, short: "already has an ID", message: "The task already has a block ID", code: "identified" };
     }
     const reserved = taskLinksBlockIdsFor(row.notePath);
-    if (reserved && reserved.has(String(id))) {
+    const takenIn = reserved && reserved.has(String(id)) ? row.notePath : ideaNoteIdClash(row.notePath, id);
+    if (takenIn) {
       return {
         ok: false,
-        short: `already in ${row.notePath}`,
-        message: `^${id} already exists in ${row.notePath}`,
+        short: `already in ${takenIn}`,
+        message: `^${id} already exists in ${takenIn}`,
         code: "duplicate",
       };
     }
@@ -746,7 +747,7 @@ function createTaskLinksSession(plugin, request) {
       if (typeof snapshot.content !== "string") return [];
       const relocated = taskWikilinkLineForIdentity(snapshot.content, raw);
       if (!relocated || getTrailingBlockId(relocated.rawLine)) return [];
-      const suggestion = suggestPromptBlockId(relocated.rawLine, snapshot.content, { reservedIds: new Set() });
+      const suggestion = suggestPromptBlockId(relocated.rawLine, snapshot.content, { notePath: raw.notePath });
       return suggestion ? [suggestion] : [];
     },
     validate(row, id) {

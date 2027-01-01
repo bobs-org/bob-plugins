@@ -21,7 +21,7 @@ function blocksStageSourceAliases(source) {
   return [...new Set(aliases.filter(Boolean))];
 }
 
-function blocksStageSourceFromLine(content, path, line) {
+function blocksStageSourceFromLine(content, path, line, files = null) {
   const text = String(content || "");
   const lines = text.split(/\r?\n/);
   const at = Math.floor(numericOrDefault(line, Number.NaN));
@@ -51,7 +51,7 @@ function blocksStageSourceFromLine(content, path, line) {
     status: getObsidianTaskCheckboxStatus(rawLine),
     needsBlockId: !blockId,
     isProjectPrj: Boolean(isProjectPrjDependencyParent(text, path, at)),
-    projectResidentKeys: projectDependentResidentKeys(text, path, at),
+    projectResidentKeys: projectDependentResidentKeys(text, path, at, files),
     projectDescendantPaths: Object.freeze([]),
   };
   source.aliases = Object.freeze(blocksStageSourceAliases(source));
@@ -69,7 +69,7 @@ function collectBlocksStageSources(stage) {
     : [];
   const sources = [];
   for (const line of lines) {
-    const source = blocksStageSourceFromLine(content, path, line);
+    const source = blocksStageSourceFromLine(content, path, line, stage && stage.files);
     if (source) {
       sources.push(source);
     }
@@ -476,22 +476,18 @@ function blocksStageGuard(candidate, sources, edges, files, labelByKey) {
         cycleLabels: labelCycle(selfCycle),
       };
     }
-    if (candidateIsPrj && source.path === candidate.path) {
+    const internalReason = candidateIsPrj
+      ? projectInternalTargetReason(
+          source.path,
+          candidate.path,
+          descendantPaths,
+          candidate.projectIdeaNotes || projectIdeaNotesInStage(candidate.path, files),
+        )
+      : null;
+    if (internalReason) {
       return {
         disabled: true,
-        reason: "inside this project",
-        cycle: null,
-        cycleLabels: null,
-      };
-    }
-    if (
-      candidateIsPrj &&
-      source.path &&
-      descendantPaths.has(normalizeVaultRelativePath(source.path))
-    ) {
-      return {
-        disabled: true,
-        reason: "inside a sub-project of this project",
+        reason: internalReason,
         cycle: null,
         cycleLabels: null,
       };
@@ -506,6 +502,7 @@ function blocksStageGuard(candidate, sources, edges, files, labelByKey) {
                 content,
                 candidate.path,
                 candidate.line,
+                files,
               )
             : [];
         for (const residentKey of residentKeys) {
@@ -755,9 +752,16 @@ function planBlocksStageView(args = {}) {
         content,
         candidate.path,
         candidate.line,
+        files,
       );
       if (info && Array.isArray(info.residents)) {
-        projectWaitCount = info.residents.length + 1;
+        const parkedKeys = projectIdeaNoteResidentKeys(candidate.path, files);
+        const parkedCount = projectIdeaNotesInStage(candidate.path, files).reduce(
+          (sum, path) => sum + collectProjectNoteTaskRows(files.get(path)).residents.length,
+          0,
+        );
+        projectWaitCount = info.residents.length + parkedCount + 1;
+        projectPomodoroCount += parkedKeys.filter((key) => todayMap.has(key)).length;
         for (const resident of info.residents) {
           const residentKey =
             resident.blockId &&

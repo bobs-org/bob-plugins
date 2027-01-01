@@ -336,7 +336,7 @@ async function taskRecurCommitClose(plugin, api, request) {
       kind,
       clock: clock.minute,
       autoLink,
-      usedIds: Array.isArray(usedIds) ? usedIds : [],
+      usedIds: [...(Array.isArray(usedIds) ? usedIds : []), ...ideaNoteReservedIds(path)],
     });
     if (!plan || plan.ok !== true) {
       const failure = taskRecurCommitFailure(taskRecurMapPlanKindToCode(plan && plan.kind), taskRecurCommitPlanMessage(plan));

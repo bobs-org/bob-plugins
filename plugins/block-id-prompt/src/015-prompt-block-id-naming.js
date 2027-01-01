@@ -417,7 +417,8 @@ function promptBlockIdOwner(content, lineIndex) {
 // for a plain bullet. On collision a nested row tries its owner's ID
 // as a prefix first, then uses the same numeric fallback as other rows:
 // `stem-2`, `stem-3`, … without a `-9` cutoff, reserving suffix room within
-// 32 characters. `excludeId` ignores one occurrence (marker-triggered
+// 32 characters. With `notePath`, the IDs of that note's idea note or owner are
+// taken too. `excludeId` ignores one occurrence (marker-triggered
 // rename); never globally remove duplicates.
 function suggestPromptBlockId(rawLine, content, options = {}) {
   const cleaned = promptBlockIdCleanHeadline(rawLine);
@@ -426,6 +427,7 @@ function suggestPromptBlockId(rawLine, content, options = {}) {
   }
   const inUse = promptBlockIdsInUse(content, options.excludeId);
   for (const id of options.reservedIds || []) inUse.claim(id);
+  for (const id of ideaNoteReservedIds(options.notePath)) inUse.claim(id);
 
   const fallbackStem =
     promptBlockIdExtractTaskBody(rawLine) !== null ? "task" : "note";

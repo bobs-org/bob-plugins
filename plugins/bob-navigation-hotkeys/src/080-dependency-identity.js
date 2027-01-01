@@ -140,11 +140,13 @@ function planDependencyEdit(args = {}) {
   const descendantPaths = Array.isArray(args.descendantPaths)
     ? args.descendantPaths
     : collectProjectDescendantPathsFromNotes(parentPath, filesMap);
+  const ideaNotes = projectPrj ? projectIdeaNotes(parentPath, filesMap) : [];
   const internalAddReason = failProjectPrjInternalAdd(
     projectPrj,
     add,
     parentPath,
     descendantPaths,
+    ideaNotes,
   );
   if (internalAddReason) {
     return fail(internalAddReason);
@@ -218,6 +220,7 @@ function planDependencyEdit(args = {}) {
         projectPrj,
         existing,
         parentPath,
+        ideaNotes,
       );
       if (parentFieldValues.length !== comparableExisting.length) {
         return fail("target-not-found");
@@ -282,7 +285,7 @@ function planDependencyEdit(args = {}) {
     targetRows.set(dependencyTargetRefKey(ref), row);
   }
 
-  const projected = projectResolvedTargets(projectPrj, resolved, parentPath);
+  const projected = projectResolvedTargets(projectPrj, resolved, parentPath, ideaNotes);
 
   const existingKeys = new Set(existing.map(dependencyTargetRefKey));
   const seenAddKeys = new Set();

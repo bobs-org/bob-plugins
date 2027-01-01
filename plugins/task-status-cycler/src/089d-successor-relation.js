@@ -439,21 +439,29 @@ function relationBlockedDetails(source, recovery, snapshotAvailable, today) {
   return null;
 }
 
+// The project a relation source belongs to; a parked source belongs to the
+// owner of its idea note.
+function relationSourceProject(path, noteTexts) {
+  const owners = ideaNoteOwnersAmong(noteTexts);
+  const home = ideaNoteHomePath(path, owners);
+  return projectWithIdeaNotes(project089Info(relationNoteText(noteTexts, home), home), noteTexts, owners);
+}
+
 function relationProjectBlockedDetails(source, noteTexts, openIds, closedIds, snapshotAvailable, today) {
   if (typeof project089Info !== "function" || typeof projectIsBlockedAfter !== "function") return null;
-  const project = project089Info(relationNoteText(noteTexts, source.path), source.path);
+  const project = relationSourceProject(source.path, noteTexts);
   if (!project) return null;
   if (!snapshotAvailable && Array.isArray(project.dependencyIds) && project.dependencyIds.length > 0) {
     return {
       reason: "blocked",
-      project: String(source.path || ""),
+      project: project.path,
       waits_on: project.dependencyIds.length,
     };
   }
   if (!projectIsBlockedAfter(project, openIds, today, closedIds)) return null;
   return {
     reason: "blocked",
-    project: String(source.path || ""),
+    project: project.path,
     ...(typeof projectHasFutureSchedule === "function" && projectHasFutureSchedule(project, today)
       ? { scheduled: project.scheduled }
       : {}),

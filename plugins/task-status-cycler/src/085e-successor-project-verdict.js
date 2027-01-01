@@ -33,17 +33,17 @@ function decideProjectResidentVerdict(task, project, unblocking, ctx = {}) {
         reason: ownFuture && ownOpen.length === 0 ? "scheduled" : "waits_on",
         waits_on: ownOpen.length,
         scheduled: ownFuture ? ownFuture.value : null,
-        project: String(task.path || ""),
+        project: project.path,
         mutedProject: true,
         trigger: "dependency",
       },
     };
   }
   if (task.hidden === true || (task.rawLine && successorHasHideTag(task.rawLine))) {
-    return { kind: "recover", reason: "hidden", predecessorRows: projectPredecessors, foldedProject: String(task.path || "") };
+    return { kind: "recover", reason: "hidden", predecessorRows: projectPredecessors, foldedProject: project.path };
   }
   if (hasLiveLinkBefore(task)) {
-    return { kind: "recover", reason: "already_planned", predecessorRows: projectPredecessors, foldedProject: String(task.path || "") };
+    return { kind: "recover", reason: "already_planned", predecessorRows: projectPredecessors, foldedProject: project.path };
   }
   if (cancelledClose || linkUnblocked === false) {
     return { kind: "recover", reason: cancelledClose ? "cancelled" : "disabled", predecessorRows: projectPredecessors };
@@ -58,7 +58,7 @@ function decideProjectResidentVerdict(task, project, unblocking, ctx = {}) {
       anchor: predAnchors[0].anchor,
       predecessorRows: projectPredecessors,
       group: "project",
-      project: String(task.path || ""),
+      project: project.path,
     };
   }
   const implicitResident = resolveSuccessorImplicitDestination(dailyBefore);
@@ -71,7 +71,7 @@ function decideProjectResidentVerdict(task, project, unblocking, ctx = {}) {
     implicit: implicitResident,
     predecessorRows: projectPredecessors,
     group: "project",
-    project: String(task.path || ""),
+    project: project.path,
   };
 }
 

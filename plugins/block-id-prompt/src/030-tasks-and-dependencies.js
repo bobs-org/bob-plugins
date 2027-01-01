@@ -546,11 +546,36 @@ function projectDependencyInfoForRecords(document, records) {
     : null;
 }
 
+// Every held project by each of its notes: its own, and the idea note that
+// holds its parked tasks (bob-cli docs/idea-notes.md).
+function projectDependencyInfoByNote(documents, records, notePaths) {
+  const texts = new Map(documents.map(({ path, text }) => [path, text]));
+  const owners = ideaNoteOwnersAmong(texts, notePaths);
+  const projects = new Map();
+  for (const document of documents) {
+    const project = projectDependencyInfoForRecords(document, records);
+    if (!project) {
+      continue;
+    }
+    const paths = [project.path];
+    for (const [ideaNote, owner] of owners) {
+      if (owner === project.path) {
+        paths.push(ideaNote);
+      }
+    }
+    const tasks = records.filter((task) => paths.includes(task.path));
+    for (const path of paths) {
+      projects.set(path, { ...project, tasks, notePaths: paths });
+    }
+  }
+  return projects;
+}
+
 function isDependencyTargetOpen(task) {
   return !!task && OPEN_OBSIDIAN_TASK_STATUSES.has(task.status);
 }
 
-function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today = new Date()) {
+function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today = new Date(), notePaths = []) {
   const docs = Array.from(documents || []).map((document) => ({
     path: String((document && document.path) || ""),
     text: String((document && document.text) || ""),
@@ -575,14 +600,11 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
       }
     }
   }
-  const projects = new Map();
-  for (const document of docs) {
-    const project = projectDependencyInfoForRecords(document, records);
-    if (project) {
-      projects.set(project.path, project);
-    }
-  }
+  const projects = projectDependencyInfoByNote(docs, records, notePaths);
   const project = projects.get(target.path);
+  // A `^prj` cannot wait for a task in either of its own notes.
+  const isInternal = (dependency) =>
+    (project ? project.notePaths : [target.path]).includes(dependency.path);
   const resident = target.blockId !== "prj" &&
     hasProjectBlockedResidentTag(target.lineText);
   const inheritedProjectBlocked = !!(
@@ -593,7 +615,7 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
     if (!isDependencyTargetOpen(dependency)) {
       return false;
     }
-    return !internalOnly || dependency.path !== target.path;
+    return !internalOnly || !isInternal(dependency);
   });
   const ownOpen = resolveOpenIds(target.dependsOn, target.blockId === "prj");
   const projectOpen = project && (resident || target.blockId === "prj")
@@ -605,12 +627,12 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
         return true;
       }
       const dependency = byId.get(String(id));
-      return !dependency || dependency.path !== target.path;
+      return !dependency || !isInternal(dependency);
     }),
     ...(project && (resident || target.blockId === "prj")
       ? project.projectTask.dependsOn.filter((id) => {
         const dependency = byId.get(String(id));
-        return !dependency || dependency.path !== target.path;
+        return !dependency || !isInternal(dependency);
       })
       : []),
   ])];
@@ -661,7 +683,7 @@ function planTaskLinkBlockConsumption(documents, targetPath, targetLine, today =
     const dependencyProject = projects.get(task.path);
     const isProjectTask = task.blockId === "prj";
     const isProjectResident = dependencyProject && !isProjectTask &&
-      dependencyProject.tasks.some((candidate) => candidate.line === task.line);
+      dependencyProject.tasks.includes(task);
     if (task.status === " " && !isProjectTask && !isProjectResident) {
       const statusStart = task.lineText.indexOf("[") + 1;
       const after = `${task.lineText.slice(0, statusStart)}*${task.lineText.slice(statusStart + 1)}`;

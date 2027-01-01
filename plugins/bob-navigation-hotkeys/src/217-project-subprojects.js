@@ -147,6 +147,16 @@ function filePathOf(file) {
   return normalizeVaultRelativePath(file.path);
 }
 
+function ideaNoteFactsOfFile(file, frontmatterOf) {
+  const text = file && typeof file === "object" ? file.text || file.content : null;
+  if (typeof text === "string") {
+    return ideaNoteFacts(text);
+  }
+  return typeof frontmatterOf === "function"
+    ? ideaNoteFactsOfFrontmatter(frontmatterOf(file))
+    : IDEA_NOTE_NO_FACTS;
+}
+
 function frontmatterForProjectChild(file, frontmatterOf) {
   const text =
     file && typeof file === "object" ? file.text || file.content : null;
@@ -173,6 +183,8 @@ function frontmatterForProjectChild(file, frontmatterOf) {
   return null;
 }
 
+// The notes directly under each project: its sub-projects, and the idea note
+// of each area or project. `ideaNotes` on the result is the Set of the latter.
 function buildProjectChildrenMap(files, frontmatterOf) {
   const list = Array.isArray(files) ? files : [];
   const records = [];
@@ -186,7 +198,30 @@ function buildProjectChildrenMap(files, frontmatterOf) {
     records.push({ path, file });
   }
   const children = new Map();
+  children.ideaNotes = new Set();
+  const addChild = (parentPath, path) => {
+    if (!children.has(parentPath)) {
+      children.set(parentPath, []);
+    }
+    children.get(parentPath).push(path);
+  };
+  let fileOf = null;
+  let ideaNotePaths = null;
   for (const { path, file } of records) {
+    if (ideaNoteFactsOfFile(file, frontmatterOf).isIdeaNote) {
+      fileOf = fileOf || new Map(records.map((record) => [record.path, record.file]));
+      ideaNotePaths = ideaNotePaths || new IdeaNotePaths(notePaths);
+      const owner = ideaNoteOwnerOf(
+        path,
+        (notePath) => ideaNoteFactsOfFile(fileOf.get(notePath), frontmatterOf),
+        ideaNotePaths,
+      );
+      if (owner) {
+        children.ideaNotes.add(path);
+        addChild(owner, path);
+      }
+      continue;
+    }
     const frontmatter = frontmatterForProjectChild(file, frontmatterOf);
     if (!frontmatterLooksLikeProject(frontmatter, path)) {
       continue;
@@ -199,10 +234,7 @@ function buildProjectChildrenMap(files, frontmatterOf) {
     if (!parentPath) {
       continue;
     }
-    if (!children.has(parentPath)) {
-      children.set(parentPath, []);
-    }
-    children.get(parentPath).push(path);
+    addChild(parentPath, path);
   }
   for (const [parentPath, kids] of children) {
     kids.sort((first, second) => first.localeCompare(second));
@@ -238,7 +270,9 @@ function collectProjectDescendants(
       }
       visited.add(childPath);
       descendants.push(childPath);
-      queue.push({ path: childPath, depth: current.depth + 1 });
+      if (!isProjectIdeaNoteChild(childrenMap, childPath)) {
+        queue.push({ path: childPath, depth: current.depth + 1 });
+      }
     }
   }
   return Object.freeze(descendants);
@@ -324,6 +358,8 @@ function planProjectSubtreePass(args = {}) {
         byPath.has(path),
       )
     : [...byPath.keys()];
+  const passTexts = new Map(files.map((file) => [file.path, file.text]));
+  const ideaNoteOwners = ideaNoteOwnersAmong(passTexts);
   const blockedAfterByPath = new Map();
   if (rootPath) {
     blockedAfterByPath.set(rootPath, rootBlockedAfter);
@@ -333,6 +369,9 @@ function planProjectSubtreePass(args = {}) {
   const laneStatuses = [];
   let blocked = 0;
   let recovered = 0;
+  let parkedBlocked = 0;
+  let parkedRecovered = 0;
+  const projects = new Set([rootPath]);
   const recoverOptions = (path) =>
     Object.freeze({
       today,
@@ -359,11 +398,65 @@ function planProjectSubtreePass(args = {}) {
     if (text == null) {
       continue;
     }
-    const state = getProjectBlockState(text, path, today, lookupOpen);
+    const ideaNoteOwner = ideaNoteOwners.get(path);
+    if (ideaNoteOwner) {
+      // An owner that is no open project blocks nothing and frees nothing.
+      if (!projects.has(ideaNoteOwner)) {
+        continue;
+      }
+      const ownerBlocked = blockedAfterByPath.get(ideaNoteOwner) === true;
+      const replacements = [];
+      for (const resident of collectProjectNoteTaskRows(text).residents) {
+        let current = resident.text;
+        if (ideaNoteOwner === rootPath) {
+          current = carryProjectScheduleToParkedTask(
+            current,
+            args.rootScheduledBefore,
+            args.rootScheduledAfter,
+          );
+        }
+        let next = current;
+        if (ownerBlocked) {
+          next = blockProjectResidentLine(current);
+        } else if (taskHasProjectBlockedTag(current)) {
+          next = recoverProjectResidentLine(
+            current,
+            recoveryFor(path, resident.line, current),
+            recoverOptions(path),
+          ).line;
+        }
+        if (next === resident.text) {
+          continue;
+        }
+        replacements.push([resident.line, next]);
+        recordNewlyBlocked(path, resident.text, next, resident.blockId);
+        const isBlocked = getObsidianTaskCheckboxStatus(next) === "?";
+        if (isBlocked !== (resident.status === "?")) {
+          parkedBlocked += isBlocked ? 1 : 0;
+          parkedRecovered += isBlocked ? 0 : 1;
+        }
+      }
+      const rewritten = rewriteNoteLines(text, replacements);
+      if (rewritten.changed) {
+        notes.push(
+          Object.freeze({
+            path,
+            before: rewritten.before,
+            after: rewritten.after,
+            ideaNote: true,
+          }),
+        );
+      }
+      continue;
+    }
+    const state = getProjectBlockState(text, path, today, lookupOpen, {
+      ideaNotes: projectIdeaNotes(path, passTexts),
+    });
     if (!state.isProject) {
       blockedAfterByPath.set(path, false);
       continue;
     }
+    projects.add(path);
     const parentTarget = projectParentTarget(projectParentFieldFromNoteText(text));
     const parentPath = parentTarget
       ? resolveProjectParentPath(parentTarget, path, resolutionPaths)
@@ -454,5 +547,7 @@ function planProjectSubtreePass(args = {}) {
     laneStatuses: Object.freeze(laneStatuses),
     blocked,
     recovered,
+    parkedBlocked,
+    parkedRecovered,
   });
 }

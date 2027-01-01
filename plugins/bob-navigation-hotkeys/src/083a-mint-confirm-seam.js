@@ -132,7 +132,7 @@ function validateMintConfirmOverridesAgainstFiles(requests, overrides, files) {
       reserved = new Set();
       reservedByPath.set(path, reserved);
     }
-    const validation = validateBlockIdCandidate(overrides.get(String(request.key || "")), content, { reservedIds: reserved });
+    const validation = validateBlockIdCandidate(overrides.get(String(request.key || "")), content, { reservedIds: reserved, path });
     if (!validation.valid) return false;
     reserved.add(validation.id);
   }
@@ -218,7 +218,7 @@ function planRelationSourceMints(args = {}) {
     }
     const changed = report && ((report.added || []).length + (report.relabeled || []).length + (report.removed || []).length) > 0;
     if (!changed) continue;
-    const used = new Set();
+    const used = new Set(ideaNoteReservedIds(path));
     for (const match of String(content).matchAll(/\^([A-Za-z0-9-]+)(?=\s|$)/g)) used.add(match[1]);
     const suggestedId = mintDependentBlockId(lines[sourceLine], used);
     out.push(buildMintConfirmRequest({

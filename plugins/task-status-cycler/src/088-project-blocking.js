@@ -121,23 +121,32 @@ function projectHasRemainingBlockingReason(project, today, openIds) {
   }
   const resolvedOpen = asProjectRecoveryIdSet(openIds);
   return project.dependencyIds.some((id) =>
-    dependencyIdIsOpen(id, project.tasks, resolvedOpen)
+    !projectOwnsTaskId(project, id) && resolvedOpen.has(String(id))
   );
 }
 
-function projectResidentRecoveryTasks(sourceText, path, project) {
-  if (project) {
-    return project.tasks;
-  }
+function projectResidentRecoveryTasks(sourceText, path) {
   return parseTaskDependencyDocument(sourceText, path).filter(
     (task) => !/^\s*>/.test(task.lineText),
   );
 }
 
+// `options.noteTexts` may hold the idea note of `path`: its parked tasks are
+// released together with the project's own residents.
+function projectRecoveryScope(sourceText, path, noteTexts) {
+  const texts = new Map(noteTexts instanceof Map ? noteTexts : []);
+  texts.set(path, sourceText);
+  const owners = ideaNoteOwnersAmong(texts);
+  const project = projectWithIdeaNotes(projectDependencyInfo(sourceText, path), texts, owners);
+  const tasks = project ? project.tasks : [path, ...ideaNotePathsOwnedBy(path, owners)]
+    .flatMap((notePath) => projectResidentRecoveryTasks(texts.get(notePath), notePath));
+  return { project, tasks };
+}
+
 function planProjectResidentRecoveryEdits(sourceText, path, options = {}) {
   const today = options.today || formatLocalDate();
   const openIds = asProjectRecoveryIdSet(options.openIds);
-  const project = projectDependencyInfo(sourceText, path);
+  const { project, tasks } = projectRecoveryScope(sourceText, path, options.noteTexts);
   if (project && prjInheritsBlock(project.projectTask.lineText)) {
     return [];
   }
@@ -147,7 +156,6 @@ function planProjectResidentRecoveryEdits(sourceText, path, options = {}) {
   if (project && projectHasRemainingBlockingReason(project, today, openIds)) {
     return [];
   }
-  const tasks = projectResidentRecoveryTasks(sourceText, path, project);
   const edits = [];
   for (const task of tasks) {
     if (
@@ -164,11 +172,11 @@ function planProjectResidentRecoveryEdits(sourceText, path, options = {}) {
     const after = rewriteRecoveredTaskLine(
       task.lineText,
       recover ? " " : task.status,
-      { ...options, today, task, isDailyNote: isDailyNotePath(path) },
+      { ...options, today, task, isDailyNote: isDailyNotePath(task.path) },
     );
     if (typeof after === "string" && after !== task.lineText) {
       edits.push({
-        path,
+        path: task.path,
         line: task.line,
         before: task.lineText,
         after,
@@ -265,11 +273,12 @@ async function applyProjectResidentRecovery(plugin, sourceText, path, context) {
   const today = plugin && typeof plugin.getScheduleLogDateString === "function"
     ? plugin.getScheduleLogDateString()
     : formatLocalDate();
-  const project = projectDependencyInfo(sourceText, path);
+  const noteTexts = new Map([[path, sourceText]]);
+  await plugin.loadSuccessorIdeaNotes(noteTexts, context);
+  const { project, tasks } = projectRecoveryScope(sourceText, path, noteTexts);
   if (project && prjInheritsBlock(project.projectTask.lineText)) {
     return;
   }
-  const tasks = projectResidentRecoveryTasks(sourceText, path, project);
   const openIds = await resolveProjectRecoveryOpenIds(plugin, tasks, context);
   const markUnblockedLine = plugin &&
     typeof plugin.getFreshnessMarkUnblockedLine === "function"
@@ -279,6 +288,7 @@ async function applyProjectResidentRecovery(plugin, sourceText, path, context) {
     today,
     markUnblockedLine,
     openIds,
+    noteTexts,
     isToday: (task) => projectRecoveryTaskIsToday(plugin, task),
     isSnoozedToday: (task) => projectRecoveryTaskIsSnoozedToday(plugin, task),
   });
@@ -433,12 +443,17 @@ function projectPullInRecoveryWiring(noteTexts, index, pullIns, today, closedTas
   const state = projectSuccessorRecoveryState(noteTexts, closedTaskIds, openIdsAfter, today);
   const projectInfoByPath = state.projectInfoByPath;
   const projectRecoveryPaths = state.projectRecoveryPaths;
+  const owners = ideaNoteOwnersAmong(noteTexts);
   for (const path of pullIns.cascadePaths) {
     projectRecoveryPaths.add(path);
     if (!projectInfoByPath.has(path)) {
-      const info = project089Info(noteTexts[path] || "", path);
+      const info = projectWithIdeaNotes(
+        project089Info(noteTexts[path] || "", path),
+        noteTexts,
+        owners,
+      );
       if (info) {
-        projectInfoByPath.set(path, info);
+        setProjectInfo(projectInfoByPath, info);
       }
     }
   }

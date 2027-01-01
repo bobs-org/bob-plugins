@@ -131,6 +131,14 @@ function planTaskMoveAcrossFiles(options = {}) {
         error: `Destination already contains block ID: ${blockId}`,
       });
     }
+    // A task that only crosses between the two notes of a pair keeps its ID.
+    const partnerPath = ideaNoteIdClash(destinationPath, blockId);
+    if (partnerPath && partnerPath !== sourcePath) {
+      return Object.freeze({
+        valid: false,
+        error: `${recoveryMarkdownBasename(partnerPath)} already contains block ID: ${blockId}`,
+      });
+    }
   }
 
   const sourceBlockIds = collectTaskMoveBlockIds(sourceContent);
@@ -320,6 +328,7 @@ function planTaskMoveAcrossFiles(options = {}) {
         const item of collectProjectTaskDependencyItems(
           changes.get(destinationPath).after,
           destinationPath,
+          projectIdeaNotes(destinationPath, working),
         )
       ) {
         if (item.internal || item.archive || !item.blockId) {

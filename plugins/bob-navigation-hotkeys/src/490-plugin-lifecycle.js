@@ -1,5 +1,6 @@
 class BobNavigationHotkeysPlugin extends Plugin {
   onload() {
+    setIdeaNoteApp(this.app);
     this.installSafeAppReloadHook();
     this.installLinkLandingScrollHook();
     this.taskCardPluginUnloading = false;

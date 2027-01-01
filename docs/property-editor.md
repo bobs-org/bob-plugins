@@ -73,7 +73,7 @@ fingerprint decide what each row can do.
 
 | Group | What it contains | Enter |
 | --- | --- | --- |
-| Area/Project settings | Typed settings in Bob's contract order (summary, lives under, hue, default type, clock, caps, review, capture names, agent instructions; projects add stats root) | Open that setting's control |
+| Area/Project settings | Typed settings in Bob's contract order (summary, lives under, hue, default type, clock, caps, review, capture names, agent instructions, idea note; projects add stats root) | Open that setting's control |
 | Reference settings | Title, Summary, Authors, Published, Source, and Aliases; Reading, Lives under, and File name stay read-only with Bob's reason | Edit the value, or open its owner: the reading task or Command Mode with `bob ref rename` |
 | On the `^prj` line | Project goal, starts, and depends-on navigation rows | Open the current project task's Task Card |
 | Loose | Values with no other Bob owner, including `created` | Edit the value here |
@@ -91,10 +91,11 @@ pretending to edit it here.
 On area and project notes with a current `props_contract_v1` report,
 the editor groups typed settings before ordinary properties. Area notes show
 **AREA SETTINGS** (summary, lives under, hue, default type, clock, ready cap,
-review, capture names, agent instructions); projects show **PROJECT SETTINGS**
-(lives under, hue, default type, clock, stats root, ready cap, review, capture
-names, agent instructions). Agent instructions appears only when Bob reports that
-row; with an older Bob the key stays an ordinary list property. Each row names
+review, capture names, agent instructions, idea note); projects show **PROJECT
+SETTINGS** (lives under, hue, default type, clock, stats root, ready cap, review,
+capture names, agent instructions, idea note). Agent instructions and Idea note
+appear only when Bob reports them; with an older Bob their keys stay ordinary
+properties. Each row names
 its label, YAML keys, and effective or declared value, with `set` only when the
 note declares it. `theme` merges into Default type and both clock keys merge into
 Clock, so those source entries never appear again as loose rows.
@@ -162,6 +163,20 @@ Projects add **ON THE `^PRJ` LINE**: goal, starts, and depends-on rows that
 navigate to the current `^prj` task's Task Card, opening the project note
 first when no pane shows it. A missing or archived task
 reports absence without creating anything; project `status` navigates only.
+Idea note shows the name of the note's
+[idea note](https://bobs-org.github.io/idea-notes/), or `Off`. Turning it on or off
+also moves tasks, so the row takes no value:
+
+1. Enter, or Ctrl+D when it is on, previews the change. The preview says how many
+   tasks move and how many notes change, and nothing is written.
+2. Enter again saves the open notes and runs `bob ideas enable` or
+   `bob ideas disable`. Esc cancels. The run also syncs the vault, so it can take a
+   minute, and the editor stays open until it ends.
+
+`u` does not undo it. Choose the row again instead. When Bob refuses, the stage shows
+its reason and Enter does nothing. On a machine that may not move tasks the row is
+locked and says which machine does. A broken pair shows its problem on the row.
+
 Navigation never writes task fields or frontmatter dates. The collapsed
 Bob-managed group keeps its count, with source rows and YAML access on
 expand. Each expanded row shows Bob's reason, or its writer, under the

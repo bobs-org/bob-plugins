@@ -97,6 +97,8 @@ try {
       PROPERTY_EDITOR_SETTING_ADDED,
       propertyEditorSettingsContractCapabilityFor,
       propertyEditorSettingsContractShape,
+      propertyEditorIdeaNoteDecode,
+      propertyEditorIdeaNotePreview,
       propertyEditorSettingsSupported,
       propertyEditorSettingsPropertiesMatch,
       propertyEditorSettingsFallbackHint,

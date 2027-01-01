@@ -181,8 +181,10 @@ function propertyEditorSettingsEntry(setting, report) {
   const valueText = setting.id === "agent_instructions" && Array.isArray(value) && value.length > 1
     ? value.map((item) => `“${propertyEditorSettingsValueText(item)}”`).join(" ")
     : propertyEditorSettingsValueText(value);
-  const details = [keys, valueText, effective, setting.declared ? "set" : ""]
-    .filter(Boolean).join(" · ");
+  // Bob's label is the idea note's name or Off; a lock says why beside it.
+  const details = (setting.id === "idea_note"
+    ? [keys, effective, setting.disabled ? setting.reason : ""]
+    : [keys, valueText, effective, setting.declared ? "set" : ""]).filter(Boolean).join(" · ");
   const route = typeof setting.route === "string" ? setting.route : "";
   const target = typeof setting.target === "string" ? setting.target : "";
   // Bob's owned-row action (for example `ref_reparent` on a task-owned
@@ -468,6 +470,10 @@ async function propertyEditorSettingsDelete(modal) {
         return propertyEditorSettingsDeleteRefusal(modal, entry.row.disabledReason || `${entry.row.key} is disabled for this note.`);
       }
       if (entry.row.settingDeclared !== true) { ghostCount += 1; continue; }
+      if (entry.row.settingId === "idea_note") {
+        return selected.length === 1 ? modal.propertyEditorActivate(entry)
+          : propertyEditorSettingsDeleteRefusal(modal, "Turn the idea note off on its own; that also moves its tasks.");
+      }
       if (entry.row.settingId === "parent") {
         return propertyEditorSettingsDeleteRefusal(modal, "Lives under is required; Bob will not clear this setting.");
       }

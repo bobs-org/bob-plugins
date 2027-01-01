@@ -14,9 +14,9 @@ const today = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "idea_
 const ideaNoteRow = (report) => {
   const { value } = report.properties.find((row) => row.key === "idea_note");
   return {
-    id: "idea_note", label: "Idea note", keys: ["idea_note"], stage: "idea-note", declared: true, value,
-    effective: { value, source: "self", from: null, label: "set on this note" },
-    choices: [], issues: [], help: "Holds parked tasks.", disabled: false,
+    id: "idea_note", label: "Idea note", keys: ["idea_note"], stage: "command", declared: true, value,
+    effective: { value: "sase_ideas", source: "self", from: "sase_ideas.md", label: "sase_ideas" },
+    choices: [], issues: [], help: "Holds parked tasks.", disabled: false, action: "ideas_disable",
   };
 };
 
@@ -45,7 +45,7 @@ for (const kind of ["area", "project"]) {
     assert.equal(supported((rows, row) => [...rows, { ...row, value: "[[x]]" }]), false, "not the note's value");
   });
 
-  test(`the ${kind} settings show the new row once, and say that it has no control yet`, () => {
+  test(`the ${kind} settings show the new row once, in place of the property`, () => {
     const report = withRows(today[kind], (rows, row) => [...rows, row]);
     const entries = h.propertyEditorSettingsAllEntries({ report, filePath: report.path });
     assert.deepEqual(entries.filter((entry) => entry.row.key === "idea_note" || entry.row.settingId === "idea_note")

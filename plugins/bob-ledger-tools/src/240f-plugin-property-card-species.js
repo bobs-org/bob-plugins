@@ -6,7 +6,7 @@
 const PROPERTY_CARD_KIND_ATTR = "data-card-kind";
 const PROPERTY_CARD_KINDS = Object.freeze([
   "album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project",
-  "notebook", "prose", "ref", "track",
+  "notebook", "prose", "ref", "track", "idea_note",
 ]);
 
 const PROPERTY_CARD_SPECIES = Object.freeze({
@@ -24,6 +24,7 @@ const PROPERTY_CARD_SPECIES = Object.freeze({
   prose: Object.freeze({ kind: "prose", word: "Prose", tile: "folio", icon: "pilcrow", band: "", temporal: false }),
   ref: Object.freeze({ kind: "ref", word: "Ref", tile: "ribbon", icon: "bookmark", band: "", temporal: false, foldDefault: true }),
   track: Object.freeze({ kind: "track", word: "Track", tile: "divider", icon: "tag", band: "", temporal: false }),
+  idea_note: Object.freeze({ kind: "idea_note", word: "Ideas", tile: "plain", icon: "lightbulb", band: "", temporal: false, foldDefault: true }),
 });
 
 // Frozen descriptor { kind, word, tile, icon, band, temporal, foldDefault? }

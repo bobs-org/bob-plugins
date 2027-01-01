@@ -116,7 +116,7 @@ const classes = (node) => node.className.split(/\s+/).filter(Boolean);
 
 test("registry covers fourteen frozen species with presentation and fold defaults", () => {
   assert.equal(H.PROPERTY_CARD_KIND_ATTR, "data-card-kind");
-  assert.deepEqual([...H.PROPERTY_CARD_KINDS], ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref", "track"]);
+  assert.deepEqual([...H.PROPERTY_CARD_KINDS], ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref", "track", "idea_note"]);
   const expected = {
     album: { kind: "album", word: "Album", tile: "stack", icon: "library", band: "", temporal: false },
     record: { kind: "record", word: "Record", tile: "sheet", icon: "file-text", band: "", temporal: false, foldDefault: true },
@@ -132,6 +132,7 @@ test("registry covers fourteen frozen species with presentation and fold default
     prose: { kind: "prose", word: "Prose", tile: "folio", icon: "pilcrow", band: "", temporal: false },
     ref: { kind: "ref", word: "Ref", tile: "ribbon", icon: "bookmark", band: "", temporal: false, foldDefault: true },
     track: { kind: "track", word: "Track", tile: "divider", icon: "tag", band: "", temporal: false },
+    idea_note: { kind: "idea_note", word: "Ideas", tile: "plain", icon: "lightbulb", band: "", temporal: false, foldDefault: true },
   };
   for (const kind of H.PROPERTY_CARD_KINDS) {
     const species = H.propertyCardSpecies(kind);
@@ -448,7 +449,7 @@ test("identity badge: tile plus species word, never a heading, fails closed", ()
   const doc = makeDoc();
   assert.equal(H.PROPERTY_CARD_IDENTITY_CLASS, "bob-property-card-identity");
   assert.equal(H.PROPERTY_CARD_IDENTITY_WORD_CLASS, "bob-property-card-identity-word");
-  const forms = { album: "stack", record: "sheet", day: "leaf", week: "leaf", quarter: "leaf", year: "leaf", bank: "plain", root: "medallion", area: "field", project: "pennant", notebook: "spine", prose: "folio", ref: "ribbon", track: "divider" };
+  const forms = { album: "stack", record: "sheet", day: "leaf", week: "leaf", quarter: "leaf", year: "leaf", bank: "plain", root: "medallion", area: "field", project: "pennant", notebook: "spine", prose: "folio", ref: "ribbon", track: "divider", idea_note: "plain" };
   for (const kind of H.PROPERTY_CARD_KINDS) {
     const badge = H.propertyCardBuildIdentityBadge(doc, { kind, emoji: "🍽️", band: "FRI", value: "20" });
     assert.ok(badge, kind);

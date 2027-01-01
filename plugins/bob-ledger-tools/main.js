@@ -129591,7 +129591,7 @@ function propertyCardTitleSlotStats(scope) {
 const PROPERTY_CARD_KIND_ATTR = "data-card-kind";
 const PROPERTY_CARD_KINDS = Object.freeze([
   "album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project",
-  "notebook", "prose", "ref", "track",
+  "notebook", "prose", "ref", "track", "idea_note",
 ]);
 
 const PROPERTY_CARD_SPECIES = Object.freeze({
@@ -129609,6 +129609,7 @@ const PROPERTY_CARD_SPECIES = Object.freeze({
   prose: Object.freeze({ kind: "prose", word: "Prose", tile: "folio", icon: "pilcrow", band: "", temporal: false }),
   ref: Object.freeze({ kind: "ref", word: "Ref", tile: "ribbon", icon: "bookmark", band: "", temporal: false, foldDefault: true }),
   track: Object.freeze({ kind: "track", word: "Track", tile: "divider", icon: "tag", band: "", temporal: false }),
+  idea_note: Object.freeze({ kind: "idea_note", word: "Ideas", tile: "plain", icon: "lightbulb", band: "", temporal: false, foldDefault: true }),
 });
 
 // Frozen descriptor { kind, word, tile, icon, band, temporal, foldDefault? }
@@ -131791,7 +131792,7 @@ function propertyCardFormatCreatedStamp(input = {}) {
     // Areas omit the missing stamp; temporal cards already do. Notebook,
     // prose, and ref cards do too (most carry no created stamp). Projects
     // and other non-temporal cards keep "no created date".
-    const silent = temporal || kind === "area" || kind === "notebook" || kind === "prose" || kind === "ref" || kind === "root" || kind === "track";
+    const silent = temporal || kind === "area" || kind === "notebook" || kind === "prose" || kind === "ref" || kind === "root" || kind === "track" || kind === "idea_note";
     return { text: silent ? "" : "no created date", tooltip: "", state: "missing", dateOnly: false };
   }
 
@@ -132801,7 +132802,7 @@ function propertyCardFootRegisterMount(node, path, disclosureId, species) {
   if (!mountSpecies && typeof disclosure === "string") {
     const trimmed = disclosure.trim();
     const lower = trimmed.toLowerCase();
-    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "article", "ref", "track", "all"];
+    const known = ["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "article", "ref", "track", "idea_note", "all"];
     if (trimmed && known.includes(lower) && !trimmed.startsWith("bob-property") && !trimmed.startsWith("foot-")) {
       mountSpecies = trimmed;
       disclosure = undefined;
@@ -133626,7 +133627,7 @@ function propertyCardFrontmatterMountPath(mount, kind) {
     : kind === "record" ? "data-record-source"
       : kind === "bank" ? "data-bank-setup-source"
         : kind === "root" ? "data-root-source"
-          : kind === "area" || kind === "project" ? "data-home-source"
+          : kind === "area" || kind === "project" || kind === "idea_note" ? "data-home-source"
             : kind === "notebook" ? "data-notebook-source"
               : kind === "prose" ? "data-prose-source"
                 : kind === "ref" ? "data-ref-source"
@@ -133641,7 +133642,7 @@ function propertyCardFrontmatterRecordEligible(plugin, options = {}) {
     const path = String(options.path || "").replace(/\\/g, "/");
     const kind = options.kind;
     const mount = options.mount;
-    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref", "track"].includes(kind)) return false;
+    if (!scope || !path || !["album", "record", "day", "week", "quarter", "year", "bank", "root", "area", "project", "notebook", "prose", "ref", "track", "idea_note"].includes(kind)) return false;
     if (options.active && options.active() !== true) return false;
     if (typeof propertyCardDesktop === "function" && propertyCardDesktop() !== true) return false;
     if (propertyCardFrontmatterScopeDenied(scope)) return false;
@@ -134996,6 +134997,16 @@ function noteCardIsTrackKind(frontmatter) {
   }
 }
 
+// Idea note: exactly [[idea_note]], by the same rule that decides whose tasks
+// it holds.
+function noteCardIsIdeaNoteKind(frontmatter) {
+  try {
+    return ideaNoteFactsOfFrontmatter(frontmatter).isIdeaNote;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Ref library coverage (bob-cli-qp ref-kit): the note lives under bob's
 // library coverage (`ref/`), excluding hidden directories, `*.assets/`,
 // `_generated/`, `_templates/`, `_conflicts/`, `ref_history/`, and conflict
@@ -135100,7 +135111,7 @@ function noteCardTemporalKind(path, today) {
 
 // One kit function resolves a note's top species in bob's props order:
 // bank path; root path; album; track; record; area/project;
-// temporal; notebook; prose; ref; none. The bank and vault-root hub paths
+// temporal; notebook; idea note; prose; ref; none. The bank and vault-root hub paths
 // win before exclusions (they are themselves type notes); every other claim
 // needs a non-excluded path. Ref additionally needs its library coverage
 // path. Existing species keep their own predicates — this function only
@@ -135124,6 +135135,7 @@ function propertyCardNoteSpecies(input = {}) {
     const temporal = noteCardTemporalKind(path, today);
     if (temporal) return temporal;
     if (noteCardIsNotebookKind(frontmatter)) return "notebook";
+    if (noteCardIsIdeaNoteKind(frontmatter)) return "idea_note";
     if (noteCardIsProseKind(frontmatter)) return "prose";
     if (noteCardIsRefKind(frontmatter) && noteCardIsRefLibraryPath(path)) return "ref";
     return null;
@@ -152803,11 +152815,9 @@ function homeCardRegisterFolds(plugin) {
     plugin.homeCardSetCollapsed(path, !plugin.homeCardIsCollapsed(path));
     return true;
   };
-  const unArea = propertyCardRegisterFoldKind(plugin, "area", { toggle });
-  const unProject = propertyCardRegisterFoldKind(plugin, "project", { toggle });
+  const unregister = HOME_CARD_KINDS.map((kind) => propertyCardRegisterFoldKind(plugin, kind, { toggle }));
   return () => {
-    unArea?.();
-    unProject?.();
+    for (const release of unregister) release?.();
     for (const path of plugin.homeCardCollapsed?.keys?.() || []) {
       try { propertyCardFoldClearPendingReveal?.(path); } catch (_) {}
     }
@@ -152975,7 +152985,7 @@ function homeCardDomMeta(doc, model, options) {
 
 function homeCardBuildEl(doc, model, options = {}) {
   try {
-    if (!homeCardDomDocOk(doc) || !model || (model.kind !== "area" && model.kind !== "project")) return null;
+    if (!homeCardDomDocOk(doc) || !model || !HOME_CARD_KINDS.includes(model.kind)) return null;
     const title = String(model.title && model.title.text || "").trim();
     if (!title || typeof propertyCardBuildTitleBlock !== "function") return null;
     const card = homeCardDomEl(doc, "section", `${HOME_CARD_CLASS} bob-property-card`);
@@ -153003,7 +153013,7 @@ function homeCardBuildEl(doc, model, options = {}) {
     if (!block) return null;
     if (model.terminal && block.tile) block.tile.setAttribute("data-tile-outline", "true");
     homeCardDomAppendPills(block.actions, doc, model);
-    homeCardDomAppendSettings(block.actions, doc, model, options);
+    if (model.kind !== IDEA_NOTE_CARD_KIND) homeCardDomAppendSettings(block.actions, doc, model, options);
     homeCardDomAppendCollapse(block.actions, doc, model, options);
     card.appendChild(block.element);
     const subtitle = homeCardDomSubtitle(doc, model, options);
@@ -153024,6 +153034,7 @@ function homeCardBuildEl(doc, model, options = {}) {
       wrap.appendChild(meta);
       card.appendChild(wrap);
     }
+    ideaNoteAppendRow(doc, card, model, options);
     const foldId = card.querySelector?.(".bob-home-card-collapse")?.getAttribute?.("aria-controls");
     if (foldId && typeof propertyCardFoldHiddenBody === "function") {
       const shell = propertyCardFoldHiddenBody(doc, foldId);
@@ -153353,7 +153364,7 @@ class BobLedgerToolsHomeCardMixin {
     } catch (_) {
       eligible = null;
     }
-    if (!eligible) return null;
+    if (!eligible) return this.ideaNoteCardModelFor?.(key, frontmatter, sourceText) || null;
     const ready = this.homeCardReadyFor(key);
     let hue = "";
     try {
@@ -153377,6 +153388,7 @@ class BobLedgerToolsHomeCardMixin {
         themeHue: (name) => this.homeCardThemeHue(name),
       });
       if (!model) return null;
+      this.homeCardAttachIdeas?.(model);
       // Report-backed parts patch in place from the already-cached areas and
       // projects snapshots. The lookup is a synchronous cache read: paint
       // never starts a fetch or spawns bob.
@@ -154080,15 +154092,17 @@ function homeCardFallbackKeys(model) {
 
 class BobLedgerToolsHomeCardOwnershipMixin {
   homeCardBindFrontmatterOwnership() {
-    try { propertyCardFrontmatterCoordinatorBind?.(this, "area"); } catch (_) {}
-    try { propertyCardFrontmatterCoordinatorBind?.(this, "project"); } catch (_) {}
+    for (const kind of HOME_CARD_KINDS) {
+      try { propertyCardFrontmatterCoordinatorBind?.(this, kind); } catch (_) {}
+    }
     return true;
   }
 
   homeCardReleaseFrontmatterKinds() {
     let released = 0;
-    try { released += propertyCardFrontmatterCoordinatorReleaseKind?.(this, "area") || 0; } catch (_) {}
-    try { released += propertyCardFrontmatterCoordinatorReleaseKind?.(this, "project") || 0; } catch (_) {}
+    for (const kind of HOME_CARD_KINDS) {
+      try { released += propertyCardFrontmatterCoordinatorReleaseKind?.(this, kind) || 0; } catch (_) {}
+    }
     return released;
   }
 
@@ -154129,11 +154143,11 @@ class BobLedgerToolsHomeCardOwnershipMixin {
     });
   }
 
-  // Release only Area/Project whole-frontmatter ownership; never another
+  // Release only this host's whole-frontmatter ownership; never another
   // card species' mount on the same pane.
   homeCardReleaseFrontmatter(scope, path = "") {
     try {
-      return propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kinds: ["area", "project"], path }) || false;
+      return propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kinds: HOME_CARD_KINDS, path }) || false;
     } catch (_) { return false; }
   }
 
@@ -154155,7 +154169,7 @@ class BobLedgerToolsHomeCardOwnershipMixin {
           ? propertyCardFrontmatterMountOwners.get(scope)
           : null;
         wholeOwned = Boolean(mounted && mounted.plugin === this && mounted.path === path
-          && (mounted.kind === "area" || mounted.kind === "project"));
+          && HOME_CARD_KINDS.includes(mounted.kind));
       } catch (_) {
         wholeOwned = false;
       }
@@ -155141,6 +155155,212 @@ class BobLedgerToolsHomeCardLiveMixin {
     } catch (_) {}
     this.homeCardLiveProjectsOff = null;
     this.homeCardLiveAreasOff = null;
+  }
+}
+// ---- src/249fa-plugin-idea-notes-card.js ----
+// Idea notes on cards (bob-cli docs/idea-notes.md). An Area or Project Card
+// with an idea note gets an Ideas row: a link to the note and a count for each
+// priority. The idea note gets a small card of its own with the same counts,
+// mounted by the Area/Project host. Counts come from the Tasks plugin's data;
+// until it has loaded there are none, never zeros. Painting never runs bob.
+const IDEA_NOTE_CARD_KIND = "idea_note";
+const HOME_CARD_KINDS = Object.freeze(["area", "project", IDEA_NOTE_CARD_KIND]);
+const IDEA_NOTE_DUE_HEADING = "Due today";
+// The Tasks plugin numbers its priorities; a level's label is also its heading
+// in the idea note.
+const IDEA_NOTE_LEVELS = Object.freeze([
+  Object.freeze({ label: "P1", value: "high", tasks: "1" }),
+  Object.freeze({ label: "P2", value: "medium", tasks: "2" }),
+  Object.freeze({ label: "P3", value: "low", tasks: "4" }),
+  Object.freeze({ label: "P4", value: "lowest", tasks: "5" }),
+]);
+
+// The Tasks plugin replaces its array on every change, so one array and day
+// always give the same counts.
+const ideaNoteCountsMemo = new WeakMap();
+
+function ideaNoteTaskIsOpen(task) {
+  return !["DONE", "CANCELLED", "NON_TASK"].includes(task?.status?.type);
+}
+
+// A Ready task whose own date is today waits under `Due today` until it is
+// answered, and an answer stamps it fresh.
+function ideaNoteTaskIsDue(task, today) {
+  return planTaskStatusSymbol(task) === " "
+    && planTaskScheduledDay(task) === today
+    && !freshnessInlineFields(task.originalMarkdown, "fresh").some((field) => planDayNumber(field.value) === today);
+}
+
+function ideaNoteDayText(day) {
+  const text = String(day);
+  return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6)}`;
+}
+
+// Open tasks of the note at `path`: how many, by level, due today, and the next
+// date after today. `today` is a planDayNumber.
+function ideaNoteCounts(tasks, path, today) {
+  const counts = { total: 0, levels: [], due: 0, next: "" };
+  const byLevel = new Map();
+  let next = null;
+  for (const task of tasks) {
+    if (planTaskPath(task) !== path || !ideaNoteTaskIsOpen(task)) continue;
+    counts.total += 1;
+    byLevel.set(String(task.priority), (byLevel.get(String(task.priority)) || 0) + 1);
+    if (ideaNoteTaskIsDue(task, today)) counts.due += 1;
+    const day = planTaskScheduledDay(task);
+    if (day !== null && day > today && (next === null || day < next)) next = day;
+  }
+  for (const level of IDEA_NOTE_LEVELS) {
+    const count = byLevel.get(level.tasks) || 0;
+    if (count) counts.levels.push({ label: level.label, value: level.value, count });
+  }
+  if (next !== null) counts.next = ideaNoteDayText(next);
+  return counts;
+}
+
+// What both cards show about the idea note at `path`. `counts` is null until
+// the Tasks plugin has loaded.
+function ideaNoteReadout(path, tasks, now = new Date()) {
+  const stem = homeCardStem(path);
+  const readout = { path, name: notebookCardHumanizeStem(stem) || stem, counts: null };
+  if (!Array.isArray(tasks)) return readout;
+  const today = planDayNumber(now);
+  let memo = ideaNoteCountsMemo.get(tasks);
+  if (!memo || memo.today !== today || memo.length !== tasks.length) {
+    memo = { today, length: tasks.length, byPath: new Map() };
+    ideaNoteCountsMemo.set(tasks, memo);
+  }
+  if (!memo.byPath.has(path)) memo.byPath.set(path, ideaNoteCounts(tasks, path, today));
+  readout.counts = memo.byPath.get(path);
+  return readout;
+}
+
+// The small card of the idea note at `input.path`, or null for another note.
+function ideaNoteCardModel(input = {}) {
+  const path = homeCardPath(input.path);
+  const frontmatter = input.frontmatter || {};
+  if (!path || homeCardPathExcluded(path) || !ideaNoteFactsOfFrontmatter(frontmatter).isIdeaNote) return null;
+  const title = homeCardTitleModel(input.sourceText, frontmatter, notebookCardHumanizeStem(homeCardStem(path)));
+  if (!title.text) return null;
+  const material = homeCardMaterial(IDEA_NOTE_CARD_KIND, input.hue, false);
+  const crumbs = homeCardWalkAncestry(path, frontmatter, { resolveParent: input.resolveParent }).crumbs;
+  const where = { type: "tile" };
+  if (crumbs.length) where.parent = "kicker";
+  if (homeCardHasOwn(frontmatter, "created")) where.created = "foot";
+  return {
+    kind: IDEA_NOTE_CARD_KIND,
+    path,
+    stem: homeCardStem(path),
+    title,
+    hue: material.hue,
+    material,
+    crumbs: homeCardCrumbParts(crumbs, material),
+    subtitle: input.owner ? null : {
+      kind: "lifecycle",
+      word: "NO OWNER",
+      text: "NO OWNER · fix its parent: link",
+      detail: "fix its parent: link",
+      tooltip: "An idea note's parent: must name one area or project",
+      icon: "triangle-alert",
+      tone: "warning",
+    },
+    where,
+    managed: homeCardManagedMap(),
+    created: { present: homeCardHasOwn(frontmatter, "created") },
+    ideas: input.ideas || null,
+  };
+}
+
+function ideaNoteTasksText(count) {
+  return `${count} ${count === 1 ? "task" : "tasks"}`;
+}
+
+function ideaNoteRowLink(doc, options, className, target, tooltip) {
+  const link = propertyCardKitLink(doc, className, target, false);
+  link.setAttribute("aria-label", tooltip);
+  propertyCardKitBindLink(link, (event) => options?.onLink?.(target, event));
+  return link;
+}
+
+// The Ideas row of an Area or Project Card, or the readout of the idea note's
+// own card. Returns null when there is nothing to say.
+function ideaNoteRowDom(doc, model, options = {}) {
+  const ideas = model?.ideas;
+  if (!ideas) return null;
+  const own = model.kind === IDEA_NOTE_CARD_KIND;
+  const { counts, name } = ideas;
+  if (own && !counts) return null;
+  const note = ideas.path.replace(/\.md$/i, "");
+  const row = homeCardDomEl(doc, "div", "bob-home-card-ideas");
+  row.setAttribute("role", "group");
+  row.setAttribute("aria-label", "Parked tasks");
+  if (own) {
+    const total = homeCardDomEl(doc, "span", "bob-home-card-ideas-total");
+    row.appendChild(homeCardDomText(doc, total, counts.total ? ideaNoteTasksText(counts.total) : "No tasks"));
+  } else {
+    const link = ideaNoteRowLink(doc, options, "bob-home-card-ideas-link", note, `Open ${name}`);
+    const icon = homeCardDomEl(doc, "span", "bob-home-card-ideas-icon");
+    icon.setAttribute("aria-hidden", "true");
+    link.appendChild(homeCardDomText(doc, icon, "💡"));
+    row.appendChild(homeCardDomText(doc, link, name));
+  }
+  for (const level of counts?.levels || []) {
+    const count = ideaNoteRowLink(doc, options, "bob-home-card-ideas-count", `${note}#${level.label}`,
+      `${ideaNoteTasksText(level.count)} at ${level.label} in ${name}`);
+    count.setAttribute("data-ideas-level", level.label);
+    const mark = buildPriorityMarkElement(doc, priorityMarkModel(level.value, null), { decorative: true, inheritColor: true });
+    if (mark) count.appendChild(mark);
+    const label = homeCardDomEl(doc, "span", "bob-home-card-ideas-level");
+    count.appendChild(homeCardDomText(doc, label, level.label));
+    row.appendChild(homeCardDomText(doc, count, ` ${level.count}`));
+  }
+  if (counts?.due) {
+    const due = ideaNoteRowLink(doc, options, "bob-home-card-ideas-count bob-home-card-ideas-due",
+      `${note}#${IDEA_NOTE_DUE_HEADING}`, `${ideaNoteTasksText(counts.due)} due today in ${name}`);
+    row.appendChild(homeCardDomText(doc, due, `${counts.due} due`));
+  }
+  if (own && counts.next) {
+    const next = homeCardDomEl(doc, "span", "bob-home-card-ideas-next");
+    next.setAttribute("title", `The next date of a task here: ${counts.next}`);
+    row.appendChild(homeCardDomText(doc, next, `next ${homeCardDateLabel(counts.next, homeCardCalendarDate())}`));
+  }
+  return row;
+}
+
+function ideaNoteAppendRow(doc, card, model, options) {
+  const row = ideaNoteRowDom(doc, model, options);
+  if (!row) return;
+  const wrap = homeCardDomEl(doc, "div", "bob-home-card-collapsible");
+  wrap.appendChild(row);
+  card.appendChild(wrap);
+}
+
+class BobLedgerToolsIdeaNotesCardMixin {
+  ideaNoteReadoutFor(path) {
+    return ideaNoteReadout(path, this.tasksCacheState() === "Warm" ? planBlockTasks(this.app) : null);
+  }
+
+  // Add the Ideas row to an Area or Project Card model. The pair must read from
+  // both sides, as it does for bob.
+  homeCardAttachIdeas(model) {
+    const ideaNote = ideaNoteInVault(model.path, ideaNoteNamedBy);
+    if (!ideaNote) return model;
+    model.ideas = this.ideaNoteReadoutFor(ideaNote);
+    model.where = { ...model.where, idea_note: "row" };
+    return model;
+  }
+
+  ideaNoteCardModelFor(path, frontmatter, sourceText) {
+    if (!ideaNoteFactsOfFrontmatter(frontmatter).isIdeaNote) return null;
+    return ideaNoteCardModel({
+      path,
+      frontmatter,
+      sourceText,
+      hue: this.homeCardHueFor(path),
+      owner: ideaNoteInVault(path, ideaNoteOwnerOf),
+      resolveParent: (target, from) => this.homeCardResolveParent(target, from),
+      ideas: this.ideaNoteReadoutFor(path),
+    });
   }
 }
 // ---- src/249g-plugin-notebook-card-model.js ----
@@ -317810,6 +318030,7 @@ installBobLedgerToolsMixins(BobLedgerToolsPlugin, [
   BobLedgerToolsHomeCardOwnershipMixin,
   BobLedgerToolsHomeCardFootMixin,
   BobLedgerToolsHomeCardLiveMixin,
+  BobLedgerToolsIdeaNotesCardMixin,
   BobLedgerToolsNotebookCardMixin,
   BobLedgerToolsNotebookCardFootMixin,
   BobLedgerToolsRootCardMixin,
@@ -321891,6 +322112,8 @@ try {
 if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
   Object.assign(module.exports.helpers, {
     IdeaNotePaths,
+    ideaNoteCardModel,
+    ideaNoteCounts,
     ideaNoteFacts,
     ideaNoteFactsOfFrontmatter,
     ideaNoteHome,
@@ -321902,7 +322125,9 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     ideaNoteOwnersAmong,
     ideaNotePartner,
     ideaNotePartnerPath,
+    ideaNoteReadout,
     ideaNoteReservedIds,
+    ideaNoteRowDom,
     loadIdeaNotePartners,
     setIdeaNoteApp,
   });

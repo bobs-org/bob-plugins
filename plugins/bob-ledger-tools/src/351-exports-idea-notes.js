@@ -2,6 +2,8 @@
 if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
   Object.assign(module.exports.helpers, {
     IdeaNotePaths,
+    ideaNoteCardModel,
+    ideaNoteCounts,
     ideaNoteFacts,
     ideaNoteFactsOfFrontmatter,
     ideaNoteHome,
@@ -13,7 +15,9 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     ideaNoteOwnersAmong,
     ideaNotePartner,
     ideaNotePartnerPath,
+    ideaNoteReadout,
     ideaNoteReservedIds,
+    ideaNoteRowDom,
     loadIdeaNotePartners,
     setIdeaNoteApp,
   });

@@ -35,15 +35,17 @@ function homeCardFallbackKeys(model) {
 
 class BobLedgerToolsHomeCardOwnershipMixin {
   homeCardBindFrontmatterOwnership() {
-    try { propertyCardFrontmatterCoordinatorBind?.(this, "area"); } catch (_) {}
-    try { propertyCardFrontmatterCoordinatorBind?.(this, "project"); } catch (_) {}
+    for (const kind of HOME_CARD_KINDS) {
+      try { propertyCardFrontmatterCoordinatorBind?.(this, kind); } catch (_) {}
+    }
     return true;
   }
 
   homeCardReleaseFrontmatterKinds() {
     let released = 0;
-    try { released += propertyCardFrontmatterCoordinatorReleaseKind?.(this, "area") || 0; } catch (_) {}
-    try { released += propertyCardFrontmatterCoordinatorReleaseKind?.(this, "project") || 0; } catch (_) {}
+    for (const kind of HOME_CARD_KINDS) {
+      try { released += propertyCardFrontmatterCoordinatorReleaseKind?.(this, kind) || 0; } catch (_) {}
+    }
     return released;
   }
 
@@ -84,11 +86,11 @@ class BobLedgerToolsHomeCardOwnershipMixin {
     });
   }
 
-  // Release only Area/Project whole-frontmatter ownership; never another
+  // Release only this host's whole-frontmatter ownership; never another
   // card species' mount on the same pane.
   homeCardReleaseFrontmatter(scope, path = "") {
     try {
-      return propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kinds: ["area", "project"], path }) || false;
+      return propertyCardFrontmatterReleaseMounted?.(scope, { plugin: this, kinds: HOME_CARD_KINDS, path }) || false;
     } catch (_) { return false; }
   }
 
@@ -110,7 +112,7 @@ class BobLedgerToolsHomeCardOwnershipMixin {
           ? propertyCardFrontmatterMountOwners.get(scope)
           : null;
         wholeOwned = Boolean(mounted && mounted.plugin === this && mounted.path === path
-          && (mounted.kind === "area" || mounted.kind === "project"));
+          && HOME_CARD_KINDS.includes(mounted.kind));
       } catch (_) {
         wholeOwned = false;
       }

@@ -456,6 +456,19 @@ BOB_BIN=/path/to/bob node --experimental-websocket \
   scripts/obsidian-agent-todos-e2e.cjs -r /tmp/agent-todos.json
 ```
 
+## Ideas row e2e
+
+`scripts/obsidian-ideas-row-e2e.cjs` checks the
+[Ideas row and the idea note's card](https://bobs-org.github.io/reference/plugins/area-and-project-cards/#ideas-row) in a real
+scratch Obsidian with the Tasks plugin. It covers four, one and no priority levels and
+an idea note with no owner, in light and dark, narrow and wide. It also clicks each
+kind of link, folds the card, edits the idea note while the owner is open, and checks
+that painting starts no `bob` and writes nothing. `-o` sets the screenshot folder.
+
+```bash
+npm run test:e2e:ideas-row -- -o /tmp/ideas-row-look
+```
+
 ## Task anatomy e2e
 
 `scripts/obsidian-task-anatomy-e2e.cjs` checks the marks of a task's rows in light and

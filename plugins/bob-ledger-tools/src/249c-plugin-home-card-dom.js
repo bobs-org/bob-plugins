@@ -134,11 +134,9 @@ function homeCardRegisterFolds(plugin) {
     plugin.homeCardSetCollapsed(path, !plugin.homeCardIsCollapsed(path));
     return true;
   };
-  const unArea = propertyCardRegisterFoldKind(plugin, "area", { toggle });
-  const unProject = propertyCardRegisterFoldKind(plugin, "project", { toggle });
+  const unregister = HOME_CARD_KINDS.map((kind) => propertyCardRegisterFoldKind(plugin, kind, { toggle }));
   return () => {
-    unArea?.();
-    unProject?.();
+    for (const release of unregister) release?.();
     for (const path of plugin.homeCardCollapsed?.keys?.() || []) {
       try { propertyCardFoldClearPendingReveal?.(path); } catch (_) {}
     }
@@ -306,7 +304,7 @@ function homeCardDomMeta(doc, model, options) {
 
 function homeCardBuildEl(doc, model, options = {}) {
   try {
-    if (!homeCardDomDocOk(doc) || !model || (model.kind !== "area" && model.kind !== "project")) return null;
+    if (!homeCardDomDocOk(doc) || !model || !HOME_CARD_KINDS.includes(model.kind)) return null;
     const title = String(model.title && model.title.text || "").trim();
     if (!title || typeof propertyCardBuildTitleBlock !== "function") return null;
     const card = homeCardDomEl(doc, "section", `${HOME_CARD_CLASS} bob-property-card`);
@@ -334,7 +332,7 @@ function homeCardBuildEl(doc, model, options = {}) {
     if (!block) return null;
     if (model.terminal && block.tile) block.tile.setAttribute("data-tile-outline", "true");
     homeCardDomAppendPills(block.actions, doc, model);
-    homeCardDomAppendSettings(block.actions, doc, model, options);
+    if (model.kind !== IDEA_NOTE_CARD_KIND) homeCardDomAppendSettings(block.actions, doc, model, options);
     homeCardDomAppendCollapse(block.actions, doc, model, options);
     card.appendChild(block.element);
     const subtitle = homeCardDomSubtitle(doc, model, options);
@@ -355,6 +353,7 @@ function homeCardBuildEl(doc, model, options = {}) {
       wrap.appendChild(meta);
       card.appendChild(wrap);
     }
+    ideaNoteAppendRow(doc, card, model, options);
     const foldId = card.querySelector?.(".bob-home-card-collapse")?.getAttribute?.("aria-controls");
     if (foldId && typeof propertyCardFoldHiddenBody === "function") {
       const shell = propertyCardFoldHiddenBody(doc, foldId);

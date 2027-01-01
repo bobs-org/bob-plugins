@@ -17810,6 +17810,46 @@ button.bob-property-card-foot-lint-chip {
   cursor: pointer;
   color: inherit;
 }
+/* Ideas row: the parked tasks of an area or project, by priority. The idea
+   note's own card shows the same counts. */
+.bob-home-card-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25em 0.9em;
+  margin-block-start: 0.45em;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+/* A margin keeps its space in a folded grid row, so drop it there. */
+.bob-home-card.is-collapsed .bob-home-card-ideas { margin-block-start: 0; }
+.bob-home-card-ideas a {
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.bob-home-card-ideas a:hover { color: var(--text-normal); text-decoration: underline; }
+/* Inside the box: the fold wrapper clips anything outside it. */
+.bob-home-card-ideas a:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.bob-home-card-ideas .bob-home-card-ideas-link {
+  color: var(--text-normal);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.bob-home-card-ideas-icon { margin-inline-end: 0.35em; }
+.bob-home-card-ideas-level { color: var(--text-faint); }
+.bob-home-card-ideas-due::before { content: "·"; margin-inline-end: 0.9em; color: var(--text-faint); }
+.bob-home-card-ideas-next { margin-inline-start: auto; white-space: nowrap; }
+.bob-property-card[data-card-kind="idea_note"] { --bob-property-card-tint: 3%; }
+.bob-property-card[data-card-kind="idea_note"] .bob-property-card-tile { border-style: dashed; }
+@media (forced-colors: active) {
+  .bob-home-card-ideas a { color: LinkText; }
+  .bob-home-card-ideas a:focus-visible { outline-color: Highlight; }
+}
 .bob-home-card-collapsible {
   display: grid;
   grid-template-rows: 1fr;

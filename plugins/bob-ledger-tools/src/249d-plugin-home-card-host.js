@@ -307,7 +307,7 @@ class BobLedgerToolsHomeCardMixin {
     } catch (_) {
       eligible = null;
     }
-    if (!eligible) return null;
+    if (!eligible) return this.ideaNoteCardModelFor?.(key, frontmatter, sourceText) || null;
     const ready = this.homeCardReadyFor(key);
     let hue = "";
     try {
@@ -331,6 +331,7 @@ class BobLedgerToolsHomeCardMixin {
         themeHue: (name) => this.homeCardThemeHue(name),
       });
       if (!model) return null;
+      this.homeCardAttachIdeas?.(model);
       // Report-backed parts patch in place from the already-cached areas and
       // projects snapshots. The lookup is a synchronous cache read: paint
       // never starts a fetch or spawns bob.

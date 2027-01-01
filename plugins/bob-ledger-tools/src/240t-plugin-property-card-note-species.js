@@ -90,6 +90,16 @@ function noteCardIsTrackKind(frontmatter) {
   }
 }
 
+// Idea note: exactly [[idea_note]], by the same rule that decides whose tasks
+// it holds.
+function noteCardIsIdeaNoteKind(frontmatter) {
+  try {
+    return ideaNoteFactsOfFrontmatter(frontmatter).isIdeaNote;
+  } catch (_) {
+    return false;
+  }
+}
+
 // Ref library coverage (bob-cli-qp ref-kit): the note lives under bob's
 // library coverage (`ref/`), excluding hidden directories, `*.assets/`,
 // `_generated/`, `_templates/`, `_conflicts/`, `ref_history/`, and conflict
@@ -194,7 +204,7 @@ function noteCardTemporalKind(path, today) {
 
 // One kit function resolves a note's top species in bob's props order:
 // bank path; root path; album; track; record; area/project;
-// temporal; notebook; prose; ref; none. The bank and vault-root hub paths
+// temporal; notebook; idea note; prose; ref; none. The bank and vault-root hub paths
 // win before exclusions (they are themselves type notes); every other claim
 // needs a non-excluded path. Ref additionally needs its library coverage
 // path. Existing species keep their own predicates — this function only
@@ -218,6 +228,7 @@ function propertyCardNoteSpecies(input = {}) {
     const temporal = noteCardTemporalKind(path, today);
     if (temporal) return temporal;
     if (noteCardIsNotebookKind(frontmatter)) return "notebook";
+    if (noteCardIsIdeaNoteKind(frontmatter)) return "idea_note";
     if (noteCardIsProseKind(frontmatter)) return "prose";
     if (noteCardIsRefKind(frontmatter) && noteCardIsRefLibraryPath(path)) return "ref";
     return null;

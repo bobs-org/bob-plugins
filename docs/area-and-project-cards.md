@@ -1,10 +1,10 @@
 ---
 title: "Area and Project Cards"
-description: "Local title cards for typed Area and Project notes in Live Preview and Reading view."
+description: "Local title cards for typed Area, Project, and idea notes in Live Preview and Reading view."
 ---
 
 Typed Area and Project notes can show a compact card in desktop Live Preview and Reading
-view. It gives the note a clear title, its place in the home hierarchy, and the
+view. An [idea note](#idea-note-card) has a small card of its own. It gives the note a clear title, its place in the home hierarchy, and the
 properties that the note explicitly declares. The typed Settings contract uses
 `props_contract_v1` on top of `props_v1`. Whole-block ownership also requires matching
 source and cache plus working editor routing. Missing or uncertain capability,
@@ -87,8 +87,42 @@ takes one ladder step. Bare `_` is Vim's first-non-blank motion. `=` opens
 the Area or Project settings editor, and `+` opens the generic Property
 Editor. A policy chip opens its own setting. See [Cabinets](cabinets.md).
 Collapse is per-note for the session.
-Collapsing an Area hides its summary and property chips/readout; a Project keeps
-its lifecycle line visible.
+Collapsing an Area hides its summary, its property chips/readout, and its Ideas
+row; a Project keeps its lifecycle line visible.
+
+## Ideas row
+
+An Area or Project that has an [idea note](https://bobs-org.github.io/idea-notes/)
+shows its parked tasks in one row under the chips:
+
+```text
+💡 sase ideas    P1 11   P2 14   P3 55   ·  5 due
+```
+
+- The name opens the idea note. A count opens it at that priority's heading, and
+  `due` opens it at `Due today`.
+- A count is every open task of that priority in the idea note, due ones included.
+  A level with no tasks is left out.
+- `due` counts the tasks scheduled for today that are not yet marked Ready for the
+  day: status `[ ]`, today's `[scheduled:: ]` date, and no `[fresh:: ]` mark for
+  today.
+- The counts come from the Tasks plugin and follow an edit to either note. Until
+  Tasks has loaded, the row is only the link, never zeros.
+- The row folds with the card.
+
+## Idea note card
+
+The idea note shows a card with an `IDEAS` kicker, a dashed tile, and a link to its
+owner. The card takes the owner's hue. Its one line has the number of open tasks,
+the same counts as the owner's row, and the next date a parked task is scheduled for
+after today:
+
+```text
+86 tasks   P1 12   P2 14   P3 57   P4 3   ·  2 due            next Dec 2
+```
+
+An idea note without an owner says `NO OWNER` and which link to fix. The card has a
+Properties cabinet, and no Settings button.
 
 ## Child catalog cabinets
 
@@ -169,8 +203,8 @@ vault-root card, never an Area. The untyped type notes, `_templates/`, `done/`, 
 `_conflicts/` are also excluded.
 
 Painting uses the metadata cache, confirmed local Markdown bytes, the local home-hue
-resolver, the ledger type-hue API, the synchronous Ready snapshot, and synchronous
-reads of the cached Areas and Projects reports. It does not start a Bob process or
+resolver, the ledger type-hue API, the synchronous Ready snapshot, the tasks the
+Tasks plugin holds, and synchronous reads of the cached Areas and Projects reports. It does not start a Bob process or
 write the vault. If the card cannot safely own its title or source range, the native
 title and heading remain available. Source mode, embeds, hover previews, canvas,
 print, and mobile use Obsidian's ordinary note presentation.

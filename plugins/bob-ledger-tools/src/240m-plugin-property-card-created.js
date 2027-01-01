@@ -188,7 +188,7 @@ function propertyCardFormatCreatedStamp(input = {}) {
     // Areas omit the missing stamp; temporal cards already do. Notebook,
     // prose, and ref cards do too (most carry no created stamp). Projects
     // and other non-temporal cards keep "no created date".
-    const silent = temporal || kind === "area" || kind === "notebook" || kind === "prose" || kind === "ref" || kind === "root" || kind === "track";
+    const silent = temporal || kind === "area" || kind === "notebook" || kind === "prose" || kind === "ref" || kind === "root" || kind === "track" || kind === "idea_note";
     return { text: silent ? "" : "no created date", tooltip: "", state: "missing", dateOnly: false };
   }
 

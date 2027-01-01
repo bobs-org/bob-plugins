@@ -139,7 +139,19 @@ class BobLedgerToolsFreshnessApiMixin {
     return noteFrontmatterFor(this.app, pathOrFile);
   }
 
-  // The note's raw `task_refresh` frontmatter value, cached per path.
+  // The raw `task_refresh` that covers the tasks of a note: an idea note's
+  // comes from its owner.
+  freshnessRawNow(pathOrFile) {
+    const path = typeof pathOrFile === "string" ? pathOrFile : pathOrFile.path;
+    const home = ideaNoteHome(path);
+    const frontmatter = this.noteFrontmatter(home === path ? pathOrFile : home);
+    return frontmatter && typeof frontmatter === "object"
+      ? frontmatter.task_refresh
+      : undefined;
+  }
+
+  // `freshnessRawNow`, cached per path. An owner is cached with its idea note,
+  // so that a change to its setting is seen.
   noteFreshnessRawFor(path) {
     const key = String(path || "");
     if (!key) {
@@ -153,11 +165,10 @@ class BobLedgerToolsFreshnessApiMixin {
       ) {
         return this.freshnessFrontValues.get(key);
       }
-      const frontmatter = this.noteFrontmatter(key);
-      const value =
-        frontmatter && typeof frontmatter === "object"
-          ? frontmatter.task_refresh
-          : undefined;
+      const home = ideaNoteHome(key);
+      const value = home === key
+        ? this.freshnessRawNow(key)
+        : this.noteFreshnessRawFor(home);
       if (this.freshnessFrontValues instanceof Map) {
         this.freshnessFrontValues.set(key, value);
       }
@@ -841,11 +852,7 @@ class BobLedgerToolsFreshnessApiMixin {
       }
       let current = undefined;
       try {
-        const frontmatter = this.noteFrontmatter(file);
-        current =
-          frontmatter && typeof frontmatter === "object"
-            ? frontmatter.task_refresh
-            : undefined;
+        current = this.freshnessRawNow(file);
       } catch (error) {
         current = undefined;
       }
@@ -868,6 +875,15 @@ class BobLedgerToolsFreshnessApiMixin {
       this.freshnessFrontGen = (this.freshnessFrontGen || 0) + 1;
       if (typeof this.freshnessInvalidateNotePath === "function") {
         this.freshnessInvalidateNotePath(changedPath);
+      }
+      for (const path of [...this.freshnessFrontValues.keys()]) {
+        if (path === changedPath || ideaNoteHome(path) !== changedPath) {
+          continue;
+        }
+        this.freshnessFrontValues.set(path, current);
+        if (typeof this.freshnessInvalidateNotePath === "function") {
+          this.freshnessInvalidateNotePath(path);
+        }
       }
       try {
         this.freshnessEnsureMemo();

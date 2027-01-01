@@ -121,6 +121,41 @@ for (const [name, h] of readers) {
     assert.deepEqual(h.ideaNoteReservedIds("sase.md"), []);
   });
 
+  test(`${name} names an idea note after its owner, and lists the vault only when it must`, () => {
+    let listed = 0;
+    const caches = {
+      "work/sase.md": { frontmatter: { type: "[[project]]", idea_note: "[[work/sase_parked]]" } },
+      "work/sase_parked.md": { frontmatter: { type: "[[idea_note]]", parent: "[[work/sase|S]]" } },
+      "bob.md": { frontmatter: { type: "[[area]]" } },
+      "later/bob_ideas.md": { frontmatter: { type: "[[idea_note]]", parent: "[[BOB]]" } },
+      "lost_ideas.md": { frontmatter: { type: "[[idea_note]]", parent: "[[gone]]" } },
+      "sase_ideas.md": { frontmatter: { type: "[[notebook]]", parent: "[[bob]]" } },
+    };
+    h.setIdeaNoteApp({
+      vault: {
+        getAbstractFileByPath: (note) => caches[note] ? { path: note } : null,
+        getMarkdownFiles: () => { listed += 1; return Object.keys(caches).map((note) => ({ path: note })); },
+      },
+      metadataCache: { getFileCache: (file) => caches[file.path] },
+    });
+    try {
+      assert.equal(h.ideaNoteLabel("work/sase_parked.md"), "sase › ideas");
+      assert.equal(h.ideaNotePartnerPath("work/sase.md"), "work/sase_parked.md");
+      assert.equal(h.ideaNotePartnerPath("work/sase_parked.md"), "work/sase.md");
+      for (const note of ["work/sase.md", "bob.md", "sase_ideas.md", "missing.md", "", null]) {
+        assert.equal(h.ideaNoteLabel(note), null, String(note));
+      }
+      assert.equal(listed, 0);
+      assert.equal(h.ideaNoteLabel("later/bob_ideas.md"), "bob › ideas");
+      assert.equal(h.ideaNoteLabel("lost_ideas.md"), null);
+      assert.equal(h.ideaNoteHome("lost_ideas.md"), "lost_ideas.md");
+      assert.equal(h.ideaNotePartnerPath("bob.md"), null, "no key, so the owner knows no idea note");
+    } finally {
+      h.setIdeaNoteApp(null);
+    }
+    assert.equal(h.ideaNoteLabel("work/sase_parked.md"), null);
+  });
+
   test(`${name} resolves a link against notes it does not hold`, () => {
     const notes = { "a/sase.md": "---\ntype: \"[[project]]\"\n---\n", "sase_ideas.md": "---\nparent: \"[[sase]]\"\ntype: \"[[idea_note]]\"\n---\n" };
     assert.equal(h.ideaNoteOwnersAmong(notes).get("sase_ideas.md"), "a/sase.md");

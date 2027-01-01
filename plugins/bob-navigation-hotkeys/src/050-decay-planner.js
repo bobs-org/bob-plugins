@@ -825,7 +825,7 @@ function resolveFreshnessDecayIntervalDays(api, entry, rawLine, content) {
     // Fall through to the note chain below.
   }
   try {
-    const noteDays = parseNoteRefreshDays(getNoteTaskRefreshRaw(content));
+    const noteDays = parseNoteRefreshDays(getNoteTaskRefreshRaw(content, entry && entry.path));
     if (Number.isInteger(noteDays)) {
       return noteDays;
     }

@@ -486,10 +486,12 @@ function planTaskCard(context = {}) {
       : session.type === "counted"
         ? describeRefreshRow(session.content, {
             taskSession: session.taskSession,
+            notePath: context.filePath,
             freshnessApi,
           })
         : describeRefreshRow(session.content, {
             cursorLine: session.cursorLine,
+            notePath: context.filePath,
             freshnessApi,
           });
   const cancelDescription =

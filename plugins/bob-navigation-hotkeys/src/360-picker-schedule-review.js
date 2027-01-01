@@ -109,10 +109,12 @@ class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
         : this.isCountedSession()
           ? describeRefreshRow(this.getEditorContent(), {
               taskSession: this.taskSession,
+              notePath: this.filePath,
               freshnessApi,
             })
           : describeRefreshRow(this.getEditorContent(), {
               cursorLine: this.cursor ? this.cursor.line : NaN,
+              notePath: this.filePath,
               freshnessApi,
             });
       if (refreshDescription) {

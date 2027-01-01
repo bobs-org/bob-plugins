@@ -41,7 +41,7 @@ function questionCloseGuess(app, { path, lineText }) {
   const type = snapshot && snapshot.parsed && snapshot.parsed.questions && snapshot.parsed.questions.type;
   if (typeof type !== "string" || isRecurringTaskLine(lineText) || getTrailingBlockId(lineText) === "prj") return null;
   const own = /[[(]type::([^\])]*)[\])]/i.exec(lineText);
-  const file = app.vault.getAbstractFileByPath(path);
+  const file = app.vault.getAbstractFileByPath(ideaNoteHome(path));
   const cache = file && app.metadataCache.getFileCache(file);
   const name = String(own ? own[1] : cache && cache.frontmatter && cache.frontmatter.task_type || "");
   if (name.replace(/^\s*\[\[|\]\]\s*$/g, "").trim().toLowerCase() !== type.trim().toLowerCase()) return null;

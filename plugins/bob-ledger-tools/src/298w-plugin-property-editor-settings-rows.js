@@ -7,11 +7,11 @@ const PROPERTY_EDITOR_SETTING_ORDER = Object.freeze({
   reference: ["title", "summary", "author", "published", "source", "aliases", "reading", "parent", "file_name"],
   prose: ["title", "summary", "parent", "section_numbers"],
 });
-// Rows a newer bob appends after the ones above. A contract with all of them or
-// none of them is accepted, so the plugin works on both sides of that upgrade.
+// Rows a newer bob appends after the ones above, in this order. A contract may
+// have any of them, so the plugin works on both sides of each upgrade.
 const PROPERTY_EDITOR_SETTING_ADDED = Object.freeze({
-  area: ["agent_instructions"],
-  project: ["agent_instructions"],
+  area: ["agent_instructions", "idea_note"],
+  project: ["agent_instructions", "idea_note"],
 });
 const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   summary: ["summary"], parent: ["parent"], color: ["color"],
@@ -19,6 +19,7 @@ const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   root: ["root"], ready_cap: ["ready_cap"], task_refresh: ["task_refresh"],
   project_name_aliases: ["project_name_aliases"],
   agent_instructions: ["agent_instructions"],
+  idea_note: ["idea_note"],
   title: ["title"], author: ["author"], published: ["published"],
   source: ["source_url", "url"], aliases: ["aliases"], reading: ["status"],
   section_numbers: ["section_numbers"],
@@ -89,7 +90,8 @@ function propertyEditorSettingsContractShape(contract, noteKind) {
   if (contract.kind !== noteKind || !Array.isArray(contract.settings)) return false;
   const added = PROPERTY_EDITOR_SETTING_ADDED[noteKind] || [];
   const required = PROPERTY_EDITOR_SETTING_ORDER[noteKind];
-  const expected = contract.settings.length === required.length ? required : [...required, ...added];
+  const sent = new Set(contract.settings.map((setting) => setting && setting.id));
+  const expected = [...required, ...added.filter((id) => sent.has(id))];
   if (contract.settings.length !== expected.length
     || !contract.settings.every((setting, index) => setting.id === expected[index]
       && propertyEditorSettingsSettingShape(setting, noteKind))) return false;

@@ -145,6 +145,8 @@ function successorPickerCount(value) {
 
 function successorPickerNoteName(path) {
   const value = successorPickerText(path);
+  const parked = ideaNoteLabel(value);
+  if (parked) return parked;
   const leaf = value.split("/").pop() || value;
   return leaf.toLowerCase().endsWith(".md") ? leaf.slice(0, -3) : leaf;
 }

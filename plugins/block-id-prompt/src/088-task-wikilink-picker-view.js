@@ -410,9 +410,19 @@ function taskWikilinkHighlightedTitleParts(displayText, query) {
   }));
 }
 
+// `sase › ideas` for a parked task, else null. A plan asks once per note.
+function taskWikilinkNoteLabel(row, context) {
+  const labels = context && context.noteLabels;
+  const path = row && row.notePath;
+  if (!labels) return ideaNoteLabel(path);
+  if (!labels.has(path)) labels.set(path, ideaNoteLabel(path));
+  return labels.get(path);
+}
+
 function taskWikilinkLocatorParts(row, options) {
   const narrow = Boolean(options && options.narrow);
-  const locator = String((row && row.locator) || taskWikilinkPathStem(row && row.notePath));
+  const noteLabel = (options && options.noteLabel) || null;
+  const locator = noteLabel || String((row && row.locator) || taskWikilinkPathStem(row && row.notePath));
   const slash = locator.lastIndexOf("/");
   const folder = !narrow && slash !== -1 ? locator.slice(0, slash + 1) : "";
   const filename = slash === -1 || narrow ? locator.split("/").pop() : locator.slice(slash + 1);
@@ -488,7 +498,7 @@ function buildTaskWikilinkGroupedItems(rows, context) {
   let hiddenOpen = false;
   const noteCounts = new Map();
   for (const row of rows) {
-    if (row.open && groupForWikilinkTask(row, context.ownerPath) === "open" && !row.hidden) {
+    if (row.open && groupForWikilinkTask(row, context.ownerPath, context.partnerPath) === "open" && !row.hidden) {
       noteCounts.set(row.notePath, (noteCounts.get(row.notePath) || 0) + 1);
     }
   }
@@ -508,7 +518,7 @@ function buildTaskWikilinkGroupedItems(rows, context) {
     items.push({
       kind: "note",
       path: row.notePath,
-      locator: row.locator || taskWikilinkPathStem(row.notePath),
+      locator: taskWikilinkNoteLabel(row, context) || row.locator || taskWikilinkPathStem(row.notePath),
       noteKind,
       icon: taskWikilinkNoteKindIcon(noteKind),
       count: noteCounts.get(row.notePath) || 0,
@@ -517,7 +527,7 @@ function buildTaskWikilinkGroupedItems(rows, context) {
   }
 
   for (const row of rows) {
-    const group = groupForWikilinkTask(row, context.ownerPath);
+    const group = groupForWikilinkTask(row, context.ownerPath, context.partnerPath);
     if (group !== currentGroup) {
       currentGroup = group;
       currentNote = null;
@@ -563,6 +573,7 @@ function buildTaskWikilinkRowItem(row, context) {
   const locator = taskWikilinkLocatorParts(row, {
     narrow: context.narrow,
     disabled,
+    noteLabel: taskWikilinkNoteLabel(row, context),
   });
   const action = taskWikilinkActionLine(row, {
     guard,
@@ -580,7 +591,7 @@ function buildTaskWikilinkRowItem(row, context) {
     kind: "row",
     key: rowKey,
     row,
-    group: groupForWikilinkTask(row, context.ownerPath),
+    group: groupForWikilinkTask(row, context.ownerPath, context.partnerPath),
     disabled,
     reason,
     guard,

@@ -182,8 +182,8 @@ function taskLinksSubjectRows(subjects) {
   return Array.isArray(subjects) ? subjects : [];
 }
 
-function taskLinksPublicGroup(row, sourcePath) {
-  const group = groupForWikilinkTask(row, sourcePath);
+function taskLinksPublicGroup(row, sourcePath, partnerPath) {
+  const group = groupForWikilinkTask(row, sourcePath, partnerPath);
   if (group === "in_this_note") return "this-note";
   if (group === "in_progress") return "in-progress";
   if (group === "completed") return "history";
@@ -289,6 +289,8 @@ function createTaskLinksSession(plugin, request) {
   const sourcePath = typeof request.sourcePath === "string" && request.sourcePath
     ? request.sourcePath
     : null;
+  const partnerPath = ideaNotePartnerPath(sourcePath);
+  const labelContext = { noteLabels: new Map() };
   const subjects = request.subjects;
   const initialOverlays = index.collectEditorOverlays(plugin.app);
   const snapshot = index.snapshot({
@@ -457,9 +459,10 @@ function createTaskLinksSession(plugin, request) {
       glyph: taskWikilinkStatusGlyph(row.status),
       taskKind: taskLinksTaskKind(row, index.settings),
       section: row.section || null,
-      group: taskLinksPublicGroup(row, sourcePath),
+      group: taskLinksPublicGroup(row, sourcePath, partnerPath),
       hidden: Boolean(row.hidden),
       linkTarget: row.linkTarget,
+      noteLabel: taskWikilinkNoteLabel(row, labelContext),
       suggestedId: row.blockId ? null : taskWikilinkSuggestedBlockId(row, taskLinksBlockIdsFor(row.notePath)),
       displayText: row.displayText,
       titleData: null,
@@ -695,6 +698,7 @@ function createTaskLinksSession(plugin, request) {
           closed: row.closed || null,
           closedAt: row.closed_at || null,
           linkTarget: base.linkTarget,
+          noteLabel: base.noteLabel,
           suggestedId: base.suggestedId,
           disabled: taskLinksGuardFor(base, row, previousDailyPath, resolvedSubjects),
         }, "titleParts", taskLinksTitlePartsDescriptor);

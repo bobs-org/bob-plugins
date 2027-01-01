@@ -16,10 +16,10 @@ function mintConfirmSubtitle(request, position, total, ownerPath) {
   );
   const owner = normalizeVaultRelativePath(ownerPath || "");
   const sameNote = Boolean(path && owner && path === owner);
-  const noteName =
-    typeof getVaultPathBasenameWithoutExtension === "function"
+  const noteName = ideaNoteLabel(path) ||
+    (typeof getVaultPathBasenameWithoutExtension === "function"
       ? getVaultPathBasenameWithoutExtension(path)
-      : path.replace(/\.md$/i, "").split("/").pop();
+      : path.replace(/\.md$/i, "").split("/").pop());
   const loc =
     sameNote || !path
       ? `line ${line}`

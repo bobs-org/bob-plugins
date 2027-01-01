@@ -1,0 +1,629 @@
+{
+ "bob": "0.10.0+391.g896af0d",
+ "area": {
+  "capabilities": [
+   "props_v1",
+   "props_contract_v1"
+  ],
+  "contract": {
+   "kind": "area",
+   "settings": [
+    {
+     "declared": true,
+     "disabled": false,
+     "effective": {
+      "label": "set on this note",
+      "source": "self",
+      "value": "Bob tools"
+     },
+     "help": "One line of text; over 140 characters warns.",
+     "id": "summary",
+     "keys": [
+      "summary"
+     ],
+     "label": "Summary",
+     "stage": "summary",
+     "value": "Bob tools"
+    },
+    {
+     "declared": true,
+     "disabled": false,
+     "effective": {
+      "from": "dev.md",
+      "label": "[[dev]]",
+      "source": "self",
+      "value": "[[dev]]"
+     },
+     "help": "Required. The area root or another area.",
+     "id": "parent",
+     "keys": [
+      "parent"
+     ],
+     "label": "Lives under",
+     "stage": "parent",
+     "value": "[[dev]]"
+    },
+    {
+     "choices": [
+      {
+       "hue": "blue",
+       "id": "blue",
+       "label": "blue"
+      },
+      {
+       "hue": "orange",
+       "id": "orange",
+       "label": "orange"
+      },
+      {
+       "hue": "aqua",
+       "id": "aqua",
+       "label": "aqua"
+      },
+      {
+       "hue": "yellow",
+       "id": "yellow",
+       "label": "yellow"
+      },
+      {
+       "hue": "magenta",
+       "id": "magenta",
+       "label": "magenta"
+      },
+      {
+       "hue": "green",
+       "id": "green",
+       "label": "green"
+      },
+      {
+       "hue": "violet",
+       "id": "violet",
+       "label": "violet"
+      },
+      {
+       "hue": "red",
+       "id": "red",
+       "label": "red"
+      },
+      {
+       "id": "grey",
+       "label": "grey"
+      }
+     ],
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "from": "dev.md",
+      "label": "● magenta · from the name (nothing sets a color)",
+      "source": "hash",
+      "value": "magenta"
+     },
+     "help": "Palette hue or grey. Clear to inherit.",
+     "id": "color",
+     "keys": [
+      "color"
+     ],
+     "label": "Hue",
+     "stage": "hue",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "none · nothing above sets one",
+      "source": "none",
+      "value": null
+     },
+     "help": "A type name or off (Stop parent defaults). Clear to inherit.",
+     "id": "task_type",
+     "keys": [
+      "task_type",
+      "theme"
+     ],
+     "label": "Default type",
+     "stage": "type",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "on-clock · nothing above sets a policy",
+      "source": "none",
+      "value": {
+       "mode": "on"
+      }
+     },
+     "help": "Inherit, on-clock, off-clock, or off for types.",
+     "id": "clock",
+     "keys": [
+      "offclock",
+      "offclock_types"
+     ],
+     "label": "Clock",
+     "stage": "clock",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "5 · Bob setting (plan.max_ready_per_note)",
+      "source": "config",
+      "value": 5
+     },
+     "help": "1–999 or off. Applies to tasks living in this note only.",
+     "id": "ready_cap",
+     "keys": [
+      "ready_cap"
+     ],
+     "label": "Ready cap",
+     "stage": "count_or_off",
+     "value": null
+    },
+    {
+     "declared": true,
+     "disabled": false,
+     "effective": {
+      "label": "3 days · set on this note",
+      "source": "self",
+      "value": 3
+     },
+     "help": "1–365 days. Applies to tasks living in this note only.",
+     "id": "task_refresh",
+     "keys": [
+      "task_refresh"
+     ],
+     "label": "Review",
+     "stage": "days",
+     "value": 3
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "none — capture uses the stem",
+      "source": "none",
+      "value": []
+     },
+     "help": "Extra capture names; the stem always wins.",
+     "id": "project_name_aliases",
+     "keys": [
+      "project_name_aliases"
+     ],
+     "label": "Capture names",
+     "stage": "list",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "none on this note",
+      "source": "none",
+      "value": []
+     },
+     "help": "Agents read these on every task in this note and below; a nearer note wins. May be published with the task's bead.",
+     "id": "agent_instructions",
+     "keys": [
+      "agent_instructions"
+     ],
+     "label": "Agent instructions",
+     "stage": "list",
+     "value": null
+    }
+   ]
+  },
+  "fingerprint": "sha256:65229b112454ef4e71629d5cceac217e0b7f8d2687494c9444e6a7c507643a77",
+  "frontmatter": {
+   "end_line": 7,
+   "start_line": 1,
+   "state": "ok"
+  },
+  "note_kind": "area",
+  "ok": true,
+  "path": "bob.md",
+  "properties": [
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 2,
+    "key": "type",
+    "kind": "text",
+    "legacy": false,
+    "line": 2,
+    "opaque": false,
+    "owner": null,
+    "reason": "Defines the note's kind; change it in YAML (y).",
+    "role": "identity",
+    "style": {
+     "flow": false,
+     "quoted": "double"
+    },
+    "value": "[[area]]"
+   },
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 3,
+    "key": "parent",
+    "kind": "text",
+    "legacy": false,
+    "line": 3,
+    "opaque": false,
+    "owner": "props",
+    "reason": null,
+    "role": "loose",
+    "setting": "parent",
+    "style": {
+     "flow": false,
+     "quoted": "double"
+    },
+    "value": "[[dev]]"
+   },
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 4,
+    "key": "summary",
+    "kind": "text",
+    "legacy": false,
+    "line": 4,
+    "opaque": false,
+    "owner": "props",
+    "reason": null,
+    "role": "loose",
+    "setting": "summary",
+    "style": {
+     "flow": false
+    },
+    "value": "Bob tools"
+   },
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 5,
+    "key": "idea_note",
+    "kind": "text",
+    "legacy": false,
+    "line": 5,
+    "opaque": false,
+    "owner": "props",
+    "reason": null,
+    "role": "loose",
+    "style": {
+     "flow": false,
+     "quoted": "double"
+    },
+    "value": "[[bob_ideas]]"
+   },
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 6,
+    "key": "task_refresh",
+    "kind": "number",
+    "legacy": false,
+    "line": 6,
+    "opaque": false,
+    "owner": "props",
+    "reason": null,
+    "role": "loose",
+    "setting": "task_refresh",
+    "style": {
+     "flow": false
+    },
+    "value": 3
+   }
+  ],
+  "schema_version": 1
+ },
+ "project": {
+  "capabilities": [
+   "props_v1",
+   "props_contract_v1"
+  ],
+  "contract": {
+   "kind": "project",
+   "prj": {
+    "blocks": [],
+    "criterion": null,
+    "depends_on": [],
+    "line": null,
+    "scheduled": null
+   },
+   "settings": [
+    {
+     "declared": true,
+     "disabled": false,
+     "effective": {
+      "from": "dev.md",
+      "label": "[[dev]]",
+      "source": "self",
+      "value": "[[dev]]"
+     },
+     "help": "Required. An area or a non-terminal project.",
+     "id": "parent",
+     "keys": [
+      "parent"
+     ],
+     "label": "Lives under",
+     "stage": "parent",
+     "value": "[[dev]]"
+    },
+    {
+     "choices": [
+      {
+       "hue": "blue",
+       "id": "blue",
+       "label": "blue"
+      },
+      {
+       "hue": "orange",
+       "id": "orange",
+       "label": "orange"
+      },
+      {
+       "hue": "aqua",
+       "id": "aqua",
+       "label": "aqua"
+      },
+      {
+       "hue": "yellow",
+       "id": "yellow",
+       "label": "yellow"
+      },
+      {
+       "hue": "magenta",
+       "id": "magenta",
+       "label": "magenta"
+      },
+      {
+       "hue": "green",
+       "id": "green",
+       "label": "green"
+      },
+      {
+       "hue": "violet",
+       "id": "violet",
+       "label": "violet"
+      },
+      {
+       "hue": "red",
+       "id": "red",
+       "label": "red"
+      },
+      {
+       "id": "grey",
+       "label": "grey"
+      }
+     ],
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "from": "dev.md",
+      "label": "● magenta · from the name (nothing sets a color)",
+      "source": "hash",
+      "value": "magenta"
+     },
+     "help": "Palette hue or grey. Clear to inherit.",
+     "id": "color",
+     "keys": [
+      "color"
+     ],
+     "label": "Hue",
+     "stage": "hue",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "none · nothing above sets one",
+      "source": "none",
+      "value": null
+     },
+     "help": "A type name or off (Stop parent defaults). Clear to inherit.",
+     "id": "task_type",
+     "keys": [
+      "task_type",
+      "theme"
+     ],
+     "label": "Default type",
+     "stage": "type",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "on-clock · nothing above sets a policy",
+      "source": "none",
+      "value": {
+       "mode": "on"
+      }
+     },
+     "help": "Inherit, on-clock, off-clock, or off for types.",
+     "id": "clock",
+     "keys": [
+      "offclock",
+      "offclock_types"
+     ],
+     "label": "Clock",
+     "stage": "clock",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": true,
+     "effective": {
+      "label": "already a root (top-level project)",
+      "source": "none",
+      "value": true
+     },
+     "help": "When true, time here reports under this project.",
+     "id": "root",
+     "keys": [
+      "root"
+     ],
+     "label": "Stats root",
+     "stage": "toggle",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "5 · Bob setting (plan.max_ready_per_note)",
+      "source": "config",
+      "value": 5
+     },
+     "help": "1–999 or off. Applies to tasks living in this note only.",
+     "id": "ready_cap",
+     "keys": [
+      "ready_cap"
+     ],
+     "label": "Ready cap",
+     "stage": "count_or_off",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "7 days · Bob setting (freshness.interval)",
+      "source": "config",
+      "value": 7
+     },
+     "help": "1–365 days. Applies to tasks living in this note only.",
+     "id": "task_refresh",
+     "keys": [
+      "task_refresh"
+     ],
+     "label": "Review",
+     "stage": "days",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "none — capture uses the stem",
+      "source": "none",
+      "value": []
+     },
+     "help": "Extra capture names; the stem always wins.",
+     "id": "project_name_aliases",
+     "keys": [
+      "project_name_aliases"
+     ],
+     "label": "Capture names",
+     "stage": "list",
+     "value": null
+    },
+    {
+     "declared": false,
+     "disabled": false,
+     "effective": {
+      "label": "none on this note",
+      "source": "none",
+      "value": []
+     },
+     "help": "Agents read these on every task in this note and below; a nearer note wins. May be published with the task's bead.",
+     "id": "agent_instructions",
+     "keys": [
+      "agent_instructions"
+     ],
+     "label": "Agent instructions",
+     "stage": "list",
+     "value": null
+    }
+   ]
+  },
+  "fingerprint": "sha256:e7f006c30a39bbb4c212ac4f40cb15a3561eef18a3ec86d3c6b43cca2391028c",
+  "frontmatter": {
+   "end_line": 6,
+   "start_line": 1,
+   "state": "ok"
+  },
+  "note_kind": "project",
+  "ok": true,
+  "path": "sase.md",
+  "properties": [
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 2,
+    "key": "type",
+    "kind": "text",
+    "legacy": false,
+    "line": 2,
+    "opaque": false,
+    "owner": null,
+    "reason": "Defines the note's kind; change it in YAML (y).",
+    "role": "identity",
+    "style": {
+     "flow": false,
+     "quoted": "double"
+    },
+    "value": "[[project]]"
+   },
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 3,
+    "key": "parent",
+    "kind": "text",
+    "legacy": false,
+    "line": 3,
+    "opaque": false,
+    "owner": "props",
+    "reason": null,
+    "role": "loose",
+    "setting": "parent",
+    "style": {
+     "flow": false,
+     "quoted": "double"
+    },
+    "value": "[[dev]]"
+   },
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 4,
+    "key": "status",
+    "kind": "text",
+    "legacy": false,
+    "line": 4,
+    "opaque": false,
+    "owner": "projects",
+    "reason": "Mirrors the ^prj checkbox — close, cancel, or reopen ^prj.",
+    "role": "derived",
+    "style": {
+     "flow": false
+    },
+    "value": "wip"
+   },
+   {
+    "duplicate": false,
+    "editor": null,
+    "end_line": 5,
+    "key": "idea_note",
+    "kind": "text",
+    "legacy": false,
+    "line": 5,
+    "opaque": false,
+    "owner": "props",
+    "reason": null,
+    "role": "loose",
+    "style": {
+     "flow": false,
+     "quoted": "double"
+    },
+    "value": "[[sase_ideas]]"
+   }
+  ],
+  "schema_version": 1
+ }
+}

@@ -3231,6 +3231,15 @@ function ideaNoteIsMentioned(text) {
   return close !== -1 && source.slice(0, close).includes("idea_note");
 }
 
+// The note path a link target spells out, or null when it can name no note.
+function ideaNoteTargetPath(target) {
+  const text = String(target || "").trim();
+  if (!text || text.startsWith("/")) return null;
+  const parts = text.split("/");
+  if (parts.includes(".") || parts.includes("..")) return null;
+  return /\.md$/i.test(text) ? text : `${text}.md`;
+}
+
 // Resolve link targets the way Bob's note index does: an exact path, then a
 // file name only one note has.
 class IdeaNotePaths {
@@ -3269,12 +3278,8 @@ class IdeaNotePaths {
   }
 
   resolve(target) {
-    const text = String(target || "").trim();
-    if (!text || text.startsWith("/")) return null;
-    const parts = text.split("/");
-    if (parts.includes(".") || parts.includes("..")) return null;
-    const path = /\.md$/i.test(text) ? text : `${text}.md`;
-    if (this.paths.has(path)) return path;
+    const path = ideaNoteTargetPath(target);
+    if (!path || this.paths.has(path)) return path;
     const named = this.named(path.slice(path.lastIndexOf("/") + 1));
     return named.length === 1 ? named[0] : null;
   }
@@ -3361,28 +3366,56 @@ function ideaNoteCachedFacts(path) {
   return ideaNoteFactsOfFrontmatter(cache && cache.frontmatter);
 }
 
-// The other note of the pair `path` belongs to and the block IDs that note
-// uses, in lower case, or null. A new ID must be free in both notes, so that
-// `[[owner#^id]]` keeps meaning one task.
-function ideaNotePartnerIds(path) {
+// An IdeaNotePaths of the whole vault, for one lookup. A link almost always
+// spells the path out, so the vault is listed only when it does not.
+function ideaNoteVaultPaths() {
+  const { vault } = ideaNoteApp;
+  return {
+    resolve(target) {
+      const path = ideaNoteTargetPath(target);
+      if (!path || vault.getAbstractFileByPath(path)) return path;
+      return new IdeaNotePaths(vault.getMarkdownFiles().map((file) => file.path)).resolve(target);
+    },
+  };
+}
+
+function ideaNoteInVault(path, find) {
   if (!ideaNoteApp || !path) return null;
   const facts = ideaNoteCachedFacts(path);
   if (!facts.parent && !facts.ideaNote) return null;
   try {
-    const paths = new IdeaNotePaths(ideaNoteApp.vault.getMarkdownFiles().map((file) => file.path));
-    const partner = ideaNotePartner(path, ideaNoteCachedFacts, paths);
-    if (!partner) return null;
-    const cache = ideaNoteFileCache(partner);
-    return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+    return find(path, ideaNoteCachedFacts, ideaNoteVaultPaths());
   } catch (_error) {
     return null;
   }
 }
 
+// The other note of the pair `path` belongs to, or null.
+function ideaNotePartnerPath(path) {
+  return ideaNoteInVault(path, ideaNotePartner);
+}
+
+// What lists and notices call the idea note at `path`, such as `sase › ideas`,
+// or null for any other note. Links still use the note's own name.
+function ideaNoteLabel(path) {
+  const owner = ideaNoteInVault(path, ideaNoteOwnerOf);
+  return owner ? `${owner.slice(owner.lastIndexOf("/") + 1).replace(/\.md$/i, "")} › ideas` : null;
+}
+
+// The other note of the pair `path` belongs to and the block IDs that note
+// uses, in lower case, or null. A new ID must be free in both notes, so that
+// `[[owner#^id]]` keeps meaning one task.
+function ideaNotePartnerIds(path) {
+  const partner = ideaNotePartnerPath(path);
+  if (!partner) return null;
+  const cache = ideaNoteFileCache(partner);
+  return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+}
+
 // The owner of the idea note at `path`, or `path` itself for any other note.
+// Settings for a note's tasks, such as `task_refresh`, are read from here.
 function ideaNoteHome(path) {
-  const partner = ideaNoteApp && ideaNoteCachedFacts(path).parent ? ideaNotePartnerIds(path) : null;
-  return partner ? partner.path : path;
+  return ideaNoteInVault(path, ideaNoteOwnerOf) || path;
 }
 
 // Only the IDs, for writers that take a list of reserved ones.
@@ -9974,7 +10007,7 @@ function resolveFreshnessDecayIntervalDays(api, entry, rawLine, content) {
     // Fall through to the note chain below.
   }
   try {
-    const noteDays = parseNoteRefreshDays(getNoteTaskRefreshRaw(content));
+    const noteDays = parseNoteRefreshDays(getNoteTaskRefreshRaw(content, entry && entry.path));
     if (Number.isInteger(noteDays)) {
       return noteDays;
     }
@@ -41973,7 +42006,7 @@ function proseTaskLocatorFor(row) {
   try {
     if (!row) return "";
     if (!row.blockId) return `⊕ ${row.suggestedId ? `^${row.suggestedId}` : "needs ID"}`;
-    const target = row.linkTarget || row.notePath || "";
+    const target = row.noteLabel || row.linkTarget || row.notePath || "";
     return `${target}#^${row.blockId}`;
   } catch (_error) {
     return "";
@@ -48757,6 +48790,8 @@ function successorPickerCount(value) {
 
 function successorPickerNoteName(path) {
   const value = successorPickerText(path);
+  const parked = ideaNoteLabel(value);
+  if (parked) return parked;
   const leaf = value.split("/").pop() || value;
   return leaf.toLowerCase().endsWith(".md") ? leaf.slice(0, -3) : leaf;
 }
@@ -56011,6 +56046,7 @@ const PARENT_RULE_NON_RECORD_TYPES = new Set([
   "mail",
   "day",
   "done",
+  "idea_note",
   "track",
   "type",
 ]);
@@ -62955,7 +62991,7 @@ function createLinkPickerPropertyItems(config, resolvedTargets, options = {}) {
       linkDependency: isLinkDependencyRow,
       detailText: isLinkDependencyRow
         ? singleLinkTarget
-          ? `↗ ${dependencyStageBasenameOf(singleLinkTarget.path)} · ${singleLinkTarget.displayText}`
+          ? `↗ ${dependencyStageNoteLabel(singleLinkTarget.path)} · ${singleLinkTarget.displayText}`
           : `↗ ${targets.length} linked tasks · opens each in its own note`
         : null,
     });
@@ -79149,11 +79185,8 @@ function unblockedPredecessorPath(row, predecessors) {
 
 function unblockedShortNoteName(notePath) {
   const path = unblockedNoticeText(notePath);
-  if (!path) {
-    return "";
-  }
   const base = path.split("/").pop();
-  return base.endsWith(".md") ? base.slice(0, -3) : base;
+  return ideaNoteLabel(path) || (base.endsWith(".md") ? base.slice(0, -3) : base);
 }
 
 function unblockedPullInSummary(model, linked, recovered) {
@@ -80217,6 +80250,11 @@ function dependencyStageBasenameOf(path) {
   return at === -1 ? route : route.slice(at + 1);
 }
 
+// How a picker row names its note: a parked task's reads `sase › ideas`.
+function dependencyStageNoteLabel(path) {
+  return ideaNoteLabel(path) || dependencyStageBasenameOf(path);
+}
+
 // RESULTS exclusions (`docs/task-dependencies.md` §6.2): daily notes
 // (`YYYY/YYYYMMDD.md`), `done/`, `_templates`, `_generated`, `_conflicts`
 // (matched as a path segment), dot-dirs, and the dependent itself (handled
@@ -80669,8 +80707,8 @@ function findDependencyStageCycle(edges, fromKey, toKey) {
 }
 
 // Canonical order for ties and the empty query
-// (`docs/task-dependencies.md` §6.3): same-note tasks in document order,
-// then In Progress, Next, Ready (by path, then line), then `#hide`.
+// (`docs/task-dependencies.md` §6.3): same-note tasks in document order, then
+// those of the other note of an idea note pair (`partnerPath`), then In Progress, Next, Ready (by path, then line), then `#hide`.
 // Relations pass `{ blockedWithReady: true }` so Blocked shares Ready's lane,
 // plus `{ dailyNewestFirst: true }` so admitted daily Event Tasks rank after
 // non-daily rows with newest day first (LG28). Daily rows are never compared
@@ -80682,6 +80720,15 @@ function compareDependencyStageCanonical(first, second, dependentPath, options =
     return firstSame ? -1 : 1;
   }
   if (firstSame && secondSame) {
+    return first.line - second.line;
+  }
+  const partnerPath = (options && options.partnerPath) || null;
+  const firstPartner = Boolean(partnerPath) && first.path === partnerPath;
+  const secondPartner = Boolean(partnerPath) && second.path === partnerPath;
+  if (firstPartner !== secondPartner) {
+    return firstPartner ? -1 : 1;
+  }
+  if (firstPartner && secondPartner) {
     return first.line - second.line;
   }
   // `#hide` ranks last, ahead of the lane: a hidden In Progress task sorts
@@ -80813,13 +80860,16 @@ function planDependencyStageView(args = {}) {
     fresh.push({ candidate, key, linkedCount: 0 });
   }
   // Empty query shows only what the design lists: CURRENT is separate,
-  // then same-note tasks plus the In Progress and Next lanes. Ready tasks
+  // then tasks of this note and of the other note of its idea note pair, plus
+  // the In Progress and Next lanes. Ready tasks
   // from other notes (and Blocked elsewhere) need typing.
   const emptyQuery = !query.trim();
+  const partnerPath = ideaNotePartnerPath(dependentPath);
   const searchable = emptyQuery
     ? fresh.filter(
         (entry) =>
           entry.candidate.path === dependentPath ||
+          (partnerPath && entry.candidate.path === partnerPath) ||
           entry.candidate.status === "/" ||
           entry.candidate.status === "*",
       )
@@ -80832,7 +80882,7 @@ function planDependencyStageView(args = {}) {
     query,
     (left, right) =>
       Number(Boolean(left.blocked)) - Number(Boolean(right.blocked)) ||
-      compareDependencyStageCanonical(left, right, dependentPath),
+      compareDependencyStageCanonical(left, right, dependentPath, { partnerPath }),
     args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
@@ -81008,7 +81058,7 @@ function planDependencyStageView(args = {}) {
       note: candidate.note,
       noteLabel:
         candidate.path && candidate.path !== dependentPath
-          ? dependencyStageBasenameOf(candidate.path)
+          ? dependencyStageNoteLabel(candidate.path)
           : null,
       line: candidate.line,
       rawLine: candidate.rawLine,
@@ -82034,7 +82084,7 @@ function blocksStageIsLastReason(candidate, sources, edges, files) {
   return true;
 }
 
-function compareBlocksStageResults(left, right, sourcePath, todayMap) {
+function compareBlocksStageResults(left, right, sourcePath, todayMap, partnerPath = null) {
   const leftHidden = Boolean(left.hidden);
   const rightHidden = Boolean(right.hidden);
   if (leftHidden !== rightHidden) {
@@ -82076,6 +82126,14 @@ function compareBlocksStageResults(left, right, sourcePath, todayMap) {
     return leftSame ? -1 : 1;
   }
   if (leftSame && rightSame) {
+    return (left.line || 0) - (right.line || 0);
+  }
+  const leftPartner = Boolean(partnerPath) && left.path === partnerPath;
+  const rightPartner = Boolean(partnerPath) && right.path === partnerPath;
+  if (leftPartner !== rightPartner) {
+    return leftPartner ? -1 : 1;
+  }
+  if (leftPartner && rightPartner) {
     return (left.line || 0) - (right.line || 0);
   }
   if (leftLane !== rightLane) {
@@ -82268,6 +82326,7 @@ function planBlocksStageView(args = {}) {
   const files = args.files instanceof Map ? args.files : new Map();
   const todayMap = blocksStageTodayMap(args.todayLinks);
   const sourcePath = sources[0] ? sources[0].path : "";
+  const partnerPath = ideaNotePartnerPath(sourcePath);
   const sourceKeys = new Set(sources.map((source) => source.key).filter(Boolean));
   const sourceLines = new Set(
     sources.map((source) => `${source.path}\x00${source.line}`),
@@ -82323,7 +82382,7 @@ function planBlocksStageView(args = {}) {
           : row.line),
       noteLabel:
         row.path && row.path !== sourcePath
-          ? dependencyStageBasenameOf(row.path)
+          ? dependencyStageNoteLabel(row.path)
           : null,
       disabled: false,
       disabledReason: null,
@@ -82383,7 +82442,7 @@ function planBlocksStageView(args = {}) {
     query,
     (left, right) =>
       Number(isBlockedRow(left)) - Number(isBlockedRow(right)) ||
-      compareBlocksStageResults(left, right, sourcePath, todayMap),
+      compareBlocksStageResults(left, right, sourcePath, todayMap, partnerPath),
     args.agentIds,
   ).map((candidate) => entryByCandidate.get(candidate));
   const room = Math.max(0, maxRows - markedCurrent.length);
@@ -82482,7 +82541,7 @@ function planBlocksStageView(args = {}) {
       note: candidate.note,
       noteLabel:
         candidate.path && candidate.path !== sourcePath
-          ? dependencyStageBasenameOf(candidate.path)
+          ? dependencyStageNoteLabel(candidate.path)
           : null,
       line: candidate.line,
       rawLine: candidate.rawLine,
@@ -83808,6 +83867,7 @@ function planRelationStageView(args = {}) {
   const query = String(args.query || "");
   const source = sources[0] || {};
   const sourcePath = normalizeVaultRelativePath(source.path || "");
+  const partnerPath = ideaNotePartnerPath(sourcePath);
   const sourceBlockId = normalizeBulletPropertyValue(source.blockId || "");
   const linkedKeys = args.linkedKeys instanceof Set ? args.linkedKeys : new Set();
   const prerequisiteIds =
@@ -83879,10 +83939,10 @@ function planRelationStageView(args = {}) {
     previousDailyPath,
   );
   const searchable = emptyQuery
-    ? scoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    ? scoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath, partnerPath))
     : scoped;
   const otherSearchable = emptyQuery
-    ? otherScoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    ? otherScoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath, partnerPath))
     : otherScoped;
   // Query score leads. Closed ties use the shared task-picker comparator;
   // Open ties keep the existing lane and LG28 Event Task order.
@@ -83891,7 +83951,7 @@ function planRelationStageView(args = {}) {
     query,
     scope === "closed"
       ? relationStageClosedCompare
-      : (left, right) => compareRelationStageCanonical(left, right, sourcePath),
+      : (left, right) => compareRelationStageCanonical(left, right, sourcePath, partnerPath),
     args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
@@ -83924,7 +83984,7 @@ function planRelationStageView(args = {}) {
       note: candidate.note,
       noteLabel:
         candidate.path && candidate.path !== sourcePath
-          ? dependencyStageBasenameOf(candidate.path)
+          ? dependencyStageNoteLabel(candidate.path)
           : null,
       line: candidate.line,
       rawLine: candidate.rawLine,
@@ -84012,6 +84072,7 @@ function planRelationStageView(args = {}) {
 function planLinkedFromStageView(args = {}) {
   const owner = (Array.isArray(args.sources) && args.sources[0]) || {};
   const ownerPath = normalizeVaultRelativePath(owner.path || "");
+  const partnerPath = ideaNotePartnerPath(ownerPath);
   const ownerBlockId = normalizeBulletPropertyValue(owner.blockId || "");
   const current = Array.isArray(args.current) ? args.current : [];
   const pool = Array.isArray(args.candidates) ? args.candidates : [];
@@ -84050,7 +84111,7 @@ function planLinkedFromStageView(args = {}) {
   const ordered = orderDependencyStageMatches(
     scoped,
     query,
-    scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath),
+    scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath, partnerPath),
     args.agentIds,
   );
   const room = Math.max(0, maxRows - out.length);
@@ -84071,7 +84132,7 @@ function planLinkedFromStageView(args = {}) {
       text: candidate.text || candidate.displayText || "task",
       route: candidate.route,
       note: candidate.note,
-      noteLabel: candidate.path !== ownerPath ? dependencyStageBasenameOf(candidate.path) : null,
+      noteLabel: candidate.path !== ownerPath ? dependencyStageNoteLabel(candidate.path) : null,
       searchText: [candidate.displayText, candidate.route, candidate.blockId, candidate.note].filter(Boolean).join(" "),
       alreadyLinked: false,
       needsBlockIdPrompt: false,
@@ -84128,7 +84189,7 @@ function planLinkedFromStageView(args = {}) {
 // non-daily rows before daily rows with newest day first, then path, then
 // line (relations never block, so Blocked shares Ready's lane). Daily rows
 // are never compared by path (LG28).
-function compareRelationStageCanonical(first, second, ownerPath) {
+function compareRelationStageCanonical(first, second, ownerPath, partnerPath = null) {
   const firstArchived = first && first.archived === true ? 1 : 0;
   const secondArchived = second && second.archived === true ? 1 : 0;
   if (firstArchived !== secondArchived) {
@@ -84142,6 +84203,7 @@ function compareRelationStageCanonical(first, second, ownerPath) {
   return compareDependencyStageCanonical(first, second, ownerPath, {
     blockedWithReady: true,
     dailyNewestFirst: true,
+    partnerPath,
   });
 }
 
@@ -84588,13 +84650,14 @@ function relationStagePreviousDailyDisabled(candidate, previousDailyPath) {
   return { disabled: false, reason: null };
 }
 
-function relationStageDailyVisibleInEmptyFilter(candidate, sourcePath) {
+function relationStageDailyVisibleInEmptyFilter(candidate, sourcePath, partnerPath = null) {
   if (candidate.dailyNote === true) {
     return candidate.path === sourcePath ||
       candidate.status === "/" ||
       candidate.status === "*";
   }
   return candidate.path === sourcePath ||
+    (Boolean(partnerPath) && candidate.path === partnerPath) ||
     candidate.status === "/" ||
     candidate.status === "*" ||
     candidate.closed === true ||
@@ -86543,10 +86606,12 @@ function planTaskCard(context = {}) {
       : session.type === "counted"
         ? describeRefreshRow(session.content, {
             taskSession: session.taskSession,
+            notePath: context.filePath,
             freshnessApi,
           })
         : describeRefreshRow(session.content, {
             cursorLine: session.cursorLine,
+            notePath: context.filePath,
             freshnessApi,
           });
   const cancelDescription =
@@ -101208,10 +101273,12 @@ class BulletPropertyPickerScheduleReviewMixin extends FilteredPickerModal {
         : this.isCountedSession()
           ? describeRefreshRow(this.getEditorContent(), {
               taskSession: this.taskSession,
+              notePath: this.filePath,
               freshnessApi,
             })
           : describeRefreshRow(this.getEditorContent(), {
               cursorLine: this.cursor ? this.cursor.line : NaN,
+              notePath: this.filePath,
               freshnessApi,
             });
       if (refreshDescription) {
@@ -106384,10 +106451,10 @@ function mintConfirmSubtitle(request, position, total, ownerPath) {
   );
   const owner = normalizeVaultRelativePath(ownerPath || "");
   const sameNote = Boolean(path && owner && path === owner);
-  const noteName =
-    typeof getVaultPathBasenameWithoutExtension === "function"
+  const noteName = ideaNoteLabel(path) ||
+    (typeof getVaultPathBasenameWithoutExtension === "function"
       ? getVaultPathBasenameWithoutExtension(path)
-      : path.replace(/\.md$/i, "").split("/").pop();
+      : path.replace(/\.md$/i, "").split("/").pop());
   const loc =
     sameNote || !path
       ? `line ${line}`
@@ -112148,7 +112215,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const sourcePath = normalizeVaultRelativePath((sourceRef && sourceRef.path) || "");
     const activePath = normalizeVaultRelativePath(this.filePath || "");
     const sourceText = sourcePath && sourcePath !== activePath
-      ? `${source} (${dependencyStageBasenameOf(sourcePath)})`
+      ? `${source} (${dependencyStageNoteLabel(sourcePath)})`
       : source;
     const firstTarget = targets[0];
     const targetText = linkedFrom
@@ -121319,7 +121386,7 @@ function describeRefreshRow(content, options = {}) {
   const fallbackNoteRefreshRaw =
     options.noteRefreshRaw !== undefined
       ? options.noteRefreshRaw
-      : getNoteTaskRefreshRaw(text);
+      : getNoteTaskRefreshRaw(text, options.notePath);
   const statusOf = (lineText) => getObsidianTaskCheckboxStatus(lineText);
   const isOpenStatus = (status) => status !== null && OPEN_OBSIDIAN_TASK_STATUSES.has(status);
   const detailFor = (lineText, noteRaw) => {
@@ -121350,7 +121417,7 @@ function describeRefreshRow(content, options = {}) {
   };
   const noteRawForLinkTarget = (target) => {
     if (target && typeof target.content === "string") {
-      return getNoteTaskRefreshRaw(target.content);
+      return getNoteTaskRefreshRaw(target.content, target.path);
     }
     return fallbackNoteRefreshRaw;
   };
@@ -121469,9 +121536,15 @@ function parseRefreshCustomValue(query) {
 
 // Raw `task_refresh` value from a note's frontmatter, or undefined when
 // absent. Lightweight: no YAML dependency, mirrors the ledger-tools
-// `task_refresh` parse (integer 1-365, quoted or not).
-function getNoteTaskRefreshRaw(content) {
+// `task_refresh` parse (integer 1-365, quoted or not). With `path`, a task in
+// an idea note gets its owner's setting.
+function getNoteTaskRefreshRaw(content, path = "") {
   try {
+    const home = ideaNoteHome(path);
+    if (home !== path) {
+      const value = (ideaNoteFileCache(home)?.frontmatter || {}).task_refresh;
+      return value === null ? undefined : value;
+    }
     const text = String(content || "");
     const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
     if (!match) {
@@ -135957,6 +136030,8 @@ function readLatestWorkLog(content, taskLine) {
 }
 
 function laneWalkNoteName(path) {
+  const parked = ideaNoteLabel(path);
+  if (parked) return parked;
   const base = String(path || "").split("/").pop() || "";
   return base.replace(/\.md$/i, "");
 }
@@ -137476,11 +137551,6 @@ function todayWalkReadWorkLog(content, taskLine) {
   }
 }
 
-function todayWalkNoteName(path) {
-  const base = String(path || "").split("/").pop() || "";
-  return base.replace(/\.md$/i, "");
-}
-
 function todayWalkSameVaultPath(left, right) {
   try {
     return normalizeVaultRelativePath(left) === normalizeVaultRelativePath(right);
@@ -137540,7 +137610,7 @@ function buildTodayWalkNoticeModel(entry, context = {}) {
       ? context.noteName
       : context.dailyPath && entry && todayWalkSameVaultPath(entry.path, context.dailyPath)
         ? "Today"
-        : todayWalkNoteName(entry && entry.path);
+        : laneWalkNoteName(entry && entry.path);
     const groupExempt = Boolean(entry && entry.groupExempt === true);
     const workLog =
       context.workLog && typeof context.workLog === "object"
@@ -192902,10 +192972,12 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     ideaNoteHome,
     ideaNoteIdClash,
     ideaNoteIsMentioned,
+    ideaNoteLabel,
     ideaNoteNamedBy,
     ideaNoteOwnerOf,
     ideaNoteOwnersAmong,
     ideaNotePartner,
+    ideaNotePartnerPath,
     ideaNoteReservedIds,
     loadIdeaNotePartners,
     setIdeaNoteApp,

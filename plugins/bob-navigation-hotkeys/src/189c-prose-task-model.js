@@ -190,7 +190,7 @@ function proseTaskLocatorFor(row) {
   try {
     if (!row) return "";
     if (!row.blockId) return `⊕ ${row.suggestedId ? `^${row.suggestedId}` : "needs ID"}`;
-    const target = row.linkTarget || row.notePath || "";
+    const target = row.noteLabel || row.linkTarget || row.notePath || "";
     return `${target}#^${row.blockId}`;
   } catch (_error) {
     return "";

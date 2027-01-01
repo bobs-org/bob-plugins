@@ -1102,6 +1102,15 @@ function ideaNoteIsMentioned(text) {
   return close !== -1 && source.slice(0, close).includes("idea_note");
 }
 
+// The note path a link target spells out, or null when it can name no note.
+function ideaNoteTargetPath(target) {
+  const text = String(target || "").trim();
+  if (!text || text.startsWith("/")) return null;
+  const parts = text.split("/");
+  if (parts.includes(".") || parts.includes("..")) return null;
+  return /\.md$/i.test(text) ? text : `${text}.md`;
+}
+
 // Resolve link targets the way Bob's note index does: an exact path, then a
 // file name only one note has.
 class IdeaNotePaths {
@@ -1140,12 +1149,8 @@ class IdeaNotePaths {
   }
 
   resolve(target) {
-    const text = String(target || "").trim();
-    if (!text || text.startsWith("/")) return null;
-    const parts = text.split("/");
-    if (parts.includes(".") || parts.includes("..")) return null;
-    const path = /\.md$/i.test(text) ? text : `${text}.md`;
-    if (this.paths.has(path)) return path;
+    const path = ideaNoteTargetPath(target);
+    if (!path || this.paths.has(path)) return path;
     const named = this.named(path.slice(path.lastIndexOf("/") + 1));
     return named.length === 1 ? named[0] : null;
   }
@@ -1232,28 +1237,56 @@ function ideaNoteCachedFacts(path) {
   return ideaNoteFactsOfFrontmatter(cache && cache.frontmatter);
 }
 
-// The other note of the pair `path` belongs to and the block IDs that note
-// uses, in lower case, or null. A new ID must be free in both notes, so that
-// `[[owner#^id]]` keeps meaning one task.
-function ideaNotePartnerIds(path) {
+// An IdeaNotePaths of the whole vault, for one lookup. A link almost always
+// spells the path out, so the vault is listed only when it does not.
+function ideaNoteVaultPaths() {
+  const { vault } = ideaNoteApp;
+  return {
+    resolve(target) {
+      const path = ideaNoteTargetPath(target);
+      if (!path || vault.getAbstractFileByPath(path)) return path;
+      return new IdeaNotePaths(vault.getMarkdownFiles().map((file) => file.path)).resolve(target);
+    },
+  };
+}
+
+function ideaNoteInVault(path, find) {
   if (!ideaNoteApp || !path) return null;
   const facts = ideaNoteCachedFacts(path);
   if (!facts.parent && !facts.ideaNote) return null;
   try {
-    const paths = new IdeaNotePaths(ideaNoteApp.vault.getMarkdownFiles().map((file) => file.path));
-    const partner = ideaNotePartner(path, ideaNoteCachedFacts, paths);
-    if (!partner) return null;
-    const cache = ideaNoteFileCache(partner);
-    return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+    return find(path, ideaNoteCachedFacts, ideaNoteVaultPaths());
   } catch (_error) {
     return null;
   }
 }
 
+// The other note of the pair `path` belongs to, or null.
+function ideaNotePartnerPath(path) {
+  return ideaNoteInVault(path, ideaNotePartner);
+}
+
+// What lists and notices call the idea note at `path`, such as `sase › ideas`,
+// or null for any other note. Links still use the note's own name.
+function ideaNoteLabel(path) {
+  const owner = ideaNoteInVault(path, ideaNoteOwnerOf);
+  return owner ? `${owner.slice(owner.lastIndexOf("/") + 1).replace(/\.md$/i, "")} › ideas` : null;
+}
+
+// The other note of the pair `path` belongs to and the block IDs that note
+// uses, in lower case, or null. A new ID must be free in both notes, so that
+// `[[owner#^id]]` keeps meaning one task.
+function ideaNotePartnerIds(path) {
+  const partner = ideaNotePartnerPath(path);
+  if (!partner) return null;
+  const cache = ideaNoteFileCache(partner);
+  return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+}
+
 // The owner of the idea note at `path`, or `path` itself for any other note.
+// Settings for a note's tasks, such as `task_refresh`, are read from here.
 function ideaNoteHome(path) {
-  const partner = ideaNoteApp && ideaNoteCachedFacts(path).parent ? ideaNotePartnerIds(path) : null;
-  return partner ? partner.path : path;
+  return ideaNoteInVault(path, ideaNoteOwnerOf) || path;
 }
 
 // Only the IDs, for writers that take a list of reserved ones.
@@ -42708,7 +42741,7 @@ function questionCloseGuess(app, { path, lineText }) {
   const type = snapshot && snapshot.parsed && snapshot.parsed.questions && snapshot.parsed.questions.type;
   if (typeof type !== "string" || isRecurringTaskLine(lineText) || getTrailingBlockId(lineText) === "prj") return null;
   const own = /[[(]type::([^\])]*)[\])]/i.exec(lineText);
-  const file = app.vault.getAbstractFileByPath(path);
+  const file = app.vault.getAbstractFileByPath(ideaNoteHome(path));
   const cache = file && app.metadataCache.getFileCache(file);
   const name = String(own ? own[1] : cache && cache.frontmatter && cache.frontmatter.task_type || "");
   if (name.replace(/^\s*\[\[|\]\]\s*$/g, "").trim().toLowerCase() !== type.trim().toLowerCase()) return null;
@@ -55069,10 +55102,12 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     ideaNoteHome,
     ideaNoteIdClash,
     ideaNoteIsMentioned,
+    ideaNoteLabel,
     ideaNoteNamedBy,
     ideaNoteOwnerOf,
     ideaNoteOwnersAmong,
     ideaNotePartner,
+    ideaNotePartnerPath,
     ideaNoteReservedIds,
     loadIdeaNotePartners,
     setIdeaNoteApp,

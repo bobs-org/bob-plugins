@@ -437,7 +437,7 @@ function createLinkPickerPropertyItems(config, resolvedTargets, options = {}) {
       linkDependency: isLinkDependencyRow,
       detailText: isLinkDependencyRow
         ? singleLinkTarget
-          ? `↗ ${dependencyStageBasenameOf(singleLinkTarget.path)} · ${singleLinkTarget.displayText}`
+          ? `↗ ${dependencyStageNoteLabel(singleLinkTarget.path)} · ${singleLinkTarget.displayText}`
           : `↗ ${targets.length} linked tasks · opens each in its own note`
         : null,
     });

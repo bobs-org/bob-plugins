@@ -2399,6 +2399,15 @@ function ideaNoteIsMentioned(text) {
   return close !== -1 && source.slice(0, close).includes("idea_note");
 }
 
+// The note path a link target spells out, or null when it can name no note.
+function ideaNoteTargetPath(target) {
+  const text = String(target || "").trim();
+  if (!text || text.startsWith("/")) return null;
+  const parts = text.split("/");
+  if (parts.includes(".") || parts.includes("..")) return null;
+  return /\.md$/i.test(text) ? text : `${text}.md`;
+}
+
 // Resolve link targets the way Bob's note index does: an exact path, then a
 // file name only one note has.
 class IdeaNotePaths {
@@ -2437,12 +2446,8 @@ class IdeaNotePaths {
   }
 
   resolve(target) {
-    const text = String(target || "").trim();
-    if (!text || text.startsWith("/")) return null;
-    const parts = text.split("/");
-    if (parts.includes(".") || parts.includes("..")) return null;
-    const path = /\.md$/i.test(text) ? text : `${text}.md`;
-    if (this.paths.has(path)) return path;
+    const path = ideaNoteTargetPath(target);
+    if (!path || this.paths.has(path)) return path;
     const named = this.named(path.slice(path.lastIndexOf("/") + 1));
     return named.length === 1 ? named[0] : null;
   }
@@ -2529,28 +2534,56 @@ function ideaNoteCachedFacts(path) {
   return ideaNoteFactsOfFrontmatter(cache && cache.frontmatter);
 }
 
-// The other note of the pair `path` belongs to and the block IDs that note
-// uses, in lower case, or null. A new ID must be free in both notes, so that
-// `[[owner#^id]]` keeps meaning one task.
-function ideaNotePartnerIds(path) {
+// An IdeaNotePaths of the whole vault, for one lookup. A link almost always
+// spells the path out, so the vault is listed only when it does not.
+function ideaNoteVaultPaths() {
+  const { vault } = ideaNoteApp;
+  return {
+    resolve(target) {
+      const path = ideaNoteTargetPath(target);
+      if (!path || vault.getAbstractFileByPath(path)) return path;
+      return new IdeaNotePaths(vault.getMarkdownFiles().map((file) => file.path)).resolve(target);
+    },
+  };
+}
+
+function ideaNoteInVault(path, find) {
   if (!ideaNoteApp || !path) return null;
   const facts = ideaNoteCachedFacts(path);
   if (!facts.parent && !facts.ideaNote) return null;
   try {
-    const paths = new IdeaNotePaths(ideaNoteApp.vault.getMarkdownFiles().map((file) => file.path));
-    const partner = ideaNotePartner(path, ideaNoteCachedFacts, paths);
-    if (!partner) return null;
-    const cache = ideaNoteFileCache(partner);
-    return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+    return find(path, ideaNoteCachedFacts, ideaNoteVaultPaths());
   } catch (_error) {
     return null;
   }
 }
 
+// The other note of the pair `path` belongs to, or null.
+function ideaNotePartnerPath(path) {
+  return ideaNoteInVault(path, ideaNotePartner);
+}
+
+// What lists and notices call the idea note at `path`, such as `sase › ideas`,
+// or null for any other note. Links still use the note's own name.
+function ideaNoteLabel(path) {
+  const owner = ideaNoteInVault(path, ideaNoteOwnerOf);
+  return owner ? `${owner.slice(owner.lastIndexOf("/") + 1).replace(/\.md$/i, "")} › ideas` : null;
+}
+
+// The other note of the pair `path` belongs to and the block IDs that note
+// uses, in lower case, or null. A new ID must be free in both notes, so that
+// `[[owner#^id]]` keeps meaning one task.
+function ideaNotePartnerIds(path) {
+  const partner = ideaNotePartnerPath(path);
+  if (!partner) return null;
+  const cache = ideaNoteFileCache(partner);
+  return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+}
+
 // The owner of the idea note at `path`, or `path` itself for any other note.
+// Settings for a note's tasks, such as `task_refresh`, are read from here.
 function ideaNoteHome(path) {
-  const partner = ideaNoteApp && ideaNoteCachedFacts(path).parent ? ideaNotePartnerIds(path) : null;
-  return partner ? partner.path : path;
+  return ideaNoteInVault(path, ideaNoteOwnerOf) || path;
 }
 
 // Only the IDs, for writers that take a list of reserved ones.
@@ -5427,12 +5460,13 @@ function disabledReasonFor(row, options) {
   return null;
 }
 
-// Mirror of `capture_dependency_tasks::group_for`.
-function groupForWikilinkTask(row, ownerPath) {
+// Mirror of `capture_dependency_tasks::group_for`. `partnerPath` is the other
+// note of the owner's idea note pair; its tasks count as this note's.
+function groupForWikilinkTask(row, ownerPath, partnerPath = null) {
   if (!row.open) {
     return "completed";
   }
-  if (ownerPath && ownerPath === row.notePath) {
+  if ((ownerPath && ownerPath === row.notePath) || (partnerPath && partnerPath === row.notePath)) {
     return "in_this_note";
   }
   if (row.status === "/") {
@@ -5686,13 +5720,14 @@ function taskWikilinkMatchedAgent(row, query) {
   return match ? match.agent : null;
 }
 
-// Stable picker group rank for a task: same-note open tasks first,
+// Stable picker group rank for a task: same-note open tasks first, then those
+// of the other note of an idea note pair (`partnerPath`),
 // then In Progress, Next, other open tasks, then completed history.
-function canonicalKeyWikilinkTask(row, ownerPath) {
+function canonicalKeyWikilinkTask(row, ownerPath, partnerPath = null) {
   let section;
   if (!row.open) {
     section = 4;
-  } else if (ownerPath && ownerPath === row.notePath) {
+  } else if ((ownerPath && ownerPath === row.notePath) || (partnerPath && partnerPath === row.notePath)) {
     section = 0;
   } else if (row.status === "/") {
     section = 1;
@@ -5702,7 +5737,7 @@ function canonicalKeyWikilinkTask(row, ownerPath) {
     section = 3;
   }
   const hidden = row.hidden ? 1 : 0;
-  const note = section === 0 ? "" : row.notePath;
+  const note = section === 0 && row.notePath === ownerPath ? "" : row.notePath;
   return [section, hidden, note, row.line];
 }
 
@@ -5728,6 +5763,7 @@ function compareCanonicalWikilinkKeys(left, right) {
 function orderForWikilinkPicker(rows, query, ownerPath) {
   // Terms parse once per keystroke, not once per row.
   const terms = taskAgentIdTerms(query);
+  const partnerPath = ideaNotePartnerPath(ownerPath);
   const scored = [];
   for (const row of rows) {
     const match = matchWikilinkTask(row, terms);
@@ -5737,7 +5773,7 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
       let section;
       if (!row.open) {
         section = 4;
-      } else if (ownerPath && ownerPath === row.notePath) {
+      } else if ((ownerPath && ownerPath === row.notePath) || (partnerPath && partnerPath === row.notePath)) {
         section = 0;
       } else if (row.status === "/") {
         section = 1;
@@ -5752,7 +5788,7 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
         score: match.total,
         section,
         hidden: row.hidden ? 1 : 0,
-        note: section === 0 ? "" : row.notePath,
+        note: section === 0 && row.notePath === ownerPath ? "" : row.notePath,
         line: row.line,
       });
     }
@@ -15386,9 +15422,19 @@ function taskWikilinkHighlightedTitleParts(displayText, query) {
   }));
 }
 
+// `sase › ideas` for a parked task, else null. A plan asks once per note.
+function taskWikilinkNoteLabel(row, context) {
+  const labels = context && context.noteLabels;
+  const path = row && row.notePath;
+  if (!labels) return ideaNoteLabel(path);
+  if (!labels.has(path)) labels.set(path, ideaNoteLabel(path));
+  return labels.get(path);
+}
+
 function taskWikilinkLocatorParts(row, options) {
   const narrow = Boolean(options && options.narrow);
-  const locator = String((row && row.locator) || taskWikilinkPathStem(row && row.notePath));
+  const noteLabel = (options && options.noteLabel) || null;
+  const locator = noteLabel || String((row && row.locator) || taskWikilinkPathStem(row && row.notePath));
   const slash = locator.lastIndexOf("/");
   const folder = !narrow && slash !== -1 ? locator.slice(0, slash + 1) : "";
   const filename = slash === -1 || narrow ? locator.split("/").pop() : locator.slice(slash + 1);
@@ -15464,7 +15510,7 @@ function buildTaskWikilinkGroupedItems(rows, context) {
   let hiddenOpen = false;
   const noteCounts = new Map();
   for (const row of rows) {
-    if (row.open && groupForWikilinkTask(row, context.ownerPath) === "open" && !row.hidden) {
+    if (row.open && groupForWikilinkTask(row, context.ownerPath, context.partnerPath) === "open" && !row.hidden) {
       noteCounts.set(row.notePath, (noteCounts.get(row.notePath) || 0) + 1);
     }
   }
@@ -15484,7 +15530,7 @@ function buildTaskWikilinkGroupedItems(rows, context) {
     items.push({
       kind: "note",
       path: row.notePath,
-      locator: row.locator || taskWikilinkPathStem(row.notePath),
+      locator: taskWikilinkNoteLabel(row, context) || row.locator || taskWikilinkPathStem(row.notePath),
       noteKind,
       icon: taskWikilinkNoteKindIcon(noteKind),
       count: noteCounts.get(row.notePath) || 0,
@@ -15493,7 +15539,7 @@ function buildTaskWikilinkGroupedItems(rows, context) {
   }
 
   for (const row of rows) {
-    const group = groupForWikilinkTask(row, context.ownerPath);
+    const group = groupForWikilinkTask(row, context.ownerPath, context.partnerPath);
     if (group !== currentGroup) {
       currentGroup = group;
       currentNote = null;
@@ -15539,6 +15585,7 @@ function buildTaskWikilinkRowItem(row, context) {
   const locator = taskWikilinkLocatorParts(row, {
     narrow: context.narrow,
     disabled,
+    noteLabel: taskWikilinkNoteLabel(row, context),
   });
   const action = taskWikilinkActionLine(row, {
     guard,
@@ -15556,7 +15603,7 @@ function buildTaskWikilinkRowItem(row, context) {
     kind: "row",
     key: rowKey,
     row,
-    group: groupForWikilinkTask(row, context.ownerPath),
+    group: groupForWikilinkTask(row, context.ownerPath, context.partnerPath),
     disabled,
     reason,
     guard,
@@ -15874,6 +15921,8 @@ function buildTaskWikilinkPickerPlan(input) {
   };
   const context = {
     ownerPath,
+    partnerPath: ideaNotePartnerPath(ownerPath),
+    noteLabels: new Map(),
     query,
     narrow: Boolean(options.narrow),
     blockIdsByPath: options.blockIdsByPath || new Map(),
@@ -23318,8 +23367,8 @@ function taskLinksSubjectRows(subjects) {
   return Array.isArray(subjects) ? subjects : [];
 }
 
-function taskLinksPublicGroup(row, sourcePath) {
-  const group = groupForWikilinkTask(row, sourcePath);
+function taskLinksPublicGroup(row, sourcePath, partnerPath) {
+  const group = groupForWikilinkTask(row, sourcePath, partnerPath);
   if (group === "in_this_note") return "this-note";
   if (group === "in_progress") return "in-progress";
   if (group === "completed") return "history";
@@ -23425,6 +23474,8 @@ function createTaskLinksSession(plugin, request) {
   const sourcePath = typeof request.sourcePath === "string" && request.sourcePath
     ? request.sourcePath
     : null;
+  const partnerPath = ideaNotePartnerPath(sourcePath);
+  const labelContext = { noteLabels: new Map() };
   const subjects = request.subjects;
   const initialOverlays = index.collectEditorOverlays(plugin.app);
   const snapshot = index.snapshot({
@@ -23593,9 +23644,10 @@ function createTaskLinksSession(plugin, request) {
       glyph: taskWikilinkStatusGlyph(row.status),
       taskKind: taskLinksTaskKind(row, index.settings),
       section: row.section || null,
-      group: taskLinksPublicGroup(row, sourcePath),
+      group: taskLinksPublicGroup(row, sourcePath, partnerPath),
       hidden: Boolean(row.hidden),
       linkTarget: row.linkTarget,
+      noteLabel: taskWikilinkNoteLabel(row, labelContext),
       suggestedId: row.blockId ? null : taskWikilinkSuggestedBlockId(row, taskLinksBlockIdsFor(row.notePath)),
       displayText: row.displayText,
       titleData: null,
@@ -23831,6 +23883,7 @@ function createTaskLinksSession(plugin, request) {
           closed: row.closed || null,
           closedAt: row.closed_at || null,
           linkTarget: base.linkTarget,
+          noteLabel: base.noteLabel,
           suggestedId: base.suggestedId,
           disabled: taskLinksGuardFor(base, row, previousDailyPath, resolvedSubjects),
         }, "titleParts", taskLinksTitlePartsDescriptor);
@@ -27458,10 +27511,12 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     ideaNoteHome,
     ideaNoteIdClash,
     ideaNoteIsMentioned,
+    ideaNoteLabel,
     ideaNoteNamedBy,
     ideaNoteOwnerOf,
     ideaNoteOwnersAmong,
     ideaNotePartner,
+    ideaNotePartnerPath,
     ideaNoteReservedIds,
     loadIdeaNotePartners,
     setIdeaNoteApp,

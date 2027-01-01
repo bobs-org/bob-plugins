@@ -80,13 +80,16 @@ function planDependencyStageView(args = {}) {
     fresh.push({ candidate, key, linkedCount: 0 });
   }
   // Empty query shows only what the design lists: CURRENT is separate,
-  // then same-note tasks plus the In Progress and Next lanes. Ready tasks
+  // then tasks of this note and of the other note of its idea note pair, plus
+  // the In Progress and Next lanes. Ready tasks
   // from other notes (and Blocked elsewhere) need typing.
   const emptyQuery = !query.trim();
+  const partnerPath = ideaNotePartnerPath(dependentPath);
   const searchable = emptyQuery
     ? fresh.filter(
         (entry) =>
           entry.candidate.path === dependentPath ||
+          (partnerPath && entry.candidate.path === partnerPath) ||
           entry.candidate.status === "/" ||
           entry.candidate.status === "*",
       )
@@ -99,7 +102,7 @@ function planDependencyStageView(args = {}) {
     query,
     (left, right) =>
       Number(Boolean(left.blocked)) - Number(Boolean(right.blocked)) ||
-      compareDependencyStageCanonical(left, right, dependentPath),
+      compareDependencyStageCanonical(left, right, dependentPath, { partnerPath }),
     args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
@@ -275,7 +278,7 @@ function planDependencyStageView(args = {}) {
       note: candidate.note,
       noteLabel:
         candidate.path && candidate.path !== dependentPath
-          ? dependencyStageBasenameOf(candidate.path)
+          ? dependencyStageNoteLabel(candidate.path)
           : null,
       line: candidate.line,
       rawLine: candidate.rawLine,

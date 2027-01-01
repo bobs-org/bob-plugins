@@ -360,7 +360,7 @@ function blocksStageIsLastReason(candidate, sources, edges, files) {
   return true;
 }
 
-function compareBlocksStageResults(left, right, sourcePath, todayMap) {
+function compareBlocksStageResults(left, right, sourcePath, todayMap, partnerPath = null) {
   const leftHidden = Boolean(left.hidden);
   const rightHidden = Boolean(right.hidden);
   if (leftHidden !== rightHidden) {
@@ -402,6 +402,14 @@ function compareBlocksStageResults(left, right, sourcePath, todayMap) {
     return leftSame ? -1 : 1;
   }
   if (leftSame && rightSame) {
+    return (left.line || 0) - (right.line || 0);
+  }
+  const leftPartner = Boolean(partnerPath) && left.path === partnerPath;
+  const rightPartner = Boolean(partnerPath) && right.path === partnerPath;
+  if (leftPartner !== rightPartner) {
+    return leftPartner ? -1 : 1;
+  }
+  if (leftPartner && rightPartner) {
     return (left.line || 0) - (right.line || 0);
   }
   if (leftLane !== rightLane) {
@@ -594,6 +602,7 @@ function planBlocksStageView(args = {}) {
   const files = args.files instanceof Map ? args.files : new Map();
   const todayMap = blocksStageTodayMap(args.todayLinks);
   const sourcePath = sources[0] ? sources[0].path : "";
+  const partnerPath = ideaNotePartnerPath(sourcePath);
   const sourceKeys = new Set(sources.map((source) => source.key).filter(Boolean));
   const sourceLines = new Set(
     sources.map((source) => `${source.path}\x00${source.line}`),
@@ -649,7 +658,7 @@ function planBlocksStageView(args = {}) {
           : row.line),
       noteLabel:
         row.path && row.path !== sourcePath
-          ? dependencyStageBasenameOf(row.path)
+          ? dependencyStageNoteLabel(row.path)
           : null,
       disabled: false,
       disabledReason: null,
@@ -709,7 +718,7 @@ function planBlocksStageView(args = {}) {
     query,
     (left, right) =>
       Number(isBlockedRow(left)) - Number(isBlockedRow(right)) ||
-      compareBlocksStageResults(left, right, sourcePath, todayMap),
+      compareBlocksStageResults(left, right, sourcePath, todayMap, partnerPath),
     args.agentIds,
   ).map((candidate) => entryByCandidate.get(candidate));
   const room = Math.max(0, maxRows - markedCurrent.length);
@@ -808,7 +817,7 @@ function planBlocksStageView(args = {}) {
       note: candidate.note,
       noteLabel:
         candidate.path && candidate.path !== sourcePath
-          ? dependencyStageBasenameOf(candidate.path)
+          ? dependencyStageNoteLabel(candidate.path)
           : null,
       line: candidate.line,
       rawLine: candidate.rawLine,

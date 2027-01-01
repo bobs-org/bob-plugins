@@ -374,13 +374,14 @@ function relationStagePreviousDailyDisabled(candidate, previousDailyPath) {
   return { disabled: false, reason: null };
 }
 
-function relationStageDailyVisibleInEmptyFilter(candidate, sourcePath) {
+function relationStageDailyVisibleInEmptyFilter(candidate, sourcePath, partnerPath = null) {
   if (candidate.dailyNote === true) {
     return candidate.path === sourcePath ||
       candidate.status === "/" ||
       candidate.status === "*";
   }
   return candidate.path === sourcePath ||
+    (Boolean(partnerPath) && candidate.path === partnerPath) ||
     candidate.status === "/" ||
     candidate.status === "*" ||
     candidate.closed === true ||

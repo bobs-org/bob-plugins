@@ -240,13 +240,14 @@ function taskWikilinkMatchedAgent(row, query) {
   return match ? match.agent : null;
 }
 
-// Stable picker group rank for a task: same-note open tasks first,
+// Stable picker group rank for a task: same-note open tasks first, then those
+// of the other note of an idea note pair (`partnerPath`),
 // then In Progress, Next, other open tasks, then completed history.
-function canonicalKeyWikilinkTask(row, ownerPath) {
+function canonicalKeyWikilinkTask(row, ownerPath, partnerPath = null) {
   let section;
   if (!row.open) {
     section = 4;
-  } else if (ownerPath && ownerPath === row.notePath) {
+  } else if ((ownerPath && ownerPath === row.notePath) || (partnerPath && partnerPath === row.notePath)) {
     section = 0;
   } else if (row.status === "/") {
     section = 1;
@@ -256,7 +257,7 @@ function canonicalKeyWikilinkTask(row, ownerPath) {
     section = 3;
   }
   const hidden = row.hidden ? 1 : 0;
-  const note = section === 0 ? "" : row.notePath;
+  const note = section === 0 && row.notePath === ownerPath ? "" : row.notePath;
   return [section, hidden, note, row.line];
 }
 
@@ -282,6 +283,7 @@ function compareCanonicalWikilinkKeys(left, right) {
 function orderForWikilinkPicker(rows, query, ownerPath) {
   // Terms parse once per keystroke, not once per row.
   const terms = taskAgentIdTerms(query);
+  const partnerPath = ideaNotePartnerPath(ownerPath);
   const scored = [];
   for (const row of rows) {
     const match = matchWikilinkTask(row, terms);
@@ -291,7 +293,7 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
       let section;
       if (!row.open) {
         section = 4;
-      } else if (ownerPath && ownerPath === row.notePath) {
+      } else if ((ownerPath && ownerPath === row.notePath) || (partnerPath && partnerPath === row.notePath)) {
         section = 0;
       } else if (row.status === "/") {
         section = 1;
@@ -306,7 +308,7 @@ function orderForWikilinkPicker(rows, query, ownerPath) {
         score: match.total,
         section,
         hidden: row.hidden ? 1 : 0,
-        note: section === 0 ? "" : row.notePath,
+        note: section === 0 && row.notePath === ownerPath ? "" : row.notePath,
         line: row.line,
       });
     }

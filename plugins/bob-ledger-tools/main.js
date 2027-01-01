@@ -12666,6 +12666,15 @@ function ideaNoteIsMentioned(text) {
   return close !== -1 && source.slice(0, close).includes("idea_note");
 }
 
+// The note path a link target spells out, or null when it can name no note.
+function ideaNoteTargetPath(target) {
+  const text = String(target || "").trim();
+  if (!text || text.startsWith("/")) return null;
+  const parts = text.split("/");
+  if (parts.includes(".") || parts.includes("..")) return null;
+  return /\.md$/i.test(text) ? text : `${text}.md`;
+}
+
 // Resolve link targets the way Bob's note index does: an exact path, then a
 // file name only one note has.
 class IdeaNotePaths {
@@ -12704,12 +12713,8 @@ class IdeaNotePaths {
   }
 
   resolve(target) {
-    const text = String(target || "").trim();
-    if (!text || text.startsWith("/")) return null;
-    const parts = text.split("/");
-    if (parts.includes(".") || parts.includes("..")) return null;
-    const path = /\.md$/i.test(text) ? text : `${text}.md`;
-    if (this.paths.has(path)) return path;
+    const path = ideaNoteTargetPath(target);
+    if (!path || this.paths.has(path)) return path;
     const named = this.named(path.slice(path.lastIndexOf("/") + 1));
     return named.length === 1 ? named[0] : null;
   }
@@ -12796,28 +12801,56 @@ function ideaNoteCachedFacts(path) {
   return ideaNoteFactsOfFrontmatter(cache && cache.frontmatter);
 }
 
-// The other note of the pair `path` belongs to and the block IDs that note
-// uses, in lower case, or null. A new ID must be free in both notes, so that
-// `[[owner#^id]]` keeps meaning one task.
-function ideaNotePartnerIds(path) {
+// An IdeaNotePaths of the whole vault, for one lookup. A link almost always
+// spells the path out, so the vault is listed only when it does not.
+function ideaNoteVaultPaths() {
+  const { vault } = ideaNoteApp;
+  return {
+    resolve(target) {
+      const path = ideaNoteTargetPath(target);
+      if (!path || vault.getAbstractFileByPath(path)) return path;
+      return new IdeaNotePaths(vault.getMarkdownFiles().map((file) => file.path)).resolve(target);
+    },
+  };
+}
+
+function ideaNoteInVault(path, find) {
   if (!ideaNoteApp || !path) return null;
   const facts = ideaNoteCachedFacts(path);
   if (!facts.parent && !facts.ideaNote) return null;
   try {
-    const paths = new IdeaNotePaths(ideaNoteApp.vault.getMarkdownFiles().map((file) => file.path));
-    const partner = ideaNotePartner(path, ideaNoteCachedFacts, paths);
-    if (!partner) return null;
-    const cache = ideaNoteFileCache(partner);
-    return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+    return find(path, ideaNoteCachedFacts, ideaNoteVaultPaths());
   } catch (_error) {
     return null;
   }
 }
 
+// The other note of the pair `path` belongs to, or null.
+function ideaNotePartnerPath(path) {
+  return ideaNoteInVault(path, ideaNotePartner);
+}
+
+// What lists and notices call the idea note at `path`, such as `sase › ideas`,
+// or null for any other note. Links still use the note's own name.
+function ideaNoteLabel(path) {
+  const owner = ideaNoteInVault(path, ideaNoteOwnerOf);
+  return owner ? `${owner.slice(owner.lastIndexOf("/") + 1).replace(/\.md$/i, "")} › ideas` : null;
+}
+
+// The other note of the pair `path` belongs to and the block IDs that note
+// uses, in lower case, or null. A new ID must be free in both notes, so that
+// `[[owner#^id]]` keeps meaning one task.
+function ideaNotePartnerIds(path) {
+  const partner = ideaNotePartnerPath(path);
+  if (!partner) return null;
+  const cache = ideaNoteFileCache(partner);
+  return { path: partner, ids: new Set(Object.keys(cache && cache.blocks || {}).map((id) => id.toLowerCase())) };
+}
+
 // The owner of the idea note at `path`, or `path` itself for any other note.
+// Settings for a note's tasks, such as `task_refresh`, are read from here.
 function ideaNoteHome(path) {
-  const partner = ideaNoteApp && ideaNoteCachedFacts(path).parent ? ideaNotePartnerIds(path) : null;
-  return partner ? partner.path : path;
+  return ideaNoteInVault(path, ideaNoteOwnerOf) || path;
 }
 
 // Only the IDs, for writers that take a list of reserved ones.
@@ -73624,7 +73657,19 @@ class BobLedgerToolsFreshnessApiMixin {
     return noteFrontmatterFor(this.app, pathOrFile);
   }
 
-  // The note's raw `task_refresh` frontmatter value, cached per path.
+  // The raw `task_refresh` that covers the tasks of a note: an idea note's
+  // comes from its owner.
+  freshnessRawNow(pathOrFile) {
+    const path = typeof pathOrFile === "string" ? pathOrFile : pathOrFile.path;
+    const home = ideaNoteHome(path);
+    const frontmatter = this.noteFrontmatter(home === path ? pathOrFile : home);
+    return frontmatter && typeof frontmatter === "object"
+      ? frontmatter.task_refresh
+      : undefined;
+  }
+
+  // `freshnessRawNow`, cached per path. An owner is cached with its idea note,
+  // so that a change to its setting is seen.
   noteFreshnessRawFor(path) {
     const key = String(path || "");
     if (!key) {
@@ -73638,11 +73683,10 @@ class BobLedgerToolsFreshnessApiMixin {
       ) {
         return this.freshnessFrontValues.get(key);
       }
-      const frontmatter = this.noteFrontmatter(key);
-      const value =
-        frontmatter && typeof frontmatter === "object"
-          ? frontmatter.task_refresh
-          : undefined;
+      const home = ideaNoteHome(key);
+      const value = home === key
+        ? this.freshnessRawNow(key)
+        : this.noteFreshnessRawFor(home);
       if (this.freshnessFrontValues instanceof Map) {
         this.freshnessFrontValues.set(key, value);
       }
@@ -74326,11 +74370,7 @@ class BobLedgerToolsFreshnessApiMixin {
       }
       let current = undefined;
       try {
-        const frontmatter = this.noteFrontmatter(file);
-        current =
-          frontmatter && typeof frontmatter === "object"
-            ? frontmatter.task_refresh
-            : undefined;
+        current = this.freshnessRawNow(file);
       } catch (error) {
         current = undefined;
       }
@@ -74353,6 +74393,15 @@ class BobLedgerToolsFreshnessApiMixin {
       this.freshnessFrontGen = (this.freshnessFrontGen || 0) + 1;
       if (typeof this.freshnessInvalidateNotePath === "function") {
         this.freshnessInvalidateNotePath(changedPath);
+      }
+      for (const path of [...this.freshnessFrontValues.keys()]) {
+        if (path === changedPath || ideaNoteHome(path) !== changedPath) {
+          continue;
+        }
+        this.freshnessFrontValues.set(path, current);
+        if (typeof this.freshnessInvalidateNotePath === "function") {
+          this.freshnessInvalidateNotePath(path);
+        }
       }
       try {
         this.freshnessEnsureMemo();
@@ -111990,6 +112039,7 @@ const ALBUM_SCHEMA_ENTRY_NON_RECORD_TYPES = new Set([
   "mail",
   "day",
   "done",
+  "idea_note",
   "track",
   "type",
 ]);
@@ -310735,11 +310785,11 @@ const PROPERTY_EDITOR_SETTING_ORDER = Object.freeze({
   reference: ["title", "summary", "author", "published", "source", "aliases", "reading", "parent", "file_name"],
   prose: ["title", "summary", "parent", "section_numbers"],
 });
-// Rows a newer bob appends after the ones above. A contract with all of them or
-// none of them is accepted, so the plugin works on both sides of that upgrade.
+// Rows a newer bob appends after the ones above, in this order. A contract may
+// have any of them, so the plugin works on both sides of each upgrade.
 const PROPERTY_EDITOR_SETTING_ADDED = Object.freeze({
-  area: ["agent_instructions"],
-  project: ["agent_instructions"],
+  area: ["agent_instructions", "idea_note"],
+  project: ["agent_instructions", "idea_note"],
 });
 const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   summary: ["summary"], parent: ["parent"], color: ["color"],
@@ -310747,6 +310797,7 @@ const PROPERTY_EDITOR_SETTING_KEYS = Object.freeze({
   root: ["root"], ready_cap: ["ready_cap"], task_refresh: ["task_refresh"],
   project_name_aliases: ["project_name_aliases"],
   agent_instructions: ["agent_instructions"],
+  idea_note: ["idea_note"],
   title: ["title"], author: ["author"], published: ["published"],
   source: ["source_url", "url"], aliases: ["aliases"], reading: ["status"],
   section_numbers: ["section_numbers"],
@@ -310817,7 +310868,8 @@ function propertyEditorSettingsContractShape(contract, noteKind) {
   if (contract.kind !== noteKind || !Array.isArray(contract.settings)) return false;
   const added = PROPERTY_EDITOR_SETTING_ADDED[noteKind] || [];
   const required = PROPERTY_EDITOR_SETTING_ORDER[noteKind];
-  const expected = contract.settings.length === required.length ? required : [...required, ...added];
+  const sent = new Set(contract.settings.map((setting) => setting && setting.id));
+  const expected = [...required, ...added.filter((id) => sent.has(id))];
   if (contract.settings.length !== expected.length
     || !contract.settings.every((setting, index) => setting.id === expected[index]
       && propertyEditorSettingsSettingShape(setting, noteKind))) return false;
@@ -321844,10 +321896,12 @@ if (typeof module !== "undefined" && module.exports && module.exports.helpers) {
     ideaNoteHome,
     ideaNoteIdClash,
     ideaNoteIsMentioned,
+    ideaNoteLabel,
     ideaNoteNamedBy,
     ideaNoteOwnerOf,
     ideaNoteOwnersAmong,
     ideaNotePartner,
+    ideaNotePartnerPath,
     ideaNoteReservedIds,
     loadIdeaNotePartners,
     setIdeaNoteApp,

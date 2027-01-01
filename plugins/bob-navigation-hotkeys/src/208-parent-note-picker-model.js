@@ -26,6 +26,7 @@ const PARENT_RULE_NON_RECORD_TYPES = new Set([
   "mail",
   "day",
   "done",
+  "idea_note",
   "track",
   "type",
 ]);

@@ -525,7 +525,7 @@ function describeRefreshRow(content, options = {}) {
   const fallbackNoteRefreshRaw =
     options.noteRefreshRaw !== undefined
       ? options.noteRefreshRaw
-      : getNoteTaskRefreshRaw(text);
+      : getNoteTaskRefreshRaw(text, options.notePath);
   const statusOf = (lineText) => getObsidianTaskCheckboxStatus(lineText);
   const isOpenStatus = (status) => status !== null && OPEN_OBSIDIAN_TASK_STATUSES.has(status);
   const detailFor = (lineText, noteRaw) => {
@@ -556,7 +556,7 @@ function describeRefreshRow(content, options = {}) {
   };
   const noteRawForLinkTarget = (target) => {
     if (target && typeof target.content === "string") {
-      return getNoteTaskRefreshRaw(target.content);
+      return getNoteTaskRefreshRaw(target.content, target.path);
     }
     return fallbackNoteRefreshRaw;
   };
@@ -675,9 +675,15 @@ function parseRefreshCustomValue(query) {
 
 // Raw `task_refresh` value from a note's frontmatter, or undefined when
 // absent. Lightweight: no YAML dependency, mirrors the ledger-tools
-// `task_refresh` parse (integer 1-365, quoted or not).
-function getNoteTaskRefreshRaw(content) {
+// `task_refresh` parse (integer 1-365, quoted or not). With `path`, a task in
+// an idea note gets its owner's setting.
+function getNoteTaskRefreshRaw(content, path = "") {
   try {
+    const home = ideaNoteHome(path);
+    if (home !== path) {
+      const value = (ideaNoteFileCache(home)?.frontmatter || {}).task_refresh;
+      return value === null ? undefined : value;
+    }
     const text = String(content || "");
     const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
     if (!match) {

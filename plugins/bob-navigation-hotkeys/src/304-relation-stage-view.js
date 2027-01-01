@@ -581,6 +581,7 @@ function planRelationStageView(args = {}) {
   const query = String(args.query || "");
   const source = sources[0] || {};
   const sourcePath = normalizeVaultRelativePath(source.path || "");
+  const partnerPath = ideaNotePartnerPath(sourcePath);
   const sourceBlockId = normalizeBulletPropertyValue(source.blockId || "");
   const linkedKeys = args.linkedKeys instanceof Set ? args.linkedKeys : new Set();
   const prerequisiteIds =
@@ -652,10 +653,10 @@ function planRelationStageView(args = {}) {
     previousDailyPath,
   );
   const searchable = emptyQuery
-    ? scoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    ? scoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath, partnerPath))
     : scoped;
   const otherSearchable = emptyQuery
-    ? otherScoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath))
+    ? otherScoped.filter((candidate) => relationStageDailyVisibleInEmptyFilter(candidate, sourcePath, partnerPath))
     : otherScoped;
   // Query score leads. Closed ties use the shared task-picker comparator;
   // Open ties keep the existing lane and LG28 Event Task order.
@@ -664,7 +665,7 @@ function planRelationStageView(args = {}) {
     query,
     scope === "closed"
       ? relationStageClosedCompare
-      : (left, right) => compareRelationStageCanonical(left, right, sourcePath),
+      : (left, right) => compareRelationStageCanonical(left, right, sourcePath, partnerPath),
     args.agentIds,
   );
   const room = Math.max(0, maxRows - markedCurrent.length);
@@ -697,7 +698,7 @@ function planRelationStageView(args = {}) {
       note: candidate.note,
       noteLabel:
         candidate.path && candidate.path !== sourcePath
-          ? dependencyStageBasenameOf(candidate.path)
+          ? dependencyStageNoteLabel(candidate.path)
           : null,
       line: candidate.line,
       rawLine: candidate.rawLine,
@@ -785,6 +786,7 @@ function planRelationStageView(args = {}) {
 function planLinkedFromStageView(args = {}) {
   const owner = (Array.isArray(args.sources) && args.sources[0]) || {};
   const ownerPath = normalizeVaultRelativePath(owner.path || "");
+  const partnerPath = ideaNotePartnerPath(ownerPath);
   const ownerBlockId = normalizeBulletPropertyValue(owner.blockId || "");
   const current = Array.isArray(args.current) ? args.current : [];
   const pool = Array.isArray(args.candidates) ? args.candidates : [];
@@ -823,7 +825,7 @@ function planLinkedFromStageView(args = {}) {
   const ordered = orderDependencyStageMatches(
     scoped,
     query,
-    scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath),
+    scope === "closed" ? relationStageClosedCompare : (left, right) => compareRelationStageCanonical(left, right, ownerPath, partnerPath),
     args.agentIds,
   );
   const room = Math.max(0, maxRows - out.length);
@@ -844,7 +846,7 @@ function planLinkedFromStageView(args = {}) {
       text: candidate.text || candidate.displayText || "task",
       route: candidate.route,
       note: candidate.note,
-      noteLabel: candidate.path !== ownerPath ? dependencyStageBasenameOf(candidate.path) : null,
+      noteLabel: candidate.path !== ownerPath ? dependencyStageNoteLabel(candidate.path) : null,
       searchText: [candidate.displayText, candidate.route, candidate.blockId, candidate.note].filter(Boolean).join(" "),
       alreadyLinked: false,
       needsBlockIdPrompt: false,
@@ -901,7 +903,7 @@ function planLinkedFromStageView(args = {}) {
 // non-daily rows before daily rows with newest day first, then path, then
 // line (relations never block, so Blocked shares Ready's lane). Daily rows
 // are never compared by path (LG28).
-function compareRelationStageCanonical(first, second, ownerPath) {
+function compareRelationStageCanonical(first, second, ownerPath, partnerPath = null) {
   const firstArchived = first && first.archived === true ? 1 : 0;
   const secondArchived = second && second.archived === true ? 1 : 0;
   if (firstArchived !== secondArchived) {
@@ -915,6 +917,7 @@ function compareRelationStageCanonical(first, second, ownerPath) {
   return compareDependencyStageCanonical(first, second, ownerPath, {
     blockedWithReady: true,
     dailyNewestFirst: true,
+    partnerPath,
   });
 }
 

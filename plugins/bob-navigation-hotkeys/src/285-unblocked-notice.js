@@ -170,11 +170,8 @@ function unblockedPredecessorPath(row, predecessors) {
 
 function unblockedShortNoteName(notePath) {
   const path = unblockedNoticeText(notePath);
-  if (!path) {
-    return "";
-  }
   const base = path.split("/").pop();
-  return base.endsWith(".md") ? base.slice(0, -3) : base;
+  return ideaNoteLabel(path) || (base.endsWith(".md") ? base.slice(0, -3) : base);
 }
 
 function unblockedPullInSummary(model, linked, recovered) {

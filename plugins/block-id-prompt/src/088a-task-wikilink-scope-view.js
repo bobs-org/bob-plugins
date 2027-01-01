@@ -61,6 +61,8 @@ function buildTaskWikilinkPickerPlan(input) {
   };
   const context = {
     ownerPath,
+    partnerPath: ideaNotePartnerPath(ownerPath),
+    noteLabels: new Map(),
     query,
     narrow: Boolean(options.narrow),
     blockIdsByPath: options.blockIdsByPath || new Map(),

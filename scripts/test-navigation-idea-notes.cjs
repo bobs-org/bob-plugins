@@ -114,3 +114,63 @@ test("a moved task may not take an ID of the other note, unless it comes from th
     assert.equal(move("ship_ideas.md").error, null);
   });
 });
+
+test("walk chips name a parked task's note after its owner", () => {
+  withApp(PAIR, () => {
+    const at = (path) => ({ path, lane: "next", originalMarkdown: "- [*] #task Wash ^wash" });
+    for (const build of [h.buildLaneWalkNoticeModel, h.buildTodayWalkNoticeModel]) {
+      assert.equal(build(at("ship_ideas.md")).noteName, "ship › ideas");
+      assert.equal(build(at("ship.md")).noteName, "ship");
+      assert.equal(build(at("other.md")).noteName, "other");
+    }
+  });
+});
+
+test("the task pickers list the other note of the pair right after this note", () => {
+  const rows = [
+    ["aaa.md", 1, "*"], ["aaa.md", 2, " "], ["ship_ideas.md", 9, "?"], ["ship_ideas.md", 3, "?"],
+    ["ship.md", 8, " "], ["ship.md", 20, "?"],
+  ].map(([path, line, status]) => ({
+    path, line, status, blockId: `${path.slice(0, 2)}${line}`, route: path.slice(0, -3), note: path.slice(0, -3),
+    displayText: "Wash", text: "Wash", rawLine: `- [${status}] #task Wash ^${path.slice(0, 2)}${line}`,
+    blocked: false, open: true,
+  }));
+  const source = (path) => ({ path, line: 0, key: `${path}\x00me`, blockId: "me" });
+  const common = { current: [], candidates: rows, query: "", edges: new Map(), linkedKeys: new Set(), files: new Map() };
+  const views = {
+    depends: (path) => h.planDependencyStageView({ ...common, dependent: source(path) }),
+    links: (path) => h.planRelationStageView({ ...common, sources: [source(path)] }),
+    linkedFrom: (path) => h.planLinkedFromStageView({ ...common, sources: [source(path)] }),
+  };
+  const shown = (view) => view.filter((row) => row.path).map((row) => `${row.noteLabel || "-"} ${row.line}`);
+  withApp(PAIR, () => {
+    for (const [name, view] of Object.entries(views)) {
+      assert.deepEqual(shown(view("ship.md")).slice(0, 5),
+        ["- 8", "- 20", "ship › ideas 3", "ship › ideas 9", "aaa 1"], name);
+      assert.deepEqual(shown(view("ship_ideas.md")).slice(0, 5),
+        ["- 3", "- 9", "ship 8", "ship 20", "aaa 1"], name);
+    }
+    assert.ok(!shown(views.depends("other.md")).includes("ship › ideas 3"), "another note must type to find one");
+    // Blocks puts the lanes first and Blocked tasks last, and the pair leads inside each.
+    const blocks = shown(h.planBlocksStageView({ ...common, sources: [source("ship.md")] }));
+    assert.deepEqual(blocks, ["aaa 1", "- 8", "aaa 2", "- 20", "ship › ideas 3", "ship › ideas 9"]);
+  });
+});
+
+test("the review interval of a parked task comes from the owner", () => {
+  const api = { setRefreshLine() {} };
+  const parked = ideas("- [ ] #task Parked ^parked").replace("---\n", "---\ntask_refresh: 2\n");
+  const caches = { ...PAIR, "ship.md": { frontmatter: { ...PAIR["ship.md"].frontmatter, task_refresh: 30 } } };
+  const row = (notePath) => h.describeRefreshRow(parked, { freshnessApi: api, cursorLine: 5, notePath });
+  withApp(caches, () => {
+    assert.equal(row("ship_ideas.md").days, 30);
+    assert.equal(row("other.md").days, 2);
+    assert.equal(h.getNoteTaskRefreshRaw(parked, "ship_ideas.md"), 30);
+    assert.equal(h.getNoteTaskRefreshRaw(parked), "2");
+  });
+  withApp(PAIR, () => assert.equal(h.getNoteTaskRefreshRaw(parked, "ship_ideas.md"), undefined));
+});
+
+test("an idea note is not a record", () => {
+  assert.equal(h.parentRuleKindOf({ type: "[[idea_note]]" }), "other");
+});

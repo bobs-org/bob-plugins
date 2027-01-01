@@ -64,3 +64,39 @@ test("a suggested block ID is free in both notes", () => {
     h.setIdeaNoteApp(null);
   }
 });
+
+test("the task link picker puts both notes under This note, and names the idea note after its owner", () => {
+  const caches = {
+    "ship.md": { frontmatter: { type: "[[project]]", idea_note: "[[ship_ideas]]" } },
+    "ship_ideas.md": { frontmatter: { type: "[[idea_note]]", parent: "[[ship]]" } },
+  };
+  const files = Object.keys(caches).map((path) => ({ path }));
+  const index = new h.TaskWikilinkIndex();
+  index.ingestNote("aaa.md", "- [*] #task Wash early ^early", null);
+  index.ingestNote("ship_ideas.md", "- [?] #task Wash parked ^parked", null);
+  index.ingestNote("ship.md", "\n\n- [ ] #task Wash live ^live", null);
+  const plan = (ownerPath, query = "") => h.buildTaskWikilinkPickerPlan({
+    rows: index.rowsForPicker({ ownerPath }), query, ownerPath, source: { sourcePath: ownerPath },
+  }).items;
+  const rows = (items) => items.filter((item) => item.kind === "row")
+    .map((item) => [item.group, item.locator.filename, item.row.blockId]);
+  h.setIdeaNoteApp({
+    vault: { getAbstractFileByPath: (path) => files.find((file) => file.path === path) || null, getMarkdownFiles: () => files },
+    metadataCache: { getFileCache: (file) => caches[file.path] },
+  });
+  try {
+    for (const query of ["", "wash"]) {
+      assert.deepEqual(rows(plan("ship.md", query)), [
+        ["in_this_note", "ship", "live"], ["in_this_note", "ship › ideas", "parked"], ["next", "aaa", "early"],
+      ]);
+      assert.deepEqual(rows(plan("ship_ideas.md", query)), [
+        ["in_this_note", "ship › ideas", "parked"], ["in_this_note", "ship", "live"], ["next", "aaa", "early"],
+      ]);
+    }
+    const elsewhere = plan("other.md");
+    assert.deepEqual(elsewhere.filter((item) => item.kind === "note").map((item) => item.locator), ["ship", "ship › ideas"]);
+    assert.equal(elsewhere.find((item) => item.row && item.row.blockId === "parked").replacement, "[[ship_ideas#^parked]]");
+  } finally {
+    h.setIdeaNoteApp(null);
+  }
+});

@@ -241,6 +241,11 @@ function dependencyStageBasenameOf(path) {
   return at === -1 ? route : route.slice(at + 1);
 }
 
+// How a picker row names its note: a parked task's reads `sase › ideas`.
+function dependencyStageNoteLabel(path) {
+  return ideaNoteLabel(path) || dependencyStageBasenameOf(path);
+}
+
 // RESULTS exclusions (`docs/task-dependencies.md` §6.2): daily notes
 // (`YYYY/YYYYMMDD.md`), `done/`, `_templates`, `_generated`, `_conflicts`
 // (matched as a path segment), dot-dirs, and the dependent itself (handled
@@ -693,8 +698,8 @@ function findDependencyStageCycle(edges, fromKey, toKey) {
 }
 
 // Canonical order for ties and the empty query
-// (`docs/task-dependencies.md` §6.3): same-note tasks in document order,
-// then In Progress, Next, Ready (by path, then line), then `#hide`.
+// (`docs/task-dependencies.md` §6.3): same-note tasks in document order, then
+// those of the other note of an idea note pair (`partnerPath`), then In Progress, Next, Ready (by path, then line), then `#hide`.
 // Relations pass `{ blockedWithReady: true }` so Blocked shares Ready's lane,
 // plus `{ dailyNewestFirst: true }` so admitted daily Event Tasks rank after
 // non-daily rows with newest day first (LG28). Daily rows are never compared
@@ -706,6 +711,15 @@ function compareDependencyStageCanonical(first, second, dependentPath, options =
     return firstSame ? -1 : 1;
   }
   if (firstSame && secondSame) {
+    return first.line - second.line;
+  }
+  const partnerPath = (options && options.partnerPath) || null;
+  const firstPartner = Boolean(partnerPath) && first.path === partnerPath;
+  const secondPartner = Boolean(partnerPath) && second.path === partnerPath;
+  if (firstPartner !== secondPartner) {
+    return firstPartner ? -1 : 1;
+  }
+  if (firstPartner && secondPartner) {
     return first.line - second.line;
   }
   // `#hide` ranks last, ahead of the lane: a hidden In Progress task sorts

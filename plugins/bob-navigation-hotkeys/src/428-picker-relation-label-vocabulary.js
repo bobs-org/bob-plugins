@@ -583,7 +583,7 @@ class BulletPropertyPickerRelationLabelVocabularyMixin extends FilteredPickerMod
     const sourcePath = normalizeVaultRelativePath((sourceRef && sourceRef.path) || "");
     const activePath = normalizeVaultRelativePath(this.filePath || "");
     const sourceText = sourcePath && sourcePath !== activePath
-      ? `${source} (${dependencyStageBasenameOf(sourcePath)})`
+      ? `${source} (${dependencyStageNoteLabel(sourcePath)})`
       : source;
     const firstTarget = targets[0];
     const targetText = linkedFrom

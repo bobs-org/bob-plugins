@@ -421,12 +421,13 @@ function disabledReasonFor(row, options) {
   return null;
 }
 
-// Mirror of `capture_dependency_tasks::group_for`.
-function groupForWikilinkTask(row, ownerPath) {
+// Mirror of `capture_dependency_tasks::group_for`. `partnerPath` is the other
+// note of the owner's idea note pair; its tasks count as this note's.
+function groupForWikilinkTask(row, ownerPath, partnerPath = null) {
   if (!row.open) {
     return "completed";
   }
-  if (ownerPath && ownerPath === row.notePath) {
+  if ((ownerPath && ownerPath === row.notePath) || (partnerPath && partnerPath === row.notePath)) {
     return "in_this_note";
   }
   if (row.status === "/") {

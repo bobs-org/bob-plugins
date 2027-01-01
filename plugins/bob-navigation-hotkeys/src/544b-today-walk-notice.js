@@ -11,11 +11,6 @@ function todayWalkReadWorkLog(content, taskLine) {
   }
 }
 
-function todayWalkNoteName(path) {
-  const base = String(path || "").split("/").pop() || "";
-  return base.replace(/\.md$/i, "");
-}
-
 function todayWalkSameVaultPath(left, right) {
   try {
     return normalizeVaultRelativePath(left) === normalizeVaultRelativePath(right);
@@ -75,7 +70,7 @@ function buildTodayWalkNoticeModel(entry, context = {}) {
       ? context.noteName
       : context.dailyPath && entry && todayWalkSameVaultPath(entry.path, context.dailyPath)
         ? "Today"
-        : todayWalkNoteName(entry && entry.path);
+        : laneWalkNoteName(entry && entry.path);
     const groupExempt = Boolean(entry && entry.groupExempt === true);
     const workLog =
       context.workLog && typeof context.workLog === "object"

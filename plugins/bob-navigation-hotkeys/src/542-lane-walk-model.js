@@ -472,6 +472,8 @@ function readLatestWorkLog(content, taskLine) {
 }
 
 function laneWalkNoteName(path) {
+  const parked = ideaNoteLabel(path);
+  if (parked) return parked;
   const base = String(path || "").split("/").pop() || "";
   return base.replace(/\.md$/i, "");
 }

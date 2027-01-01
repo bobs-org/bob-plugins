@@ -10716,6 +10716,8 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
   cursor: pointer;
 }
 .bob-numbers-yesterday > .bob-numbers-label { flex: none; }
+/* One line whatever the folds below do with five or six numbers. */
+.bob-numbers-band > .bob-numbers-yesterday { grid-column: 1 / -1; }
 .bob-numbers-line {
   display: flex;
   flex: 1 1 auto;
@@ -10736,6 +10738,156 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
 .bob-numbers-line-word { font-size: 0.93em; }
 .bob-numbers-arrow { flex: none; }
 
+/* A percent tally is the capture panel's capacity chip: a fill over a tint of the
+ * same color, in SASE's ten steps from red (nearly full) to blue (nearly all free).
+ * The colors copy MachineCapacityInk.swift in bob-mac-capture, and the numbers-band
+ * test compares them with its fixture. The track is mixed over the note's own
+ * background, so the band's violet does not muddy it. */
+.bob-numbers-chip {
+  --bob-chip-track: color-mix(in srgb, var(--bob-chip-fill) 30%, var(--background-primary));
+  --bob-chip-on-fill: #1D1D1F;
+  --bob-chip-on-track: #1D1D1F;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  box-sizing: border-box;
+  height: 1.5em;
+  overflow: hidden;
+  border-radius: 999px;
+  font-size: 1.2em;
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+.theme-dark .bob-numbers-chip {
+  --bob-chip-track: color-mix(in srgb, var(--bob-chip-fill) 26%, var(--background-primary));
+  --bob-chip-on-track: #FFFFFF;
+}
+.bob-numbers-chip[data-step="0"] {
+  --bob-chip-fill: #FF5F6D;
+}
+.bob-numbers-chip[data-step="1"] {
+  --bob-chip-fill: #FF805F;
+}
+.bob-numbers-chip[data-step="2"] {
+  --bob-chip-fill: #FFA552;
+}
+.bob-numbers-chip[data-step="3"] {
+  --bob-chip-fill: #EBC04F;
+}
+.bob-numbers-chip[data-step="4"] {
+  --bob-chip-fill: #CED44C;
+}
+.bob-numbers-chip[data-step="5"] {
+  --bob-chip-fill: #AADC64;
+}
+.bob-numbers-chip[data-step="6"] {
+  --bob-chip-fill: #78DB8D;
+}
+.bob-numbers-chip[data-step="7"] {
+  --bob-chip-fill: #4CD4B0;
+}
+.bob-numbers-chip[data-step="8"] {
+  --bob-chip-fill: #48CCD0;
+}
+.bob-numbers-chip[data-step="9"] {
+  --bob-chip-fill: #65C3ED;
+}
+.bob-numbers-chip[data-step="full"] {
+  --bob-chip-fill: #A22534;
+  --bob-chip-track: #A22534;
+  --bob-chip-on-fill: #FFFFFF;
+  --bob-chip-on-track: #FFFFFF;
+}
+.theme-dark .bob-numbers-chip[data-step="full"] {
+  --bob-chip-fill: #FF5F6D;
+  --bob-chip-track: #FF5F6D;
+  --bob-chip-on-fill: #1D1D1F;
+  --bob-chip-on-track: #1D1D1F;
+}
+.bob-numbers-chip-face {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  height: 100%;
+  padding: 0 0.7em;
+  gap: 0.45em;
+  color: var(--bob-chip-on-track);
+  background: var(--bob-chip-track);
+}
+.bob-numbers-chip-face[data-layer="fill"] {
+  position: absolute;
+  inset: 0;
+  color: var(--bob-chip-on-fill);
+  background: var(--bob-chip-fill);
+  user-select: none;
+}
+.bob-numbers-chip-word {
+  font-size: 0.62em;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  opacity: 0.85;
+  text-transform: uppercase;
+}
+.bob-numbers-chip-value { font-weight: 650; }
+.bob-numbers-chip[data-step="none"] {
+  border: 1px dashed var(--bob-numbers-quiet);
+}
+.bob-numbers-chip[data-step="none"] .bob-numbers-chip-face {
+  color: var(--bob-numbers-quiet);
+  background: transparent;
+}
+.bob-numbers-chip[data-step="none"] .bob-numbers-chip-word { opacity: 1; }
+.bob-numbers-band[data-stale="true"] .bob-numbers-chip { opacity: 0.75; }
+/* As tall as the digits beside it, so every cell's quiet line stays level. */
+.bob-numbers-figure > .bob-numbers-chip { margin: 0.19em 0 0.145em; }
+.bob-numbers-note-value {
+  color: var(--text-normal);
+  font-weight: 700;
+}
+/* On one row, the chip's cell takes the width its detail line needs. */
+.bob-numbers-band[data-chip="true"][data-variant="band"] { grid-auto-columns: minmax(min-content, 1fr); }
+.bob-numbers-band[data-chip="true"] .bob-numbers-note[data-detail] { flex-wrap: nowrap; }
+
+/* The Yesterday line ends with the chip, as the capture panel's title does. */
+.bob-numbers-band[data-chip="true"] .bob-numbers-yesterday,
+.bob-numbers-band[data-chip="true"] .bob-numbers-line { align-items: center; }
+.bob-numbers-line-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+  gap: 0.5em;
+  white-space: nowrap;
+}
+.bob-numbers-line-chip + .bob-numbers-line-chip { margin-left: 0; }
+.bob-numbers-line-chip .bob-numbers-chip { font-size: 0.95em; }
+.bob-numbers-line-note {
+  color: var(--bob-numbers-quiet);
+  font-size: 0.85em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+/* Half of a phone's width: keep room for seven bars beside the chip. */
+@container (max-width: 26em) {
+  .bob-numbers-figure > .bob-numbers-chip {
+    height: 1.64em;
+    margin: 0.2em 0 0.16em;
+    font-size: 1.1em;
+  }
+  .bob-numbers-figure > .bob-numbers-chip .bob-numbers-chip-face { padding: 0 0.5em; gap: 0.3em; }
+}
+@media (prefers-contrast: more) {
+  .bob-numbers-chip:not([data-step="none"])::after {
+    position: absolute;
+    inset: 0;
+    border: 1px solid color-mix(in srgb, var(--bob-chip-on-track) 60%, transparent);
+    border-radius: inherit;
+    content: "";
+  }
+  .bob-numbers-chip[data-step="full"]::after { border-color: var(--bob-chip-on-fill); }
+}
+
 /* Five or six numbers fold to three columns before the strip's own fold. */
 @container (max-width: 48em) {
   .bob-numbers-band[data-count="5"],
@@ -10743,6 +10895,7 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
     grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .bob-numbers-band[data-chip="true"] .bob-numbers-note[data-detail] { flex-wrap: wrap; }
 }
 /* A quarter's fourteen weeks need more room beside the digits. */
 @container (max-width: 44em) {
@@ -10750,12 +10903,16 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .bob-numbers-band[data-chip="true"][data-kind="quarter"] > .bob-numbers-item:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @container (max-width: 34em) {
   .bob-numbers-band[data-variant="band"] {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  /* A last cell alone on its row takes the whole row. */
+  .bob-numbers-band[data-chip="true"] > .bob-numbers-item:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .bob-numbers-line-chip { margin-left: 0; }
   .bob-numbers-yesterday { flex-wrap: wrap; }
   .bob-numbers-line { order: 3; flex-basis: 100%; }
   .bob-numbers-arrow { margin-left: auto; }
@@ -10766,6 +10923,8 @@ body.bob-task-anatomy-marks .markdown-preview-view li[data-bob-anatomy-role="log
     background: CanvasText;
   }
   .bob-numbers-band .bob-numbers-bar[data-state="none"] { background: GrayText; }
+  /* The chip sets both its text and its surface, so its colors stay readable. */
+  .bob-numbers-chip:not([data-step="none"]) { forced-color-adjust: none; }
   .bob-numbers-label,
   .bob-numbers-note { color: CanvasText; }
 }

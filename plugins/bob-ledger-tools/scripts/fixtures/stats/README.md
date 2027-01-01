@@ -5,6 +5,13 @@ output for a temporary vault with made-up numbers and `BOB_NOW=2026-12-31`, trim
 the daily numbers. `numbers-band-fixtures.cjs` reads it and builds the other band states.
 Plans is blank on December 24 and 29, and Beads opened is a real zero on December 27.
 
+`tallies/` holds unchanged copies from bob-cli commit 0d121336d:
+`tests/fixtures/tallies/*.json` (real `bob stats show` and `bob periods show` output with
+a percent tally and its details) and `tests/fixtures/capacity/percent-gauge.json` (the
+percent, fill, step, and chip colors that bob and Bob Mac Capture agree on). Copy them
+again when bob-cli changes them. The band's tests compare the chip's stylesheet colors
+with `percent-gauge.json`.
+
 `canonical.json` is the schema-1 `bob stats show` report captured from bob-cli's
 `tests/fixtures/stats/homes_vault`, with an isolated config and a pinned clock. It is
 real golden-vault output with derived area/project parts and session facts. Regenerate

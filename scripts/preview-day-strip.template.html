@@ -121,6 +121,19 @@
       { id: "numbers-pending", title: "Numbers · yesterday before its night has run", fixture: "numbersPending" },
       { id: "numbers-six", title: "Numbers · six with wide values", fixture: "numbersSix" },
       { id: "numbers-stale", title: "Numbers · refresh failed", fixture: "numbersDay", stale: true },
+      { id: "chip-day", title: "Capacity · finished day", fixture: "chipDay" },
+      { id: "chip-quiet", title: "Capacity · nobody queued", fixture: "chipQuiet" },
+      { id: "chip-busy", title: "Capacity · nearly full", fixture: "chipBusy" },
+      { id: "chip-over", title: "Capacity · over the limit", fixture: "chipOver" },
+      { id: "chip-gap", title: "Capacity · not collected", fixture: "chipGap" },
+      { id: "chip-pending", title: "Capacity · yesterday before its night has run", fixture: "chipPending" },
+      { id: "chip-six", title: "Capacity · sixth cell, nothing used", fixture: "chipSix" },
+      { id: "chip-only", title: "Capacity · the only tally", fixture: "chipOnly" },
+      { id: "chip-today", title: "Capacity · yesterday on today's note", fixture: "chipToday" },
+      { id: "chip-today-over", title: "Capacity · yesterday over the limit", fixture: "chipTodayOver" },
+      { id: "chip-today-blank", title: "Capacity · yesterday still blank", fixture: "chipTodayBlank" },
+      { id: "chip-no-percent", title: "Six counts · yesterday on today's note", fixture: "numbersTodaySix" },
+      { id: "chip-stale", title: "Capacity · refresh failed", fixture: "chipDay", stale: true },
       { id: "hover", title: "Forced hover on a fact", fixture: "today", pseudo: "hover" },
       { id: "focus", title: "Forced focus-visible on a fact", fixture: "today", pseudo: "focus-visible" },
     ];
@@ -1030,7 +1043,9 @@
       return out;
     }
 
-    function renderMatrix(width, theme) {
+    // The capacity cases are their own page: with them, one page grows taller than
+    // Chromium will capture.
+    function renderMatrix(width, theme, group = "main") {
       document.body.className = `theme-${theme}`;
       const root = document.querySelector("#preview-root");
       root.replaceChildren();
@@ -1040,7 +1055,7 @@
       heading.textContent = `Day strip · ${width}px · ${theme}`;
       root.appendChild(heading);
       const measurements = [];
-      for (const item of cases) {
+      for (const item of cases.filter((entry) => entry.id.startsWith("chip-") === (group === "chip"))) {
         const card = document.createElement("section");
         card.className = "preview-case";
         card.setAttribute("data-case", item.id);
@@ -1072,6 +1087,7 @@
         const laneShown = (model && model.lanes && Array.isArray(model.lanes.shown)) ? model.lanes.shown.slice() : [];
         measurements.push({ state: item.id, view: laneView, laneView: laneViewActual, laneShown, relaxed: item.relaxed === true, segments, mixOmitted, themeOmitted, themeSegmentsCount, ...measureStrip(strip), ...measureLaneSwitch(strip) });
       }
+      if (group === "chip") return { width, theme, measurements, pageScrollWidth: document.documentElement.scrollWidth, viewportWidth: window.innerWidth };
       const readingCard = document.createElement("section");
       readingCard.className = "preview-case";
       readingCard.setAttribute("data-case", "reading");

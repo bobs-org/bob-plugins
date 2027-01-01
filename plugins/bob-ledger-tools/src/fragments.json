@@ -189,6 +189,7 @@
   "239-plugin-day-strip-lanes.js",
   "239-plugin-day-strip-render.js",
   "239-plugin-numbers-band-model.js",
+  "239-plugin-numbers-band-chip.js",
   "239-plugin-numbers-band-render.js",
   "239-plugin-day-ribbon-render.js",
   "239-plugin-day-ribbon-tick.js",

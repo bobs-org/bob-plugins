@@ -22,7 +22,8 @@ function numbersBandRenderBars(doc, item) {
   return node;
 }
 
-// The third line: a gap or a date when there is one, else bob's typical.
+// The third line: a gap or a date when there is one, else a percent tally's
+// details, else bob's typical.
 function numbersBandRenderNote(doc, item) {
   const node = statsEl(doc, "span", { class: "bob-numbers-note", "aria-hidden": "true" });
   for (const note of item.notes) {
@@ -30,6 +31,10 @@ function numbersBandRenderNote(doc, item) {
       class: "bob-numbers-note-part",
       "data-tone": note.tone,
     }, (note.tone === "warning" ? "⚠ " : "") + note.text));
+  }
+  if (!item.notes.length && item.detail && item.detail.length) {
+    node.setAttribute("data-detail", "true");
+    return numbersBandRenderDetail(doc, node, item.detail);
   }
   const ref = item.ref;
   if (!item.notes.length && ref && (ref.state === "ready" || ref.state === "short")) {
@@ -46,7 +51,9 @@ function numbersBandRenderItem(doc, item, open) {
   node.setAttribute("data-state", item.state);
   dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-label" }, item.label));
   const figure = statsEl(doc, "span", { class: "bob-numbers-figure" });
-  dayStripAppend(figure, statsEl(doc, "span", { class: "bob-numbers-value" }, item.display));
+  dayStripAppend(figure, item.chip
+    ? numbersBandRenderChip(doc, item.chip)
+    : statsEl(doc, "span", { class: "bob-numbers-value" }, item.display));
   dayStripAppend(figure, numbersBandRenderBars(doc, item));
   dayStripAppend(node, figure);
   dayStripAppend(node, numbersBandRenderNote(doc, item));
@@ -61,6 +68,7 @@ function numbersBandRenderYesterday(doc, band, handlers) {
   dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-label" }, band.label));
   const list = statsEl(doc, "span", { class: "bob-numbers-line" });
   for (const item of band.items) {
+    if (item.chip) continue;
     const part = statsEl(doc, "span", {
       class: "bob-numbers-line-item",
       "data-number": item.id,
@@ -69,6 +77,10 @@ function numbersBandRenderYesterday(doc, band, handlers) {
     dayStripAppend(part, statsEl(doc, "span", { class: "bob-numbers-line-value" }, item.display));
     dayStripAppend(part, statsEl(doc, "span", { class: "bob-numbers-line-word" }, item.word));
     dayStripAppend(list, part);
+  }
+  // Chips end the line, whatever their place in the config.
+  for (const item of band.items) {
+    if (item.chip) dayStripAppend(list, numbersBandRenderLineChip(doc, item));
   }
   dayStripAppend(node, list);
   dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-arrow", "aria-hidden": "true" }, "→"));
@@ -90,6 +102,7 @@ function paintNumbersBand(doc, host, model, handlers) {
       "data-variant": band.variant,
       "data-count": String(band.items.length),
       "data-kind": band.kind || null,
+      "data-chip": band.items.some((item) => item.chip) ? "true" : null,
       "data-stale": model.stale ? "true" : null,
       role: band.variant === "band" ? "group" : null,
       "aria-label": band.variant === "band" ? "Daily numbers" : null,

@@ -84887,17 +84887,19 @@ function numbersBandBlankState(entry) {
   return entry.quality === "not_tracked" ? "none" : "missing";
 }
 
-function numbersBandBars(entries, currentId) {
+// Counts share one scale, the tallest bar. A percent tally has a fixed scale of 0
+// to 100%, which is bob's own `gauge.fill`.
+function numbersBandBars(entries, currentId, percent) {
   const rows = entries.map((entry) => {
     const value = numbersBandValue(entry.source);
     const state = value === null ? numbersBandBlankState(entry.source) : value > 0 ? "ok" : "zero";
-    return { id: entry.id, value, state };
+    return { id: entry.id, value, state, fill: percent ? numbersBandFill(entry.source) || 0 : null };
   });
   const tallest = rows.reduce((most, row) => Math.max(most, row.value || 0), 0);
   return rows.map((row) => ({
     id: row.id,
     state: row.state,
-    height: row.state === "ok" && tallest > 0 ? row.value / tallest : 0,
+    height: row.state !== "ok" ? 0 : percent ? row.fill : tallest > 0 ? row.value / tallest : 0,
     current: Boolean(currentId) && row.id === currentId,
   }));
 }
@@ -84956,10 +84958,12 @@ function numbersBandDayRows(report, day) {
 }
 
 function numbersBandDayItem(row, day, dateWords) {
+  const percent = numbersBandIsPercent(row.number);
   const blank = row.value === null;
   const gap = blank ? numbersBandDayGap(row.number, row.point) : null;
   const ref = blank ? dayStripBlankRef() : dayStripRef("count", row.point);
-  const display = blank ? "–" : numbersBandText(row.point.display) || String(row.value);
+  const display = numbersBandDisplay(row.point, percent);
+  const detail = percent && !blank ? numbersBandDetail(row.point) : [];
   const window = [];
   for (let back = NUMBERS_BAND_DAY_BARS - 1; back >= 0; back -= 1) {
     const id = dayStripShiftDay(day, -back);
@@ -84972,16 +84976,19 @@ function numbersBandDayItem(row, day, dateWords) {
     state: blank ? numbersBandBlankState(row.point) : "ok",
     notes: gap ? [gap] : [],
     ref,
-    bars: numbersBandBars(window, day),
+    ...(percent ? { chip: numbersBandChip(row.point, "avg"), detail } : {}),
+    bars: numbersBandBars(window, day, percent),
     ariaLabel: [
-      row.label + " " + (gap ? gap.text : display),
+      row.label + " " + (gap ? gap.text : (percent ? "average " : "") + display),
       dateWords.full,
       ref.words,
+      ...numbersBandDetailSpoken(detail),
     ].filter(Boolean).join(", "),
     tooltip: [
       numbersBandText(row.metric.definition),
-      dateWords.short + ": " + (gap ? gap.text : display),
+      dateWords.short + ": " + (gap ? gap.text : display + (percent ? " average" : "")),
       ref.detail,
+      numbersBandDetailLine(detail),
       ...dayStripWarningsFor(null, day, row.point),
     ].filter(Boolean).join("\n"),
   };
@@ -85012,15 +85019,16 @@ function numbersBandYesterday(report, today) {
   if (!dateWords) return null;
   const rows = numbersBandDayRows(report, day);
   if (!rows.length) return null;
-  const words = numbersBandLineWords(rows.map((row) => row.label));
+  const words = numbersBandLineWords(rows.map((row) => numbersBandIsPercent(row.number) ? "" : row.label));
   const items = rows.map((row, index) => {
+    if (numbersBandIsPercent(row.number)) return numbersBandYesterdayChip(row);
     const blank = row.value === null;
     return {
       id: row.number.id,
-      display: blank ? "–" : numbersBandText(row.point.display) || String(row.value),
+      display: numbersBandDisplay(row.point, false),
       word: words[index],
       blank,
-      spoken: row.label + " " + (blank ? numbersBandDayGap(row.number, row.point).text : numbersBandText(row.point.display) || String(row.value)),
+      spoken: row.label + " " + (blank ? numbersBandDayGap(row.number, row.point).text : numbersBandDisplay(row.point, false)),
     };
   });
   const spoken = items.map((item) => item.spoken);
@@ -85074,10 +85082,12 @@ function numbersBandPeriodNotes(entry, blank, kind, today) {
 }
 
 function numbersBandPeriodItem(entry, kind, title, today) {
+  const percent = numbersBandIsPercent(entry);
   const label = numbersBandText(entry.label) || entry.id;
   const value = numbersBandValue(entry);
   const blank = value === null;
-  const display = blank ? "–" : numbersBandText(entry.display) || String(value);
+  const display = numbersBandDisplay(entry, percent);
+  const detail = percent && !blank ? numbersBandDetail(entry) : [];
   const notes = numbersBandPeriodNotes(entry, blank, kind, today);
   const ref = blank ? periodStripBlankTypical() : periodStripTypical(entry);
   const noteText = notes.map((note) => note.text);
@@ -85091,16 +85101,19 @@ function numbersBandPeriodItem(entry, kind, title, today) {
     // One quiet line per number: a note takes the place of the comparison,
     // which stays in the tooltip and the spoken label.
     ref: notes.length ? periodStripBlankTypical() : ref,
-    bars: numbersBandBars(bars.map((bar) => ({ id: numbersBandText(bar.id), source: bar })), ""),
+    bars: numbersBandBars(bars.map((bar) => ({ id: numbersBandText(bar.id), source: bar })), "", percent),
+    ...(percent ? { chip: numbersBandChip(entry, "avg"), detail } : {}),
     ariaLabel: [
-      blank ? label + " " + noteText[0] : label + " " + display,
+      blank ? label + " " + noteText[0] : label + " " + (percent ? "average " : "") + display,
       title,
       ...(blank ? [] : noteText),
       ref.words,
+      ...numbersBandDetailSpoken(detail),
     ].filter(Boolean).join(", "),
     tooltip: [
-      title + ": " + [blank ? "" : display, ...noteText].filter(Boolean).join(" · "),
+      title + ": " + [blank ? "" : display + (percent ? " average" : ""), ...noteText].filter(Boolean).join(" · "),
       ref.detail,
+      numbersBandDetailLine(detail),
       ...bars.map((bar) => numbersBandText(bar.caption) + " " + (numbersBandText(bar.display) || "–")),
     ].filter(Boolean).join("\n"),
   };
@@ -85123,6 +85136,138 @@ function numbersBandPeriodModel(report, kind) {
   } catch (error) {
     return null;
   }
+}
+// ---- src/239-plugin-numbers-band-chip.js ----
+// The capacity chip for a percent tally (`kind: "percent"`) in the daily numbers
+// band: the average as the capture panel's gauge, and one line for its details,
+// such as how many agents queued. Bob sends the displayed percent, the fill, and
+// the color step for every day, period, and bar. Nothing here divides, rounds, or
+// reads a raw value, because Stats sends 6600 and a period 66 for the same 66%.
+
+function numbersBandIsPercent(entry) {
+  return Boolean(entry) && entry.kind === "percent";
+}
+
+// What bob displays. A count may fall back to its own value; a percent may not.
+function numbersBandDisplay(source, percent) {
+  const value = numbersBandValue(source);
+  if (value === null) return "–";
+  return numbersBandText(source.display) || (percent ? "–" : String(value));
+}
+
+function numbersBandFill(source) {
+  const gauge = source && source.gauge;
+  const fill = gauge && typeof gauge === "object" ? gauge.fill : null;
+  return typeof fill === "number" && Number.isFinite(fill) ? Math.min(1, Math.max(0, fill)) : null;
+}
+
+// `step` is 0 (red) to 9 (blue), `full`, or `none` for a dashed chip.
+function numbersBandChip(source, word) {
+  const fill = numbersBandValue(source) === null ? null : numbersBandFill(source);
+  const raw = fill === null ? null : source.gauge.step;
+  const known = raw === "full" || (Number.isInteger(raw) && raw >= 0 && raw <= 9);
+  return {
+    word,
+    display: numbersBandDisplay(source, true),
+    step: known ? String(raw) : "none",
+    fill: known ? fill : null,
+  };
+}
+
+// The details in bob's order. Bob leaves out an average with nothing to divide
+// by, and sends null, shown as a dash, for a value it could not collect.
+function numbersBandDetail(source) {
+  const raw = source && Array.isArray(source.detail) ? source.detail : [];
+  return raw
+    .filter((entry) => entry && typeof entry === "object" && numbersBandText(entry.label))
+    .map((entry) => ({
+      id: numbersBandText(entry.id),
+      label: numbersBandText(entry.label),
+      display: numbersBandDisplay(entry, false),
+      partial: entry.quality === "partial",
+      blank: numbersBandValue(entry) === null,
+    }));
+}
+
+function numbersBandDetailLine(detail) {
+  if (!detail.length) return "";
+  return detail.map((entry) => entry.display + " " + entry.label).join(" · ")
+    + (detail.some((entry) => entry.partial) ? " (some days missing)" : "");
+}
+
+function numbersBandDetailSpoken(detail) {
+  return detail.map((entry) => {
+    const label = entry.label.replace(/\bavg\b/gi, "average");
+    return entry.blank ? label + " not collected" : entry.display + " " + label;
+  });
+}
+
+// The Yesterday line's chip, with the first detail before it as in the capture
+// panel. A blank says why there instead.
+function numbersBandYesterdayChip(row) {
+  const blank = row.value === null;
+  const gap = blank ? numbersBandDayGap(row.number, row.point) : null;
+  const detail = blank ? [] : numbersBandDetail(row.point);
+  const display = numbersBandDisplay(row.point, true);
+  return {
+    id: row.number.id,
+    display,
+    blank,
+    chip: numbersBandChip(row.point, /^capacity$/i.test(row.label) ? "cap" : row.label),
+    note: gap ? (gap.tone === "warning" ? "⚠ " : "") + gap.text
+      : detail.length ? detail[0].display + " " + detail[0].label : "",
+    spoken: [
+      row.label + " " + (gap ? gap.text : "average " + display),
+      ...numbersBandDetailSpoken(detail),
+    ].join(", "),
+  };
+}
+
+function numbersBandChipFace(doc, chip, layer) {
+  const face = statsEl(doc, "span", {
+    class: "bob-numbers-chip-face",
+    "data-layer": layer,
+    "aria-hidden": layer === "fill" ? "true" : null,
+  });
+  dayStripAppend(face, statsEl(doc, "span", { class: "bob-numbers-chip-word" }, chip.word));
+  dayStripAppend(face, statsEl(doc, "span", { class: "bob-numbers-chip-value" }, chip.display));
+  return face;
+}
+
+// The text is painted twice, on the track and on the fill, and the fill's copy is
+// cut off at its edge, so a digit there changes color partway through.
+function numbersBandRenderChip(doc, chip) {
+  const node = statsEl(doc, "span", { class: "bob-numbers-chip", "data-step": chip.step });
+  dayStripAppend(node, numbersBandChipFace(doc, chip, "track"));
+  if (chip.fill === null) return node;
+  const fill = numbersBandChipFace(doc, chip, "fill");
+  if (fill && fill.style) {
+    const rest = Math.round((1 - chip.fill) * 10000) / 100 + "%";
+    fill.style.clipPath = "inset(0 " + rest + " 0 0)";
+  }
+  dayStripAppend(node, fill);
+  return node;
+}
+
+function numbersBandRenderDetail(doc, node, detail) {
+  detail.forEach((entry, index) => {
+    const part = statsEl(doc, "span", { class: "bob-numbers-note-part", "data-number": entry.id });
+    dayStripAppend(part, statsEl(doc, "span", { class: "bob-numbers-note-value" }, entry.display));
+    dayStripAppend(part, statsEl(doc, "span", {}, " " + entry.label + (index < detail.length - 1 ? " ·" : "")));
+    dayStripAppend(node, part);
+  });
+  return node;
+}
+
+function numbersBandRenderLineChip(doc, item) {
+  const node = statsEl(doc, "span", {
+    class: "bob-numbers-line-chip",
+    "data-number": item.id,
+    "data-state": item.blank ? "missing" : "ok",
+  });
+  if (item.note) dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-line-note" }, item.note));
+  dayStripAppend(node, numbersBandRenderChip(doc, item.chip));
+  return node;
 }
 // ---- src/239-plugin-numbers-band-render.js ----
 // DOM painter for the daily numbers band and the Yesterday line. Both strips
@@ -85149,7 +85294,8 @@ function numbersBandRenderBars(doc, item) {
   return node;
 }
 
-// The third line: a gap or a date when there is one, else bob's typical.
+// The third line: a gap or a date when there is one, else a percent tally's
+// details, else bob's typical.
 function numbersBandRenderNote(doc, item) {
   const node = statsEl(doc, "span", { class: "bob-numbers-note", "aria-hidden": "true" });
   for (const note of item.notes) {
@@ -85157,6 +85303,10 @@ function numbersBandRenderNote(doc, item) {
       class: "bob-numbers-note-part",
       "data-tone": note.tone,
     }, (note.tone === "warning" ? "⚠ " : "") + note.text));
+  }
+  if (!item.notes.length && item.detail && item.detail.length) {
+    node.setAttribute("data-detail", "true");
+    return numbersBandRenderDetail(doc, node, item.detail);
   }
   const ref = item.ref;
   if (!item.notes.length && ref && (ref.state === "ready" || ref.state === "short")) {
@@ -85173,7 +85323,9 @@ function numbersBandRenderItem(doc, item, open) {
   node.setAttribute("data-state", item.state);
   dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-label" }, item.label));
   const figure = statsEl(doc, "span", { class: "bob-numbers-figure" });
-  dayStripAppend(figure, statsEl(doc, "span", { class: "bob-numbers-value" }, item.display));
+  dayStripAppend(figure, item.chip
+    ? numbersBandRenderChip(doc, item.chip)
+    : statsEl(doc, "span", { class: "bob-numbers-value" }, item.display));
   dayStripAppend(figure, numbersBandRenderBars(doc, item));
   dayStripAppend(node, figure);
   dayStripAppend(node, numbersBandRenderNote(doc, item));
@@ -85188,6 +85340,7 @@ function numbersBandRenderYesterday(doc, band, handlers) {
   dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-label" }, band.label));
   const list = statsEl(doc, "span", { class: "bob-numbers-line" });
   for (const item of band.items) {
+    if (item.chip) continue;
     const part = statsEl(doc, "span", {
       class: "bob-numbers-line-item",
       "data-number": item.id,
@@ -85196,6 +85349,10 @@ function numbersBandRenderYesterday(doc, band, handlers) {
     dayStripAppend(part, statsEl(doc, "span", { class: "bob-numbers-line-value" }, item.display));
     dayStripAppend(part, statsEl(doc, "span", { class: "bob-numbers-line-word" }, item.word));
     dayStripAppend(list, part);
+  }
+  // Chips end the line, whatever their place in the config.
+  for (const item of band.items) {
+    if (item.chip) dayStripAppend(list, numbersBandRenderLineChip(doc, item));
   }
   dayStripAppend(node, list);
   dayStripAppend(node, statsEl(doc, "span", { class: "bob-numbers-arrow", "aria-hidden": "true" }, "→"));
@@ -85217,6 +85374,7 @@ function paintNumbersBand(doc, host, model, handlers) {
       "data-variant": band.variant,
       "data-count": String(band.items.length),
       "data-kind": band.kind || null,
+      "data-chip": band.items.some((item) => item.chip) ? "true" : null,
       "data-stale": model.stale ? "true" : null,
       role: band.variant === "band" ? "group" : null,
       "aria-label": band.variant === "band" ? "Daily numbers" : null,

@@ -30,17 +30,19 @@ function numbersBandBlankState(entry) {
   return entry.quality === "not_tracked" ? "none" : "missing";
 }
 
-function numbersBandBars(entries, currentId) {
+// Counts share one scale, the tallest bar. A percent tally has a fixed scale of 0
+// to 100%, which is bob's own `gauge.fill`.
+function numbersBandBars(entries, currentId, percent) {
   const rows = entries.map((entry) => {
     const value = numbersBandValue(entry.source);
     const state = value === null ? numbersBandBlankState(entry.source) : value > 0 ? "ok" : "zero";
-    return { id: entry.id, value, state };
+    return { id: entry.id, value, state, fill: percent ? numbersBandFill(entry.source) || 0 : null };
   });
   const tallest = rows.reduce((most, row) => Math.max(most, row.value || 0), 0);
   return rows.map((row) => ({
     id: row.id,
     state: row.state,
-    height: row.state === "ok" && tallest > 0 ? row.value / tallest : 0,
+    height: row.state !== "ok" ? 0 : percent ? row.fill : tallest > 0 ? row.value / tallest : 0,
     current: Boolean(currentId) && row.id === currentId,
   }));
 }
@@ -99,10 +101,12 @@ function numbersBandDayRows(report, day) {
 }
 
 function numbersBandDayItem(row, day, dateWords) {
+  const percent = numbersBandIsPercent(row.number);
   const blank = row.value === null;
   const gap = blank ? numbersBandDayGap(row.number, row.point) : null;
   const ref = blank ? dayStripBlankRef() : dayStripRef("count", row.point);
-  const display = blank ? "–" : numbersBandText(row.point.display) || String(row.value);
+  const display = numbersBandDisplay(row.point, percent);
+  const detail = percent && !blank ? numbersBandDetail(row.point) : [];
   const window = [];
   for (let back = NUMBERS_BAND_DAY_BARS - 1; back >= 0; back -= 1) {
     const id = dayStripShiftDay(day, -back);
@@ -115,16 +119,19 @@ function numbersBandDayItem(row, day, dateWords) {
     state: blank ? numbersBandBlankState(row.point) : "ok",
     notes: gap ? [gap] : [],
     ref,
-    bars: numbersBandBars(window, day),
+    ...(percent ? { chip: numbersBandChip(row.point, "avg"), detail } : {}),
+    bars: numbersBandBars(window, day, percent),
     ariaLabel: [
-      row.label + " " + (gap ? gap.text : display),
+      row.label + " " + (gap ? gap.text : (percent ? "average " : "") + display),
       dateWords.full,
       ref.words,
+      ...numbersBandDetailSpoken(detail),
     ].filter(Boolean).join(", "),
     tooltip: [
       numbersBandText(row.metric.definition),
-      dateWords.short + ": " + (gap ? gap.text : display),
+      dateWords.short + ": " + (gap ? gap.text : display + (percent ? " average" : "")),
       ref.detail,
+      numbersBandDetailLine(detail),
       ...dayStripWarningsFor(null, day, row.point),
     ].filter(Boolean).join("\n"),
   };
@@ -155,15 +162,16 @@ function numbersBandYesterday(report, today) {
   if (!dateWords) return null;
   const rows = numbersBandDayRows(report, day);
   if (!rows.length) return null;
-  const words = numbersBandLineWords(rows.map((row) => row.label));
+  const words = numbersBandLineWords(rows.map((row) => numbersBandIsPercent(row.number) ? "" : row.label));
   const items = rows.map((row, index) => {
+    if (numbersBandIsPercent(row.number)) return numbersBandYesterdayChip(row);
     const blank = row.value === null;
     return {
       id: row.number.id,
-      display: blank ? "–" : numbersBandText(row.point.display) || String(row.value),
+      display: numbersBandDisplay(row.point, false),
       word: words[index],
       blank,
-      spoken: row.label + " " + (blank ? numbersBandDayGap(row.number, row.point).text : numbersBandText(row.point.display) || String(row.value)),
+      spoken: row.label + " " + (blank ? numbersBandDayGap(row.number, row.point).text : numbersBandDisplay(row.point, false)),
     };
   });
   const spoken = items.map((item) => item.spoken);
@@ -217,10 +225,12 @@ function numbersBandPeriodNotes(entry, blank, kind, today) {
 }
 
 function numbersBandPeriodItem(entry, kind, title, today) {
+  const percent = numbersBandIsPercent(entry);
   const label = numbersBandText(entry.label) || entry.id;
   const value = numbersBandValue(entry);
   const blank = value === null;
-  const display = blank ? "–" : numbersBandText(entry.display) || String(value);
+  const display = numbersBandDisplay(entry, percent);
+  const detail = percent && !blank ? numbersBandDetail(entry) : [];
   const notes = numbersBandPeriodNotes(entry, blank, kind, today);
   const ref = blank ? periodStripBlankTypical() : periodStripTypical(entry);
   const noteText = notes.map((note) => note.text);
@@ -234,16 +244,19 @@ function numbersBandPeriodItem(entry, kind, title, today) {
     // One quiet line per number: a note takes the place of the comparison,
     // which stays in the tooltip and the spoken label.
     ref: notes.length ? periodStripBlankTypical() : ref,
-    bars: numbersBandBars(bars.map((bar) => ({ id: numbersBandText(bar.id), source: bar })), ""),
+    bars: numbersBandBars(bars.map((bar) => ({ id: numbersBandText(bar.id), source: bar })), "", percent),
+    ...(percent ? { chip: numbersBandChip(entry, "avg"), detail } : {}),
     ariaLabel: [
-      blank ? label + " " + noteText[0] : label + " " + display,
+      blank ? label + " " + noteText[0] : label + " " + (percent ? "average " : "") + display,
       title,
       ...(blank ? [] : noteText),
       ref.words,
+      ...numbersBandDetailSpoken(detail),
     ].filter(Boolean).join(", "),
     tooltip: [
-      title + ": " + [blank ? "" : display, ...noteText].filter(Boolean).join(" · "),
+      title + ": " + [blank ? "" : display + (percent ? " average" : ""), ...noteText].filter(Boolean).join(" · "),
       ref.detail,
+      numbersBandDetailLine(detail),
       ...bars.map((bar) => numbersBandText(bar.caption) + " " + (numbersBandText(bar.display) || "–")),
     ].filter(Boolean).join("\n"),
   };

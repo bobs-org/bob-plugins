@@ -489,9 +489,9 @@ notes. Closed reviews show ✓/✕/In Progress; roots fall back to areas on olde
 Bob; positive off-clock time links `◌ +<display> off-clock` to Stats (Off-clock
 lens); today adds `┄ +<open> open` under GAPS.
 
-The ribbon paints one `day_span`: session beads, dashed off-clock beads, neutral gap hairlines (`labelled` only), open-gap thread to now, running bead at now. Noted gaps wear a hollow ring (`◦`); the tooltip carries `· ◦ <text>`. No span, or older bob, means no ribbon. Hover shows Gap Time; gap clicks copy `x=~HHMM` or open the card (`n`/Alt+Click), sessions open lines, blank opens Stats. Left/Right walk, Enter acts, `◆` rows jump to lines. A 60-second clock advances the live edge. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide the ribbon while leaving GAPS available.
+The ribbon paints one `day_span`: session beads, dashed off-clock beads, neutral gap hairlines (`labelled` only), open-gap thread to now, running bead at now. Noted gaps wear a hollow ring (`◦`); the tooltip carries `· ◦ <text>`. No span or older bob: no ribbon. Hover shows Gap Time; gap clicks copy `x=~HHMM` or open the card (`n`/Alt+Click), sessions open lines, blank opens Stats. Left/Right walk, Enter acts, `◆` rows jump to lines. A 60-second clock advances the live edge. `Toggle Day ribbon` and `stats.day_ribbon` (default true) hide only the ribbon.
 
-Daily numbers add a [band](numbers-band.md).
+Daily tallies add a [band](numbers-band.md) and capacity chip.
 
 Period strips share those inks and add When: aligned week ribbons and
 clipped period spans. Week rows inherit the compact rings and append

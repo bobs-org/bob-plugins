@@ -598,13 +598,14 @@ test("stats stylesheet contract: selectors, tabular-nums, motion, colors", () =>
     assert.ok(section.includes(hue), `validated hue ${hue} present`);
   }
   // Hexes live only on validated Stats and Pomodoro area palette tokens.
+  // The capacity chip's tokens are checked against bob's fixture in the numbers-band test.
   for (const line of section.split("\n")) {
     if (!/#[0-9a-fA-F]{3,8}\b/.test(line)) {
       continue;
     }
     assert.match(
       line.trim(),
-      /^--bob-(?:stats-(?:orange|violet|green|blue|red)(?:-soft)?|area-(?:blue|orange|aqua|yellow|magenta|green|violet|red)|type-ink-muted):\s*#[0-9a-fA-F]{6};?$/,
+      /^--bob-(?:stats-(?:orange|violet|green|blue|red)(?:-soft)?|area-(?:blue|orange|aqua|yellow|magenta|green|violet|red)|type-ink-muted|chip-(?:fill|track|on-fill|on-track)):\s*#[0-9a-fA-F]{6};?$/,
       `hex outside the palette block: ${line.trim()}`,
     );
   }

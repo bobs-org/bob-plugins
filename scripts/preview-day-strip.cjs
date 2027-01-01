@@ -142,6 +142,7 @@ function loadFixtures() {
   // Daily numbers: a full day, today's Yesterday line, a failed source beside a
   // real zero, a night that has not run, and six numbers with wide values.
   const numbers = require(path.join(pluginRoot, "scripts/fixtures/stats/numbers-band-fixtures.cjs"));
+  const today = (specs) => specs.map((spec) => ({ ...spec, blank: "pending", values: [...spec.values, null] }));
   for (const [key, base, specs] of [
     ["numbersDay", "past", numbers.FOUR],
     ["numbersToday", "today", numbers.FOUR.map((spec) => ({ ...spec, blank: "pending", values: [...spec.values, null] }))],
@@ -149,6 +150,20 @@ function loadFixtures() {
     ["numbersGap", "past", numbers.withLast(numbers.FOUR, { plans: null, beads_opened: 0 }, "missing")],
     ["numbersPending", "past", numbers.withLast(numbers.FOUR, { commits: null, plans: null, beads_opened: null, beads_closed: null }, "pending")],
     ["numbersSix", "past", numbers.SIX],
+    ["numbersTodaySix", "today", today(numbers.SIX)],
+    // The capacity chip: a finished day, nobody queued, nearly full and over the limit,
+    // a day bob could not measure, one still to come, one with six cells, and today.
+    ["chipDay", "past", numbers.withCapacity(66)],
+    ["chipQuiet", "past", numbers.withCapacity(4, [0])],
+    ["chipBusy", "past", numbers.withCapacity(84, [61, "3h 20m"])],
+    ["chipOver", "past", numbers.withCapacity(104, [90, "15h 10m"])],
+    ["chipGap", "past", numbers.withCapacity(null)],
+    ["chipPending", "past", numbers.withCapacity(null, undefined, { blank: "pending" })],
+    ["chipSix", "past", [...numbers.SIX.slice(0, 5), numbers.withCapacity(0, [0]).at(-1)]],
+    ["chipOnly", "past", numbers.withCapacity(35).slice(-1)],
+    ["chipToday", "today", today(numbers.withCapacity(66))],
+    ["chipTodayOver", "today", today(numbers.withCapacity(104, [90, "5h 10m"]))],
+    ["chipTodayBlank", "today", today(numbers.withCapacity(null, undefined, { blank: "pending" }))],
   ]) {
     const clone = structuredClone(result[base]);
     clone.report = numbers.withDayNumbers(clone.report, clone.day, specs);
@@ -262,7 +277,7 @@ async function capturePage(client, output) {
 
 function checkMeasurement(item, context) {
   const failures = item.numbersBand ? checkNumbersBand(item.numbersBand, context) : [];
-  if (/^numbers-/.test(String(item.state)) && !item.numbersBand) failures.push("no numbers band painted");
+  if (/^(numbers|chip)-/.test(String(item.state)) && !item.numbersBand) failures.push("no numbers band painted");
   const view = item.view || "both";
   const isSingleLaneView = view === "roots" || view === "themes";
   if (item.maxOverflow > 0.5) failures.push(`overflow ${item.maxOverflow}px escapes the strip box`);
@@ -979,6 +994,19 @@ async function main() {
         const screenshot = `day-strip-${width}-${theme}.png`;
         await capturePage(client, path.join(args.out, screenshot));
         matrix.push({ ...result, measurements, screenshot });
+
+        const chips = await client.evaluate(`window.dayStripPreview.renderMatrix(${width}, ${JSON.stringify(theme)}, "chip")`);
+        await attachNumbersBands(client, chips.measurements);
+        const chipScreenshot = `day-strip-capacity-${width}-${theme}.png`;
+        await capturePage(client, path.join(args.out, chipScreenshot));
+        matrix.push({
+          ...chips,
+          measurements: chips.measurements.map((item) => {
+            const failures = checkMeasurement(item, { width, theme });
+            return { ...item, skeletonHeightDelta: null, failures, result: failures.length ? "FAIL" : "pass" };
+          }),
+          screenshot: chipScreenshot,
+        });
       }
     }
     // (z) forced-colors and reduced-motion render the 540 px light matrix
@@ -991,16 +1019,18 @@ async function main() {
     ]) {
       await client.call("Emulation.setEmulatedMedia", media);
       await client.call("Emulation.setDeviceMetricsOverride", { width: 540, height: 1000, deviceScaleFactor: 1, mobile: false });
-      const emulated = await client.evaluate(`window.dayStripPreview.renderMatrix(540, "light")`);
-      await attachNumbersBands(client, emulated.measurements);
       const modeFailures = [];
-      for (const item of emulated.measurements) {
-        let itemFailures = checkMeasurement(item, { width: 540, theme: "light", forcedColors: dropContrast });
-        if (dropContrast) itemFailures = itemFailures.filter((failure) => !/contrast/i.test(failure));
-        if (itemFailures.length) modeFailures.push(`${item.state}: ${itemFailures.join("; ")}`);
-      }
       const screenshot = `day-strip-540-${modeLabel}.png`;
-      await capturePage(client, path.join(args.out, screenshot));
+      for (const [group, file] of [["main", screenshot], ["chip", `day-strip-capacity-540-${modeLabel}.png`]]) {
+        const emulated = await client.evaluate(`window.dayStripPreview.renderMatrix(540, "light", ${JSON.stringify(group)})`);
+        await attachNumbersBands(client, emulated.measurements);
+        for (const item of emulated.measurements) {
+          let itemFailures = checkMeasurement(item, { width: 540, theme: "light", forcedColors: dropContrast });
+          if (dropContrast) itemFailures = itemFailures.filter((failure) => !/contrast/i.test(failure));
+          if (itemFailures.length) modeFailures.push(`${item.state}: ${itemFailures.join("; ")}`);
+        }
+        await capturePage(client, path.join(args.out, file));
+      }
       emulationPasses.push({ mode: modeLabel, failures: modeFailures, screenshot });
     }
     await client.call("Emulation.setEmulatedMedia", {});

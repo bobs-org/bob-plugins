@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { LedgerToolsPlugin } = require("./ledger-tools-harness.cjs");
 const dayFixtures = require("../plugins/bob-ledger-tools/scripts/fixtures/stats/day-strip-fixtures.cjs");
-const { realNumbers, withDayNumbers, withLast, FOUR, SIX } = require("../plugins/bob-ledger-tools/scripts/fixtures/stats/numbers-band-fixtures.cjs");
+const { realNumbers, tallyFixture, percentGauge, withDayNumbers, withCapacity, withLast, FOUR, SIX } = require("../plugins/bob-ledger-tools/scripts/fixtures/stats/numbers-band-fixtures.cjs");
 
 const helpers = LedgerToolsPlugin.helpers;
 const fixtureDir = path.join(__dirname, "../plugins/bob-ledger-tools/scripts/fixtures/stats");
@@ -301,4 +301,198 @@ test("at most six numbers paint, and junk entries are skipped", () => {
 test("a stale strip marks its band stale", () => {
   const model = dayModel(real.stats, "2026-12-30", TODAY, { stale: true });
   assert.equal(byClass(paintDay(model), "bob-numbers-band")[0].getAttribute("data-stale"), "true");
+});
+
+// Percent tallies: the capacity chip. `tallies/` holds bob-cli's own fixtures.
+const tallyDays = tallyFixture("stats-days");
+const capacityDay = (day, source = tallyDays) => item(dayModel(source, day), "capacity");
+
+function tallyPeriod(name, kind = "week") {
+  const source = tallyFixture(name);
+  return helpers.periodStripModel({ ...structuredClone(closedWeek), period: source.period, numbers: source.numbers, today: source.today }, source.period.id, { localToday: TODAY, kind });
+}
+
+function paintedCell(host, id) {
+  return byClass(host, "bob-numbers-item").find((node) => node.getAttribute("data-number") === id);
+}
+
+function chipParts(root) {
+  const chip = byClass(root, "bob-numbers-chip")[0];
+  return {
+    step: chip.getAttribute("data-step"),
+    faces: chip.children.map((face) => face.children.map((part) => part.textContent)),
+    clip: chip.children[1] ? chip.children[1].style.clipPath : null,
+  };
+}
+
+test("a finished day draws the average as a chip, seven bars on a fixed scale, and the queue line", () => {
+  const capacity = capacityDay("2026-12-29");
+  assert.deepEqual(capacity.chip, { word: "avg", display: "66%", step: "3", fill: 0.66 });
+  assert.deepEqual(capacity.bars.map((bar) => bar.height), [0, 1, 0, 1, 0.93, 0.66, 0.66]);
+  assert.deepEqual(capacity.bars.map((bar) => bar.state), ["zero", "ok", "missing", "ok", "ok", "ok", "ok"]);
+  assert.match(capacity.ariaLabel, /^Capacity average 66%, Tuesday, December 29, .*typical day.*, 44 queued, 2h 55m average wait$/);
+  assert.match(capacity.tooltip, /Dec 29: 66% average\nTypical day \d+%.*\n44 queued · 2h 55m avg wait/);
+
+  const cell = paintedCell(paintDay(dayModel(tallyDays, "2026-12-29")), "capacity");
+  assert.deepEqual(chipParts(cell), { step: "3", faces: [["avg", "66%"], ["avg", "66%"]], clip: "inset(0 34% 0 0)" });
+  assert.equal(byClass(cell, "bob-numbers-chip-face")[1].getAttribute("aria-hidden"), "true");
+  assert.equal(byClass(cell, "bob-numbers-value").length, 0);
+  assert.deepEqual(byClass(cell, "bob-numbers-note-part").map((node) => node.textContent), ["44 queued ·", "2h 55m avg wait"]);
+});
+
+test("a Stats value of 6600 and a period value of 66 paint the same chip", () => {
+  const point = tallyDays.metrics.find((metric) => metric.id === "capacity").points.find((entry) => entry.date === "2026-12-29");
+  const week = tallyFixture("period-open").numbers.find((entry) => entry.id === "capacity");
+  assert.deepEqual([point.value, week.value], [6600, 66]);
+  const day = paintedCell(paintDay(dayModel(tallyDays, "2026-12-29")), "capacity");
+  const period = paintedCell(paintPeriod(tallyPeriod("period-open")), "capacity");
+  assert.deepEqual(chipParts(period), chipParts(day));
+});
+
+test("the chip never falls back to a raw value, and a gauge it cannot read is dashed", () => {
+  for (const change of [{ display: "" }, { gauge: null }, { gauge: { fill: 0.66, step: 12 } }, { gauge: { fill: "0.66", step: 3 } }]) {
+    const report = structuredClone(tallyDays);
+    Object.assign(report.metrics.find((metric) => metric.id === "capacity").points.find((entry) => entry.date === "2026-12-29"), change);
+    const cell = paintedCell(paintDay(dayModel(report, "2026-12-29")), "capacity");
+    assert.doesNotMatch(cell.textContent + cell.getAttribute("aria-label") + cell.getAttribute("title"), /6600/);
+    if (!("display" in change)) assert.deepEqual([chipParts(cell).step, chipParts(cell).clip], ["none", null]);
+  }
+});
+
+test("nobody queued, zero use, and use at and over the limit", () => {
+  const cell = (day) => paintedCell(paintDay(dayModel(tallyDays, day)), "capacity");
+  const note = (day) => byClass(cell(day), "bob-numbers-note")[0].textContent;
+  assert.equal(note("2026-12-28"), "0 queued");
+  assert.deepEqual(chipParts(cell("2026-12-23")), { step: "9", faces: [["avg", "0%"], ["avg", "0%"]], clip: "inset(0 100% 0 0)" });
+  assert.deepEqual([chipParts(cell("2026-12-24")).step, chipParts(cell("2026-12-24")).clip], ["full", "inset(0 0% 0 0)"]);
+  const over = chipParts(cell("2026-12-26"));
+  assert.deepEqual([over.step, over.faces[0][1]], ["full", "104%"]);
+  assert.equal(note("2026-12-26"), "50 queued ·6h 40m avg wait");
+  assert.equal(capacityDay("2026-12-26").bars.at(-1).height, 1);
+});
+
+test("a missing wait is a dash, never zero", () => {
+  const capacity = capacityDay("2026-12-27");
+  assert.deepEqual(capacity.detail.map((entry) => entry.display), ["3", "–"]);
+  assert.match(capacity.ariaLabel, /3 queued, average wait not collected$/);
+});
+
+test("a day without a percent shows a dashed chip and says why", () => {
+  const gap = paintedCell(paintDay(dayModel(tallyDays, "2026-12-25")), "capacity");
+  assert.deepEqual(chipParts(gap), { step: "none", faces: [["avg", "–"]], clip: null });
+  assert.equal(byClass(gap, "bob-numbers-note")[0].textContent, "⚠ not collected");
+  assert.equal(capacityDay("2026-12-25").bars.at(-1).state, "missing");
+  assert.match(gap.getAttribute("aria-label"), /^Capacity not collected, /);
+  const pending = paintedCell(paintDay(dayModel(tallyDays, "2026-12-30")), "capacity");
+  assert.equal(chipParts(pending).step, "none");
+  assert.equal(byClass(pending, "bob-numbers-note")[0].textContent, "not collected yet");
+});
+
+test("the Yesterday line ends with the queue and the chip, and still opens the note", () => {
+  const model = dayModel(tallyDays, "2026-12-30", "2026-12-30");
+  const opened = [];
+  const host = paintDay(model, { openDayNote: (...args) => opened.push(args) });
+  const line = byClass(host, "bob-numbers-line")[0];
+  assert.equal(line.children.at(-1).getAttribute("class"), "bob-numbers-line-chip");
+  assert.equal(byClass(line, "bob-numbers-line-note")[0].textContent, "44 queued");
+  assert.deepEqual(chipParts(line), { step: "3", faces: [["cap", "66%"], ["cap", "66%"]], clip: "inset(0 34% 0 0)" });
+  assert.deepEqual(byClass(line, "bob-numbers-line-word").map((node) => node.textContent), ["commits"]);
+  const link = byClass(host, "bob-numbers-yesterday")[0];
+  assert.match(link.getAttribute("aria-label"), /Capacity average 66%, 44 queued, 2h 55m average wait\. Open that note\.$/);
+  link.dispatch("click");
+  assert.deepEqual(opened, [["2026-12-29", false]]);
+
+  const blank = byClass(paintDay(dayModel(tallyDays, TODAY)), "bob-numbers-line-chip")[0];
+  assert.equal(chipParts(blank).step, "none");
+  assert.equal(byClass(blank, "bob-numbers-line-note")[0].textContent, "not collected yet");
+});
+
+test("a chip ends the Yesterday line whatever its place in the config", () => {
+  const source = dayFixtures.today;
+  const specs = withCapacity(66).map((spec) => ({ ...spec, blank: "pending", values: [...spec.values, null] }));
+  const report = withDayNumbers(source.report, source.day, [specs.at(-1), ...specs.slice(0, -1)]);
+  const line = byClass(paintDay(dayModel(report, source.day, source.localToday)), "bob-numbers-line")[0];
+  assert.deepEqual(line.children.map((node) => node.getAttribute("data-number")), ["commits", "plans", "beads_opened", "beads_closed", "capacity"]);
+});
+
+test("a period shows the mean in the chip, and a gap or an open end in place of the queue", () => {
+  const note = (name) => byClass(paintedCell(paintPeriod(tallyPeriod(name)), "capacity"), "bob-numbers-note")[0].textContent;
+  assert.equal(note("period-complete"), "28 queued ·13m avg wait");
+  assert.equal(note("period-gap"), "6 of 7 days");
+  assert.equal(note("period-open"), "through Tue");
+  const gap = item(tallyPeriod("period-gap"), "capacity");
+  assert.deepEqual(gap.chip, { word: "avg", display: "71%", step: "2", fill: 0.7116666666666667 });
+  assert.deepEqual(gap.bars.map((bar) => bar.height), [0.6, 0.7, 0, 1, 0, 1, 0.93]);
+  assert.deepEqual(gap.bars.map((bar) => bar.state), ["ok", "ok", "zero", "ok", "missing", "ok", "ok"]);
+  assert.match(gap.tooltip, /: 71% average · 6 of 7 days\n75 queued · 4h 48m avg wait \(some days missing\)\n/);
+  assert.match(gap.ariaLabel, /^Capacity average 71%, .*, 6 of 7 days, 75 queued, 4h 48m average wait$/);
+  assert.match(item(tallyPeriod("period-complete"), "capacity").tooltip, /Typical week 56%/);
+});
+
+test("a chip cell opens its metric on the Stats page", () => {
+  const calls = [];
+  paintedCell(paintDay(dayModel(tallyDays, "2026-12-29"), { openStats: (args) => calls.push(args) }), "capacity").dispatch("keydown", { key: "Enter" });
+  paintedCell(paintPeriod(tallyPeriod("period-complete"), { openStats: (args) => calls.push(args) }), "capacity").dispatch("click");
+  assert.deepEqual(calls.map((call) => [call.day, call.metric]), [["2026-12-29", "capacity"], [undefined, "capacity"]]);
+});
+
+test("a grouped Stats report feeds the chip from its daily points", () => {
+  const report = structuredClone(tallyDays);
+  report.range.group = "week";
+  for (const metric of report.metrics) {
+    metric.chart.group = "week";
+    metric.daily_points = metric.points;
+    metric.points = [];
+  }
+  assert.deepEqual(capacityDay("2026-12-29", report), capacityDay("2026-12-29"));
+});
+
+test("a percent tally without details keeps the typical line", () => {
+  const source = dayFixtures.past;
+  const report = withDayNumbers(source.report, source.day, withCapacity(66, undefined, { queue: undefined }));
+  const cell = paintedCell(paintDay(dayModel(report, source.day, source.localToday)), "capacity");
+  assert.equal(byClass(cell, "bob-numbers-note")[0].textContent, "typical 58%");
+});
+
+test("counts beside a chip are unchanged, and a band without one is not marked", () => {
+  const source = dayFixtures.past;
+  const paint = (specs) => paintDay(dayModel(withDayNumbers(source.report, source.day, specs), source.day, source.localToday));
+  const outline = (node) => [node.tagName, [...node.attrs], node.style, node.text, node.children.map(outline)];
+  const counts = paint(FOUR);
+  const both = paint(withCapacity(66));
+  assert.deepEqual(byClass(both, "bob-numbers-item").slice(0, 4).map(outline), byClass(counts, "bob-numbers-item").map(outline));
+  assert.equal(byClass(counts, "bob-numbers-band")[0].hasAttribute("data-chip"), false);
+  assert.equal(byClass(both, "bob-numbers-band")[0].getAttribute("data-chip"), "true");
+});
+
+test("the chip's stylesheet colors are the ones bob and the capture panel share", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../plugins/bob-ledger-tools/styles.css"), "utf8");
+  const rule = (selector) => {
+    const start = css.indexOf("\n" + selector + " {");
+    assert.notEqual(start, -1, selector);
+    return Object.fromEntries(css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start)).split(";")
+      .map((line) => line.split(/:(.*)/s).map((part) => part && part.trim())).filter(([name]) => name));
+  };
+  const chip = ".bob-numbers-chip";
+  const { cases, label_opacity: opacity } = tallyFixture("percent-gauge");
+  assert.equal(Number(rule(chip + "-word").opacity), opacity);
+  const seen = new Set();
+  for (const entry of cases.filter((each) => each.gauge)) {
+    const step = String(entry.gauge.step);
+    seen.add(step);
+    for (const theme of ["light", "dark"]) {
+      const own = `${chip}[data-step="${step}"]`;
+      const colors = { ...rule(chip), ...(theme === "dark" ? rule(".theme-dark " + chip) : {}), ...rule(own), ...(theme === "dark" && step === "full" ? rule(".theme-dark " + own) : {}) };
+      const want = entry[theme];
+      assert.equal(colors["--bob-chip-fill"], want.fill, `${entry.name} ${theme}`);
+      assert.equal(colors["--bob-chip-on-fill"], want.on_fill, `${entry.name} ${theme}`);
+      assert.equal(colors["--bob-chip-on-track"], want.on_track, `${entry.name} ${theme}`);
+      assert.equal(colors["--bob-chip-track"], want.track_opacity === 1 ? want.fill
+        : `color-mix(in srgb, var(--bob-chip-fill) ${want.track_opacity * 100}%, var(--background-primary))`, `${entry.name} ${theme}`);
+    }
+  }
+  assert.deepEqual([...seen].sort(), ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "full"]);
+  for (const entry of cases.filter((each) => each.gauge && Number.isInteger(each.used) && each.limit === 100)) {
+    assert.deepEqual(percentGauge(entry.percent), entry.gauge, entry.name);
+  }
 });

@@ -136,6 +136,7 @@ try {
       AGENT_WAIT_STATES,
       AgentWaits,
       agentWaitChip,
+      agentWaitStarts,
       agentWaitRedoCaution,
       agentWaitNoteIndex,
       agentWaitResolve,

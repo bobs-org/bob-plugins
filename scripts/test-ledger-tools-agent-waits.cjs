@@ -26,7 +26,10 @@ test("each end of a wait says so, right after the capsule and right after the ag
   assert.deepEqual(work.sentences(), ["Will run on athena (default machine) after “Fix the parser” lands"]);
   const [chip] = work.models();
   const [mark] = plan.models();
-  assert.equal(chip.tooltip, "Waits for “Fix the parser”\nIts agent is still working\nClick to open it");
+  assert.equal(
+    chip.tooltip,
+    "Waits for “Fix the parser”\nIts agent is still working\nStarts when its agent is done, or when you check it off\nClick to open it",
+  );
   assert.equal(mark.tooltip, "1 agent starts after this lands\nWrite the docs\nClick to open it");
   // The count stands behind the TODO pill and the agent's own chip.
   const sides = [];
@@ -144,7 +147,8 @@ test("several targets name the most urgent one, and several agents count", async
   assert.deepEqual(texts(plan.marks()), [["↳ 1 agent next", "pending"], ["↳ 4 agents next", "pending"]]);
   const [first] = work.models();
   assert.equal(first.tooltip, [
-    "Waits for 2 tasks", "“Build it”: no agent works on it", "“Fix the parser”: its agent is still working", "Click to open “Build it”",
+    "Waits for 2 tasks", "“Build it”: no agent works on it", "“Fix the parser”: its agent is still working",
+    "Starts once each is done or checked off", "Click to open “Build it”",
   ].join("\n"));
   const lost = work.models().at(-1);
   assert.deepEqual([lost.tooltip, lost.opens], ["Waits for “gone#^z”\nIt can't be found", null]);
@@ -154,6 +158,59 @@ test("several targets name the most urgent one, and several agents count", async
   const pages = [env.page("work.md").render(), env.page("plan.md").render()];
   assert.equal(pages[0].marks().length, 5);
   assert.deepEqual(pages[1].marks().map((mark) => mark.textContent), ["↳ 1 agent next", "↳ 4 agents next"]);
+});
+
+test("the waiting chip tooltip says what will start the agent, unless a wait is refused", () => {
+  const wait = (reason, title = "Fix the parser", locator = "plan.md#^a") => ({
+    label: "starts after", state: h.AGENT_WAIT_REASONS[reason][0], reason, locator, title, through: [],
+  });
+  assert.equal(h.agentWaitChipModel([wait("no_agent")]).tooltip, [
+    "Waits for “Fix the parser”",
+    "No agent works on it",
+    "Starts when you check it off, or when an agent finishes it",
+    "Click to open it",
+  ].join("\n"));
+  assert.equal(h.agentWaitChipModel([wait("agent_failed")]).tooltip, [
+    "Waits for “Fix the parser”",
+    "Its agent failed",
+    "Check it off to start this agent anyway",
+    "Click to open it",
+  ].join("\n"));
+  assert.equal(h.agentWaitChipModel([wait("agent_partial")]).tooltip, [
+    "Waits for “Fix the parser”",
+    "Its agent did only part of it",
+    "Check it off to start this agent anyway",
+    "Click to open it",
+  ].join("\n"));
+  // One unfinished plus one finished still uses the single unfinished reason's line.
+  assert.equal(h.agentWaitChipModel([wait("task_done", "Done", "plan.md#^d"), wait("agent_asks")]).tooltip, [
+    "Waits for “Fix the parser”",
+    "Its agent has a question",
+    "Starts when its agent is done, or when you check it off",
+    "Click to open it",
+  ].join("\n"));
+  // Several unfinished waits omit the starts line when any one of them is refused.
+  assert.equal(h.agentWaitChipModel([wait("agent_active"), wait("target_canceled", "Old way", "plan.md#^old")]).tooltip, [
+    "Waits for 2 tasks",
+    "“Old way”: it was canceled",
+    "“Fix the parser”: its agent is still working",
+    "Click to open “Old way”",
+  ].join("\n"));
+  // More than three unfinished waits still show the starts line after `+N more` and before Click.
+  assert.equal(h.agentWaitChipModel([
+    wait("agent_failed", "One", "plan.md#^1"),
+    wait("no_agent", "Two", "plan.md#^2"),
+    wait("agent_active", "Three", "plan.md#^3"),
+    wait("agent_requested", "Four", "plan.md#^4"),
+  ]).tooltip, [
+    "Waits for 4 tasks",
+    "“One”: its agent failed",
+    "“Two”: no agent works on it",
+    "“Three”: its agent is still working",
+    "+1 more",
+    "Starts once each is done or checked off",
+    "Click to open “One”",
+  ].join("\n"));
 });
 
 test("nothing is drawn or read while no label holds an agent, and a new setting shows within a minute", async () => {

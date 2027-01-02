@@ -16,13 +16,13 @@ const AGENT_WAIT_BLOCK_WORD = "**LINKS";
 
 // Up to three lines, then how many more. Never `::`, which Dataview would scan
 // in an attribute.
-function agentWaitTooltip(head, items, tail) {
+function agentWaitTooltip(head, items, ...tail) {
   const more = items.length - AGENT_WAIT_TOOLTIP_ITEMS;
   return [
     head,
     ...items.slice(0, AGENT_WAIT_TOOLTIP_ITEMS),
     ...(more > 0 ? [`+${more} more`] : []),
-    ...(tail ? [tail] : []),
+    ...tail.filter(Boolean),
   ].join("\n").replace(/:{2,}/g, ":");
 }
 
@@ -44,6 +44,7 @@ function agentWaitChipModel(waits) {
       isOne
         ? [words(open[0])]
         : open.map((wait) => `“${wait.title}”: ${words(wait).charAt(0).toLowerCase()}${words(wait).slice(1)}`),
+      agentWaitStarts(waits),
       locator && (isOne ? "Click to open it" : `Click to open “${title}”`),
     ),
     opens: locator && agentWaitLocated(locator),

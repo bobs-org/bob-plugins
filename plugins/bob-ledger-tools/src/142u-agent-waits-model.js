@@ -18,28 +18,34 @@
 // `finished`.
 const AGENT_WAIT_STATES = Object.freeze(["refused", "needs_you", "not_started", "waiting", "finished"]);
 
-// Reason → its state, and the reason in plain words about the linked task.
+const AGENT_WAIT_STARTS_ACTIVE = "Starts when its agent is done, or when you check it off";
+const AGENT_WAIT_STARTS_OPEN = "Starts when you check it off, or when an agent finishes it";
+const AGENT_WAIT_STARTS_FAILED = "Check it off to start this agent anyway";
+const AGENT_WAIT_STARTS_MANY = "Starts once each is done or checked off";
+
+// Reason → its state, the reason in plain words about the linked task, and
+// what will start the waiting agent (null where there is none).
 const AGENT_WAIT_REASONS = Object.freeze({
-  task_done: ["finished", "It is checked off"],
-  agent_done: ["finished", "Its work has landed"],
-  agent_active: ["waiting", "Its agent is still working"],
-  agent_requested: ["waiting", "Its agent has not started yet"],
-  redo_pending: ["waiting", "Its redo has not started yet"],
-  agent_unreadable: ["waiting", "Its agent note can't be read yet"],
-  no_agent: ["not_started", "No agent works on it"],
-  agent_dropped: ["not_started", "Its agent was dropped"],
-  agent_logged: ["not_started", "Its last run was logged"],
-  agent_asks: ["needs_you", "Its agent has a question"],
-  agent_failed: ["needs_you", "Its agent failed"],
-  agent_partial: ["needs_you", "Its agent did only part of it"],
-  agent_declined: ["needs_you", "Its agent declined it"],
-  agent_unknown: ["needs_you", "Its agent ended without a result"],
-  request_refused: ["needs_you", "Its own agent can't start"],
-  target_canceled: ["refused", "It was canceled"],
-  target_missing: ["refused", "It can't be found"],
-  target_ambiguous: ["refused", "Its link matches more than one task"],
-  not_a_task: ["refused", "It isn't a task"],
-  loop: ["refused", "It waits for this task too"],
+  task_done: ["finished", "It is checked off", null],
+  agent_done: ["finished", "Its work has landed", null],
+  agent_active: ["waiting", "Its agent is still working", AGENT_WAIT_STARTS_ACTIVE],
+  agent_requested: ["waiting", "Its agent has not started yet", AGENT_WAIT_STARTS_ACTIVE],
+  redo_pending: ["waiting", "Its redo has not started yet", AGENT_WAIT_STARTS_ACTIVE],
+  agent_unreadable: ["waiting", "Its agent note can't be read yet", AGENT_WAIT_STARTS_ACTIVE],
+  no_agent: ["not_started", "No agent works on it", AGENT_WAIT_STARTS_OPEN],
+  agent_dropped: ["not_started", "Its agent was dropped", AGENT_WAIT_STARTS_OPEN],
+  agent_logged: ["not_started", "Its last run was logged", AGENT_WAIT_STARTS_OPEN],
+  agent_asks: ["needs_you", "Its agent has a question", AGENT_WAIT_STARTS_ACTIVE],
+  agent_failed: ["needs_you", "Its agent failed", AGENT_WAIT_STARTS_FAILED],
+  agent_partial: ["needs_you", "Its agent did only part of it", AGENT_WAIT_STARTS_FAILED],
+  agent_declined: ["needs_you", "Its agent declined it", AGENT_WAIT_STARTS_FAILED],
+  agent_unknown: ["needs_you", "Its agent ended without a result", AGENT_WAIT_STARTS_FAILED],
+  request_refused: ["needs_you", "Its own agent can't start", AGENT_WAIT_STARTS_ACTIVE],
+  target_canceled: ["refused", "It was canceled", null],
+  target_missing: ["refused", "It can't be found", null],
+  target_ambiguous: ["refused", "Its link matches more than one task", null],
+  not_a_task: ["refused", "It isn't a task", null],
+  loop: ["refused", "It waits for this task too", null],
 });
 
 const AGENT_WAIT_NONE = Object.freeze([]);
@@ -581,6 +587,15 @@ function agentWaitChip(waits) {
       (open.length > 1 ? ` +${open.length - 1}` : "") + (word ? ` · ${word}` : ""),
     amber: first.state === "refused" || first.state === "needs_you",
   });
+}
+
+// What will start the agent for the waiting chip's tooltip, or null when
+// nothing holds the task or any unfinished wait is refused.
+function agentWaitStarts(waits) {
+  const open = agentWaitsUnfinished(waits);
+  if (!open.length) return null;
+  if (open.length === 1) return AGENT_WAIT_REASONS[open[0].reason][2];
+  return open.some((wait) => wait.state === "refused") ? null : AGENT_WAIT_STARTS_MANY;
 }
 
 // `“Fix the parser” lands`, for the capsule's sentence, or "".

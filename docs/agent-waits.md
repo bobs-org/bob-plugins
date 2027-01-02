@@ -20,9 +20,19 @@ The waiting task gets an outlined chip with an hourglass after its `#agent` caps
 | `⧗ after “Fix the parser” · can't start`, in amber | The link can never be satisfied: the task was canceled, is gone, or waits for this one too |
 | `⧗ after “Fix the parser” +1` | One more task is unfinished. The chip names the most urgent one |
 
-The tooltip gives the full title and the reason, such as `Its agent failed`, or
+The tooltip gives the full title, the reason (such as `Its agent failed`, or
 `Its last run was logged` when that task has only finished runs in its
-[Agent Log](agent-log.md). The
+[Agent Log](agent-log.md)), and a line saying what will start this agent:
+
+| Situation | Tooltip line |
+| --- | --- |
+| Waiting, asking a question, or its own request refused | `Starts when its agent is done, or when you check it off` |
+| Not started, dropped, or logged | `Starts when you check it off, or when an agent finishes it` |
+| Failed, partial, declined, or unknown | `Check it off to start this agent anyway` |
+| Several unfinished tasks (none refused) | `Starts once each is done or checked off` |
+| Refused (canceled, missing, ambiguous, not a task, or loop) | None — the link has to be fixed first |
+
+The
 [capsule's tooltip](https://bobs-org.github.io/task-tag-marks/#agent-dispatch) says it in
 one sentence: `Will run on apollo after “Fix the parser” lands`.
 

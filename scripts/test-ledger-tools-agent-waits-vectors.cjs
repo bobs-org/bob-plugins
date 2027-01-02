@@ -55,9 +55,9 @@ test("the agent_waits fixture copy matches bob-cli byte for byte", { skip: BOB_C
   ));
 });
 
-test("every reason has bob's state and words, and the vectors reach each one", () => {
+test("every reason has bob's state, words, and starts line, and the vectors reach each one", () => {
   assert.deepEqual(
-    Object.entries(h.AGENT_WAIT_REASONS).map(([reason, [state, words]]) => ({ reason, state, words })),
+    Object.entries(h.AGENT_WAIT_REASONS).map(([reason, [state, words, starts]]) => ({ reason, state, words, starts })),
     agentWaitsFixture.reasons,
   );
 });

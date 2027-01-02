@@ -474,13 +474,13 @@ test("the API names the agents that a completion starts, before the notes say so
   const api = env.plugin.agentWaitsApi();
   const starts = (blockIds, options) => api.startedBy(blockIds.map((blockId) => ({ path: "plan.md", blockId })), options)
     .map(({ blockId }) => blockId);
-  assert.deepEqual(starts(["a"]), ["b", "landed"]);
-  assert.deepEqual(starts(["a", "c"]), ["b", "both", "landed"]);
-  assert.deepEqual(starts(["a"], { unblocked: [{ path: "work.md", blockId: "stuck" }] }), ["b", "landed", "stuck"]);
+  assert.deepEqual(starts(["a"]), ["b", "landed", "todo"], "an open TODO holds no agent");
+  assert.deepEqual(starts(["a", "c"]), ["b", "both", "landed", "todo"]);
+  assert.deepEqual(starts(["a"], { unblocked: [{ path: "work.md", blockId: "stuck" }] }), ["b", "landed", "stuck", "todo"]);
   assert.deepEqual([starts(["d"]), starts(["nope"]), starts([]), starts(["r"])], [["other"], [], [], []]);
   env.vault.save("plan.md", env.vault.texts.get("plan.md").replace("- [ ] #task Fix", "- [x] #task Fix"));
   await env.settle();
-  assert.deepEqual(starts(["a"]), ["b", "landed"], "the note has the close by now");
+  assert.deepEqual(starts(["a"]), ["b", "landed", "todo"], "the note has the close by now");
 });
 
 test("the API names the agents that a cancel leaves behind", async () => {

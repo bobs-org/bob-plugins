@@ -372,6 +372,8 @@ function parseTaskCardAgentPreview(output, fallback = null) {
       name: String(machine.name || "").toLowerCase(),
       named: machine.source === "block",
       known: machine.known === true,
+      // Bob has yet to pick one, so the name is no configured machine.
+      auto: machine.source === "block" && taskSaseMachineIsAuto(machine.name),
       owner: String(machine.owner || ""),
     }) : null,
     modes: Object.freeze(modes),

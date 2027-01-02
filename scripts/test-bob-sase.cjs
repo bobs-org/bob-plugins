@@ -868,6 +868,9 @@ test("a rendered card draws its machine as @name", () => {
   const unknown = draw(armedRecipe("zeus"));
   assert.deepEqual(unknown.slice(0, 3), ["@zeus", "bob-sase-machine is-unknown", null]);
   assert.match(unknown[3], /Unknown machine/);
+  const auto = ["@auto", "bob-sase-machine is-auto", null, "Bob picks the machine when this agent can start"];
+  assert.deepEqual(draw(armedRecipe("auto")), auto);
+  assert.deepEqual(draw(armedRecipe("auto").replace(" #agent", "")), auto);
   assert.equal(draw(armedRecipe().replace(" #agent", "")), null, "an unarmed draft names no default");
   assert.equal(draw(armedRecipe("apollo"), null), null);
 });

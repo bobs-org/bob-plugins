@@ -36,6 +36,23 @@ The
 [capsule's tooltip](https://bobs-org.github.io/task-tag-marks/#agent-dispatch) says it in
 one sentence: `Will run on apollo after “Fix the parser” lands`.
 
+### No machine yet {#auto}
+
+A block that says `sase @auto` has no machine yet: Bob picks one when the agent can
+start. Until then the task shows a muted, dashed `@auto` instead of a machine in its
+color, and the sentence says what Bob waits for:
+
+| The task | Sentence |
+| --- | --- |
+| Waits | `Bob will pick a machine after “Fix the parser” lands` |
+| Is Blocked | `Bob will pick a machine once unblocked` |
+| Is Blocked and waits | `Bob will pick a machine once unblocked and “Fix the parser” lands` |
+| Is held by nothing | `Bob is picking a machine` |
+
+[Links to the task](agent-chips.md#task-link-agent-requests), its
+[recipe card](bob-sase.md) and the [Task Card](task-card.md) show the same `@auto`. It is
+not a mistake to fix: a name that no machine has keeps its warning color.
+
 ## On the task it waits for {#next}
 
 That task gets a quiet count after its [agent chip](agent-chips.md), or after its title when
@@ -84,7 +101,7 @@ still queued, or that you dropped, doesn't count.
 - The Task Card's [Agent stage](task-card-agent-runs.md#waits-for-a-task) says it before you
   launch.
 - Completing the other task adds `· starts 1 agent` to its [notice](task-status-cycler.md)
-  when nothing else holds the waiting agent, including through a
+  when nothing else holds the waiting agent (an open TODO doesn't), including through a
   [complete label](task-relations.md) that moves dependent tasks. Bob launches it; the
   notice only says so.
 - [Canceling it](agent-stops.md#waiting) warns `1 agent waits for this task and won't start`.

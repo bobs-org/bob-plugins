@@ -72,7 +72,7 @@ function taskCardAgentRecipeOf(session, choices = session.choices) {
 // Without a machines list in the config, only the preview knows the names.
 function taskCardAgentMachineKnown({ choices, machines }) {
   const { machine } = choices;
-  return !machine || !machines || Boolean(taskSaseMachineRow(machine, machines));
+  return !machine || !machines || taskSaseMachineIsAuto(machine) || Boolean(taskSaseMachineRow(machine, machines));
 }
 
 // The draft as it would be saved. `changed` is about the recipe and machine;
@@ -120,10 +120,14 @@ function taskCardAgentModels(session) {
 
 // Default, then each machine. An unknown saved name is not in the list, so the
 // first press repairs it to the default. A machine saved under its old name
-// keeps that spelling, so coming back around to it changes nothing.
+// keeps that spelling, so coming back around to it changes nothing. A saved
+// `auto` stays a choice too.
 function taskCardAgentMachines({ machines, saved }) {
   const row = taskSaseMachineRow(saved.machine, machines);
-  return [null, ...((machines && machines.machines) || []).map((each) => (each === row ? saved.machine : each.name))];
+  return [
+    null, ...((machines && machines.machines) || []).map((each) => (each === row ? saved.machine : each.name)),
+    ...(taskSaseMachineIsAuto(saved.machine) ? [saved.machine] : []),
+  ];
 }
 
 function taskCardAgentCanCycleMachine(session) {
@@ -229,7 +233,7 @@ function taskCardAgentVerdict(session, draft, check) {
     return done("blocked", `${eligibility.message.replace(/\.$/, "")}${fix}`, { eligibility, retry: true });
   }
   const { machine } = check.preview;
-  if (draft.machine && draft.machine === session.saved.machine && !(machine && machine.known)) {
+  if (draft.machine && draft.machine === session.saved.machine && !(machine && (machine.known || machine.auto))) {
     return done("blocked", `Bob doesn't know the machine @${draft.machine}`, { eligibility });
   }
   const recipe = taskCardAgentRecipeState(draft, check.recipes);

@@ -28218,7 +28218,9 @@ function agentRequestSentence(request, machine, waits) {
     return `Unknown machine "${machine.name}" · fix the name on the sase block`;
   }
   const lands = agentWaitLands(waits);
-  return "Will run on " + machine.name +
+  const isAuto = machine.kind === "auto";
+  if (isAuto && !request.blocked && !lands) return "Bob is picking a machine";
+  return (isAuto ? "Bob will pick a machine" : "Will run on " + machine.name) +
     (machine.kind === "default" ? " (default machine)" : "") +
     (request.blocked ? " once unblocked" : "") +
     (lands ? (request.blocked ? " and " : " after ") + lands : "");
@@ -28246,6 +28248,7 @@ function agentRequestTagger(plugin) {
 
 // The sentence after a lead such as `Armed for SASE dispatch · `.
 function agentRequestClause(tag) {
+  if (tag.machine.kind === "auto") return tag.sentence; // It starts with Bob's name.
   return tag.sentence.charAt(0).toLowerCase() + tag.sentence.slice(1);
 }
 
@@ -232963,7 +232966,8 @@ class BobLedgerToolsTaskAnatomyMarksMixin {
 //
 // A machine is always `@name` in its configured hue, as a fence spells it: a
 // named fence shows its machine, an armed task with a hostless fence shows a
-// dim, borderless `@<default>`, and an unknown name shows a warning style. `●`
+// dim, borderless `@<default>`, `@auto` shows a muted, dashed pill until Bob picks
+// the machine, and an unknown name shows a warning style. `●`
 // means a running agent, so no recipe wears it. An unarmed draft
 // shows a pill only when it names a machine. Without the machines list (or
 // without a readable config) there is no pill at all.
@@ -232982,6 +232986,14 @@ const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
 });
 
 const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
+
+// bob-cli `sase_opener::AUTO_MACHINE`: the word of a fence whose machine Bob
+// picks once the agent can start. It is never a machine's own name.
+const TASK_SASE_MACHINE_AUTO = "auto";
+
+function taskSaseMachineIsAuto(machine) {
+  return String(machine || "").toLowerCase() === TASK_SASE_MACHINE_AUTO;
+}
 
 // An armed task is open and carries a live `#agent` on its own line, by the
 // dispatch rule (bob-cli `agent_tags::line_tags`): code spans, Markdown links,
@@ -233097,6 +233109,7 @@ function taskSaseMachinesNormalize(agents) {
 function taskSaseMachinePillFor(machine, armed, config) {
   try {
     if (!config || !Array.isArray(config.machines)) return null;
+    if (taskSaseMachineIsAuto(machine)) return { kind: "auto", name: TASK_SASE_MACHINE_AUTO, color: null };
     if (machine) {
       const known = taskSaseMachineRow(machine, config);
       if (known) return { kind: "named", name: known.name, color: known.color };
@@ -233230,6 +233243,7 @@ function taskSaseMachineTitle(pill) {
     if (!pill) return null;
     if (pill.kind === "named") return "Runs on " + pill.name;
     if (pill.kind === "default") return "Runs on " + pill.name + " (default machine)";
+    if (pill.kind === "auto") return "Bob picks the machine when this agent can start";
     return "Unknown machine \"" + pill.name + "\" — write a configured machine on the fence";
   } catch (_error) {
     return null;
@@ -250318,11 +250332,9 @@ class BobLedgerToolsAgentWaitsMixin {
   }
 
   // Whether dispatch would take the tagged task of an entry: it carries no
-  // retired tag, no refusal that still stands, and no TODO.
+  // retired tag and no refusal that still stands. An open TODO holds nothing.
   agentWaitsCanStart(reader, { path, line, text }) {
-    if (agentWaitTags(text).some(Boolean) || reader.task({ path, line }).refused) return false;
-    const record = taskTodosFromModel(this.agentWaitsNote(path, null)).find((each) => each.line === line + 1);
-    return !record || record.count === 0;
+    return !agentWaitTags(text).some(Boolean) && !reader.task({ path, line }).refused;
   }
 
   agentWaitsSubscribe(listener) {

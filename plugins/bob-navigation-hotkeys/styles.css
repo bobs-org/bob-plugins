@@ -3949,7 +3949,8 @@ button.bob-task-undo {
 }
 
 /* Machine pill: `@name` in the machine's configured hue. The default has no
-   outline; an unknown name warns with a dashed outline. Its ink is mixed like
+   outline; `@auto`, not picked yet, is muted and dashed; an unknown name warns
+   with a dashed outline. Its ink is mixed like
    `.bob-agent-machine-tag`: bright hues are hard to read on a light page, and
    deep ones on a dark page. */
 .bob-task-card-agent-machine {
@@ -3978,6 +3979,11 @@ button.bob-task-undo {
 .bob-task-card-agent-machine.is-default {
   border: 0;
   padding-inline: 0;
+}
+
+.bob-task-card-agent-machine.is-auto {
+  border: 1px dashed color-mix(in srgb, currentColor 65%, transparent);
+  color: var(--text-muted);
 }
 
 .bob-task-card-agent-machine.is-unknown {

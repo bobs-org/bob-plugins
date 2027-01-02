@@ -97,7 +97,9 @@ function agentRequestSentence(request, machine, waits) {
     return `Unknown machine "${machine.name}" · fix the name on the sase block`;
   }
   const lands = agentWaitLands(waits);
-  return "Will run on " + machine.name +
+  const isAuto = machine.kind === "auto";
+  if (isAuto && !request.blocked && !lands) return "Bob is picking a machine";
+  return (isAuto ? "Bob will pick a machine" : "Will run on " + machine.name) +
     (machine.kind === "default" ? " (default machine)" : "") +
     (request.blocked ? " once unblocked" : "") +
     (lands ? (request.blocked ? " and " : " after ") + lands : "");
@@ -125,6 +127,7 @@ function agentRequestTagger(plugin) {
 
 // The sentence after a lead such as `Armed for SASE dispatch · `.
 function agentRequestClause(tag) {
+  if (tag.machine.kind === "auto") return tag.sentence; // It starts with Bob's name.
   return tag.sentence.charAt(0).toLowerCase() + tag.sentence.slice(1);
 }
 

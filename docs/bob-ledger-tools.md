@@ -421,7 +421,8 @@ Marks are display-only; session toggles restore source rendering:
   mark and reveals the block for editing. Ledger Tools marks
   duplicate and unfinished openers, but only a valid one names a machine:
   `sase @apollo` wears an `@apollo` pill in its hue, an unnamed armed task
-  a dim `@athena`, and unknown names warn dashed. Nested examples stay
+  a dim `@athena`, [`@auto`](agent-waits.md#auto) is muted, and unknown names
+  warn. Nested examples stay
   ordinary code. See the [Agent Log](agent-log.md).
   Fenced content never creates
   [task rows](https://bobs-org.github.io/task-anatomy/).
@@ -464,8 +465,8 @@ Marks are display-only; session toggles restore source rendering:
   ([Keep-moving marks](https://bobs-org.github.io/keep-moving-marks/)).
 - The off-clock link chip renders the shared dashed `timer-off` `off` chip
   after ledger Task Links whose task resolves off-clock, tagged or inherited,
-  in Live Preview and Reading view. Closed ledger entries and past daily notes
-  keep the task's current clock; prose links keep their status ring. Contract: [Off-clock link chips](https://bobs-org.github.io/off-clock-link-chips/).
+  in Live Preview and Reading view. Closed entries and past daily notes
+  keep the current clock; prose links keep their status ring. Contract: [Off-clock link chips](https://bobs-org.github.io/off-clock-link-chips/).
 - A Task Link that points at one of the same daily note's Event Tasks wears
   that event's time pill beside the link in Live Preview and Reading view:
   the meeting span, past/running/future state, MEET hue, off-clock dash, and

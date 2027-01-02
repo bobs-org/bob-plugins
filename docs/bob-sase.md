@@ -81,7 +81,8 @@ card. Source mode always shows the original Markdown.
 | `+demo ↗` | The recipe supplies the project. |
 | `@apollo` | The fence names the `apollo` machine, in its configured hue. |
 | `@athena` (dim) | No machine named on an armed task: runs on the default machine. |
-| `@name` (dashed) | The fence names an unknown machine. Fix the opener. |
+| `@auto` (muted, dashed) | No machine yet. Bob picks one [when the agent can start](agent-waits.md#auto). |
+| `@name` (dashed, warning color) | The fence names an unknown machine. Fix the opener. |
 | **Public** | The preview reports public output. |
 | **Launch gate** | Command substitution requires explicit confirmation before launch. |
 | Orange or red dot | The language server reported a warning or an error. Edit the block to see the underlines. |

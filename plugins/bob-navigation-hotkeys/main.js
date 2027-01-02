@@ -91341,6 +91341,8 @@ function parseTaskCardAgentPreview(output, fallback = null) {
       name: String(machine.name || "").toLowerCase(),
       named: machine.source === "block",
       known: machine.known === true,
+      // Bob has yet to pick one, so the name is no configured machine.
+      auto: machine.source === "block" && taskSaseMachineIsAuto(machine.name),
       owner: String(machine.owner || ""),
     }) : null,
     modes: Object.freeze(modes),
@@ -91644,7 +91646,8 @@ function taskCardAgentWrite(editor, contents, { updated, cursor }) {
 //
 // A machine is always `@name` in its configured hue, as a fence spells it: a
 // named fence shows its machine, an armed task with a hostless fence shows a
-// dim, borderless `@<default>`, and an unknown name shows a warning style. `●`
+// dim, borderless `@<default>`, `@auto` shows a muted, dashed pill until Bob picks
+// the machine, and an unknown name shows a warning style. `●`
 // means a running agent, so no recipe wears it. An unarmed draft
 // shows a pill only when it names a machine. Without the machines list (or
 // without a readable config) there is no pill at all.
@@ -91663,6 +91666,14 @@ const TASK_SASE_MACHINE_HUE_COLORS = Object.freeze({
 });
 
 const TASK_SASE_MACHINE_CONFIG_BASENAME = "bob/config.yml";
+
+// bob-cli `sase_opener::AUTO_MACHINE`: the word of a fence whose machine Bob
+// picks once the agent can start. It is never a machine's own name.
+const TASK_SASE_MACHINE_AUTO = "auto";
+
+function taskSaseMachineIsAuto(machine) {
+  return String(machine || "").toLowerCase() === TASK_SASE_MACHINE_AUTO;
+}
 
 // An armed task is open and carries a live `#agent` on its own line, by the
 // dispatch rule (bob-cli `agent_tags::line_tags`): code spans, Markdown links,
@@ -91778,6 +91789,7 @@ function taskSaseMachinesNormalize(agents) {
 function taskSaseMachinePillFor(machine, armed, config) {
   try {
     if (!config || !Array.isArray(config.machines)) return null;
+    if (taskSaseMachineIsAuto(machine)) return { kind: "auto", name: TASK_SASE_MACHINE_AUTO, color: null };
     if (machine) {
       const known = taskSaseMachineRow(machine, config);
       if (known) return { kind: "named", name: known.name, color: known.color };
@@ -91911,6 +91923,7 @@ function taskSaseMachineTitle(pill) {
     if (!pill) return null;
     if (pill.kind === "named") return "Runs on " + pill.name;
     if (pill.kind === "default") return "Runs on " + pill.name + " (default machine)";
+    if (pill.kind === "auto") return "Bob picks the machine when this agent can start";
     return "Unknown machine \"" + pill.name + "\" — write a configured machine on the fence";
   } catch (_error) {
     return null;
@@ -92810,7 +92823,7 @@ function taskCardAgentRowVerdict(preview, mode, { machineKnown }) {
   if (row.allowed) return { ok: true, code: "", message: "" };
   // Another machine dispatches this task. `arming` is the answer without that
   // one reason, so it counts only when we know whose task it is.
-  if (refusal && machineKnown && preview.machine && preview.machine.known && preview.machine.owner) {
+  if (refusal && machineKnown && preview.machine && (preview.machine.known || preview.machine.auto) && preview.machine.owner) {
     if (!arming) {
       return no(refusal.code, `This task runs on ${preview.machine.owner}. Update sase-bob to launch it from here`);
     }
@@ -92936,7 +92949,7 @@ function taskCardAgentRecipeOf(session, choices = session.choices) {
 // Without a machines list in the config, only the preview knows the names.
 function taskCardAgentMachineKnown({ choices, machines }) {
   const { machine } = choices;
-  return !machine || !machines || Boolean(taskSaseMachineRow(machine, machines));
+  return !machine || !machines || taskSaseMachineIsAuto(machine) || Boolean(taskSaseMachineRow(machine, machines));
 }
 
 // The draft as it would be saved. `changed` is about the recipe and machine;
@@ -92984,10 +92997,14 @@ function taskCardAgentModels(session) {
 
 // Default, then each machine. An unknown saved name is not in the list, so the
 // first press repairs it to the default. A machine saved under its old name
-// keeps that spelling, so coming back around to it changes nothing.
+// keeps that spelling, so coming back around to it changes nothing. A saved
+// `auto` stays a choice too.
 function taskCardAgentMachines({ machines, saved }) {
   const row = taskSaseMachineRow(saved.machine, machines);
-  return [null, ...((machines && machines.machines) || []).map((each) => (each === row ? saved.machine : each.name))];
+  return [
+    null, ...((machines && machines.machines) || []).map((each) => (each === row ? saved.machine : each.name)),
+    ...(taskSaseMachineIsAuto(saved.machine) ? [saved.machine] : []),
+  ];
 }
 
 function taskCardAgentCanCycleMachine(session) {
@@ -93093,7 +93110,7 @@ function taskCardAgentVerdict(session, draft, check) {
     return done("blocked", `${eligibility.message.replace(/\.$/, "")}${fix}`, { eligibility, retry: true });
   }
   const { machine } = check.preview;
-  if (draft.machine && draft.machine === session.saved.machine && !(machine && machine.known)) {
+  if (draft.machine && draft.machine === session.saved.machine && !(machine && (machine.known || machine.auto))) {
     return done("blocked", `Bob doesn't know the machine @${draft.machine}`, { eligibility });
   }
   const recipe = taskCardAgentRecipeState(draft, check.recipes);
@@ -93171,9 +93188,9 @@ function taskCardAgentMachineCapacityRows(app) {
 }
 
 // Capacity headline for the chosen machine pill, or null when the API is
-// missing, the machine is unknown, or its reading is unknown.
+// missing, the machine is unknown or not picked yet, or its reading is unknown.
 function taskCardAgentMachineCapacity(rows, pill) {
-  if (!pill || pill.kind === "unknown" || !pill.name || !Array.isArray(rows)) return null;
+  if (!pill || pill.kind === "unknown" || pill.kind === "auto" || !pill.name || !Array.isArray(rows)) return null;
   const name = String(pill.name).toLowerCase();
   const row = rows.find((entry) => entry && typeof entry.name === "string" && entry.name.toLowerCase() === name);
   if (!row || !TASK_CARD_AGENT_CAPACITY_TONES.has(row.tone)) return null;
@@ -93231,9 +93248,10 @@ function taskCardAgentStatus(session, linked = 0, waits = null) {
       tone: waits.amber ? "held" : "waiting", text: `${waits.chip}${machine ? ` · @${machine}` : ""}`, detail: waits.text,
     };
   }
+  const waiting = taskSaseMachineIsAuto(machine) ? "◌ Waiting ·" : "◌ Waiting for";
   return {
     tone: "waiting",
-    text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : `◌ Waiting${machine ? ` for @${machine}` : ""}`,
+    text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : machine ? `${waiting} @${machine}` : "◌ Waiting",
     detail: !linked ? "The 🤖 link appears after pickup."
       : `After pickup, its 🤖 link replaces ${linked > 1 ? `these ${linked}` : "this one"}.`,
   };
@@ -100184,7 +100202,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (!applied) return false;
     const machine = taskCardAgentMachineName(session.choices.machine, session.machines);
     const words = [
-      `${session.armed ? "Updated" : "Armed"}${machine ? ` for @${machine}` : ""}`, taskCardAgentSummary(session),
+      `${session.armed ? "Updated" : "Armed"}${machine ? `${taskSaseMachineIsAuto(machine) ? " ·" : " for"} @${machine}` : ""}`, taskCardAgentSummary(session),
       waits && waits.chip,
     ].filter(Boolean);
     const { arming, target } = session;

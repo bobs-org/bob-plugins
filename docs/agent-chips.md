@@ -8,8 +8,8 @@ description: "The display-only agent chip, task-link agent marks, the robot glyp
 An agent link on a task line, `[[agents/<YYYY>/<stem>|🤖 <name>]]` (written
 when an agent is bound to the task), gets a display-only chip right after the
 link. The chip reads the [agent note](https://bobs-org.github.io/agents/)'s
-frontmatter through Obsidian's metadata cache only: it runs no `bob` command
-and writes nothing.
+frontmatter from Obsidian's metadata cache: it runs no `bob` command and
+writes nothing.
 
 | State | Chip |
 | --- | --- |
@@ -29,16 +29,15 @@ Only the `#agent` dispatch loop writes `claimed`, `queued`, `held`,
 `needs_you`, and `dropped`, and only it writes the sparse dispatch keys
 (`reason`, `observed_at`, and the host-attested counts) that the bob-cli
 [agent note](https://bobs-org.github.io/agents/) keeps after `content`. So a
-manual bind's chip keeps to the table's first rows, and a missing
-dispatch key is unknown, never a damaged note.
+manual bind's chip keeps to the first rows, and a missing
+dispatch key is unknown, not damage.
 
 **Reasons.** A dispatch `reason` joins the chip for `held`, `failed`,
 `declined`, and `dropped`: `✕ Failed · launch failed`, `⊘ Declined · out of
 scope`, `⊘ Dropped · task closed`. Without one, `failed` and `declined` keep
 `✕ failed` and `⊘ declined`. Chip text holds at most six words, not counting
 the shape, the `✎`, or the `·`; a longer reason ends in `…`. The tooltip and the
-`aria-label` always carry the whole reason, for every state (`Needs you ·
-launch`, for one).
+`aria-label` always carry the whole reason.
 
 **Checking and progress.** A `running` note that carries `observed_at`, the
 instant a host last saw the run alive, reads `● Running · 12m` while that
@@ -131,8 +130,8 @@ running:  Waiting on ◐ dev > ^fix [robot•] @apollo before the release.
   order. They follow agent links on the task, including manual binds. Dash membership,
   counts, and its enable switch do not gate marks. The mark disappears after acceptance
   or task closure.
-- **Truthful or neutral.** An unresolved target, closed task, missing or unindexed note,
-  damaged note, or unknown state shows no robot and no warning glyph.
+- **Truthful or neutral.** An unresolved target, closed task, missing, unindexed or
+  damaged note, or unknown state shows no robot or warning.
 - **A fact beats a plan.** While an agent is active, the tag is that agent's machine,
   even if the task is armed again for another.
 - **The robot says whether the run is over; the pip says how it went.** A green robot
@@ -179,12 +178,13 @@ A request is an open `#task` whose own line carries a live `#agent` tag, in any 
 case, outside code. Subtasks do not inherit it. Its machine and tooltip sentence follow
 the rules of the task's own capsule in
 [Agent dispatch](https://bobs-org.github.io/task-tag-marks/#agent-dispatch): the machine
-its `sase` block names, else the default, and none for an invalid block.
+its `sase` block names, else the default, and none for an invalid block. A muted, dashed
+`@auto` means [no machine yet](agent-waits.md#auto).
 
 ### Which agent the mark shows
 
-When several active agent links are on the target line, the mark shows the most urgent
-one in Agents Dash order: Needs you, Failed, Ready to review, Held, then Running
+Of several active agent links on the target line, the mark shows the most urgent in
+Agents Dash order: Needs you, Failed, Ready to review, Held, then Running
 (including Checking, claimed, and queued). When links tie, the later link on the line
 wins.
 
@@ -217,9 +217,9 @@ box at its start; `requested` drops the pip attribute, masks, and box. It has
 
 The machine tag is the host's only child, so robot and name share one tooltip and click
 target. It is an empty `span.bob-agent-machine-tag` with `data-bob-agent-machine`,
-`data-bob-agent-machine-kind` (`named`, `default`, or `unknown`), and
+`data-bob-agent-machine-kind` (`named`, `default`, `auto`, or `unknown`), and
 `data-bob-agent-machine-color`. CSS draws `@name` in the interface font at `0.8em`,
-weight 600, with no border or fill. `contain: layout` on the host keeps the robot in the
+weight 600, with no border or fill; `auto` is muted, with a dashed outline. `contain: layout` on the host keeps the robot in the
 same place with or without it.
 
 Two mask layers draw the robot and pip. The robot uses the existing
@@ -259,16 +259,15 @@ lane-tinted rows. Green and red robots reach 3:1 there;
 
 ### Tooltip
 
-The accessible label is also the tooltip (`data-tooltip-position="top"`), with no
-`title` text. Runs of two or more colons collapse to one for Dataview.
+The accessible label is the tooltip, without `title`. Runs of colons collapse to
+one for Dataview.
 
 - Line 1 is `agentChipModel(...).tooltip`.
-- `+1 more agent on this task` or `+2 more agents on this task` follows only when other
-  active agents exist.
+- `+1 more agent on this task` counts other active agents.
 - `Armed again · will run on athena` follows when the task also has a request.
 - The last line appears only on clickable marks: `Click to open the Agent Card`.
 
-A `requested` mark has one line, such as `Armed for SASE dispatch · will run on apollo`.
+A `requested` mark has one line: `Armed for SASE dispatch · will run on apollo`.
 
 ### Interaction
 
@@ -278,9 +277,8 @@ On a robot, plain primary click opens the Agent Card for the shown agent with
 `openAgentCard({pathPart, stem, sourcePath: targetPath, lineText})`. The mark is armed
 with `armAgentChipCard`, so it has `role="button"`, `tabindex="0"`, and opens on Enter
 or Space. Its mousedown does not move the caret. Mod+click (Cmd on macOS, Ctrl
-elsewhere) opens only the agent note with
-`workspace.openLinkText(pathPart, targetPath, "tab")`. Other modifiers and non-primary
-buttons do nothing.
+elsewhere) opens only the agent note, in a new tab. Other modifiers and buttons do
+nothing.
 
 When the caret line has no agent link of its own, **Open agent card** falls back to an
 armed mark under the caret or the first armed mark on that line. The command's
@@ -413,6 +411,7 @@ part of the input. No machines are configured, except in TM, where `athena` (the
 | TM1 | armed, block `sase @apollo` | none | `@apollo` | `Armed for SASE dispatch · will run on apollo` |
 | TM2 | armed, no block or a plain one | none | `@athena` | ends in `athena (default machine)` |
 | TM3 | armed, block `sase @zeus` | none | `@zeus`, unknown | contains `unknown machine "zeus"` |
+| TM3a | armed, block `sase @auto` | none | `@auto`, no color | ends in `Bob is picking a machine` |
 | TM4 | armed with two blocks, an unclosed block, or `sase @` | none | none | — |
 | TM5 | TM1 on `[?]` | none | `@apollo` | ends in `once unblocked` |
 | TM6 | dispatch note, `dispatch_host: apollo` | `dot` | `@apollo` | contains `Running on apollo` |

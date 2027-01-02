@@ -39,6 +39,8 @@ test("each kind of sase block names its machine, the default, or none", () => {
     [owned("```sase"), athena],
     [owned("```js"), athena],
     [owned("```sase @zeus"), ["zeus", "unknown", 'Unknown machine "zeus" · fix the name on the sase block']],
+    [owned("```sase @auto"), ["auto", "auto", "Bob is picking a machine"]],
+    [owned("```sase @Auto"), ["auto", "auto", "Bob is picking a machine"]],
     [owned("```sase @"), null],
     [`${owned("```sase @apollo")}\n${block("```sase @athena")}`, null],
     [`${TASK}\n\t\`\`\`sase @apollo\n\t#plan`, null],
@@ -52,6 +54,7 @@ test("only an open task with its own live tag makes a request", () => {
   for (const mark of ["x", "X", "-"]) assert.equal(requestOf(owned("```sase @apollo", as(mark))), null, mark);
   assert.equal(shownFor(owned("```sase @apollo", as("?")))[2], "Will run on apollo once unblocked");
   assert.equal(shownFor(as("?"))[2], "Will run on athena (default machine) once unblocked");
+  assert.equal(shownFor(owned("```sase @auto", as("?")))[2], "Bob will pick a machine once unblocked");
   assert.match(shownFor(owned("```sase @zeus", as("?")))[2], /^Unknown machine "zeus" · fix the name on the sase block$/);
 
   assert.ok(requestOf("- [ ] #task Fix it #Agent"), "dispatch reads the tag in any case");
@@ -104,6 +107,11 @@ test("the tag is an empty child that follows the machine", () => {
   paint(owned("```sase @zeus"));
   assert.equal(tag.getAttribute("style"), null, "an unknown machine has no hue of its own");
   assert.equal(tag.getAttribute("data-bob-agent-machine-color"), null);
+  paint(owned("```sase @apollo"));
+  paint(owned("```sase @auto"));
+  assert.deepEqual(tag.attributes, {
+    class: "bob-agent-machine-tag", "data-bob-agent-machine": "auto", "data-bob-agent-machine-kind": "auto",
+  }, "a machine that is not picked yet has no color");
   paint(owned("```sase @"));
   assert.equal(host.childNodes.length, 1);
 });

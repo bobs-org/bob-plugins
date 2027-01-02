@@ -38,7 +38,7 @@ function taskCardAgentRowVerdict(preview, mode, { machineKnown }) {
   if (row.allowed) return { ok: true, code: "", message: "" };
   // Another machine dispatches this task. `arming` is the answer without that
   // one reason, so it counts only when we know whose task it is.
-  if (refusal && machineKnown && preview.machine && preview.machine.known && preview.machine.owner) {
+  if (refusal && machineKnown && preview.machine && (preview.machine.known || preview.machine.auto) && preview.machine.owner) {
     if (!arming) {
       return no(refusal.code, `This task runs on ${preview.machine.owner}. Update sase-bob to launch it from here`);
     }

@@ -9888,9 +9888,9 @@ body.bob-task-anatomy-marks [data-bob-anatomy-role="sase-block"] {
   --bob-anatomy-opacity: var(--bob-anatomy-opacity-sase-block);
 }
 /* Opener-row machine pill: `@name` after the `< >` glyph, in the machine's
- * configured hue. The default ghost is dim and borderless; an unknown name
- * warns with a dashed outline. Identity stays shape plus word, never color
- * alone. */
+ * configured hue. The default ghost is dim and borderless; `@auto`, a machine
+ * that is not picked yet, is muted and dashed; an unknown name warns with a
+ * dashed outline. Identity stays shape plus word, never color alone. */
 body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine]::after,
 body.bob-task-anatomy-marks li[data-bob-sase-machine]::after {
   content: "@" attr(data-bob-sase-machine);
@@ -9939,6 +9939,10 @@ body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-kind="default"]::afte
 body.bob-task-anatomy-marks li[data-bob-sase-machine-kind="default"]::after {
   border-color: transparent;
   opacity: 0.7;
+}
+body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-kind="auto"]::after,
+body.bob-task-anatomy-marks li[data-bob-sase-machine-kind="auto"]::after {
+  border: 1px dashed color-mix(in srgb, currentColor 65%, transparent);
 }
 body.bob-task-anatomy-marks .cm-line[data-bob-sase-machine-kind="unknown"]::after,
 body.bob-task-anatomy-marks li[data-bob-sase-machine-kind="unknown"]::after {
@@ -11870,6 +11874,17 @@ body:not(.bob-agent-chips) .bob-agent-chip {
   --bob-agent-machine-color: var(--text-warning, var(--color-orange));
   text-decoration: underline dotted;
   text-underline-offset: 0.2em;
+}
+
+/* `@auto`: no machine is picked yet. An outline takes no room, so the line and
+   the capsule keep their height. */
+.bob-agent-machine-tag[data-bob-agent-machine-kind="auto"] {
+  color: var(--text-muted);
+  font-weight: 500;
+  padding-inline: 0.4em;
+  border-radius: 999px;
+  outline: 1px dashed color-mix(in srgb, currentColor 65%, transparent);
+  outline-offset: -1px;
 }
 
 @media (forced-colors: active) {

@@ -228,7 +228,9 @@ function assertTooltipMatches(caseId, bobMark, obsModel) {
   }
   const semanticLines = obsModel.armed ? lines.slice(0, -1) : lines;
   const normalizedObs = semanticLines.join(" · ");
-  const bobLabel = bobMark.label;
+  // Bob's mark does not read what a task waits for, so it says the same of an
+  // `@auto` task that waits and of one that is free. Obsidian knows.
+  const bobLabel = bobMark.label.replace(/Bob will pick a machine$/, "Bob is picking a machine");
 
   // Multi-agent suffix matches verbatim.
   const moreMatch = /\+(\d+) more agents? on this task/.exec(bobLabel);
@@ -239,7 +241,7 @@ function assertTooltipMatches(caseId, bobMark, obsModel) {
   }
 
   // Re-armed suffix matches (Bob uses comma, Obsidian uses middle dot).
-  const rearmedMatch = /Armed again, (will run on [^\n·]+)/.exec(bobLabel);
+  const rearmedMatch = /Armed again, ((?:will run on|Bob is picking|Bob will pick) [^\n·]+)/.exec(bobLabel);
   if (rearmedMatch) {
     assert.ok(
       normalizedObs.includes(`Armed again · ${rearmedMatch[1]}`),

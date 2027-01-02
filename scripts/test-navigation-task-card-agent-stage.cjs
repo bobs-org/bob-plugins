@@ -660,6 +660,7 @@ test("machineCapacity helper picks known headlines and ignores missing or unknow
   for (const pill of [
     null,
     { kind: "unknown", name: "athena", color: null },
+    { kind: "auto", name: "auto", color: null },
     { kind: "named", name: "mac", color: "green" },
     { kind: "named", name: "odd", color: "blue" },
     { kind: "named", name: "blank", color: "blue" },
@@ -797,6 +798,35 @@ test("capacity updates live without moving the cursor, selection, or focus", asy
   assert.equal(cap.listeners.size, 0);
   cap.set([capacityMachine("apollo", "live", now - 6e3)]);
   assert.equal(stage.picker.taskCardAgent, null);
+});
+
+test("a block that says @auto launches and updates as it is, and @ comes back around to it", async () => {
+  const machine = { name: "auto", source: "block", known: false, auto: true, owner: "athena", owned: true };
+  const contents = PLAIN + fence("#plan", "auto");
+  const stage = await openAgent({ contents, preview: { machine } });
+  assert.equal(screen(stage).options.at(-1), "@ Machine @auto");
+  const [pill] = find(stage.picker.contentEl, "bob-task-card-agent-machine");
+  assert.match(pill.className, /is-auto/);
+  assert.equal(screen(stage).state, "✓ Ready");
+  await press(stage, "@");
+  assert.equal(screen(stage).options.at(-1), "@ Machine default @athena");
+  await press(stage, "@", "@", "@");
+  assert.equal(screen(stage).options.at(-1), "@ Machine @auto");
+  await press(stage, "Enter");
+  assert.deepEqual(stage.writes, [ARMED + fence("#plan", "auto")]);
+  assert.match(notices.at(-1), /^Armed · @auto · Plan/);
+
+  const waiting = await openAgent({ contents: ARMED + fence("#plan", "auto"), preview: { machine } });
+  assert.match(screen(waiting).status, /^◌ Waiting · @auto/);
+  assert.equal(screen(waiting).state, "✓ Checked");
+
+  // Another computer may arm it: the default machine picks and dispatches.
+  const wrong = refuse("wrong_machine", "belongs to athena");
+  const away = { ...wrong, arming: { allowed: true, refusal: null } };
+  const remote = await openAgent({
+    contents, preview: { machine: { ...machine, owned: false }, modes: { direct: away, plan: away, research: away } },
+  });
+  assert.equal(screen(remote).state, "✓ Ready");
 });
 
 test("capacity says nothing without the API, on an unknown machine, or with no default writer", async () => {

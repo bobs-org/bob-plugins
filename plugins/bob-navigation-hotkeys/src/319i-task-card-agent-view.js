@@ -24,9 +24,9 @@ function taskCardAgentMachineCapacityRows(app) {
 }
 
 // Capacity headline for the chosen machine pill, or null when the API is
-// missing, the machine is unknown, or its reading is unknown.
+// missing, the machine is unknown or not picked yet, or its reading is unknown.
 function taskCardAgentMachineCapacity(rows, pill) {
-  if (!pill || pill.kind === "unknown" || !pill.name || !Array.isArray(rows)) return null;
+  if (!pill || pill.kind === "unknown" || pill.kind === "auto" || !pill.name || !Array.isArray(rows)) return null;
   const name = String(pill.name).toLowerCase();
   const row = rows.find((entry) => entry && typeof entry.name === "string" && entry.name.toLowerCase() === name);
   if (!row || !TASK_CARD_AGENT_CAPACITY_TONES.has(row.tone)) return null;
@@ -84,9 +84,10 @@ function taskCardAgentStatus(session, linked = 0, waits = null) {
       tone: waits.amber ? "held" : "waiting", text: `${waits.chip}${machine ? ` · @${machine}` : ""}`, detail: waits.text,
     };
   }
+  const waiting = taskSaseMachineIsAuto(machine) ? "◌ Waiting ·" : "◌ Waiting for";
   return {
     tone: "waiting",
-    text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : `◌ Waiting${machine ? ` for @${machine}` : ""}`,
+    text: linked ? `◌ Armed again${machine ? ` · @${machine}` : ""}` : machine ? `${waiting} @${machine}` : "◌ Waiting",
     detail: !linked ? "The 🤖 link appears after pickup."
       : `After pickup, its 🤖 link replaces ${linked > 1 ? `these ${linked}` : "this one"}.`,
   };

@@ -180,6 +180,8 @@ test("a request without an active agent is a machine alone; an active agent keep
     "Armed for SASE dispatch · will run on athena (default machine) once unblocked");
   assert.equal(mark(requestFor("```sase @zeus")).tooltip,
     'Armed for SASE dispatch · unknown machine "zeus" · fix the name on the sase block');
+  assert.equal(mark(requestFor("```sase @auto")).tooltip, "Armed for SASE dispatch · Bob is picking a machine");
+  assert.equal(mark(requestFor("```sase @auto", "?")).tooltip, "Armed for SASE dispatch · Bob will pick a machine once unblocked");
   for (const none of [mark(null), mark(requestFor("```sase @")), mark(requestFor("```sase @apollo"), [], null)]) {
     assert.equal(none, null);
   }

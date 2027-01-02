@@ -485,11 +485,9 @@ class BobLedgerToolsAgentWaitsMixin {
   }
 
   // Whether dispatch would take the tagged task of an entry: it carries no
-  // retired tag, no refusal that still stands, and no TODO.
+  // retired tag and no refusal that still stands. An open TODO holds nothing.
   agentWaitsCanStart(reader, { path, line, text }) {
-    if (agentWaitTags(text).some(Boolean) || reader.task({ path, line }).refused) return false;
-    const record = taskTodosFromModel(this.agentWaitsNote(path, null)).find((each) => each.line === line + 1);
-    return !record || record.count === 0;
+    return !agentWaitTags(text).some(Boolean) && !reader.task({ path, line }).refused;
   }
 
   agentWaitsSubscribe(listener) {

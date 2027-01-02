@@ -8,8 +8,7 @@ const { spawn, spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 
 const repoRoot = path.resolve(__dirname, "..");
-const pluginRoot = path.join(repoRoot, "plugins/bob-ledger-tools");
-const MARKS = 81;
+const MARKS = 84;
 const MIN_CONTRAST = 4.5;
 // Finished and failed robots are icons, not text, on each of the four open lanes.
 const MIN_ROBOT_CONTRAST = 3;
@@ -227,7 +226,8 @@ function robotProblems({ over, faintest, inks }) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   fs.mkdirSync(args.out, { recursive: true });
-  const css = fs.readFileSync(path.join(pluginRoot, "styles.css"), "utf8");
+  const css = ["bob-sase", "bob-navigation-hotkeys", "bob-ledger-tools"]
+    .map((plugin) => fs.readFileSync(path.join(repoRoot, "plugins", plugin, "styles.css"), "utf8")).join("\n");
   const htmlFile = path.join(args.out, "index.html");
   fs.writeFileSync(htmlFile, makeHtml({ css }));
   const matrix = [];
@@ -281,7 +281,7 @@ async function main() {
     `- Renderer checkout revision: ${summary.rendererRevision}.`,
     "- Fixtures: plain prose, In Progress lane wash, callout, a Pomodoro ledger row next to an off-clock chip,",
     "  task capsules on every open lane, finished, working, and failed robots on every open lane,",
-    "  and every machine color.",
+    "  every machine color, and the pills of opener rows, the recipe card and the Task Card.",
     "- Matrix: every pip in light and dark at 100% and 200% zoom, plus forced colors.",
     `- Checked: machine names have at least ${MIN_CONTRAST}:1 contrast and never move their robot.`,
     `- Checked: finished robots share one ink, failed robots have another, neither is the working ink, and all have at least ${MIN_ROBOT_CONTRAST}:1 contrast.`,

@@ -282,8 +282,9 @@
   font-weight: 500;
 }
 /* Machine pill: `@name` in the machine's configured hue, right after the
- * project badge. The default ghost is dim and borderless; an unknown name
- * warns with a dashed outline. */
+ * project badge. The default ghost is dim and borderless; `@auto`, a
+ * machine that is not picked yet, is muted and dashed; an unknown name warns with
+ * a dashed outline. */
 .bob-sase-machine {
   color: var(--bob-sase-machine-color, var(--text-muted));
   border: 1px solid currentColor;
@@ -295,6 +296,10 @@
 .bob-sase-machine.is-default {
   border-color: transparent;
   opacity: 0.7;
+}
+.bob-sase-machine.is-auto {
+  border: 1px dashed color-mix(in srgb, currentColor 65%, transparent);
+  color: var(--text-muted);
 }
 .bob-sase-machine.is-unknown {
   border-style: dashed;

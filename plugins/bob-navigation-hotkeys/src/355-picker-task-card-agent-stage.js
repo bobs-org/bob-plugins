@@ -582,7 +582,7 @@ class BulletPropertyPickerTaskCardAgentStageMixin extends FilteredPickerModal {
     if (!applied) return false;
     const machine = taskCardAgentMachineName(session.choices.machine, session.machines);
     const words = [
-      `${session.armed ? "Updated" : "Armed"}${machine ? ` for @${machine}` : ""}`, taskCardAgentSummary(session),
+      `${session.armed ? "Updated" : "Armed"}${machine ? `${taskSaseMachineIsAuto(machine) ? " ·" : " for"} @${machine}` : ""}`, taskCardAgentSummary(session),
       waits && waits.chip,
     ].filter(Boolean);
     const { arming, target } = session;

@@ -93,6 +93,7 @@ test("the row's detail says what the task already has", () => {
     [`${PLAIN}\n\t\`\`\`sase @apollo\n\t\`\`\``, "Recipe ready · @apollo"],
     [ARMED, "◌ Waiting · @athena"],
     [ARMED + fence("#plan", "apollo"), "◌ Waiting · @apollo"],
+    [ARMED + fence("#plan", "auto"), "◌ Waiting · @auto"],
     [ARMED + warning("\t"), "⚠ Refused · unknown machine apolo"],
     // Another task's row, and one shown in code, say nothing about this task.
     [`${ARMED}\n\t- [ ] #task Child${warning("\t\t")}`, "◌ Waiting · @athena"],

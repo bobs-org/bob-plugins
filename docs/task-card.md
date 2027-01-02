@@ -361,7 +361,7 @@ Fix login redirect
 | A row's digit, `↑` / `↓`, `Ctrl+P` / `Ctrl+N` | Select a workflow. Selecting never launches |
 | An extra's own letter | Add or remove that extra |
 | `m` | Cycle through the default model and the configured ones |
-| `@` | Cycle through the default machine and each configured one, showing its [free agent room](https://bobs-org.github.io/agents/#capacity) (`@apollo · 1 free`, `0 free`, or `blocked`) live from Bob Ledger Tools without moving cursor or selection; unknown readings stay blank and a full machine never blocks a launch |
+| `@` | Cycle through the default machine and each configured one, showing its [free agent room](https://bobs-org.github.io/agents/#capacity) (`@apollo · 1 free`, `0 free`, or `blocked`) live from Bob Ledger Tools without moving cursor or selection; unknown readings stay blank and a full machine never blocks a launch. A saved [`@auto`](agent-waits.md#auto) stays a choice |
 | `Enter` | **Launch**, or **Update** when `#agent` is already on the task |
 | `e` | **Edit in note**: save this recipe without launching, with the caret in it |
 | `x` | **Take back** the request, when `#agent` is on the task |

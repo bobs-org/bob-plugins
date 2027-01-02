@@ -47,7 +47,7 @@
   </style>
   <style id="production-task-link-agent-css">__PRODUCTION_CSS__</style>
 </head>
-<body class="theme-light bob-agent-chips bob-task-tag-marks">
+<body class="theme-light bob-agent-chips bob-task-tag-marks bob-task-anatomy-marks">
   <main id="preview-root"></main>
   <script>
   window.__previewError = "";
@@ -67,6 +67,7 @@
     const ATHENA = ["athena", "named", "blue"];
     const APOLLO = ["apollo", "named", "orange"];
     const ZEUS = ["zeus", "unknown", ""];
+    const AUTO = ["auto", "auto", ""];
     // The span `paintAgentMachineTag` makes.
     function machineTag([name, kind, hue]) {
       const tag = document.createElement("span");
@@ -94,6 +95,34 @@
       if (tagName === "a") el.textContent = "#agent";
       if (machine) el.append(machineTag(machine));
       return el;
+    }
+    // The pill on a recipe's opener row (Ledger Tools), on its card (Bob SASE)
+    // and in the Task Card (Navigation Hotkeys).
+    function opener([name, kind, hue]) {
+      const li = document.createElement("li");
+      li.setAttribute("data-bob-sase-machine", name);
+      li.setAttribute("data-bob-sase-machine-kind", kind);
+      if (hue) li.setAttribute("data-bob-sase-machine-color", hue);
+      li.textContent = "```sase";
+      return li;
+    }
+    function pill(surface, [name, kind, hue]) {
+      const el = document.createElement("span");
+      el.className = `${surface}${kind === "named" ? "" : ` is-${kind}`}`;
+      el.textContent = `${kind === "unknown" && surface !== "bob-sase-machine" ? "⚠ " : ""}@${name}`;
+      if (hue) {
+        el.setAttribute("data-bob-machine-color", hue);
+        el.setAttribute("style", `--${surface}-color: var(--color-${hue})`);
+      }
+      return el;
+    }
+    // The stage that the Task Card's inks come from.
+    function inCard(child) {
+      const stage = document.createElement("span");
+      stage.className = "bob-task-card-agent";
+      stage.style.display = "inline";
+      stage.append(child);
+      return stage;
     }
     function row(lane, ...children) {
       const li = document.createElement("li");
@@ -158,7 +187,7 @@
         const li = tag.closest("li");
         return {
           ratio: (Math.max(back, ink) + 0.05) / (Math.min(back, ink) + 0.05),
-          hue: tag.dataset.bobAgentMachineColor || "unknown",
+          hue: tag.dataset.bobAgentMachineColor || tag.dataset.bobAgentMachineKind,
           on: `${tag.closest(".bob-agent-tag-mark") ? "capsule" : "link"} ${li ? `[${li.dataset.task}]` : tag.closest("section").className || "plain"}`,
         };
       }).sort((a, b) => a.ratio - b.ratio);
@@ -205,7 +234,7 @@
         if (index) p.appendChild(document.createTextNode(" · "));
         p.appendChild(taskLink(state, [APOLLO, ATHENA, null][index % 3]));
       });
-      for (const machine of [APOLLO, ATHENA, ZEUS]) {
+      for (const machine of [APOLLO, ATHENA, AUTO, ZEUS]) {
         p.appendChild(document.createTextNode(" · "));
         p.appendChild(taskLink("requested", machine));
       }
@@ -213,7 +242,7 @@
       return section;
     }
     function render(theme) {
-      document.body.className = `theme-${theme} bob-agent-chips bob-task-tag-marks`;
+      document.body.className = `theme-${theme} bob-agent-chips bob-task-tag-marks bob-task-anatomy-marks`;
       const root = document.querySelector("#preview-root");
       root.replaceChildren();
       const title = document.createElement("h1");
@@ -234,8 +263,13 @@
       entry.appendChild(chip);
       ledger.appendChild(entry);
       root.appendChild(ledger);
-      root.appendChild(list("Task capsule · no machine, named, default, unknown, on every open lane",
-        ...LANES.map((lane) => row(lane, "Critique the recipe card ", capsule(null), " ", capsule(APOLLO), " ", capsule(ATHENA, "span"), " ", capsule(ZEUS)))));
+      root.appendChild(list("Task capsule · no machine, named, default, not picked yet, unknown, on every open lane",
+        ...LANES.map((lane) => row(lane, "Critique the recipe card ", capsule(null), " ", capsule(APOLLO), " ", capsule(ATHENA, "span"), " ", capsule(AUTO), " ", capsule(ZEUS)))));
+      const kinds = [APOLLO, AUTO, ZEUS];
+      root.appendChild(list("A named machine, one not picked yet, an unknown one · opener rows, recipe card, Task Card",
+        ...kinds.map(opener),
+        row(" ", "Recipe card ", ...kinds.flatMap((kind) => [pill("bob-sase-machine", kind), " "])),
+        row(" ", "Task Card ", ...kinds.flatMap((kind) => [inCard(pill("bob-task-card-agent-machine", kind)), " "]))));
       const byTone = (tone) => states.find(([name]) => name === tone);
       root.appendChild(list("The run is over · finished, finished with a warning, working, failed, on every open lane",
         ...LANES.map((lane) => {

@@ -255,6 +255,26 @@ do it. The worst split sample was 4 s. On `sase`, a CPU profile puts 17 of 20 bu
 `mirrorMentionHandEdit` in bob-navigation-hotkeys: `findTaskLineByTrailingBlockId` reads the
 whole note again for each of its lines. Medians hide this, so read the worst sample too.
 
+### After the whole feature landed
+
+The same runs on 2027-01-01, on `9e2d4476` with the Ideas row and the settings row in
+place: 10,172 notes, load about 31 on 64 CPUs, both notes at the same time. Medians in
+milliseconds:
+
+| Whole / split | `sase`: 1,226 / 636 lines, 74 parked | `bob`: 943 / 333 lines, 73 parked |
+| --- | ---: | ---: |
+| Typing: key to screen | 119 / 78 | 99 / 71 |
+| Typing: editor updates per key | 115 / 74 | 94 / 65 |
+| Saving: key to written | 4 / 2 | 3 / 3 |
+| Saving: key to indexed | 370 / 272 | 318 / 253 |
+| Alt+P: key to screen | 315 / 228 | 280 / 221 |
+| Alt+P: editor updates in the 4 s after | 720 / 439 | 648 / 402 |
+| Alt+P: long tasks in the 4 s after | 1,010 / 592 | 5,751 / 585 |
+
+Splitting still saves 30 to 40 ms per typed key and 60 to 90 ms per roll. The long freezes
+after a roll showed up on the whole notes only: up to 11 s on `sase`, and in most rolls on
+`bob`. The worst split sample was 1.2 s.
+
 ### The settle pass
 
 `taskSettleNote` and `taskAnatomyNoteModel` each read the whole note. On apollo with Node
